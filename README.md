@@ -49,6 +49,10 @@ Probado en Maya 2027 con una cabeza de ejemplo (en `docs/capturas/` están todas
 |---|---|---|
 | ![Alegría](docs/capturas/6_alegria_frente.jpg) | ![Sorpresa](docs/capturas/6_sorpresa_frente.jpg) | ![Boca abierta](docs/capturas/6_boca_abierta_frente.jpg) |
 
+| Boca algo abierta, labios sueltos | La misma, con labios pegajosos | Control de la comisura sobre la piel |
+|---|---|---|
+| ![Labios sueltos](docs/capturas/6_labios_libres_32.jpg) | ![Labios pegajosos](docs/capturas/6_labios_pegados_32.jpg) | ![Control sobre la piel](docs/capturas/6_sonrisa_control_en_piel.jpg) |
+
 ## Qué crea en la escena
 
 | Nombre | Qué es |
