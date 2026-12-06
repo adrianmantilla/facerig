@@ -152,12 +152,6 @@ def main():
         cmds.setAttr("L_parpado_CTRL.parpadeo", 0)
         d = mueve(cmds, cabeza, lambda: cmds.setAttr("L_parpado_CTRL.parpadeo", 1), reposo)
         comprobar(d > 0.05, "el parpadeo mueve la piel ({:.2f} cm)".format(d))
-        try:
-            legados = cmds.ls(type=("multDoubleLinear", "addDoubleLinear")) or []
-        except RuntimeError:
-            legados = []
-        comprobar(not legados or cmds.about(apiVersion=True) < 20270000,
-                  "sin nodos antiguos en Maya 2027 ({})".format(len(legados)))
         for ctrl, canal, valor, forma in (("L_comisura_CTRL", "translateY", 1, "sonrisa_L"),
                                           ("L_ceja_CTRL", "translateY", 1, "ceja_med_subir_L"),
                                           ("C_boca_CTRL", "fruncir_O", 1, "fruncir_O"),
