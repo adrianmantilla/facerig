@@ -21,7 +21,8 @@ ATRIBUTOS_BOCA = ("fruncir_O", "fruncir_U", "vis_A", "vis_E", "vis_O", "vis_M", 
 # Colores RGB por lado (costumbre de Maya: izquierda azul, derecha rojo, centro amarillo)
 COLORES = {"L": (0.25, 0.55, 0.95), "R": (0.95, 0.3, 0.28), "C": (0.95, 0.8, 0.2)}
 
-ANGULO_MANDIBULA = 28.0       # grados con el control a -1
+ANGULO_MANDIBULA = 25.0       # grados con el control a -1
+AVANCE_APERTURA = 0.25        # en D: al abrir, la mandíbula también se adelanta (el cóndilo resbala)
 ANGULO_LATERAL = 10.0
 ADELANTE_MANDIBULA = 0.12     # en D
 

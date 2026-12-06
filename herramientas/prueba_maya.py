@@ -58,6 +58,14 @@ def cabeza_de_prueba(cmds):
     return cabeza
 
 
+def normales_caras(malla):
+    """Normal de cada cara de ``malla`` en el mundo."""
+    from maya.api import OpenMaya as om
+    from facerig import malla_maya
+    fn = om.MFnMesh(malla_maya.dag(malla_maya.forma_de(malla)))
+    return [fn.getPolygonNormal(i, om.MSpace.kWorld) for i in range(fn.numPolygons)]
+
+
 def mueve(cmds, malla, accion, deshacer, tol=1e-3):
     """Distancia máxima que se mueven los vértices de ``malla`` con ``accion``."""
     from facerig import malla_maya
@@ -147,9 +155,15 @@ def main():
             return min(range(len(pts)), key=lambda k: sum((pts[k][e] - q[e]) ** 2 for e in range(3)))
 
         i_menton, i_sup, i_inf = cercano("C_menton"), cercano("C_labio_sup"), cercano("C_labio_inf")
+        n_reposo = normales_caras(cabeza)
         cmds.setAttr("C_mandibula_CTRL.translateY", -1)
         abierta = malla_maya.puntos(cabeza)
+        n_abierta = normales_caras(cabeza)
         reposo()
+        vueltas = sum(1 for a, b in zip(n_reposo, n_abierta) if a * b < 0.0)
+        comprobar(vueltas <= 0.005 * len(n_reposo),
+                  "con la boca abierta la piel no se dobla ({} de {} caras dadas la vuelta)".format(
+                      vueltas, len(n_reposo)))
         baja = pts[i_menton][1] - abierta[i_menton][1]
         comprobar(baja > 0.5, "abrir la mandíbula baja el mentón ({:.2f} cm)".format(baja))
         hueco = (pts[i_sup][1] - pts[i_inf][1], abierta[i_sup][1] - abierta[i_inf][1])

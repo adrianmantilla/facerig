@@ -69,8 +69,9 @@ def peso_mandibula(p, pos, med):
         y_linea = yg
     else:
         y_linea = ym + (yg - ym) * (zm - z) / max(zm - zg, 1e-6)
-    fl = suave(y_linea - 0.1 * D, y_linea + 0.05 * D, y)
-    fz = suave(zp - 0.15 * D, zp + 0.1 * D, z)
+    # transiciones anchas hacia el cuello: al abrir, la piel de debajo se estira sin doblarse
+    fl = suave(y_linea - 0.5 * D, y_linea + 0.05 * D, y)
+    fz = suave(zp - 0.3 * D, zp + 0.2 * D, z)
     fx = suave(xp * 1.3, xp * 1.05, ax)
     return fy * fl * fz * fx
 

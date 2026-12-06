@@ -347,11 +347,18 @@ def _conectar_mandibula(jm, D):
                  controles.ADELANTE_MANDIBULA * D, type="double3")
     cmds.connectAttr(md + ".outputY", jm + ".rotateX")
     cmds.connectAttr(md + ".outputX", jm + ".rotateY")
+    # al abrir (ty negativo) la mandíbula se adelanta un poco: el mentón baja en vez de irse al cuello
+    avance = _nodo("multDoubleLinear", "mandibula_avance_mdl")
+    cmds.connectAttr("C_mandibula_CTRL.translateY", avance + ".input1")
+    cmds.setAttr(avance + ".input2", -controles.AVANCE_APERTURA * D)
     reposo = cmds.getAttr(jm + ".translateZ")
     suma = _nodo("addDoubleLinear", "mandibula_adelante_adl")
     cmds.setAttr(suma + ".input1", reposo)
     cmds.connectAttr(md + ".outputZ", suma + ".input2")
-    cmds.connectAttr(suma + ".output", jm + ".translateZ")
+    total = _nodo("addDoubleLinear", "mandibula_total_adl")
+    cmds.connectAttr(suma + ".output", total + ".input1")
+    cmds.connectAttr(avance + ".output", total + ".input2")
+    cmds.connectAttr(total + ".output", jm + ".translateZ")
 
 
 def _angulo(p, centro):

@@ -169,14 +169,16 @@ def main():
         eventos()
         captura(v, "6_panel_grande")
         v.close()
-        cabeza = c.mallas().get("cabeza")
-        espacio_maya._encuadrar_camara(cmds.modelPanel(espacio_maya._panel_persp(), query=True, camera=True),
-                                       cabeza, 1.0)
-        foto_visor("6_alegria")
         foto_visor("6_alegria_frente", nombres.CAMARA_CARA)
         c.restablecer()
         cmds.setAttr("C_mandibula_CTRL.translateY", -1)
         foto_visor("6_boca_abierta_frente", nombres.CAMARA_CARA)
+        # de lado, para ver la piel de debajo del mentón
+        lado = cmds.camera(name="prueba_lado_cam", orthographic=True)[0]
+        cmds.xform(lado, rotation=(0, 90, 0))
+        espacio_maya._encuadrar_camara(lado, c.mallas().get("cabeza"), 0.9)
+        foto_visor("6_boca_abierta_lado", lado)
+        cmds.delete(lado)
         c.restablecer()
         c.aplicar_pose("sorpresa")
         foto_visor("6_sorpresa_frente", nombres.CAMARA_CARA)
