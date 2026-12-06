@@ -1,0 +1,190 @@
+"""Blendshapes en Maya: crear formas, leer y escribir sus deltas, esculpir, espejo, exportar."""
+
+import json
+import re
+
+from maya import cmds
+
+from facerig import espejo, malla_maya, nombres
+from facerig.errores import ErrorFaceRig
+
+ITEM = 6000  # peso 1.0 de un target
+
+
+def existe():
+    return cmds.objExists(nombres.BLENDSHAPE)
+
+
+def crear(cabeza):
+    """BlendShape vacío delante de la cadena (antes del skin)."""
+    if existe():
+        return nombres.BLENDSHAPE
+    return cmds.blendShape(malla_maya.transform_de(cabeza), name=nombres.BLENDSHAPE, frontOfChain=True)[0]
+
+
+def alias(bs=nombres.BLENDSHAPE):
+    """``{nombre: índice}`` de los targets."""
+    datos = cmds.aliasAttr(bs, query=True) or []
+    salida = {}
+    for i in range(0, len(datos), 2):
+        m = re.match(r"weight\[(\d+)\]", datos[i + 1])
+        if m:
+            salida[datos[i]] = int(m.group(1))
+    return salida
+
+
+def indice(nombre, bs=nombres.BLENDSHAPE):
+    try:
+        return alias(bs)[nombre]
+    except KeyError:
+        raise ErrorFaceRig("error_no_forma", forma=nombre)
+
+
+def anadir(cabeza, nombre, indices, deltas, bs=nombres.BLENDSHAPE):
+    """Añade un target ``nombre`` con esos deltas (en espacio del objeto). Devuelve su índice."""
+    usados = alias(bs).values()
+    i = (max(usados) + 1) if usados else 0
+    transform = malla_maya.transform_de(cabeza)
+    tmp = cmds.duplicate(transform, name="frn_tmp_forma")[0]
+    for hijo in cmds.listRelatives(tmp, shapes=True, fullPath=True) or []:
+        if cmds.getAttr(hijo + ".intermediateObject"):
+            cmds.delete(hijo)
+    for hijo in cmds.listRelatives(tmp, children=True, fullPath=True, type="transform") or []:
+        cmds.delete(hijo)
+    if indices:
+        base = malla_maya.puntos(tmp, malla_maya.om.MSpace.kObject)
+        for k, d in zip(indices, deltas):
+            p = base[k]
+            base[k] = (p[0] + d[0], p[1] + d[1], p[2] + d[2])
+        malla_maya.escribir_puntos(tmp, base, malla_maya.om.MSpace.kObject)
+    cmds.blendShape(bs, edit=True, target=(transform, i, tmp, 1.0))
+    cmds.delete(tmp)
+    plug = "{}.weight[{}]".format(bs, i)
+    for viejo, j in alias(bs).items():
+        if j == i and viejo != nombre:
+            cmds.aliasAttr("{}.{}".format(bs, viejo), remove=True)
+    cmds.aliasAttr(nombre, plug)
+    return i
+
+
+def _atributos(bs, i):
+    base = "{}.inputTarget[0].inputTargetGroup[{}].inputTargetItem[{}]".format(bs, i, ITEM)
+    return base + ".inputPointsTarget", base + ".inputComponentsTarget"
+
+
+def _expandir(componentes):
+    salida = []
+    for c in componentes or []:
+        m = re.match(r"vtx\[(\d+)(?::(\d+))?\]", c)
+        if not m:
+            continue
+        a = int(m.group(1))
+        b = int(m.group(2)) if m.group(2) else a
+        salida.extend(range(a, b + 1))
+    return salida
+
+
+def leer(nombre, bs=nombres.BLENDSHAPE):
+    """``(indices, deltas)`` de un target."""
+    pts_attr, comp_attr = _atributos(bs, indice(nombre, bs))
+    pts = cmds.getAttr(pts_attr) or []
+    indices = _expandir(cmds.getAttr(comp_attr))
+    deltas = [tuple(p[:3]) for p in pts]
+    n = min(len(indices), len(deltas))
+    return indices[:n], deltas[:n]
+
+
+def escribir(nombre, indices, deltas, bs=nombres.BLENDSHAPE):
+    pts_attr, comp_attr = _atributos(bs, indice(nombre, bs))
+    if not indices:
+        cmds.setAttr(pts_attr, 0, type="pointArray")
+        cmds.setAttr(comp_attr, 0, type="componentList")
+        return
+    cmds.setAttr(pts_attr, len(deltas), *[(d[0], d[1], d[2], 1.0) for d in deltas], type="pointArray")
+    cmds.setAttr(comp_attr, len(indices), *["vtx[{}]".format(i) for i in indices], type="componentList")
+
+
+def peso(nombre, bs=nombres.BLENDSHAPE):
+    return "{}.{}".format(bs, nombre)
+
+
+def esculpir(nombre, bs=nombres.BLENDSHAPE):
+    """Pone la forma en modo edición (se esculpe con las herramientas de Maya)."""
+    i = indice(nombre, bs)
+    cmds.sculptTarget(bs, edit=True, target=i)
+    return i
+
+
+def terminar(bs=nombres.BLENDSHAPE):
+    if existe():
+        cmds.sculptTarget(bs, edit=True, target=-1)
+
+
+def en_edicion(bs=nombres.BLENDSHAPE):
+    """Nombre del target que se está esculpiendo, o None."""
+    if not existe():
+        return None
+    try:
+        i = cmds.getAttr(bs + ".inputTarget[0].sculptTargetIndex")
+    except (RuntimeError, ValueError):
+        return None
+    if i is None or i < 0:
+        return None
+    for nombre, j in alias(bs).items():
+        if j == i:
+            return nombre
+    return None
+
+
+def espejar(origen, cabeza, parejas=None, bs=nombres.BLENDSHAPE):
+    """Copia ``sonrisa_L`` en ``sonrisa_R`` (o al revés). Devuelve el nombre del destino."""
+    destino = nombres.espejo(origen)
+    if destino == origen:
+        raise ErrorFaceRig("error_forma_centro", forma=origen)
+    pts = malla_maya.puntos(cabeza, malla_maya.om.MSpace.kObject)
+    if parejas is None:
+        parejas, _ = espejo.mapa(pts)
+    indices, deltas = leer(origen, bs)
+    hacia = nombres.lado_de(destino)
+    i2, d2 = espejo.espejar_forma(indices, deltas, parejas, pts, hacia=hacia)
+    escribir(destino, i2, d2, bs)
+    return destino
+
+
+def simetrizar(nombre, cabeza, desde="L", bs=nombres.BLENDSHAPE):
+    pts = malla_maya.puntos(cabeza, malla_maya.om.MSpace.kObject)
+    parejas, _ = espejo.mapa(pts)
+    indices, deltas = leer(nombre, bs)
+    i2, d2 = espejo.simetrizar(indices, deltas, parejas, pts, desde=desde)
+    escribir(nombre, i2, d2, bs)
+
+
+def leer_todas(bs=nombres.BLENDSHAPE):
+    return {n: leer(n, bs) for n in alias(bs)}
+
+
+def exportar(ruta, n_vertices, bs=nombres.BLENDSHAPE):
+    datos = {"facerig_formas": 1, "vertices": n_vertices, "formas": {}}
+    for n, (indices, deltas) in leer_todas(bs).items():
+        datos["formas"][n] = {"i": indices, "d": [[round(c, 6) for c in d] for d in deltas]}
+    with open(ruta, "w", encoding="utf-8") as f:
+        json.dump(datos, f)
+    return len(datos["formas"])
+
+
+def importar(ruta, n_vertices, bs=nombres.BLENDSHAPE):
+    """Carga en los targets del mismo nombre las formas de un archivo exportado. Devuelve los nombres cargados."""
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            datos = json.load(f)
+    except (OSError, ValueError):
+        raise ErrorFaceRig("error_archivo", ruta=ruta)
+    if datos.get("vertices") != n_vertices:
+        raise ErrorFaceRig("error_topologia", esperado=n_vertices, archivo=datos.get("vertices"))
+    existentes = alias(bs)
+    cargadas = []
+    for n, f in datos.get("formas", {}).items():
+        if n in existentes:
+            escribir(n, f["i"], [tuple(d) for d in f["d"]], bs)
+            cargadas.append(n)
+    return cargadas
