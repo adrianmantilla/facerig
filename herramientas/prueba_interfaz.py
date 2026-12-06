@@ -64,6 +64,7 @@ def main():
                 anterior = cmds.modelPanel(panel, query=True, camera=True)
                 cmds.modelPanel(panel, edit=True, camera=camara)
             cmds.setFocus(panel)
+            cmds.select(clear=True)  # sin la malla resaltada en la foto
             cmds.playblast(frame=[cmds.currentTime(query=True)], format="image", compression="png",
                            completeFilename=os.path.join(SALIDA, nombre + ".png"), viewer=False,
                            showOrnaments=False, widthHeight=(ancho, alto), percent=100, offScreen=True)

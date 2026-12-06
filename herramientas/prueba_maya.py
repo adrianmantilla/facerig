@@ -161,9 +161,12 @@ def main():
         n_abierta = normales_caras(cabeza)
         reposo()
         vueltas = sum(1 for a, b in zip(n_reposo, n_abierta) if a * b < 0.0)
-        comprobar(vueltas <= 0.005 * len(n_reposo),
-                  "con la boca abierta la piel no se dobla ({} de {} caras dadas la vuelta)".format(
-                      vueltas, len(n_reposo)))
+        texto = "con la boca abierta la piel no se dobla ({} de {} caras dadas la vuelta)".format(
+            vueltas, len(n_reposo))
+        if escena:
+            comprobar(vueltas <= 0.005 * len(n_reposo), texto)
+        else:  # la esfera no tiene mentón ni cuello de verdad: solo se informa
+            print("  info  " + texto)
         baja = pts[i_menton][1] - abierta[i_menton][1]
         comprobar(baja > 0.5, "abrir la mandíbula baja el mentón ({:.2f} cm)".format(baja))
         hueco = (pts[i_sup][1] - pts[i_inf][1], abierta[i_sup][1] - abierta[i_inf][1])
