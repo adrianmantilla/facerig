@@ -19,6 +19,12 @@ PIEZAS = ("cabeza", "ojo_L", "ojo_R", "dientes_sup", "dientes_inf", "lengua")
 MODULOS = ("mandibula", "ojos", "cejas", "boca", "mejillas", "lengua")
 ZONAS_POSE = (None, "boca", "ojos", "cejas", "mejillas", "mandibula")
 COLOR_ESTADO = {"bien": "#5fbf83", "aviso": "#e0a840", "error": "#e05a50"}
+HOJA_EXTRA = """
+%(raiz)s QToolButton[rol="pasobtn"] { background: #383838; color: #c4c4c4; border: 1px solid #2c2c2c;
+    border-radius: 5px; padding: 5px 6px; font-weight: 600; text-align: left; }
+%(raiz)s QToolButton[rol="pasobtn"]:hover:!checked { background: #424242; color: #ececec; }
+%(raiz)s QToolButton[rol="pasobtn"]:checked { background: %(acento)s; color: white; border-color: #3579a8; }
+"""
 COLOR_FORMA = {"partida": "#9c9c9c", "esculpida": "#5fbf83", "espejo": "#8fc0e3", "importada": "#c9a0f0",
                "edicion": "#e0a840"}
 
@@ -67,6 +73,7 @@ class PanelFaceRig(QtWidgets.QWidget):
         self._ocupado = False
         self.fallo = False
         estilo.aplicar(self, OBJETO)
+        self.setStyleSheet(self.styleSheet() + HOJA_EXTRA % {"raiz": "#" + OBJETO, "acento": estilo.ACENTO})
         self.setMinimumWidth(330)
 
         capa = QtWidgets.QVBoxLayout(self)
@@ -101,20 +108,20 @@ class PanelFaceRig(QtWidgets.QWidget):
         capa.addWidget(barra)
 
         pasos = QtWidgets.QWidget()
-        pasos_capa = QtWidgets.QHBoxLayout(pasos)
+        pasos_capa = QtWidgets.QGridLayout(pasos)
         pasos_capa.setContentsMargins(10, 6, 10, 6)
-        pasos_capa.setSpacing(0)
+        pasos_capa.setSpacing(4)
         self.botones_paso = []
         self.grupo_pasos = QtWidgets.QButtonGroup(self)
         for i, nombre in enumerate(PASOS):
             b = QtWidgets.QToolButton()
-            b.setText("{} {}".format(i + 1, t("paso_" + nombre)))
+            b.setText("{}  {}".format(i + 1, t("paso_" + nombre)))
             b.setCheckable(True)
             b.setToolButtonStyle(Qt.ToolButtonTextOnly)
             b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
-            estilo.rol(b, "segmento", lado="izq" if i == 0 else ("der" if i == len(PASOS) - 1 else "medio"))
+            estilo.rol(b, "pasobtn")
             self.grupo_pasos.addButton(b, i)
-            pasos_capa.addWidget(b)
+            pasos_capa.addWidget(b, i // 3, i % 3)
             self.botones_paso.append(b)
         self.grupo_pasos.idClicked.connect(self.ir_a) if hasattr(self.grupo_pasos, "idClicked") else \
             self.grupo_pasos.buttonClicked[int].connect(self.ir_a)
@@ -365,12 +372,15 @@ class PanelFaceRig(QtWidgets.QWidget):
             return
         _limpiar(self.capa_resultados)
         for r in resultados:
-            punto = estilo.punto(COLOR_ESTADO[r.estado], 9)
-            texto = estilo.etiqueta(t("{}_{}".format(r.clave, r.estado), **r.valores), None, ajuste=True)
-            widgets = [punto, texto, 1]
+            fila = QtWidgets.QWidget()
+            capa = QtWidgets.QHBoxLayout(fila)
+            capa.setContentsMargins(0, 0, 0, 0)
+            capa.setSpacing(6)
+            capa.addWidget(estilo.punto(COLOR_ESTADO[r.estado], 9), 0, Qt.AlignTop)
+            capa.addWidget(estilo.etiqueta(t("{}_{}".format(r.clave, r.estado), **r.valores), None, ajuste=True), 1)
             if r.arreglo and r.estado != "bien":
-                widgets.append(_boton(t("arreglar"), lambda q=r.arreglo: self._arreglar(q), papel="icono"))
-            self.capa_resultados.addWidget(_fila(*widgets))
+                capa.addWidget(_boton(t("arreglar"), lambda q=r.arreglo: self._arreglar(q), papel="icono"))
+            self.capa_resultados.addWidget(fila)
         malos = [r for r in resultados if r.estado == "error"]
         if malos:
             self.avisar(t("revisar_bloquea"), "aviso")

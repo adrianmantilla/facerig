@@ -52,7 +52,7 @@ _EMOCIONES = {
                   L_mejilla_CTRL__translateY=0.6, L_ceja_CTRL__translateY=0.2,
                   L_parpado_CTRL__parpadeo=0.15, C_mandibula_CTRL__translateY=-0.15),
     "sorpresa": _p(L_ceja_CTRL__translateY=1.0, L_ceja_int_CTRL__translateY=0.3,
-                   C_mandibula_CTRL__translateY=-0.6, L_parpado_CTRL__translateY=0.5, C_boca_CTRL__fruncir_O=0.3),
+                   C_mandibula_CTRL__translateY=-0.5, L_parpado_CTRL__translateY=0.4, C_boca_CTRL__fruncir_O=0.2),
     "tristeza": _p(L_comisura_CTRL__translateY=-0.8, L_ceja_int_CTRL__translateY=0.8,
                    L_ceja_CTRL__translateY=-0.2, L_ceja_CTRL__translateX=-0.3, C_labio_inf_CTRL__translateY=0.2,
                    L_parpado_CTRL__parpadeo=0.2),

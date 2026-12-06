@@ -342,10 +342,11 @@ def _crear_controles(definidos, grupo, jc, jm, lengua_j, tamano):
 def _conectar_mandibula(jm, D):
     md = _nodo("multiplyDivide", "mandibula_md")
     cmds.connectAttr("C_mandibula_CTRL.translate", md + ".input1")
-    cmds.setAttr(md + ".input2", -controles.ANGULO_MANDIBULA, controles.ANGULO_LATERAL,
+    # tx -> lateral (rotateY), ty -> abrir (rotateX: positivo baja el mentón), tz -> adelante
+    cmds.setAttr(md + ".input2", controles.ANGULO_LATERAL, -controles.ANGULO_MANDIBULA,
                  controles.ADELANTE_MANDIBULA * D, type="double3")
-    cmds.connectAttr(md + ".outputY", jm + ".rotateX")  # ty -> abrir
-    cmds.connectAttr(md + ".outputX", jm + ".rotateY")  # tx -> lateral
+    cmds.connectAttr(md + ".outputY", jm + ".rotateX")
+    cmds.connectAttr(md + ".outputX", jm + ".rotateY")
     reposo = cmds.getAttr(jm + ".translateZ")
     suma = _nodo("addDoubleLinear", "mandibula_adelante_adl")
     cmds.setAttr(suma + ".input1", reposo)
@@ -389,7 +390,7 @@ def _conectar_ojo(lado, jo, jc, pos):
     cmds.setAttr(medio + ".input2", 0.5)
     manual = _crear("multDoubleLinear", p + "manual_mdl")
     cmds.connectAttr(ctrl + ".translateY", manual + ".input1")
-    cmds.setAttr(manual + ".input2", -0.4 * recorrido)
+    cmds.setAttr(manual + ".input2", -0.25 * recorrido)
     sup = cmds.createNode("plusMinusAverage", name=p + "sup_pma")
     cmds.connectAttr(md2 + ".outputX", sup + ".input1D[0]")
     cmds.connectAttr(sigue + ".outputX", sup + ".input1D[1]")

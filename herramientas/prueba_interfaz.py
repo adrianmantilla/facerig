@@ -169,6 +169,9 @@ def main():
         eventos()
         captura(v, "6_panel_grande")
         v.close()
+        cabeza = c.mallas().get("cabeza")
+        espacio_maya._encuadrar_camara(cmds.modelPanel(espacio_maya._panel_persp(), query=True, camera=True),
+                                       cabeza, 1.0)
         foto_visor("6_alegria")
         foto_visor("6_alegria_frente", nombres.CAMARA_CARA)
         c.restablecer()

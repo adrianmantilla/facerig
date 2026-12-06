@@ -140,6 +140,24 @@ def main():
         reposo = lambda: animacion_maya.restablecer()  # noqa: E731
         d = mueve(cmds, cabeza, lambda: cmds.setAttr("C_mandibula_CTRL.translateY", -1), reposo)
         comprobar(d > 0.3, "abrir la mandíbula mueve la cabeza ({:.2f} cm)".format(d))
+        pts = malla_maya.puntos(cabeza)
+
+        def cercano(clave):
+            q = g[clave]
+            return min(range(len(pts)), key=lambda k: sum((pts[k][e] - q[e]) ** 2 for e in range(3)))
+
+        i_menton, i_sup, i_inf = cercano("C_menton"), cercano("C_labio_sup"), cercano("C_labio_inf")
+        cmds.setAttr("C_mandibula_CTRL.translateY", -1)
+        abierta = malla_maya.puntos(cabeza)
+        reposo()
+        baja = pts[i_menton][1] - abierta[i_menton][1]
+        comprobar(baja > 0.5, "abrir la mandíbula baja el mentón ({:.2f} cm)".format(baja))
+        hueco = (pts[i_sup][1] - pts[i_inf][1], abierta[i_sup][1] - abierta[i_inf][1])
+        comprobar(hueco[1] > hueco[0] + 0.5, "y separa los labios ({:.2f} → {:.2f} cm)".format(*hueco))
+        cmds.setAttr("C_mandibula_CTRL.translateX", 1)
+        lado = malla_maya.puntos(cabeza)[i_menton][0] - pts[i_menton][0]
+        reposo()
+        comprobar(lado > 0.2, "mandíbula lateral a la izquierda del personaje (+X {:.2f} cm)".format(lado))
         dientes = c.mallas().get("dientes_inf")
         if dientes:
             d = mueve(cmds, dientes, lambda: cmds.setAttr("C_mandibula_CTRL.translateY", -1), reposo)
