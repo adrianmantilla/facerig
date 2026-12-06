@@ -269,7 +269,7 @@ class Controlador(object):
         estados = self.datos().get("formas", {})
         presentes = formas_maya.alias()
         salida = []
-        for nombre in formas.lista():
+        for nombre in formas.lista(cerrar_labios=True):
             if nombre in presentes:
                 estado = estados.get(nombre, "partida")
                 if nombre in self._vistas:

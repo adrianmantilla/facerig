@@ -81,7 +81,7 @@ def main():
     for nombre in interfaz_maya.COMANDOS:
         comprobar(cmds.runTimeCommand(nombre, exists=True), "existe la orden " + nombre)
 
-    from facerig import animacion_maya, formas_maya, malla_maya, nombres, pesos, rig_maya
+    from facerig import animacion_maya, formas_maya, malla_maya, nombres, pesos, plantillas, rig_maya
     from facerig.ajustes import Ajustes
     from facerig.api import Controlador
     from facerig.errores import ErrorFaceRig
@@ -97,6 +97,7 @@ def main():
             cabeza_de_prueba(cmds)
             print("Escena: cabeza de prueba")
         c = Controlador(Ajustes(os.path.join(temporal, "prefs")))
+        cmds.select(clear=True)  # reconocer piezas busca en toda la escena
 
         seccion("1 · Preparar")
         piezas = c.detectar()
@@ -112,7 +113,7 @@ def main():
 
         seccion("2 · Guías")
         n = c.colocar_guias("realista")
-        comprobar(n >= 30, "coloca {} guías".format(n))
+        comprobar(n == len(plantillas.todas()), "coloca {} guías".format(n))
         ruta_guias = os.path.join(temporal, "guias.json")
         c.exportar_guias(ruta_guias)
         comprobar(c.importar_guias(ruta_guias) == n, "exportar e importar guías")
@@ -148,9 +149,15 @@ def main():
         cmds.setAttr("C_mirada_CTRL.translateX", 0)
         cmds.setAttr("L_parpado_CTRL.parpadeo", 1)
         comprobar(cmds.getAttr(pesos.parpado("L", "sup") + ".rotateX") > 5, "el parpadeo baja el párpado")
+        cmds.setAttr("L_parpado_CTRL.parpadeo", 0)
         d = mueve(cmds, cabeza, lambda: cmds.setAttr("L_parpado_CTRL.parpadeo", 1), reposo)
         comprobar(d > 0.05, "el parpadeo mueve la piel ({:.2f} cm)".format(d))
-        cmds.setAttr("L_parpado_CTRL.parpadeo", 0)
+        try:
+            legados = cmds.ls(type=("multDoubleLinear", "addDoubleLinear")) or []
+        except RuntimeError:
+            legados = []
+        comprobar(not legados or cmds.about(apiVersion=True) < 20270000,
+                  "sin nodos antiguos en Maya 2027 ({})".format(len(legados)))
         for ctrl, canal, valor, forma in (("L_comisura_CTRL", "translateY", 1, "sonrisa_L"),
                                           ("L_ceja_CTRL", "translateY", 1, "ceja_med_subir_L"),
                                           ("C_boca_CTRL", "fruncir_O", 1, "fruncir_O"),

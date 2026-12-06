@@ -20,8 +20,24 @@ SEGUIR = {"cabeza": "facerig_sigue_cabeza_GRP", "mandibula": "facerig_sigue_mand
 
 # --- utilidades ------------------------------------------------------------------------------------
 
+# Maya 2027 cambia multDoubleLinear y addDoubleLinear por multDL y addDL (avisa si se usan los viejos).
+_NUEVOS = {"multDoubleLinear": "multDL", "addDoubleLinear": "addDL"}
+_tipos = {}
+
+
+def _tipo(tipo):
+    if tipo not in _tipos:
+        nuevo = _NUEVOS.get(tipo)
+        _tipos[tipo] = nuevo if nuevo and nuevo in (cmds.allNodeTypes() or []) else tipo
+    return _tipos[tipo]
+
+
+def _crear(tipo, nombre):
+    return cmds.createNode(_tipo(tipo), name=nombre)
+
+
 def _nodo(tipo, nombre):
-    return cmds.createNode(tipo, name="frn_" + nombre)
+    return _crear(tipo, "frn_" + nombre)
 
 
 def _joint(nombre, posicion, padre, radio):
@@ -368,10 +384,10 @@ def _conectar_ojo(lado, jo, jc, pos):
     cmds.connectAttr(ctrl + ".seguimiento", sigue + ".input2X")
     cmds.connectAttr(jo + ".rotateX", sigue + ".input1Y")
     cmds.connectAttr(ctrl + ".seguimiento", sigue + ".input2Y")
-    medio = cmds.createNode("multDoubleLinear", name=p + "sigue_inf_mdl")
+    medio = _crear("multDoubleLinear", p + "sigue_inf_mdl")
     cmds.connectAttr(sigue + ".outputY", medio + ".input1")
     cmds.setAttr(medio + ".input2", 0.5)
-    manual = cmds.createNode("multDoubleLinear", name=p + "manual_mdl")
+    manual = _crear("multDoubleLinear", p + "manual_mdl")
     cmds.connectAttr(ctrl + ".translateY", manual + ".input1")
     cmds.setAttr(manual + ".input2", -0.4 * recorrido)
     sup = cmds.createNode("plusMinusAverage", name=p + "sup_pma")

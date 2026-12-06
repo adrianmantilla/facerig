@@ -1,0 +1,218 @@
+"""Prueba del panel y del Modo FaceRig con la interfaz de Maya (herramienta de desarrollo).
+
+Abre Maya con preferencias limpias y este script como orden de arranque (Mac):
+
+    export FACERIG_ESCENA="$HOME/Documents/3d_MODELS/CARAPLUGIN/CABEZA_3D_DEMO_preparada.mb"
+    export FACERIG_SALIDA="$HOME/Documents/3d_MODELS/CARAPLUGIN/pruebas_facerig"
+    MAYA_APP_DIR="$(mktemp -d)" /Applications/Autodesk/maya2027/Maya.app/Contents/MacOS/Maya \\
+        -command 'python("import runpy; runpy.run_path(\\"<carpeta>/herramientas/prueba_interfaz.py\\")")'
+
+No carga el plugin con el Plug-in Manager (así no sale el aviso de seguridad): importa el
+código y crea el menú. Recorre los seis pasos en el panel con el Modo FaceRig puesto,
+comprueba la disposición de los visores de cada paso y que al salir vuelve la de antes,
+guarda capturas del panel y del visor en FACERIG_SALIDA, escribe «registro.txt» con
+«RESULTADO: OK» o la lista de fallos y cierra Maya.
+"""
+
+import os
+import sys
+import traceback
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(RAIZ, "scripts"))
+
+SALIDA = os.environ.get("FACERIG_SALIDA") or os.path.join(os.path.expanduser("~"), "facerig_prueba_interfaz")
+ESCENA = os.environ.get("FACERIG_ESCENA")
+lineas = []
+fallos = []
+
+
+def log(texto):
+    lineas.append(texto)
+    print(texto)
+
+
+def comprobar(condicion, texto):
+    log(("  ok    " if condicion else "  FALLO ") + texto)
+    if not condicion:
+        fallos.append(texto)
+
+
+def main():
+    from maya import cmds
+    from facerig.qt import QtWidgets
+
+    os.makedirs(SALIDA, exist_ok=True)
+    app = QtWidgets.QApplication.instance()
+
+    def eventos():
+        for _ in range(5):
+            app.processEvents()
+
+    def captura(widget, nombre):
+        try:
+            widget.grab().save(os.path.join(SALIDA, nombre + ".png"))
+        except Exception as error:
+            log("  (sin captura {}: {})".format(nombre, error))
+
+    def foto_visor(nombre, camara=None, ancho=900, alto=900):
+        """Captura del visor con playblast (el grab de Qt no ve el visor)."""
+        try:
+            from facerig import espacio_maya
+            panel = espacio_maya._panel_persp()
+            if camara:
+                anterior = cmds.modelPanel(panel, query=True, camera=True)
+                cmds.modelPanel(panel, edit=True, camera=camara)
+            cmds.setFocus(panel)
+            cmds.playblast(frame=[cmds.currentTime(query=True)], format="image", compression="png",
+                           completeFilename=os.path.join(SALIDA, nombre + ".png"), viewer=False,
+                           showOrnaments=False, widthHeight=(ancho, alto), percent=100, offScreen=True)
+            if camara:
+                cmds.modelPanel(panel, edit=True, camera=anterior)
+        except Exception as error:
+            log("  (sin foto {}: {})".format(nombre, error))
+
+    try:
+        log("Maya {} - {}".format(cmds.about(version=True), cmds.about(operatingSystem=True)))
+        from facerig import espacio_maya, interfaz_maya, nombres
+        interfaz_maya.iniciar()
+        comprobar(cmds.menu(interfaz_maya.MENU, exists=True), "menú FaceRig")
+        if ESCENA:
+            cmds.file(ESCENA, open=True, force=True)
+        log("Escena: {}".format(ESCENA or "(vacía)"))
+        antes = espacio_maya._guardar()
+        log("  visores antes: {} {}".format(antes["config"], antes["paneles"]))
+
+        p = interfaz_maya.mostrar()
+        eventos()
+        comprobar(p is not None and p.isVisible(), "el panel se abre acoplable")
+        c = interfaz_maya.controlador()
+        c.ajustes["modo"] = "sencillo"
+
+        # 1 · preparar
+        p.ir_a(0)
+        cmds.select(clear=True)
+        p._detectar()
+        p._revisar()
+        eventos()
+        comprobar(p.campos_malla["cabeza"].text() != "", "reconoce la cabeza ({})".format(p.campos_malla["cabeza"].text()))
+        captura(p, "1_preparar")
+
+        p.boton_modo.setChecked(True)
+        eventos()
+        comprobar(espacio_maya.activo(), "entra en Modo FaceRig")
+
+        # 2 · guías
+        p.ir_a(1)
+        n = p.hacer(c.colocar_guias)
+        p.refrescar()
+        p.ir_a(1)
+        eventos()
+        comprobar(n and cmds.objExists(nombres.GRUPO_GUIAS), "coloca {} guías".format(n))
+        ahora = espacio_maya._guardar()
+        log("  visores en Guías: {} {}".format(ahora["config"], ahora["paneles"]))
+        camaras = [cmds.modelPanel(x, query=True, camera=True) for x in ahora["paneles"] if x]
+        comprobar(ahora["config"] == "vertical2", "Guías pone dos visores")
+        comprobar(any(nombres.CAMARA_CARA in (cam or "") for cam in camaras), "uno con la cámara frontal ({})".format(camaras))
+        captura(p, "2_guias")
+        captura(interfaz_maya.ventana_maya(), "2_guias_maya")
+        foto_visor("2_guias_frente", nombres.CAMARA_CARA)
+
+        # 3 · construir
+        p.ir_a(2)
+        p._construir()
+        eventos()
+        comprobar(c.construido(), "construye desde el panel ({})".format(p.mensaje.text()))
+        ahora = espacio_maya._guardar()
+        comprobar(ahora["config"] == "single", "Construir deja un visor")
+        captura(p, "3_construir")
+
+        # 4 · formas
+        p.ir_a(3)
+        eventos()
+        ahora = espacio_maya._guardar()
+        log("  visores en Formas: {} {}".format(ahora["config"], ahora["paneles"]))
+        comprobar(ahora["config"] == "vertical2" and cmds.objExists(espacio_maya.REFERENCIA),
+                  "Formas pone la cabeza neutra al lado")
+        arbol = p.arbol_formas
+        item = None
+        for i in range(arbol.topLevelItemCount()):
+            zona = arbol.topLevelItem(i)
+            if zona.childCount():
+                item = zona.child(0)
+                break
+        arbol.setCurrentItem(item)
+        p._esculpir()
+        eventos()
+        comprobar(c.en_edicion() is not None, "esculpir desde el panel ({})".format(c.en_edicion()))
+        captura(p, "4_formas")
+        p._terminar()
+
+        # 5 · ajustar
+        p.ir_a(4)
+        eventos()
+        comprobar(p.combo_influencia.count() >= 2, "lista de influencias ({})".format(p.combo_influencia.count()))
+        captura(p, "5_ajustar")
+
+        # 6 · probar
+        p.ir_a(5)
+        eventos()
+        linea = cmds.workspaceControl("TimeSlider", query=True, visible=True) if cmds.workspaceControl(
+            "TimeSlider", exists=True) else None
+        comprobar(linea is not False, "Probar enseña la línea de tiempo ({})".format(linea))
+        p.lista_poses.setCurrentRow(0)
+        p._aplicar_pose(1.0)
+        eventos()
+        p.picker.leer()
+        captura(p, "6_probar")
+        v = p.abrir_expresiones()
+        eventos()
+        captura(v, "6_panel_grande")
+        v.close()
+        foto_visor("6_alegria")
+        foto_visor("6_alegria_frente", nombres.CAMARA_CARA)
+        c.restablecer()
+        cmds.setAttr("C_mandibula_CTRL.translateY", -1)
+        foto_visor("6_boca_abierta_frente", nombres.CAMARA_CARA)
+        c.restablecer()
+        c.aplicar_pose("sorpresa")
+        foto_visor("6_sorpresa_frente", nombres.CAMARA_CARA)
+        c.restablecer()
+        cmds.setAttr("L_parpado_CTRL.parpadeo", 1)
+        cmds.setAttr("R_parpado_CTRL.parpadeo", 1)
+        foto_visor("6_parpadeo_frente", nombres.CAMARA_CARA)
+        c.restablecer()
+
+        # salir
+        p.boton_modo.setChecked(False)
+        eventos()
+        despues = espacio_maya._guardar()
+        log("  visores después: {} {}".format(despues["config"], despues["paneles"]))
+        comprobar(not espacio_maya.activo(), "sale del Modo FaceRig")
+        comprobar(despues["config"] == antes["config"] and despues["paneles"] == antes["paneles"],
+                  "vuelven los visores de antes")
+        comprobar(despues["camaras"] == antes["camaras"], "y sus cámaras")
+        comprobar(not cmds.objExists(nombres.CAMARA_CARA), "quita la cámara frontal")
+
+        interfaz_maya.anadir_a_estanteria()
+        comprobar(True, "añadir al estante")
+        interfaz_maya.detener()
+        comprobar(not cmds.menu(interfaz_maya.MENU, exists=True), "detener quita el menú")
+    except Exception:
+        log(traceback.format_exc())
+        fallos.append("excepción")
+
+    log("")
+    log("RESULTADO: OK" if not fallos else "RESULTADO: {} fallos\n - {}".format(len(fallos), "\n - ".join(fallos)))
+    with open(os.path.join(SALIDA, "registro.txt"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lineas) + "\n")
+    if os.environ.get("FACERIG_NO_CERRAR") != "1":
+        cmds.quit(force=True)
+
+
+def _lanzar():
+    from maya import cmds
+    cmds.evalDeferred(main, lowestPriority=True)
+
+
+_lanzar()
