@@ -51,6 +51,14 @@ En Avanzado, **Exportar guías** guarda un archivo que se puede cargar en otra c
 Marca las piezas que quieras y pulsa **Construir el rig**. Se crean los joints, los pesos iniciales, las formas de
 partida y los controles. Ya se puede animar.
 
+Dos opciones vienen marcadas:
+
+- **Controles sobre la piel**: los controles de la cara van pegados a la piel. Si una sonrisa sube la mejilla o la
+  mandíbula baja el mentón, sus controles suben o bajan con ella, sin moverse dos veces.
+- **Labios pegajosos**: añade al control de la boca **pegajosos** (0 sueltos, 1 pegados) y **despegar** (a qué
+  apertura de la mandíbula se suelta el centro). Con la boca poco abierta los labios se quedan juntos, y al abrir más
+  se despegan de las comisuras hacia el centro. Viene a 0: súbelo cuando lo quieras ver.
+
 ¿Una guía mal puesta? **Volver a guías** quita el rig (guardando lo que hayas pintado y esculpido), mueve la guía y
 vuelve a construir.
 
@@ -92,6 +100,8 @@ En Avanzado, **Exportar formas** guarda todas en un archivo para cargarlas en ot
   *Espejar pose* (la pasa al otro lado) y *Copiar izq. → der.*
 - **Animación de rango**: pone en la línea de tiempo abrir la boca, parpadear, alegría, sorpresa, enfado y visemas
   para revisar cómo deforma la cara. *Quitar animación* borra las claves de la cara.
+
+**Labios pegajosos** (debajo del panel de expresiones) sube o baja el atributo *pegajosos* del control de la boca.
 
 Los párpados tienen tres atributos en su control: **parpadeo** (0 abierto, 1 cerrado), **altura del cierre** (dónde se
 juntan los párpados) y **seguimiento** (cuánto siguen a la mirada).

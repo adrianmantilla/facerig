@@ -14,6 +14,7 @@ from maya import cmds
 from facerig import controles, escena, formas, formas_maya, guias_maya, malla_maya, nombres, pesos, plantillas
 from facerig.errores import ErrorFaceRig
 
+PIEL = "facerig_piel_GRP"
 SEGUIR = {"cabeza": "facerig_sigue_cabeza_GRP", "mandibula": "facerig_sigue_mandibula_GRP",
           "medio": "facerig_sigue_medio_GRP"}
 
@@ -156,6 +157,11 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
             else:
                 estados[nombre] = "partida"
             formas_maya.anadir(cabeza, nombre, indices, deltas, bs)
+        pegajosos = controles.con_labios_pegajosos(modulos)
+        if pegajosos:  # franjas de labios pegajosos (las mueve la mandíbula, no se esculpen)
+            for banda in range(1, formas.N_PEGAR + 1):
+                indices, deltas = formas.pegar_labios(puntos, pos, med, banda)
+                formas_maya.anadir(cabeza, formas.nombre_pegar(banda), indices, deltas, bs)
 
         # skin de la cabeza
         influencias = [pesos.CABEZA]
@@ -193,7 +199,8 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
 
         # controles
         definidos = controles.definir(pos, med, modulos, cerrar_labios=med["hueco"] > 0)
-        creados = _crear_controles(definidos, ctrls, jc, jm, lengua_j, tamano_controles)
+        pin = _pin_piel(cabeza, ctrls) if "piel" in modulos else None
+        creados = _crear_controles(definidos, ctrls, jc, jm, lengua_j, tamano_controles, pin)
         cmds.parentConstraint("C_cabeza_CTRL", rig, maintainOffset=True, name="frn_rig_pc")
         union = mallas.get("union")
         if union and cmds.objExists(union):
@@ -209,6 +216,8 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
             cmds.connectAttr("C_lengua{:02d}_CTRL.rotate".format(i + 1), j + ".rotate")
         for forma_, lista_c in controles.conductores(lista).items():
             _conectar_forma(bs, forma_, [c for c in lista_c if cmds.objExists(c[0])])
+        if pegajosos:
+            _conectar_pegajosos(bs)
 
         _crear_conjuntos(definidos)
         guias_maya.mostrar(False)
@@ -274,7 +283,40 @@ def _skin_fijo(malla, joint):
                             maximumInfluences=1)[0]
 
 
-def _crear_controles(definidos, grupo, jc, jm, lengua_j, tamano):
+def _pin_piel(cabeza, grupo):
+    """proximityPin sobre la cabeza ya deformada, y el grupo donde cuelgan los controles pegados."""
+    pin = _nodo("proximityPin", "piel_pin")
+    cmds.connectAttr(malla_maya.forma_original(cabeza) + ".outMesh", pin + ".originalGeometry")
+    cmds.connectAttr(malla_maya.forma_de(cabeza) + ".worldMesh[0]", pin + ".deformedGeometry")
+    g = cmds.createNode("transform", name=PIEL, parent=grupo)
+    cmds.setAttr(g + ".inheritsTransform", 0)  # el pin ya da posiciones del mundo
+    return {"nodo": pin, "grupo": g, "n": 0}
+
+
+def _pegar(nombre, posicion, pin):
+    """Grupo que sigue a la piel en ``posicion`` (con su giro). Devuelve el grupo."""
+    i = pin["n"]
+    pin["n"] += 1
+    g = cmds.createNode("transform", name=nombre + "_PIEL", parent=pin["grupo"])
+    m = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, posicion[0], posicion[1], posicion[2], 1.0]
+    cmds.setAttr("{}.inputMatrix[{}]".format(pin["nodo"], i), m, type="matrix")
+    cmds.connectAttr("{}.outputMatrix[{}]".format(pin["nodo"], i), g + ".offsetParentMatrix")
+    return g
+
+
+def _anular(c):
+    """Mete el control en un grupo que deshace su propio movimiento: así no se mueve dos veces
+    (por su canal y por la piel que mueve) y se queda donde va la piel."""
+    padre = cmds.listRelatives(c, parent=True)[0]
+    g = cmds.createNode("transform", name=c + "_ANULA", parent=padre)
+    cmds.parent(c, g, relative=True)
+    md = _nodo("multiplyDivide", c + "_anula_md")
+    cmds.setAttr(md + ".input2", -1.0, -1.0, -1.0, type="double3")
+    cmds.connectAttr(c + ".translate", md + ".input1")
+    cmds.connectAttr(md + ".output", g + ".translate")
+
+
+def _crear_controles(definidos, grupo, jc, jm, lengua_j, tamano, pin=None):
     creados = []
     seguir = {}
 
@@ -306,15 +348,19 @@ def _crear_controles(definidos, grupo, jc, jm, lengua_j, tamano):
         nombre = d["nombre"]
         u = d["unidad"]
         posicion = d["posicion"]
-        padre = contenedor(d["sigue"])
+        pegado = pin is not None and controles.en_piel(d)
+        padre = _pegar(nombre, posicion, pin) if pegado else contenedor(d["sigue"])
         if d["zona"] == "lengua":
             posicion = cmds.xform(lengua_j[lengua_i], q=True, ws=True, t=True)
             if lengua_i > 0:
                 padre = "C_lengua{:02d}_CTRL".format(lengua_i)
             lengua_i += 1
         ofs = cmds.createNode("transform", name=nombres.desfase(nombre), parent=padre)
-        cmds.xform(ofs, worldSpace=True, translation=posicion)
-        cmds.xform(ofs, worldSpace=True, scale=(u, u, u))
+        if pegado:  # el grupo de la piel ya está en su sitio
+            cmds.setAttr(ofs + ".scale", u, u, u, type="double3")
+        else:
+            cmds.xform(ofs, worldSpace=True, translation=posicion)
+            cmds.xform(ofs, worldSpace=True, scale=(u, u, u))
         ancho, alto = d["tamano"]
         c = _curva(nombre, d["tipo"], ancho * tamano / u, alto * tamano / u)
         c = cmds.parent(c, ofs, relative=True)[0]
@@ -332,6 +378,8 @@ def _crear_controles(definidos, grupo, jc, jm, lengua_j, tamano):
         elif nombre.endswith("mirada_CTRL"):
             _bloquear(c, ["rotate" + e for e in "XYZ"])
         _bloquear(c, ["scale" + e for e in "XYZ"] + ["visibility"])
+        if pegado:
+            _anular(c)
         for (a, mn, mx, defecto) in d["atributos"]:
             cmds.addAttr(c, longName=a, attributeType="double", minValue=mn, maxValue=mx, defaultValue=defecto,
                          keyable=True)
@@ -407,6 +455,48 @@ def _conectar_ojo(lado, jo, jc, pos):
     cmds.connectAttr(md2 + ".outputY", inf + ".input1D[0]")
     cmds.connectAttr(medio + ".output", inf + ".input1D[1]")
     cmds.connectAttr(inf + ".output1D", pesos.parpado(lado, "inf") + ".rotateX")
+
+
+def _conectar_pegajosos(bs, ctrl="C_boca_CTRL"):
+    """Peso de cada franja = pegajosos · apertura / APERTURA_PEGAR · (1 - despegue de la franja).
+
+    Las comisuras se despegan antes (con «despegar» · 0,3) y el centro el último (con «despegar»).
+    """
+    neg = _nodo("multDoubleLinear", "pegar_apertura_mdl")
+    cmds.connectAttr("C_mandibula_CTRL.translateY", neg + ".input1")
+    cmds.setAttr(neg + ".input2", -1.0)
+    cl = _nodo("clamp", "pegar_apertura_clamp")
+    cmds.setAttr(cl + ".maxR", 10.0)
+    cmds.connectAttr(neg + ".output", cl + ".inputR")
+    apertura = cl + ".outputR"
+    ratio = _nodo("multDoubleLinear", "pegar_ratio_mdl")
+    cmds.connectAttr(apertura, ratio + ".input1")
+    cmds.setAttr(ratio + ".input2", 1.0 / formas.APERTURA_PEGAR)
+    fuerza = _nodo("multDoubleLinear", "pegar_fuerza_mdl")
+    cmds.connectAttr(ratio + ".output", fuerza + ".input1")
+    cmds.connectAttr(ctrl + ".pegajosos", fuerza + ".input2")
+    n = formas.N_PEGAR
+    for banda in range(1, n + 1):
+        k = 1.0 - 0.7 * (banda - 1) / float(max(n - 1, 1))
+        p = "pegar{}_".format(banda)
+        hasta = _nodo("multDoubleLinear", p + "hasta_mdl")
+        cmds.connectAttr(ctrl + ".despegar", hasta + ".input1")
+        cmds.setAttr(hasta + ".input2", k)
+        desde = _nodo("multDoubleLinear", p + "desde_mdl")
+        cmds.connectAttr(ctrl + ".despegar", desde + ".input1")
+        cmds.setAttr(desde + ".input2", 0.6 * k)
+        rv = _nodo("remapValue", p + "despegue_rv")
+        cmds.connectAttr(apertura, rv + ".inputValue")
+        cmds.connectAttr(desde + ".output", rv + ".inputMin")
+        cmds.connectAttr(hasta + ".output", rv + ".inputMax")
+        cmds.setAttr(rv + ".outputMin", 1.0)
+        cmds.setAttr(rv + ".outputMax", 0.0)
+        for j in (0, 1):
+            cmds.setAttr("{}.value[{}].value_Interp".format(rv, j), 2)  # suave
+        peso = _nodo("multDoubleLinear", p + "peso_mdl")
+        cmds.connectAttr(fuerza + ".output", peso + ".input1")
+        cmds.connectAttr(rv + ".outValue", peso + ".input2")
+        cmds.connectAttr(peso + ".output", formas_maya.peso(formas.nombre_pegar(banda), bs))
 
 
 def _conectar_forma(bs, forma_, conductores):

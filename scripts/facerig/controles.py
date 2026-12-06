@@ -27,6 +27,20 @@ ANGULO_LATERAL = 10.0
 ADELANTE_MANDIBULA = 0.12     # en D
 
 
+# Labios pegajosos: atributos del control de la boca (cuánto se pegan y a qué apertura se despega el centro)
+PEGAJOSOS = (("pegajosos", 0.0, 1.0, 0.0), ("despegar", 0.1, 1.0, 0.5))
+
+
+def con_labios_pegajosos(modulos):
+    return all(m in modulos for m in ("labios_pegajosos", "boca", "mandibula"))
+
+
+def en_piel(d):
+    """¿Este control va pegado a la piel? (los de la cara; no la cabeza, la mirada ni la lengua)"""
+    return (d["sigue"] in ("cabeza", "medio", "mandibula") and d["zona"] not in ("cabeza", "lengua")
+            and not d["nombre"].endswith("mirada_CTRL"))
+
+
 def _desplazado(p, d, D):
     return (p[0] + d[0] * D, p[1] + d[1] * D, p[2] + d[2] * D)
 
@@ -92,6 +106,8 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
         atributos = [(a, 0.0, 1.0, 0.0) for a in ATRIBUTOS_BOCA]
         if cerrar_labios:
             atributos.append(("cerrar_labios", 0.0, 1.0, 1.0))
+        if con_labios_pegajosos(modulos):
+            atributos.extend(PEGAJOSOS)
         nuevo("C_boca_CTRL", "C", "boca", "rombo", (0.0, med["y_boca"], med["z_boca"] + 0.45 * D),
               (0.12 * D, 0.12 * D), sigue="medio", atributos=atributos)
 

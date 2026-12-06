@@ -182,6 +182,17 @@ def main():
         c.restablecer()
         foto_visor("6_reposo_lado", lado)
         cmds.delete(lado)
+        if cmds.attributeQuery("pegajosos", node="C_boca_CTRL", exists=True):
+            for apertura in (0.2, 0.32):
+                cmds.setAttr("C_mandibula_CTRL.translateY", -apertura)
+                for pegados in (0.0, 1.0):
+                    cmds.setAttr("C_boca_CTRL.pegajosos", pegados)
+                    foto_visor("6_labios_{}_{}".format("pegados" if pegados else "libres", int(apertura * 100)),
+                               nombres.CAMARA_CARA)
+            c.restablecer()
+        cmds.setAttr("L_comisura_CTRL.translateY", 1)
+        foto_visor("6_sonrisa_control_en_piel", nombres.CAMARA_CARA)
+        c.restablecer()
         c.restablecer()
         c.aplicar_pose("sorpresa")
         foto_visor("6_sorpresa_frente", nombres.CAMARA_CARA)

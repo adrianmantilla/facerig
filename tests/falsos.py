@@ -5,7 +5,7 @@ from facerig.errores import ErrorFaceRig
 
 import sintetica
 
-TODOS = ["mandibula", "ojos", "cejas", "boca", "mejillas"]
+TODOS = ["mandibula", "ojos", "cejas", "boca", "mejillas", "piel", "labios_pegajosos"]
 
 
 class ControladorFalso(object):
@@ -247,12 +247,14 @@ class ControladorFalso(object):
     def poner_valor(self, control, canal, valor, clave=False):
         self._valores[(control, canal)] = valor
 
-    def existe_control(self, control):
+    def existe_control(self, control, canal=None):
         if not self._rig:
             return False
         pos = sintetica.guias()
-        nombres_ = {d["nombre"] for d in controles.definir(pos, plantillas.medidas(pos), self._datos["modulos"])}
-        return control in nombres_
+        for d in controles.definir(pos, plantillas.medidas(pos), self._datos["modulos"]):
+            if d["nombre"] == control:
+                return canal is None or canal.startswith("translate") or canal in [a[0] for a in d["atributos"]]
+        return False
 
     def reposo(self, control, canal):
         return 0.0

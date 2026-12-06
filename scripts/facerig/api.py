@@ -481,8 +481,10 @@ class Controlador(object):
         if cmds.objExists(control):
             animacion_maya.poner({"{}.{}".format(control, canal): valor}, clave)
 
-    def existe_control(self, control):
-        return cmds.objExists(control)
+    def existe_control(self, control, canal=None):
+        if not cmds.objExists(control):
+            return False
+        return canal is None or cmds.attributeQuery(canal, node=control, exists=True)
 
     def reposo(self, control, canal):
         return animacion_maya.defecto("{}.{}".format(control, canal))

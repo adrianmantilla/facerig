@@ -16,7 +16,8 @@ Qt = QtCore.Qt
 OBJETO = "FaceRigPanel"
 PASOS = ("preparar", "guias", "construir", "formas", "ajustar", "probar")
 PIEZAS = ("cabeza", "ojo_L", "ojo_R", "dientes_sup", "dientes_inf", "lengua")
-MODULOS = ("mandibula", "ojos", "cejas", "boca", "mejillas", "lengua")
+CONTROL_BOCA = "C_boca_CTRL"
+MODULOS = ("mandibula", "ojos", "cejas", "boca", "mejillas", "lengua", "piel", "labios_pegajosos")
 ZONAS_POSE = (None, "boca", "ojos", "cejas", "mejillas", "mandibula")
 COLOR_ESTADO = {"bien": "#5fbf83", "aviso": "#e0a840", "error": "#e05a50"}
 HOJA_EXTRA = """
@@ -725,6 +726,14 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.check_clave = QtWidgets.QCheckBox(t("clave_al_soltar"))
         self.check_clave.toggled.connect(lambda v: setattr(self.picker, "clave_al_soltar", v))
         s.addWidget(_fila(self.check_clave, 1, _boton(t("panel_grande"), self.abrir_expresiones)))
+        self.deslizador_pegajosos = QtWidgets.QSlider(Qt.Horizontal)
+        self.deslizador_pegajosos.setRange(0, 100)
+        self.deslizador_pegajosos.setToolTip(t("labios_pegajosos_ayuda"))
+        self.etiqueta_pegajosos = QtWidgets.QLabel("0 %")
+        self.deslizador_pegajosos.valueChanged.connect(self._pegajosos)
+        self.fila_pegajosos = _fila(QtWidgets.QLabel(t("labios_pegajosos")), self.deslizador_pegajosos,
+                                    self.etiqueta_pegajosos)
+        s.addWidget(self.fila_pegajosos)
 
         s = self._seccion(capa, "sec_poses")
         self.combo_zona = QtWidgets.QComboBox()
@@ -788,6 +797,18 @@ class PanelFaceRig(QtWidgets.QWidget):
             if nombre == actual:
                 self.lista_poses.setCurrentItem(item)
         self.picker.olvidar_rangos()
+        hay = bool(self.hacer(self.c.existe_control, CONTROL_BOCA, "pegajosos"))
+        self.fila_pegajosos.setVisible(hay)
+        if hay:
+            v = int(round(100 * (self.hacer(self.c.valor, CONTROL_BOCA, "pegajosos") or 0.0)))
+            self.deslizador_pegajosos.blockSignals(True)
+            self.deslizador_pegajosos.setValue(v)
+            self.deslizador_pegajosos.blockSignals(False)
+            self.etiqueta_pegajosos.setText("{} %".format(v))
+
+    def _pegajosos(self, v):
+        self.etiqueta_pegajosos.setText("{} %".format(v))
+        self.hacer(self.c.poner_valor, CONTROL_BOCA, "pegajosos", v / 100.0)
 
     def _pose_actual(self):
         item = self.lista_poses.currentItem()

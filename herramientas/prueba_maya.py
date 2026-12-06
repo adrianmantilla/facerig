@@ -200,6 +200,49 @@ def main():
             d = mueve(cmds, cabeza, lambda: cmds.setAttr("{}.{}".format(ctrl, canal), valor), reposo)
             comprobar(d > 0.05, "y mueve la piel ({:.2f} cm)".format(d))
 
+        seccion("Controles sobre la piel")
+        comprobar(cmds.objExists("frn_piel_pin") and cmds.objExists("L_comisura_CTRL_ANULA"),
+                  "pin de piel y grupos que anulan el doble movimiento")
+        for ctrl, canal, valor in (("L_comisura_CTRL", "translateY", 1), ("C_mandibula_CTRL", "translateY", -1),
+                                   ("L_ceja_CTRL", "translateY", 1)):
+            if not cmds.objExists(ctrl):
+                continue
+            reposo()
+            p0 = cmds.xform(ctrl, query=True, worldSpace=True, translation=True)
+            pts0 = malla_maya.puntos(cabeza)
+            k = min(range(len(pts0)), key=lambda i: sum((pts0[i][e] - p0[e]) ** 2 for e in range(3)))
+            cmds.setAttr("{}.{}".format(ctrl, canal), valor)
+            p1 = cmds.xform(ctrl, query=True, worldSpace=True, translation=True)
+            v1 = malla_maya.puntos(cabeza)[k]
+            reposo()
+            piel = [v1[e] - pts0[k][e] for e in range(3)]
+            mov = [p1[e] - p0[e] for e in range(3)]
+            dif = sum((mov[e] - piel[e]) ** 2 for e in range(3)) ** 0.5
+            largo = sum(x * x for x in piel) ** 0.5
+            comprobar(dif <= 0.35 * largo + 0.05,
+                      "{} va con la piel (piel {:.2f} cm, control {:.2f} cm, diferencia {:.2f})".format(
+                          ctrl, largo, sum(x * x for x in mov) ** 0.5, dif))
+
+        if cmds.attributeQuery("pegajosos", node="C_boca_CTRL", exists=True):
+            seccion("Labios pegajosos")
+
+            def hueco_labios(apertura, pegados):
+                reposo()
+                cmds.setAttr("C_boca_CTRL.pegajosos", pegados)
+                cmds.setAttr("C_mandibula_CTRL.translateY", -apertura)
+                q = malla_maya.puntos(cabeza)
+                reposo()
+                return q[i_sup][1] - q[i_inf][1]
+
+            h0 = hueco_labios(0.0, 0.0)
+            libre, pegado = hueco_labios(0.2, 0.0), hueco_labios(0.2, 1.0)
+            comprobar(pegado - h0 < 0.5 * (libre - h0),
+                      "con la boca poco abierta se quedan pegados ({:.2f} → libres {:.2f}, pegados {:.2f} cm)".format(
+                          h0, libre, pegado))
+            libre, pegado = hueco_labios(1.0, 0.0), hueco_labios(1.0, 1.0)
+            comprobar(abs(libre - pegado) < 0.1,
+                      "abierta del todo se despegan ({:.2f} y {:.2f} cm)".format(libre, pegado))
+
         seccion("4 · Formas")
         lista = c.formas()
         comprobar(len(lista) == r["formas"], "lista de formas ({})".format(len(lista)))

@@ -123,6 +123,25 @@ class Formas(unittest.TestCase):
             for k in range(3):
                 self.assertAlmostEqual(d[k], copiada[i][k], places=5)
 
+    def test_labios_pegajosos(self):
+        y_boca = self.med["y_boca"]
+        franjas = [dict(zip(*formas.pegar_labios(self.pts, self.pos, self.med, b)))
+                   for b in range(1, formas.N_PEGAR + 1)]
+        self.assertTrue(all(franjas))
+        for franja in franjas:
+            for i, d in franja.items():
+                self.assertEqual(d[0], 0.0)
+                # el labio de arriba baja y el de abajo sube (hacia el hueco)
+                if self.pts[i][1] > y_boca + 0.05 * self.med["D"]:
+                    self.assertLessEqual(d[1], 1e-9)
+                elif self.pts[i][1] < y_boca - 0.05 * self.med["D"]:
+                    self.assertGreaterEqual(d[1], -1e-9)
+        # la del centro no llega a las comisuras y la de las comisuras no toca el centro
+        cx = self.med["ancho_boca"] / 2.0
+        self.assertTrue(all(abs(self.pts[i][0]) < 0.4 * cx for i in franjas[0]))
+        self.assertTrue(all(abs(self.pts[i][0]) > 0.6 * cx for i in franjas[-1]))
+        self.assertNotIn(formas.nombre_pegar(1), formas.lista(cerrar_labios=True))
+
 
 class Controles(unittest.TestCase):
     def setUp(self):
@@ -152,6 +171,21 @@ class Controles(unittest.TestCase):
         for d in self.defs:
             pts, grado, cerrada = controles.puntos_curva(d["tipo"], 1.0, 0.5)
             self.assertGreaterEqual(len(pts), 3)
+
+    def test_en_piel(self):
+        en_piel = {d["nombre"] for d in self.defs if controles.en_piel(d)}
+        for n in ("L_comisura_CTRL", "C_mandibula_CTRL", "L_ceja_CTRL", "C_boca_CTRL", "L_parpado_CTRL"):
+            self.assertIn(n, en_piel)
+        for n in ("C_cabeza_CTRL", "C_mirada_CTRL", "L_mirada_CTRL", "C_lengua01_CTRL"):
+            self.assertNotIn(n, en_piel)
+
+    def test_atributos_pegajosos(self):
+        boca = {d["nombre"]: d for d in self.defs}["C_boca_CTRL"]
+        self.assertNotIn("pegajosos", [a[0] for a in boca["atributos"]])
+        defs = controles.definir(self.pos, self.med, TODOS + ["labios_pegajosos"])
+        boca = {d["nombre"]: d for d in defs}["C_boca_CTRL"]
+        self.assertIn("pegajosos", [a[0] for a in boca["atributos"]])
+        self.assertIn("despegar", [a[0] for a in boca["atributos"]])
 
     def test_zonas_de_poses(self):
         for d in self.defs:

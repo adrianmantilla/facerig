@@ -166,6 +166,8 @@ def leer_todas(bs=nombres.BLENDSHAPE):
 def exportar(ruta, n_vertices, bs=nombres.BLENDSHAPE):
     datos = {"facerig_formas": 1, "vertices": n_vertices, "formas": {}}
     for n, (indices, deltas) in leer_todas(bs).items():
+        if n.startswith("pegar_labios_"):  # se rehacen solas al construir
+            continue
         datos["formas"][n] = {"i": indices, "d": [[round(c, 6) for c in d] for d in deltas]}
     with open(ruta, "w", encoding="utf-8") as f:
         json.dump(datos, f)

@@ -14,7 +14,7 @@ DEFECTO = {
     "boca": "cerrada",          # cerrada | entreabierta
     "hueco": 0.0,
     "guias": {},
-    "modulos": ["mandibula", "ojos", "cejas", "boca", "mejillas"],
+    "modulos": ["mandibula", "ojos", "cejas", "boca", "mejillas", "piel", "labios_pegajosos"],
     "n_labio": 5,
     "construido": False,
     "formas": {},               # nombre -> partida | esculpida | espejo | importada

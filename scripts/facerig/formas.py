@@ -9,9 +9,10 @@ Las formas laterales se definen para el lado izquierdo; las del derecho salen co
 cambiada de signo y las guías del otro lado.
 """
 
+import math
 from collections import namedtuple
 
-from facerig import nombres, pesos, plantillas
+from facerig import controles, nombres, pesos, plantillas
 
 # centro: base de guía lateral («comisura») o de centro («C:labio_sup»)
 # radios y delta en unidades de D; normal = empuje a lo largo de la normal (en D)
@@ -93,6 +94,16 @@ FORMAS = (
 )
 
 ZONAS = ("boca", "cejas", "mejillas", "nariz")
+
+# Labios pegajosos: franjas de la boca, de la del centro (1) a la de las comisuras (N_PEGAR).
+# Cada una junta los labios lo que los separa la mandíbula abierta a APERTURA_PEGAR
+# (en unidades del control: -0,5 en translateY); su peso crece con la apertura y cae al despegar.
+N_PEGAR = 4
+APERTURA_PEGAR = 0.5
+
+
+def nombre_pegar(banda):
+    return "pegar_labios_{}".format(banda)
 
 
 def lista(modulos=None, cerrar_labios=False):
@@ -205,3 +216,59 @@ def generar(nombre, puntos, pos, normales=None, med=None):
                     _componente(comp, l, puntos, normales, pos, med, salida)
     indices = sorted(i for i, d in salida.items() if abs(d[0]) + abs(d[1]) + abs(d[2]) > 1e-7)
     return indices, [tuple(salida[i]) for i in indices]
+
+
+def _suave(e0, e1, x):
+    return pesos.suave(e0, e1, x)
+
+
+def pegar_labios(puntos, pos, med, banda, n=N_PEGAR):
+    """Forma de una franja de labios pegajosos: ``(indices, deltas)``.
+
+    Con la mandíbula abierta a ``APERTURA_PEGAR``, cada labio va hasta la mitad del hueco que
+    abre la mandíbula, así que se tocan. Los deltas van antes del skin: se corrigen con el giro
+    de la mandíbula para que, ya deformados, caigan donde deben.
+    """
+    D = med["D"]
+    y_boca, z_boca = med["y_boca"], med["z_boca"]
+    cx = max(med["ancho_boca"] / 2.0, 1e-3)
+    medio_hueco = med.get("hueco", 0.0) / 2.0
+    piv = pos["L_mandibula"]
+    py, pz = piv[1], piv[2]
+    ang = math.radians(controles.ANGULO_MANDIBULA * APERTURA_PEGAR)
+    co, se = math.cos(ang), math.sin(ang)
+    avance = controles.AVANCE_APERTURA * D * APERTURA_PEGAR
+    centro = (banda - 1) / float(max(n - 1, 1))  # 0 = centro de la boca, 1 = comisura
+    indices, deltas = [], []
+    for i, p in enumerate(puntos):
+        x, y, z = p
+        if z < z_boca - 0.45 * D:
+            continue
+        u = abs(x) / cx
+        franja = max(0.0, 1.0 - abs(u - centro) * (n - 1))
+        if banda == n and u > 1.0:
+            franja = 1.0
+        if franja <= 0.0:
+            continue
+        cerca = 1.0 - _suave(0.0, 0.3 * D, abs(y - y_boca) - medio_hueco)
+        f = franja * cerca * (1.0 - _suave(0.9, 1.15, u))
+        if f <= 1e-4:
+            continue
+        w = pesos.peso_mandibula(p, pos, med)
+        wp = pesos.peso_mandibula((x, 2.0 * y_boca - y, z), pos, med)  # el punto del otro labio
+        if abs(wp - w) < 1e-4:
+            continue
+        # cuánto abre la mandíbula en la línea de la boca
+        ry, rz = y_boca - py, z - pz
+        gy = ry * co - rz * se - ry
+        gz = ry * se + rz * co - rz + avance
+        k = f * (wp - w) / 2.0
+        ty, tz = k * gy, k * gz
+        # antes del skin: (1 - w)·d + w·giro(d) = t
+        a, b = 1.0 - w + w * co, w * se
+        det = a * a + b * b
+        dy, dz = (a * ty + b * tz) / det, (-b * ty + a * tz) / det
+        indices.append(i)
+        deltas.append((0.0, dy, dz))
+    return indices, deltas
+
