@@ -11,18 +11,20 @@ cambiada de signo y las guías del otro lado.
 
 from collections import namedtuple
 
-from facerig import nombres, plantillas
+from facerig import nombres, pesos, plantillas
 
 # centro: base de guía lateral («comisura») o de centro («C:labio_sup»)
 # radios y delta en unidades de D; normal = empuje a lo largo de la normal (en D)
 # mascara: None, "sup" (por encima de la línea de la boca) o "inf"
 # desplazar: mover el centro de la zona (en D) respecto a la guía
-Componente = namedtuple("Componente", "centro radios delta normal mascara desplazar")
+# fuera_mandibula: solo mueve lo que no va con la mandíbula (peso de la mandíbula 0 = mueve del todo)
+Componente = namedtuple("Componente", "centro radios delta normal mascara desplazar fuera_mandibula")
 Forma = namedtuple("Forma", "base lateral zona modulo componentes")
 
 
-def C(centro, radios, delta=(0.0, 0.0, 0.0), normal=0.0, mascara=None, desplazar=(0.0, 0.0, 0.0)):
-    return Componente(centro, radios, delta, normal, mascara, desplazar)
+def C(centro, radios, delta=(0.0, 0.0, 0.0), normal=0.0, mascara=None, desplazar=(0.0, 0.0, 0.0),
+      fuera_mandibula=False):
+    return Componente(centro, radios, delta, normal, mascara, desplazar, fuera_mandibula)
 
 
 LS, LI = "C:labio_sup", "C:labio_inf"
@@ -82,7 +84,11 @@ FORMAS = (
     Forma("vis_F", False, "boca", "boca", (C(LI, (0.50, 0.20, 0.30), (0.0, 0.05, -0.05), mascara="inf"),)),
     # correctivos
     Forma("boca_abierta_corr", False, "boca", "mandibula", (
-        C("comisura", (0.35, 0.35, 0.35), (-0.04, 0.0, 0.0)),)),
+        C("comisura", (0.35, 0.35, 0.35), (-0.04, 0.0, 0.0)),
+        # garganta: al bajar el mentón, el rincón entre la papada y el cuello baja también
+        # (si no, queda un pellizco en ángulo cerrado)
+        C("C:menton", (0.56, 0.40, 0.56), (0.0, -0.10, 0.0), desplazar=(0.0, -0.03, -0.65),
+          fuera_mandibula=True))),
     Forma("cerrar_labios", False, "boca", "boca", ()),  # especial: depende del hueco entre labios
 )
 
@@ -146,6 +152,8 @@ def _componente(comp, lado, puntos, normales, pos, med, salida):
         if comp.mascara == "inf" and p[1] >= y_boca:
             continue
         w = (1.0 - q) ** 2
+        if comp.fuera_mandibula:
+            w *= 1.0 - pesos.peso_mandibula(p, pos, med)
         d = salida.get(i)
         if d is None:
             d = salida[i] = [0.0, 0.0, 0.0]

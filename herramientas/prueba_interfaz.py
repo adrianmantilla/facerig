@@ -174,11 +174,13 @@ def main():
         c.restablecer()
         cmds.setAttr("C_mandibula_CTRL.translateY", -1)
         foto_visor("6_boca_abierta_frente", nombres.CAMARA_CARA)
-        # de lado, para ver la piel de debajo del mentón
+        # de lado, en reposo y abierta, para ver la piel de debajo del mentón
         lado = cmds.camera(name="prueba_lado_cam", orthographic=True)[0]
         cmds.xform(lado, rotation=(0, 90, 0))
         espacio_maya._encuadrar_camara(lado, c.mallas().get("cabeza"), 0.9)
         foto_visor("6_boca_abierta_lado", lado)
+        c.restablecer()
+        foto_visor("6_reposo_lado", lado)
         cmds.delete(lado)
         c.restablecer()
         c.aplicar_pose("sorpresa")
