@@ -294,13 +294,18 @@ def _pin_piel(cabeza, grupo):
 
 
 def _pegar(nombre, posicion, pin):
-    """Grupo que sigue a la piel en ``posicion`` (con su giro). Devuelve el grupo."""
+    """Grupo que sigue a la piel en ``posicion``. Solo la posición: si siguiera el giro de la piel,
+    los controles se torcerían cuando la piel se estira. Devuelve el grupo."""
     i = pin["n"]
     pin["n"] += 1
     g = cmds.createNode("transform", name=nombre + "_PIEL", parent=pin["grupo"])
     m = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, posicion[0], posicion[1], posicion[2], 1.0]
     cmds.setAttr("{}.inputMatrix[{}]".format(pin["nodo"], i), m, type="matrix")
-    cmds.connectAttr("{}.outputMatrix[{}]".format(pin["nodo"], i), g + ".offsetParentMatrix")
+    solo = _nodo("pickMatrix", nombre + "_piel_pick")
+    for canal in ("useRotate", "useScale", "useShear"):
+        cmds.setAttr("{}.{}".format(solo, canal), 0)
+    cmds.connectAttr("{}.outputMatrix[{}]".format(pin["nodo"], i), solo + ".inputMatrix")
+    cmds.connectAttr(solo + ".outputMatrix", g + ".offsetParentMatrix")
     return g
 
 
