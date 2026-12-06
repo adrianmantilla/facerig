@@ -59,14 +59,16 @@ def peso_mandibula(p, pos, med):
     fy = suave(y_boca + 0.25 * banda, y_boca - banda, y)
     # línea mandíbula-mentón: por debajo es cuello y va con la cabeza
     pivote = pos["L_mandibula"]
-    xp, yp, zp = abs(pivote[0]), pivote[1], pivote[2]
+    xp, zp = abs(pivote[0]), pivote[2]
     ym, zm = pos["C_menton"][1] - 0.1 * D, pos["C_menton"][2]
+    # ángulo de la mandíbula: un poco por encima del mentón y algo por delante del pivote
+    yg, zg = ym + 0.35 * (y_boca - ym), zp + 0.15 * D
     if z >= zm:
         y_linea = ym
-    elif z <= zp:
-        y_linea = yp
+    elif z <= zg:
+        y_linea = yg
     else:
-        y_linea = ym + (yp - ym) * (zm - z) / max(zm - zp, 1e-6)
+        y_linea = ym + (yg - ym) * (zm - z) / max(zm - zg, 1e-6)
     fl = suave(y_linea - 0.1 * D, y_linea + 0.05 * D, y)
     fz = suave(zp - 0.15 * D, zp + 0.1 * D, z)
     fx = suave(xp * 1.3, xp * 1.05, ax)

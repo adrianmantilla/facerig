@@ -141,7 +141,7 @@ def espejar(origen, cabeza, parejas=None, bs=nombres.BLENDSHAPE):
     destino = nombres.espejo(origen)
     if destino == origen:
         raise ErrorFaceRig("error_forma_centro", forma=origen)
-    pts = malla_maya.puntos(cabeza, malla_maya.om.MSpace.kObject)
+    pts = malla_maya.puntos_base(cabeza)
     if parejas is None:
         parejas, _ = espejo.mapa(pts)
     indices, deltas = leer(origen, bs)
@@ -152,7 +152,7 @@ def espejar(origen, cabeza, parejas=None, bs=nombres.BLENDSHAPE):
 
 
 def simetrizar(nombre, cabeza, desde="L", bs=nombres.BLENDSHAPE):
-    pts = malla_maya.puntos(cabeza, malla_maya.om.MSpace.kObject)
+    pts = malla_maya.puntos_base(cabeza)
     parejas, _ = espejo.mapa(pts)
     indices, deltas = leer(nombre, bs)
     i2, d2 = espejo.simetrizar(indices, deltas, parejas, pts, desde=desde)

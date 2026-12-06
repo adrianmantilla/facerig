@@ -77,6 +77,7 @@ HOJA = """
 %(raiz)s QToolButton[rol="segmento"][lado="izq"] { border-top-left-radius: 6px; border-bottom-left-radius: 6px; }
 %(raiz)s QToolButton[rol="segmento"][lado="der"] { border-top-right-radius: 6px; border-bottom-right-radius: 6px;
     border-left: none; }
+%(raiz)s QToolButton[rol="segmento"][lado="medio"] { border-left: none; }
 %(raiz)s QToolButton[rol="segmento"]:hover:!checked { background: #424242; color: #e0e0e0; }
 %(raiz)s QToolButton[rol="segmento"]:checked { background: %(acento)s; color: white; border-color: %(acento_oscuro)s; }
 %(raiz)s QToolButton { border-radius: 4px; padding: 3px 8px; }

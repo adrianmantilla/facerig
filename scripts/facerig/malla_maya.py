@@ -41,6 +41,26 @@ def puntos(nombre, espacio=om.MSpace.kWorld):
     return [(p.x, p.y, p.z) for p in pts]
 
 
+def forma_original(nombre):
+    """La malla sin deformar (la «Orig» que alimenta a los deformadores), o la propia malla si no tiene."""
+    t = transform_de(nombre)
+    for s in cmds.listRelatives(t, shapes=True, fullPath=True, type="mesh") or []:
+        if not cmds.getAttr(s + ".intermediateObject"):
+            continue
+        if cmds.listConnections(s + ".inMesh", source=True, destination=False):
+            continue
+        if cmds.listConnections(s + ".worldMesh", source=False, destination=True) or \
+                cmds.listConnections(s + ".outMesh", source=False, destination=True):
+            return s
+    return forma_de(nombre)
+
+
+def puntos_base(nombre, espacio=om.MSpace.kObject):
+    """Puntos de la malla en reposo, aunque el rig esté en una pose."""
+    pts = om.MFnMesh(dag(forma_original(nombre))).getPoints(espacio)
+    return [(p.x, p.y, p.z) for p in pts]
+
+
 def normales(nombre):
     fn = om.MFnMesh(dag(forma_de(nombre)))
     return [(n.x, n.y, n.z) for n in fn.getVertexNormals(False, om.MSpace.kWorld)]

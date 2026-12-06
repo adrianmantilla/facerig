@@ -1,0 +1,242 @@
+"""Modo FaceRig: reparte los visores de Maya según el paso y al salir deja los del usuario.
+
+No hay visor propio: se usan los paneles de Maya. Al entrar se guarda la disposición del
+panel principal (configuración, qué panel hay en cada hueco y la cámara de cada visor) y al
+salir se devuelve tal cual. Nada de esto toca el rig: si algo falla, solo se avisa.
+"""
+
+import json
+
+from maya import cmds, mel
+
+from facerig import nombres
+
+OPCION = "facerig_espacio_guardado"
+CAMARA_NEUTRA = "facerig_neutra_cam"
+REFERENCIA = "facerig_neutra_REF"
+LINEA_TIEMPO = "TimeSlider"
+
+# Qué visores lleva cada paso: configuración de Maya y papel de cada hueco.
+DISPOSICION = {
+    "preparar": ("single", ("persp",)),
+    "guias": ("vertical2", ("frente", "persp")),
+    "construir": ("single", ("persp",)),
+    "formas": ("vertical2", ("persp", "neutra")),
+    "ajustar": ("single", ("persp",)),
+    "probar": ("single", ("persp",)),
+}
+
+_estado = {"guardado": None}
+
+
+def _principal():
+    return mel.eval("$facerigTmp = $gMainPane")
+
+
+def activo():
+    return _estado["guardado"] is not None
+
+
+def _panel_en(hueco):
+    principal = _principal()
+    control = cmds.paneLayout(principal, query=True, **{"pane{}".format(hueco): True})
+    if not control:
+        return None
+    return cmds.getPanel(containing=control) or control.split("|")[-1]
+
+
+def _guardar():
+    principal = _principal()
+    config = cmds.paneLayout(principal, query=True, configuration=True)
+    n = cmds.paneLayout(principal, query=True, numberOfVisiblePanes=True)
+    paneles = [_panel_en(i + 1) for i in range(n)]
+    camaras = {p: cmds.modelPanel(p, query=True, camera=True) for p in cmds.getPanel(type="modelPanel") or []}
+    linea = None
+    if cmds.workspaceControl(LINEA_TIEMPO, exists=True):
+        linea = cmds.workspaceControl(LINEA_TIEMPO, query=True, visible=True)
+    return {"config": config, "paneles": paneles, "camaras": camaras, "linea": linea}
+
+
+def entrar():
+    if activo():
+        return
+    guardado = _guardar()
+    _estado["guardado"] = guardado
+    cmds.optionVar(stringValue=(OPCION, json.dumps(guardado)))
+
+
+def salir():
+    guardado = _estado["guardado"]
+    if guardado is None:
+        try:
+            guardado = json.loads(cmds.optionVar(query=OPCION) or "null")
+        except (ValueError, TypeError):
+            guardado = None
+    _estado["guardado"] = None
+    if guardado:
+        try:
+            _poner(guardado["config"], guardado["paneles"])
+        except RuntimeError as error:
+            cmds.warning("FaceRig: no se pudo devolver la disposición de los visores ({})".format(error))
+        for panel, camara in guardado.get("camaras", {}).items():
+            if cmds.modelPanel(panel, exists=True) and camara and cmds.objExists(camara):
+                cmds.modelPanel(panel, edit=True, camera=camara)
+                cmds.isolateSelect(panel, state=False)
+        if guardado.get("linea") is not None and cmds.workspaceControl(LINEA_TIEMPO, exists=True):
+            cmds.workspaceControl(LINEA_TIEMPO, edit=True, visible=guardado["linea"])
+    cmds.optionVar(remove=OPCION)
+    borrar_referencia()
+    for camara in (nombres.CAMARA_CARA, CAMARA_NEUTRA):
+        if cmds.objExists(camara):
+            cmds.delete(camara)
+
+
+def _poner(config, paneles):
+    principal = _principal()
+    cmds.paneLayout(principal, edit=True, configuration=config)
+    for i, panel in enumerate(paneles):
+        actual = _panel_en(i + 1)
+        if panel and actual and actual != panel and cmds.panel(panel, exists=True):
+            cmds.panel(panel, edit=True, replacePanel=actual)
+
+
+def _panel_persp():
+    for p in cmds.getPanel(type="modelPanel") or []:
+        if cmds.modelPanel(p, query=True, camera=True).split("|")[-1] in ("persp", "perspShape"):
+            return p
+    return "modelPanel4"
+
+
+def _otro_panel(evitar):
+    for candidato in ("modelPanel3", "modelPanel2", "modelPanel1"):
+        if candidato not in evitar and cmds.modelPanel(candidato, exists=True):
+            return candidato
+    for p in cmds.getPanel(type="modelPanel") or []:
+        if p not in evitar:
+            return p
+    return None
+
+
+def _camara_frente(cabeza):
+    if not cmds.objExists(nombres.CAMARA_CARA):
+        cam = cmds.camera(name=nombres.CAMARA_CARA, orthographic=True)[0]
+        cmds.rename(cam, nombres.CAMARA_CARA)
+        cmds.setAttr(nombres.CAMARA_CARA + ".visibility", 0)
+    if cabeza and cmds.objExists(cabeza):
+        bb = cmds.exactWorldBoundingBox(cabeza)
+        alto = bb[4] - bb[1]
+        cmds.xform(nombres.CAMARA_CARA, worldSpace=True, translation=(0.0, bb[1] + 0.55 * alto, bb[5] + 10 * alto),
+                   rotation=(0, 0, 0))
+        forma = cmds.listRelatives(nombres.CAMARA_CARA, shapes=True)[0]
+        cmds.setAttr(forma + ".orthographicWidth", 0.9 * alto)
+        cmds.setAttr(forma + ".farClipPlane", 100 * alto)
+    return nombres.CAMARA_CARA
+
+
+def referencia_neutra(cabeza):
+    """Copia sin deformar de la cabeza al lado de la original, para comparar al esculpir."""
+    if not cabeza or not cmds.objExists(cabeza):
+        return None
+    if not cmds.objExists(REFERENCIA):
+        from facerig import malla_maya
+        t = cmds.duplicate(malla_maya.transform_de(cabeza), name=REFERENCIA)[0]
+        formas_ = cmds.listRelatives(t, shapes=True, fullPath=True) or []
+        originales = [f for f in formas_ if cmds.getAttr(f + ".intermediateObject") and "Orig" in f.split("|")[-1]]
+        quedar = originales[0] if originales else next(
+            (f for f in formas_ if not cmds.getAttr(f + ".intermediateObject")), None)
+        for f in formas_:
+            if f != quedar:
+                cmds.delete(f)
+        if quedar:
+            cmds.setAttr(quedar + ".intermediateObject", 0)
+            cmds.sets(quedar, edit=True, forceElement="initialShadingGroup")
+        for hijo in cmds.listRelatives(t, children=True, fullPath=True, type="transform") or []:
+            cmds.delete(hijo)
+        for canal in ("translate", "rotate", "scale"):
+            for eje in "XYZ":
+                cmds.setAttr("{}.{}{}".format(t, canal, eje), lock=False)
+        if cmds.listRelatives(t, parent=True):
+            t = cmds.parent(t, world=True)[0]
+        bb = cmds.exactWorldBoundingBox(cabeza)
+        cmds.xform(t, worldSpace=True, translation=(-(bb[3] - bb[0]) * 1.4, 0, 0))
+        cmds.setAttr(t + ".overrideEnabled", 1)
+        cmds.setAttr(t + ".overrideDisplayType", 2)  # referencia: no se puede seleccionar
+    return REFERENCIA
+
+
+def borrar_referencia():
+    if cmds.objExists(REFERENCIA):
+        cmds.delete(REFERENCIA)
+
+
+def _camara_neutra():
+    if not cmds.objExists(CAMARA_NEUTRA):
+        cam = cmds.camera(name=CAMARA_NEUTRA)[0]
+        cmds.rename(cam, CAMARA_NEUTRA)
+        cmds.setAttr(CAMARA_NEUTRA + ".visibility", 0)
+    return CAMARA_NEUTRA
+
+
+def encuadrar(cabeza):
+    if cabeza and cmds.objExists(cabeza) and cmds.objExists(nombres.CAMARA_CARA):
+        _camara_frente(cabeza)
+
+
+def paso(nombre, cabeza=None):
+    """Pone los visores del paso ``nombre`` (preparar, guias, construir, formas, ajustar, probar)."""
+    if not activo():
+        return
+    try:
+        _paso(nombre, cabeza)
+    except RuntimeError as error:
+        cmds.warning("FaceRig: no se pudieron colocar los visores ({})".format(error))
+
+
+def _paso(nombre, cabeza):
+    config, papeles = DISPOSICION[nombre]
+    persp = _panel_persp()
+    paneles = []
+    for papel in papeles:
+        if papel == "persp":
+            paneles.append(persp)
+            continue
+        otro = _otro_panel(paneles + [persp])
+        if otro is None:
+            continue
+        if papel == "frente":
+            cmds.modelPanel(otro, edit=True, camera=_camara_frente(cabeza))
+            cmds.isolateSelect(otro, state=False)
+        elif papel == "neutra":
+            ref = referencia_neutra(cabeza)
+            cam = _camara_neutra()
+            cmds.modelPanel(otro, edit=True, camera=cam)
+            if ref:
+                _encuadrar_camara(cam, ref, 0.85)
+                seleccion = cmds.ls(selection=True)
+                cmds.select(clear=True)
+                cmds.isolateSelect(otro, state=True)
+                cmds.isolateSelect(otro, addDagObject=ref)
+                if seleccion:
+                    cmds.select(seleccion, replace=True)
+        paneles.append(otro)
+    if len(paneles) < len(papeles):
+        config = "single"
+        paneles = [persp]
+    _poner(config, paneles)
+    if nombre != "formas":
+        borrar_referencia()
+    if cmds.workspaceControl(LINEA_TIEMPO, exists=True):
+        cmds.workspaceControl(LINEA_TIEMPO, edit=True, visible=(nombre == "probar") or bool(
+            (_estado["guardado"] or {}).get("linea")))
+    if nombre == "guias" and cabeza and cmds.objExists(cabeza):
+        _encuadrar_camara(cmds.modelPanel(persp, query=True, camera=True), cabeza, 0.9)
+
+
+def _encuadrar_camara(camara, objeto, factor):
+    seleccion = cmds.ls(selection=True)
+    cmds.select(objeto, replace=True)
+    cmds.viewFit(camara, fitFactor=factor)
+    if seleccion:
+        cmds.select(seleccion, replace=True)
+    else:
+        cmds.select(clear=True)

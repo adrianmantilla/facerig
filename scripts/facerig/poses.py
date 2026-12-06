@@ -81,20 +81,47 @@ EMOCIONES = tuple(_EMOCIONES)
 VISEMAS = tuple("vis_" + k for k in _VISEMAS)
 
 
-def aplicar(pose, porcentaje, canales, defectos, zonas=None):
+# Controles que una pose no toca si no los nombra (cabeza, mirada y lengua se animan aparte).
+LIBRES = ("cabeza", "lengua")
+
+
+def libre(control):
+    return zona(control) in LIBRES or "mirada" in control
+
+
+def aplicar(pose, porcentaje, canales, defectos, zonas=None, base=None):
     """Valores que hay que poner para ver ``pose`` al ``porcentaje`` (0..1).
 
     ``canales`` son los canales que existen en el rig (``"control.canal"``) y ``defectos`` su
     valor de reposo. Si se dan ``zonas``, solo se tocan los controles de esas zonas.
+    ``base`` son los valores de partida (los actuales al empezar a arrastrar el deslizador);
+    sin ``base`` se parte del reposo. La cabeza, la mirada y la lengua solo cambian si la pose
+    las nombra.
     """
     salida = {}
     for clave in canales:
         control = clave.split(".")[0]
         if zonas is not None and zona(control) not in zonas:
             continue
+        if clave not in pose and libre(control):
+            continue
         reposo = defectos.get(clave, 0.0)
+        inicio = reposo if base is None else base.get(clave, reposo)
         objetivo = pose.get(clave, reposo)
-        salida[clave] = reposo + (objetivo - reposo) * porcentaje
+        salida[clave] = inicio + (objetivo - inicio) * porcentaje
+    return salida
+
+
+def copiar_lado(valores, desde="L"):
+    """Copia los valores de un lado en el otro (con translateX cambiado de signo). El centro no cambia."""
+    salida = dict(valores)
+    prefijo = desde + "_"
+    for clave, v in valores.items():
+        control, canal = clave.split(".")
+        if control.startswith(prefijo):
+            destino = nombres.espejo(control) + "." + canal
+            if destino in valores:
+                salida[destino] = -v if canal == TX else v
     return salida
 
 
@@ -147,3 +174,27 @@ class Biblioteca(object):
 
     def es_propia(self, nombre):
         return nombre in self.propias
+
+
+# Animación de rango: poses seguidas en la línea de tiempo para revisar cómo deforma la cara.
+RANGO = (
+    ("neutra", {}),
+    ("abrir_boca", {"C_mandibula_CTRL.translateY": -1.0}),
+    ("neutra", {}),
+    ("parpadeo", simetrica({"L_parpado_CTRL.parpadeo": 1.0})),
+    ("neutra", {}),
+    ("alegria", INCLUIDAS["alegria"]),
+    ("neutra", {}),
+    ("sorpresa", INCLUIDAS["sorpresa"]),
+    ("neutra", {}),
+    ("enfado", INCLUIDAS["enfado"]),
+    ("neutra", {}),
+    ("vis_O", INCLUIDAS["vis_O"]),
+    ("vis_M", INCLUIDAS["vis_M"]),
+    ("neutra", {}),
+)
+
+
+def fotogramas_rango(inicio, paso=10):
+    """``[(fotograma, nombre, pose)]`` de la animación de rango empezando en ``inicio``."""
+    return [(inicio + i * paso, nombre, pose) for i, (nombre, pose) in enumerate(RANGO)]

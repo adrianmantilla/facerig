@@ -1,0 +1,289 @@
+"""Prueba de FaceRig dentro de Maya, sin interfaz (herramienta de desarrollo).
+
+Desde la terminal, con el mayapy de cada versión:
+
+    /Applications/Autodesk/maya2027/Maya.app/Contents/bin/mayapy herramientas/prueba_maya.py [escena.mb]
+    "C:\\Program Files\\Autodesk\\Maya2027\\bin\\mayapy.exe" herramientas\\prueba_maya.py [escena.mb]
+
+Con una escena, usa sus mallas (cabeza, ojos, dientes, lengua) y guarda al lado una copia
+con el rig hecho («<escena>_facerig.mb») para mirarla en Maya. Sin escena, crea una cabeza
+sencilla de prueba. No toca tus preferencias: los ajustes van a una carpeta temporal.
+
+Recorre los seis pasos: reconocer piezas, revisar, colocar guías, construir, mover cada
+control y ver que la malla se mueve, formas (espejo, simetrizar, restablecer, exportar e
+importar, esculpir), pesos (espejo y restablecer), poses, claves, animación de rango,
+volver a guías, reconstruir conservando pesos y borrar. El panel necesita la interfaz:
+pruébalo abriendo Maya normalmente. Termina con «RESULTADO: OK» o con la lista de fallos.
+"""
+
+import os
+import shutil
+import sys
+import tempfile
+import traceback
+
+try:  # que las líneas salgan aunque la salida vaya a un archivo (el script termina con os._exit)
+    sys.stdout.reconfigure(line_buffering=True)
+except AttributeError:
+    pass
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(RAIZ, "scripts"))
+
+fallos = []
+
+
+def comprobar(condicion, texto):
+    print(("  ok    " if condicion else "  FALLO ") + texto)
+    if not condicion:
+        fallos.append(texto)
+
+
+def seccion(texto):
+    print("\n--- " + texto)
+
+
+def cabeza_de_prueba(cmds):
+    """Cabeza sencilla: esfera aplastada con dos ojos (boca cerrada)."""
+    cabeza = cmds.polySphere(name="cabeza_geo", radius=1, subdivisionsAxis=48, subdivisionsHeight=40)[0]
+    cmds.xform(cabeza, scale=(8, 11, 9), translation=(0, 11, 0))
+    cmds.makeIdentity(cabeza, apply=True, translate=True, rotate=True, scale=True)
+    cmds.delete(cabeza, constructionHistory=True)
+    for lado, x in (("L", 2.8), ("R", -2.8)):
+        ojo = cmds.polySphere(name="{}_ojo_geo".format(lado), radius=1.2, subdivisionsAxis=20,
+                              subdivisionsHeight=20)[0]
+        cmds.xform(ojo, translation=(x, 13.5, 6.3))
+        cmds.makeIdentity(ojo, apply=True, translate=True)
+        cmds.delete(ojo, constructionHistory=True)
+    return cabeza
+
+
+def mueve(cmds, malla, accion, deshacer, tol=1e-3):
+    """Distancia máxima que se mueven los vértices de ``malla`` con ``accion``."""
+    from facerig import malla_maya
+    antes = malla_maya.puntos(malla)
+    accion()
+    despues = malla_maya.puntos(malla)
+    deshacer()
+    return max(sum((a[k] - b[k]) ** 2 for k in range(3)) ** 0.5 for a, b in zip(antes, despues))
+
+
+def main():
+    import maya.standalone
+    maya.standalone.initialize(name="python")
+    from maya import cmds
+
+    print("Maya", cmds.about(version=True), "-", cmds.about(operatingSystem=True))
+    cmds.loadPlugin(os.path.join(RAIZ, "plug-ins", "facerig_plugin.py"))
+    comprobar(cmds.pluginInfo("facerig_plugin", query=True, loaded=True), "el plugin se carga")
+    from facerig import interfaz_maya
+    interfaz_maya.iniciar()
+    for nombre in interfaz_maya.COMANDOS:
+        comprobar(cmds.runTimeCommand(nombre, exists=True), "existe la orden " + nombre)
+
+    from facerig import animacion_maya, formas_maya, malla_maya, nombres, pesos, rig_maya
+    from facerig.ajustes import Ajustes
+    from facerig.api import Controlador
+    from facerig.errores import ErrorFaceRig
+
+    escena = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else None
+    temporal = tempfile.mkdtemp()
+    try:
+        if escena:
+            cmds.file(escena, open=True, force=True)
+            print("Escena:", escena)
+        else:
+            cmds.file(new=True, force=True)
+            cabeza_de_prueba(cmds)
+            print("Escena: cabeza de prueba")
+        c = Controlador(Ajustes(os.path.join(temporal, "prefs")))
+
+        seccion("1 · Preparar")
+        piezas = c.detectar()
+        print("  piezas:", piezas)
+        comprobar("cabeza" in piezas and "ojo_L" in piezas and "ojo_R" in piezas, "reconoce cabeza y ojos")
+        cabeza = piezas.get("cabeza")
+        resultados = c.revisar()
+        for r in resultados:
+            print("    {:7} {} {}".format(r.estado, r.clave, r.valores))
+        comprobar(not [r for r in resultados if r.estado == "error"], "la cabeza no tiene errores que bloqueen")
+        datos = c.datos()
+        print("  boca:", datos["boca"], "hueco:", round(datos["hueco"], 3))
+
+        seccion("2 · Guías")
+        n = c.colocar_guias("realista")
+        comprobar(n >= 30, "coloca {} guías".format(n))
+        ruta_guias = os.path.join(temporal, "guias.json")
+        c.exportar_guias(ruta_guias)
+        comprobar(c.importar_guias(ruta_guias) == n, "exportar e importar guías")
+        g = c.guardar_guias_en_escena()
+        comprobar(abs(g["L_ojo"][0] + g["R_ojo"][0]) < 1e-3, "las guías R van en espejo")
+
+        seccion("3 · Construir")
+        r = c.construir()
+        print("  ", r)
+        comprobar(r["joints"] >= 8 and r["formas"] >= 20 and r["controles"] >= 20, "construye joints, formas y controles")
+        for nodo in (nombres.GRUPO, nombres.SKIN, nombres.BLENDSHAPE, pesos.MANDIBULA, "L_ojo_jnt",
+                     "C_mandibula_CTRL", "L_comisura_CTRL", "C_mirada_CTRL", "facerig_boca_SET"):
+            comprobar(cmds.objExists(nodo), "existe " + nodo)
+        historia = cmds.listHistory(cabeza, pruneDagObjects=True) or []
+        orden = [h for h in historia if h in (nombres.SKIN, nombres.BLENDSHAPE)]
+        comprobar(orden == [nombres.SKIN, nombres.BLENDSHAPE], "el skin va después del blendShape ({})".format(orden))
+        try:
+            c.construir()
+            comprobar(False, "construir dos veces avisa")
+        except ErrorFaceRig as error:
+            comprobar(error.clave == "error_ya_construido", "construir dos veces avisa")
+
+        seccion("Controles mueven la cara")
+        reposo = lambda: animacion_maya.restablecer()  # noqa: E731
+        d = mueve(cmds, cabeza, lambda: cmds.setAttr("C_mandibula_CTRL.translateY", -1), reposo)
+        comprobar(d > 0.3, "abrir la mandíbula mueve la cabeza ({:.2f} cm)".format(d))
+        dientes = c.mallas().get("dientes_inf")
+        if dientes:
+            d = mueve(cmds, dientes, lambda: cmds.setAttr("C_mandibula_CTRL.translateY", -1), reposo)
+            comprobar(d > 0.3, "y los dientes de abajo ({:.2f} cm)".format(d))
+        cmds.setAttr("C_mirada_CTRL.translateX", 3)
+        comprobar(abs(cmds.getAttr("L_ojo_jnt.rotateY")) > 5, "la mirada gira los ojos")
+        cmds.setAttr("C_mirada_CTRL.translateX", 0)
+        cmds.setAttr("L_parpado_CTRL.parpadeo", 1)
+        comprobar(cmds.getAttr(pesos.parpado("L", "sup") + ".rotateX") > 5, "el parpadeo baja el párpado")
+        d = mueve(cmds, cabeza, lambda: cmds.setAttr("L_parpado_CTRL.parpadeo", 1), reposo)
+        comprobar(d > 0.05, "el parpadeo mueve la piel ({:.2f} cm)".format(d))
+        cmds.setAttr("L_parpado_CTRL.parpadeo", 0)
+        for ctrl, canal, valor, forma in (("L_comisura_CTRL", "translateY", 1, "sonrisa_L"),
+                                          ("L_ceja_CTRL", "translateY", 1, "ceja_med_subir_L"),
+                                          ("C_boca_CTRL", "fruncir_O", 1, "fruncir_O"),
+                                          ("L_mejilla_CTRL", "translateZ", 1, "hinchar_L")):
+            if not cmds.objExists(ctrl):
+                continue
+            cmds.setAttr("{}.{}".format(ctrl, canal), valor)
+            peso = cmds.getAttr(formas_maya.peso(forma))
+            comprobar(abs(peso - 1.0) < 1e-3, "{}.{} pone {} al 100 %".format(ctrl, canal, forma))
+            reposo()
+            d = mueve(cmds, cabeza, lambda: cmds.setAttr("{}.{}".format(ctrl, canal), valor), reposo)
+            comprobar(d > 0.05, "y mueve la piel ({:.2f} cm)".format(d))
+
+        seccion("4 · Formas")
+        lista = c.formas()
+        comprobar(len(lista) == r["formas"], "lista de formas ({})".format(len(lista)))
+        destino = c.espejar_forma("sonrisa_L")
+        i_l, _ = formas_maya.leer("sonrisa_L")
+        i_r, _ = formas_maya.leer(destino)
+        comprobar(destino == "sonrisa_R" and abs(len(i_l) - len(i_r)) <= max(3, len(i_l) // 20),
+                  "espejo de sonrisa ({} y {} vértices)".format(len(i_l), len(i_r)))
+        c.simetrizar_forma("fruncir_O")
+        c.restablecer_forma("sonrisa_R")
+        comprobar(dict(c.datos()["formas"])["sonrisa_R"] == "partida", "restablecer forma")
+        ruta_formas = os.path.join(temporal, "formas.json")
+        n_exp = c.exportar_formas(ruta_formas)
+        comprobar(len(c.importar_formas(ruta_formas)) == n_exp, "exportar e importar {} formas".format(n_exp))
+        try:
+            c.esculpir("tristeza_L")
+            comprobar(c.en_edicion() == "tristeza_L", "esculpir abre la forma")
+            comprobar(abs(cmds.getAttr(formas_maya.peso("tristeza_L")) - 1.0) < 1e-3, "y la pone al 100 %")
+            c.terminar()
+            comprobar(c.en_edicion() is None, "terminar la cierra")
+            comprobar(cmds.listConnections(formas_maya.peso("tristeza_L"), source=True, destination=False),
+                      "y la devuelve a su control")
+        except Exception as error:
+            comprobar(False, "esculpir y terminar ({})".format(error))
+
+        seccion("5 · Ajustar")
+        c.espejar_pesos("L")
+        comprobar(True, "espejo de pesos")
+        c.restablecer_pesos()
+        tabla = rig_maya.leer_pesos(nombres.SKIN, cabeza)
+        sumas = [sum(v[i] for v in tabla.values()) for i in range(len(tabla[pesos.CABEZA]))]
+        comprobar(all(abs(s - 1) < 1e-3 for s in sumas), "los pesos suman 1")
+        c.tamano_controles(1.5)
+        c.tamano_controles(1.0)
+        comprobar(True, "tamaño de controles")
+
+        seccion("6 · Probar")
+        n_pose = c.aplicar_pose("alegria", 1.0)
+        comprobar(cmds.getAttr("L_comisura_CTRL.translateY") > 0.5, "pose alegría ({} canales)".format(n_pose))
+        c.espejar_pose()
+        comprobar(abs(cmds.getAttr("L_comisura_CTRL.translateY") - cmds.getAttr("R_comisura_CTRL.translateY")) < 1e-6,
+                  "espejar una pose simétrica no cambia nada")
+        cmds.setAttr("L_comisura_CTRL.translateY", 0.9)
+        cmds.setAttr("R_comisura_CTRL.translateY", 0.0)
+        c.espejar_pose()
+        comprobar(abs(cmds.getAttr("R_comisura_CTRL.translateY") - 0.9) < 1e-6, "espejar pasa la pose al otro lado")
+        c.empezar_pose("sorpresa", ["cejas"])
+        c.mover_pose(0.5)
+        c.terminar_pose()
+        comprobar(cmds.getAttr("L_ceja_CTRL.translateY") > 0.3, "deslizador de pose solo en cejas")
+        c.guardar_pose("mi_pose")
+        comprobar("mi_pose" in c.poses(), "guardar pose propia")
+        c.restablecer()
+        comprobar(cmds.getAttr("L_ceja_CTRL.translateY") == 0, "restablecer la cara")
+        n_claves = c.poner_clave(["boca"])
+        comprobar(n_claves > 5 and cmds.keyframe("L_comisura_CTRL", query=True, keyframeCount=True) > 0,
+                  "clave por zona ({} canales)".format(n_claves))
+        inicio, fin = c.animacion_rango()
+        comprobar(fin > inicio and cmds.keyframe("C_mandibula_CTRL", query=True, keyframeCount=True) > 3,
+                  "animación de rango ({}-{})".format(inicio, fin))
+        c.quitar_animacion()
+        comprobar(not cmds.keyframe("C_mandibula_CTRL", query=True, keyframeCount=True), "quitar animación")
+        comprobar(len(c.seleccionar(["ojos"])) >= 4, "seleccionar zona")
+
+        if escena:
+            copia = os.path.splitext(escena)[0] + "_facerig.mb"
+            cmds.file(rename=copia)
+            cmds.file(save=True, type="mayaBinary")
+            print("  guardada la escena con el rig en", copia)
+
+        seccion("Reconstruir conservando el trabajo")
+        tabla = rig_maya.leer_pesos(nombres.SKIN, cabeza)
+        i = max(range(len(tabla[pesos.CABEZA])), key=lambda k: tabla[pesos.MANDIBULA][k])
+        for inf in tabla:
+            tabla[inf][i] = 1.0 if inf == pesos.CABEZA else 0.0
+        rig_maya.poner_pesos(nombres.SKIN, cabeza, tabla)
+        c.esculpir("tristeza_R")
+        c.terminar()
+        _, d_antes = formas_maya.leer("tristeza_R")
+        c.volver_a_guias()
+        comprobar(not cmds.objExists(nombres.GRUPO) and not cmds.objExists(nombres.SKIN), "volver a guías quita el rig")
+        comprobar(cmds.getAttr(nombres.GRUPO_GUIAS + ".visibility") == 1, "y enseña las guías")
+        cmds.move(0, 0.2, 0, "L_ceja_med_guia", relative=True)
+        c.construir()
+        tabla2 = rig_maya.leer_pesos(nombres.SKIN, cabeza)
+        comprobar(abs(tabla2[pesos.CABEZA][i] - 1.0) < 1e-3, "los pesos pintados se conservan")
+        _, d_despues = formas_maya.leer("tristeza_R")
+        comprobar(len(d_antes) == len(d_despues), "las formas esculpidas se conservan")
+        comprobar(c.datos()["formas"].get("tristeza_R") == "esculpida", "y su estado")
+        r2 = c.reconstruir()
+        comprobar(r2["controles"] == r["controles"], "reconstruir")
+
+        seccion("Guardar y abrir")
+        ruta = os.path.join(temporal, "escena.mb")
+        cmds.file(rename=ruta)
+        cmds.file(save=True, type="mayaBinary")
+        cmds.file(ruta, open=True, force=True)
+        comprobar(c.construido() and c.datos()["construido"], "el proyecto se recuerda en la escena")
+
+        seccion("Borrar")
+        c.borrar_todo()
+        restos = cmds.ls("frn_*") + cmds.ls("facerig_*")
+        comprobar(not restos, "borrar no deja nodos de FaceRig ({})".format(restos[:5]))
+        comprobar(not cmds.ls(cmds.listHistory(cabeza) or [], type=("skinCluster", "blendShape")),
+                  "la cabeza queda sin deformadores")
+        print("  vértices de la cabeza:", len(malla_maya.puntos(cabeza)))
+    except Exception:
+        traceback.print_exc()
+        fallos.append("excepción")
+    finally:
+        shutil.rmtree(temporal, ignore_errors=True)
+
+    print()
+    print("RESULTADO: OK" if not fallos else "RESULTADO: {} fallos\n - {}".format(len(fallos), "\n - ".join(fallos)))
+    try:
+        maya.standalone.uninitialize()
+    except Exception:
+        pass
+    os._exit(0 if not fallos else 1)
+
+
+if __name__ == "__main__":
+    main()

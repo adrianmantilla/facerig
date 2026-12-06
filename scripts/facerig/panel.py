@@ -1,0 +1,875 @@
+"""Panel de FaceRig: seis pasos, de la malla al rig animable.
+
+Solo habla con el controlador (``api.Controlador`` en Maya, uno falso en las pruebas).
+Lo marcado como avanzado se oculta en modo sencillo.
+"""
+
+import os
+
+import facerig
+from facerig import estilo, picker
+from facerig.errores import ErrorFaceRig
+from facerig.i18n import t
+from facerig.qt import QtCore, QtGui, QtWidgets
+
+Qt = QtCore.Qt
+OBJETO = "FaceRigPanel"
+PASOS = ("preparar", "guias", "construir", "formas", "ajustar", "probar")
+PIEZAS = ("cabeza", "ojo_L", "ojo_R", "dientes_sup", "dientes_inf", "lengua")
+MODULOS = ("mandibula", "ojos", "cejas", "boca", "mejillas", "lengua")
+ZONAS_POSE = (None, "boca", "ojos", "cejas", "mejillas", "mandibula")
+COLOR_ESTADO = {"bien": "#5fbf83", "aviso": "#e0a840", "error": "#e05a50"}
+COLOR_FORMA = {"partida": "#9c9c9c", "esculpida": "#5fbf83", "espejo": "#8fc0e3", "importada": "#c9a0f0",
+               "edicion": "#e0a840"}
+
+
+def _boton(texto, accion=None, papel=None, ayuda=None):
+    b = QtWidgets.QPushButton(texto)
+    if papel:
+        estilo.rol(b, papel)
+    if ayuda:
+        b.setToolTip(ayuda)
+    if accion is not None:
+        b.clicked.connect(lambda *_: accion())
+    return b
+
+
+def _fila(*widgets, estirar=True):
+    w = QtWidgets.QWidget()
+    capa = QtWidgets.QHBoxLayout(w)
+    capa.setContentsMargins(0, 0, 0, 0)
+    capa.setSpacing(6)
+    for x in widgets:
+        if isinstance(x, int):
+            capa.addStretch(x)
+        else:
+            capa.addWidget(x)
+    if not estirar:
+        capa.addStretch(1)
+    return w
+
+
+def _limpiar(capa):
+    while capa.count():
+        item = capa.takeAt(0)
+        w = item.widget()
+        if w is not None:
+            w.setParent(None)
+            w.deleteLater()
+
+
+class PanelFaceRig(QtWidgets.QWidget):
+    def __init__(self, controlador, padre_dialogos=None, parent=None):
+        super(PanelFaceRig, self).__init__(parent)
+        self.c = controlador
+        self.padre_dialogos = padre_dialogos or self
+        self.avanzados = []
+        self._ocupado = False
+        self.fallo = False
+        estilo.aplicar(self, OBJETO)
+        self.setMinimumWidth(330)
+
+        capa = QtWidgets.QVBoxLayout(self)
+        capa.setContentsMargins(0, 0, 0, 0)
+        capa.setSpacing(0)
+
+        cab, fila = estilo.cabecera("FaceRig", estilo.COLORES["facerig"], facerig.__version__)
+        self.boton_sencillo = self._segmento(t("modo_sencillo"), "izq")
+        self.boton_avanzado = self._segmento(t("modo_avanzado"), "der")
+        grupo = QtWidgets.QButtonGroup(self)
+        grupo.setExclusive(True)
+        grupo.addButton(self.boton_sencillo)
+        grupo.addButton(self.boton_avanzado)
+        fila.insertWidget(fila.count() - 2, self.boton_sencillo)
+        fila.insertWidget(fila.count() - 2, self.boton_avanzado)
+        capa.addWidget(cab)
+
+        barra = QtWidgets.QWidget()
+        barra_capa = QtWidgets.QHBoxLayout(barra)
+        barra_capa.setContentsMargins(10, 8, 10, 2)
+        self.boton_modo = QtWidgets.QPushButton(t("modo_facerig_entrar"))
+        self.boton_modo.setCheckable(True)
+        self.boton_modo.setToolTip(t("modo_facerig_ayuda"))
+        self.boton_modo.toggled.connect(self._modo_facerig)
+        self.boton_visores = _boton(t("visores_paso"), self._visores, ayuda=t("visores_paso_ayuda"))
+        self.avanzados.append(self.boton_visores)
+        self.boton_guia = _boton(t("guia_de_uso"), self.abrir_guia)
+        barra_capa.addWidget(self.boton_modo)
+        barra_capa.addWidget(self.boton_visores)
+        barra_capa.addStretch(1)
+        barra_capa.addWidget(self.boton_guia)
+        capa.addWidget(barra)
+
+        pasos = QtWidgets.QWidget()
+        pasos_capa = QtWidgets.QHBoxLayout(pasos)
+        pasos_capa.setContentsMargins(10, 6, 10, 6)
+        pasos_capa.setSpacing(0)
+        self.botones_paso = []
+        self.grupo_pasos = QtWidgets.QButtonGroup(self)
+        for i, nombre in enumerate(PASOS):
+            b = QtWidgets.QToolButton()
+            b.setText("{} {}".format(i + 1, t("paso_" + nombre)))
+            b.setCheckable(True)
+            b.setToolButtonStyle(Qt.ToolButtonTextOnly)
+            b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+            estilo.rol(b, "segmento", lado="izq" if i == 0 else ("der" if i == len(PASOS) - 1 else "medio"))
+            self.grupo_pasos.addButton(b, i)
+            pasos_capa.addWidget(b)
+            self.botones_paso.append(b)
+        self.grupo_pasos.idClicked.connect(self.ir_a) if hasattr(self.grupo_pasos, "idClicked") else \
+            self.grupo_pasos.buttonClicked[int].connect(self.ir_a)
+        capa.addWidget(pasos)
+
+        self.ayuda = estilo.etiqueta("", "tenue", ajuste=True)
+        self.ayuda.setContentsMargins(12, 0, 12, 4)
+        capa.addWidget(self.ayuda)
+
+        self.paginas = QtWidgets.QStackedWidget()
+        constructores = (self._pagina_preparar, self._pagina_guias, self._pagina_construir, self._pagina_formas,
+                         self._pagina_ajustar, self._pagina_probar)
+        for construir in constructores:
+            area = QtWidgets.QScrollArea()
+            area.setWidgetResizable(True)
+            area.setFrameShape(QtWidgets.QFrame.NoFrame)
+            contenido = QtWidgets.QWidget()
+            capa_pagina = QtWidgets.QVBoxLayout(contenido)
+            capa_pagina.setContentsMargins(10, 6, 10, 10)
+            capa_pagina.setSpacing(8)
+            construir(capa_pagina)
+            capa_pagina.addStretch(1)
+            area.setWidget(contenido)
+            self.paginas.addWidget(area)
+        capa.addWidget(self.paginas, 1)
+
+        pie = QtWidgets.QWidget()
+        pie_capa = QtWidgets.QVBoxLayout(pie)
+        pie_capa.setContentsMargins(10, 4, 10, 10)
+        self.mensaje = estilo.etiqueta("", None, ajuste=True)
+        self.mensaje.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        pie_capa.addWidget(self.mensaje)
+        self.boton_anterior = _boton(t("anterior"), lambda: self.ir_a(self.paginas.currentIndex() - 1))
+        self.boton_siguiente = _boton(t("siguiente"), lambda: self.ir_a(self.paginas.currentIndex() + 1))
+        pie_capa.addWidget(_fila(self.boton_anterior, 1, self.boton_siguiente))
+        capa.addWidget(pie)
+
+        modo = self.c.ajustes["modo"]
+        (self.boton_avanzado if modo == "avanzado" else self.boton_sencillo).setChecked(True)
+        self.boton_sencillo.toggled.connect(lambda activo: activo and self.poner_modo("sencillo"))
+        self.boton_avanzado.toggled.connect(lambda activo: activo and self.poner_modo("avanzado"))
+        self._aplicar_modo()
+        self.ir_a(self._paso_inicial(), guardar=False)
+
+    # --- utilidades ---------------------------------------------------------------------------------
+
+    def _segmento(self, texto, lado):
+        b = QtWidgets.QToolButton()
+        b.setText(texto)
+        b.setCheckable(True)
+        estilo.rol(b, "segmento", lado=lado)
+        return b
+
+    def _avanzado(self, widget):
+        self.avanzados.append(widget)
+        return widget
+
+    def _seccion(self, capa, clave, avanzado=False):
+        marco, interior = estilo.tarjeta()
+        interior.addWidget(estilo.etiqueta(t(clave), "seccion"))
+        capa.addWidget(marco)
+        if avanzado:
+            self._avanzado(marco)
+        return interior
+
+    def avisar(self, texto, papel="bien"):
+        estilo.rol(self.mensaje, papel)
+        self.mensaje.setText(texto)
+
+    def hacer(self, funcion, *args, **kwargs):
+        """Llama al controlador y enseña el error (traducido) si lo hay. Devuelve el resultado o None."""
+        if self._ocupado:
+            return None
+        self._ocupado = True
+        self.fallo = False
+        QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            return funcion(*args, **kwargs)
+        except ErrorFaceRig as error:
+            self.fallo = True
+            self.avisar(t(error.clave, **error.valores), "aviso")
+        except Exception as error:  # que un fallo de Maya no deje el panel colgado
+            self.fallo = True
+            self.avisar(t("error_inesperado", error=str(error)), "aviso")
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+            self._ocupado = False
+        return None
+
+    def _pregunta(self, clave_titulo, clave_texto, **valores):
+        r = QtWidgets.QMessageBox.question(self.padre_dialogos, t(clave_titulo), t(clave_texto, **valores))
+        return r == QtWidgets.QMessageBox.Yes
+
+    def _carpeta(self):
+        try:
+            return self.c.ajustes.datos
+        except AttributeError:
+            return os.path.expanduser("~")
+
+    def _paso_inicial(self):
+        try:
+            return max(0, min(int(self.c.paso()), len(PASOS) - 1))
+        except Exception:
+            return 0
+
+    # --- modo, pasos ---------------------------------------------------------------------------------
+
+    def poner_modo(self, modo):
+        self.c.ajustes["modo"] = modo
+        self.c.ajustes["espacio_auto"] = (modo == "sencillo")
+        self._aplicar_modo()
+
+    def _aplicar_modo(self):
+        avanzado = self.c.ajustes["modo"] == "avanzado"
+        for w in self.avanzados:
+            w.setVisible(avanzado)
+
+    def ir_a(self, n, guardar=True):
+        n = max(0, min(int(n), len(PASOS) - 1))
+        self.paginas.setCurrentIndex(n)
+        self.botones_paso[n].setChecked(True)
+        self.ayuda.setText(t("ayuda_" + PASOS[n]))
+        self.boton_anterior.setEnabled(n > 0)
+        self.boton_siguiente.setEnabled(n < len(PASOS) - 1)
+        self.mensaje.setText("")
+        if guardar:
+            self.hacer(self.c.poner_paso, n)
+        self.refrescar()
+
+    def _modo_facerig(self, activo):
+        self.boton_modo.setText(t("modo_facerig_salir") if activo else t("modo_facerig_entrar"))
+        if activo and not self.c.modo_activo():
+            self.hacer(self.c.entrar_modo)
+        elif not activo and self.c.modo_activo():
+            self.hacer(self.c.salir_modo)
+
+    def _visores(self):
+        if not self.c.modo_activo():
+            self.boton_modo.setChecked(True)
+        self.hacer(self.c.visores_paso, self.paginas.currentIndex())
+
+    def abrir_guia(self):
+        raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        ruta = os.path.join(raiz, "GUIA_DE_USO.md")
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(ruta))
+
+    def refrescar(self):
+        """Vuelve a leer la escena para el paso que se ve."""
+        self.boton_modo.blockSignals(True)
+        activo = bool(self.hacer(self.c.modo_activo))
+        self.boton_modo.setChecked(activo)
+        self.boton_modo.setText(t("modo_facerig_salir") if activo else t("modo_facerig_entrar"))
+        self.boton_modo.blockSignals(False)
+        n = self.paginas.currentIndex()
+        (self._refrescar_preparar, self._refrescar_guias, self._refrescar_construir, self._refrescar_formas,
+         self._refrescar_ajustar, self._refrescar_probar)[n]()
+
+    def cerrar(self):
+        self.picker.temporizador.stop()
+        if self.c.modo_activo():
+            self.hacer(self.c.salir_modo)
+
+    # --- 1 · preparar --------------------------------------------------------------------------------
+
+    def _pagina_preparar(self, capa):
+        s = self._seccion(capa, "sec_mallas")
+        s.addWidget(estilo.etiqueta(t("mallas_ayuda"), "tenue", ajuste=True))
+        s.addWidget(_boton(t("reconocer_piezas"), self._detectar, "primario", t("reconocer_piezas_ayuda")))
+        self.campos_malla = {}
+        formulario = estilo.formulario()
+        for clave in PIEZAS + ("union",):
+            campo = QtWidgets.QLineEdit()
+            campo.setReadOnly(True)
+            campo.setPlaceholderText(t("sin_asignar"))
+            usar = _boton(t("usar_seleccion"), lambda k=clave: self._asignar(k), papel="icono")
+            quitar = QtWidgets.QToolButton()
+            quitar.setText("×")
+            quitar.setToolTip(t("quitar"))
+            quitar.clicked.connect(lambda *_, k=clave: self._quitar(k))
+            fila = _fila(campo, usar, quitar)
+            etiqueta = QtWidgets.QLabel(t("pieza_" + clave))
+            formulario.addRow(etiqueta, fila)
+            self.campos_malla[clave] = campo
+            if clave == "union":
+                fila.setToolTip(t("pieza_union_ayuda"))
+                self._avanzado(etiqueta)
+                self._avanzado(fila)
+        s.addLayout(formulario)
+
+        s = self._seccion(capa, "sec_estilo")
+        formulario = estilo.formulario()
+        self.combo_plantilla = QtWidgets.QComboBox()
+        for p in ("realista", "cartoon"):
+            self.combo_plantilla.addItem(t("plantilla_" + p), p)
+        self.combo_plantilla.currentIndexChanged.connect(
+            lambda *_: self.hacer(self.c.cambiar, plantilla=self.combo_plantilla.currentData()))
+        formulario.addRow(t("plantilla"), self.combo_plantilla)
+        self.combo_boca = QtWidgets.QComboBox()
+        for b in ("cerrada", "entreabierta"):
+            self.combo_boca.addItem(t("boca_" + b), b)
+        self.combo_boca.currentIndexChanged.connect(
+            lambda *_: self.hacer(self.c.cambiar, boca=self.combo_boca.currentData()))
+        self.combo_boca.setToolTip(t("boca_ayuda"))
+        formulario.addRow(t("boca"), self.combo_boca)
+        s.addLayout(formulario)
+
+        s = self._seccion(capa, "sec_comprobar")
+        s.addWidget(_boton(t("revisar"), self._revisar, "primario"))
+        self.capa_resultados = QtWidgets.QVBoxLayout()
+        self.capa_resultados.setSpacing(4)
+        s.addLayout(self.capa_resultados)
+
+    def _refrescar_preparar(self):
+        datos = self.hacer(self.c.datos) or {}
+        mallas = datos.get("mallas", {})
+        for clave, campo in self.campos_malla.items():
+            campo.setText(mallas.get(clave, ""))
+        for combo, valor in ((self.combo_plantilla, datos.get("plantilla")), (self.combo_boca, datos.get("boca"))):
+            i = combo.findData(valor)
+            if i >= 0 and i != combo.currentIndex():
+                combo.blockSignals(True)
+                combo.setCurrentIndex(i)
+                combo.blockSignals(False)
+
+    def _detectar(self):
+        piezas = self.hacer(self.c.detectar)
+        if piezas is None:
+            return
+        if piezas:
+            self.avisar(t("reconocidas", n=len(piezas), piezas=", ".join(t("pieza_" + k) for k in piezas)))
+        else:
+            self.avisar(t("ninguna_reconocida"), "aviso")
+        self._refrescar_preparar()
+
+    def _asignar(self, clave):
+        nombre = self.hacer(self.c.asignar, clave)
+        if nombre:
+            self.avisar(t("asignada", pieza=t("pieza_" + clave), nombre=nombre))
+        self._refrescar_preparar()
+
+    def _quitar(self, clave):
+        self.hacer(self.c.quitar, clave)
+        self._refrescar_preparar()
+
+    def _revisar(self):
+        resultados = self.hacer(self.c.revisar)
+        if resultados is None:
+            return
+        _limpiar(self.capa_resultados)
+        for r in resultados:
+            punto = estilo.punto(COLOR_ESTADO[r.estado], 9)
+            texto = estilo.etiqueta(t("{}_{}".format(r.clave, r.estado), **r.valores), None, ajuste=True)
+            widgets = [punto, texto, 1]
+            if r.arreglo and r.estado != "bien":
+                widgets.append(_boton(t("arreglar"), lambda q=r.arreglo: self._arreglar(q), papel="icono"))
+            self.capa_resultados.addWidget(_fila(*widgets))
+        malos = [r for r in resultados if r.estado == "error"]
+        if malos:
+            self.avisar(t("revisar_bloquea"), "aviso")
+        else:
+            self.avisar(t("revisar_ok"))
+        self._refrescar_preparar()
+
+    def _arreglar(self, que):
+        self.hacer(self.c.arreglar, que)
+        if not self.fallo:
+            self._revisar()
+
+    # --- 2 · guías -----------------------------------------------------------------------------------
+
+    def _pagina_guias(self, capa):
+        s = self._seccion(capa, "sec_colocar")
+        s.addWidget(estilo.etiqueta(t("guias_ayuda"), "tenue", ajuste=True))
+        s.addWidget(_boton(t("colocar_guias"), self._colocar, "primario"))
+        self.check_espejo = QtWidgets.QCheckBox(t("guias_espejo"))
+        self.check_espejo.setChecked(bool(self.c.ajustes["espejo_guias"]))
+        self.check_espejo.toggled.connect(lambda v: self.hacer(self.c.espejo_guias, v))
+        self.check_pegar = QtWidgets.QCheckBox(t("guias_pegar"))
+        self.check_pegar.setChecked(bool(self.c.ajustes["pegar_guias"]))
+        self.check_pegar.toggled.connect(lambda v: self.hacer(self.c.pegar_guias, v))
+        s.addWidget(self.check_espejo)
+        s.addWidget(self.check_pegar)
+
+        s = self._seccion(capa, "sec_lista_guias")
+        self.arbol_guias = QtWidgets.QTreeWidget()
+        self.arbol_guias.setHeaderHidden(True)
+        self.arbol_guias.setMinimumHeight(220)
+        self.arbol_guias.itemClicked.connect(self._guia_clic)
+        s.addWidget(self.arbol_guias)
+
+        s = self._seccion(capa, "sec_guias_archivo", avanzado=True)
+        s.addWidget(_fila(_boton(t("exportar_guias"), self._exportar_guias),
+                          _boton(t("importar_guias"), self._importar_guias), 1))
+
+    def _refrescar_guias(self):
+        self.arbol_guias.clear()
+        hay = bool(self.hacer(self.c.hay_guias))
+        zonas = self.hacer(self.c.guias_por_zona) or {}
+        for zona, claves in zonas.items():
+            padre = QtWidgets.QTreeWidgetItem([t("zona_" + zona)])
+            padre.setFlags(padre.flags() & ~Qt.ItemIsSelectable)
+            for clave in claves:
+                if clave.startswith("R_"):
+                    continue
+                texto = t("guia_" + clave[2:])
+                if clave.startswith("L_"):
+                    texto += " · " + t("lado_L")
+                hijo = QtWidgets.QTreeWidgetItem([texto])
+                hijo.setData(0, Qt.UserRole, clave)
+                hijo.setDisabled(not hay)
+                padre.addChild(hijo)
+            self.arbol_guias.addTopLevelItem(padre)
+        self.arbol_guias.expandAll()
+
+    def _guia_clic(self, item, _col):
+        clave = item.data(0, Qt.UserRole)
+        if clave:
+            self.hacer(self.c.seleccionar_guia, clave)
+
+    def _colocar(self):
+        if self.c.hay_guias() and not self._pregunta("colocar_guias", "colocar_guias_otra_vez"):
+            return
+        n = self.hacer(self.c.colocar_guias)
+        if n:
+            self.avisar(t("guias_colocadas", n=n))
+        self._refrescar_guias()
+
+    def _exportar_guias(self):
+        ruta, _ = QtWidgets.QFileDialog.getSaveFileName(self.padre_dialogos, t("exportar_guias"),
+                                                        os.path.join(self._carpeta(), "guias.json"), "JSON (*.json)")
+        if ruta and self.hacer(self.c.exportar_guias, ruta):
+            self.avisar(t("guardado_en", ruta=ruta))
+
+    def _importar_guias(self):
+        ruta, _ = QtWidgets.QFileDialog.getOpenFileName(self.padre_dialogos, t("importar_guias"), self._carpeta(),
+                                                        "JSON (*.json)")
+        if ruta and self.hacer(self.c.importar_guias, ruta):
+            self.avisar(t("guias_importadas"))
+            self._refrescar_guias()
+
+    # --- 3 · construir -------------------------------------------------------------------------------
+
+    def _pagina_construir(self, capa):
+        s = self._seccion(capa, "sec_modulos")
+        s.addWidget(estilo.etiqueta(t("modulos_ayuda"), "tenue", ajuste=True))
+        self.checks_modulo = {}
+        rejilla = QtWidgets.QGridLayout()
+        for i, m in enumerate(MODULOS):
+            ch = QtWidgets.QCheckBox(t("modulo_" + m))
+            ch.setToolTip(t("modulo_{}_ayuda".format(m)))
+            ch.toggled.connect(lambda *_: self._modulos_cambiados())
+            rejilla.addWidget(ch, i // 2, i % 2)
+            self.checks_modulo[m] = ch
+        s.addLayout(rejilla)
+
+        s = self._seccion(capa, "sec_construir")
+        self.estado_rig = estilo.etiqueta("", "tenue", ajuste=True)
+        s.addWidget(self.estado_rig)
+        self.boton_construir = _boton(t("construir"), self._construir, "primario")
+        s.addWidget(self.boton_construir)
+        self.boton_volver = _boton(t("volver_a_guias"), self._volver, ayuda=t("volver_a_guias_ayuda"))
+        self.boton_reconstruir = _boton(t("reconstruir"), self._reconstruir, ayuda=t("reconstruir_ayuda"))
+        s.addWidget(_fila(self.boton_volver, self.boton_reconstruir))
+        borrar = _boton(t("borrar_todo"), self._borrar_todo, "peligro")
+        s.addWidget(self._avanzado(_fila(borrar, 1)))
+
+    def _refrescar_construir(self):
+        datos = self.hacer(self.c.datos) or {}
+        modulos = datos.get("modulos", [])
+        for m, ch in self.checks_modulo.items():
+            ch.blockSignals(True)
+            ch.setChecked(m in modulos)
+            ch.blockSignals(False)
+        construido = bool(self.hacer(self.c.construido))
+        for ch in self.checks_modulo.values():
+            ch.setEnabled(not construido)
+        self.boton_construir.setEnabled(not construido)
+        self.boton_volver.setEnabled(construido)
+        self.boton_reconstruir.setEnabled(construido)
+        if construido:
+            self.estado_rig.setText(t("rig_construido"))
+        elif self.hacer(self.c.hay_guias):
+            self.estado_rig.setText(t("rig_listo"))
+        else:
+            self.estado_rig.setText(t("rig_sin_guias"))
+
+    def _modulos_cambiados(self):
+        self.hacer(self.c.poner_modulos, [m for m, ch in self.checks_modulo.items() if ch.isChecked()])
+
+    def _construir(self):
+        r = self.hacer(self.c.construir)
+        if r:
+            self.avisar(t("construido", **r))
+        self._refrescar_construir()
+
+    def _volver(self):
+        self.hacer(self.c.volver_a_guias)
+        if not self.fallo:
+            self.avisar(t("vuelto_a_guias"))
+        self._refrescar_construir()
+
+    def _reconstruir(self):
+        r = self.hacer(self.c.reconstruir)
+        if r:
+            self.avisar(t("reconstruido", **r))
+        self._refrescar_construir()
+
+    def _borrar_todo(self):
+        if self._pregunta("borrar_todo", "borrar_todo_seguro"):
+            self.hacer(self.c.borrar_todo)
+            if not self.fallo:
+                self.avisar(t("borrado_todo"))
+            self._refrescar_construir()
+
+    # --- 4 · formas ----------------------------------------------------------------------------------
+
+    def _pagina_formas(self, capa):
+        s = self._seccion(capa, "sec_formas")
+        s.addWidget(estilo.etiqueta(t("formas_ayuda"), "tenue", ajuste=True))
+        self.arbol_formas = QtWidgets.QTreeWidget()
+        self.arbol_formas.setColumnCount(2)
+        self.arbol_formas.setHeaderLabels([t("forma"), t("estado")])
+        self.arbol_formas.setMinimumHeight(240)
+        self.arbol_formas.itemSelectionChanged.connect(self._forma_elegida)
+        s.addWidget(self.arbol_formas)
+        self.boton_ver = _boton(t("ver_forma"), self._ver)
+        self.boton_ver.setCheckable(True)
+        self.boton_esculpir = _boton(t("esculpir"), self._esculpir, "primario")
+        self.boton_terminar = _boton(t("terminar"), self._terminar)
+        s.addWidget(_fila(self.boton_ver, self.boton_esculpir, self.boton_terminar))
+        self.boton_espejo_forma = _boton(t("espejo_forma"), self._espejo_forma, ayuda=t("espejo_forma_ayuda"))
+        self.boton_simetrizar = _boton(t("simetrizar"), self._simetrizar, ayuda=t("simetrizar_ayuda"))
+        self.boton_restablecer_forma = _boton(t("restablecer_forma"), self._restablecer_forma)
+        s.addWidget(_fila(self.boton_espejo_forma, self.boton_simetrizar, self.boton_restablecer_forma))
+        s = self._seccion(capa, "sec_formas_archivo", avanzado=True)
+        s.addWidget(_fila(_boton(t("exportar_formas"), self._exportar_formas),
+                          _boton(t("importar_formas"), self._importar_formas), 1))
+
+    def _forma_actual(self):
+        items = self.arbol_formas.selectedItems()
+        return items[0].data(0, Qt.UserRole) if items else None
+
+    def _refrescar_formas(self):
+        actual = self._forma_actual()
+        self.arbol_formas.blockSignals(True)
+        self.arbol_formas.clear()
+        zonas = {}
+        for nombre, zona, estado in self.hacer(self.c.formas) or []:
+            if zona not in zonas:
+                zonas[zona] = QtWidgets.QTreeWidgetItem([t("zona_" + zona), ""])
+                zonas[zona].setFlags(zonas[zona].flags() & ~Qt.ItemIsSelectable)
+                self.arbol_formas.addTopLevelItem(zonas[zona])
+            item = QtWidgets.QTreeWidgetItem([t("forma_" + nombre), t("estado_" + estado)])
+            item.setData(0, Qt.UserRole, nombre)
+            item.setForeground(1, QtGui.QBrush(QtGui.QColor(COLOR_FORMA.get(estado, "#9c9c9c"))))
+            zonas[zona].addChild(item)
+            if nombre == actual:
+                item.setSelected(True)
+        self.arbol_formas.expandAll()
+        self.arbol_formas.resizeColumnToContents(0)
+        self.arbol_formas.blockSignals(False)
+        if not zonas:
+            self.avisar(t("formas_sin_rig"), "tenue")
+        self._forma_elegida()
+
+    def _forma_elegida(self):
+        nombre = self._forma_actual()
+        edicion = self.hacer(self.c.en_edicion)
+        for b in (self.boton_ver, self.boton_esculpir, self.boton_simetrizar, self.boton_restablecer_forma):
+            b.setEnabled(bool(nombre) and not edicion)
+        lateral = bool(nombre) and nombre[-2:] in ("_L", "_R")
+        self.boton_espejo_forma.setEnabled(lateral and not edicion)
+        self.boton_simetrizar.setEnabled(bool(nombre) and not lateral and not edicion)
+        self.boton_terminar.setEnabled(bool(edicion))
+        self.boton_ver.blockSignals(True)
+        self.boton_ver.setChecked(False)
+        self.boton_ver.blockSignals(False)
+
+    def _ver(self):
+        nombre = self._forma_actual()
+        if nombre:
+            self.hacer(self.c.ver_forma, nombre, self.boton_ver.isChecked())
+
+    def _esculpir(self):
+        nombre = self._forma_actual()
+        if not nombre:
+            return
+        self.hacer(self.c.esculpir, nombre)
+        if not self.fallo:
+            self.avisar(t("esculpiendo", forma=t("forma_" + nombre)))
+        self._refrescar_formas()
+
+    def _terminar(self):
+        nombre = self.hacer(self.c.terminar)
+        if nombre:
+            self.avisar(t("forma_terminada", forma=t("forma_" + nombre)))
+        self._refrescar_formas()
+
+    def _espejo_forma(self):
+        nombre = self._forma_actual()
+        destino = self.hacer(self.c.espejar_forma, nombre) if nombre else None
+        if destino:
+            self.avisar(t("forma_espejada", origen=t("forma_" + nombre), destino=t("forma_" + destino)))
+        self._refrescar_formas()
+
+    def _simetrizar(self):
+        nombre = self._forma_actual()
+        if nombre:
+            self.hacer(self.c.simetrizar_forma, nombre)
+            if not self.fallo:
+                self.avisar(t("forma_simetrizada", forma=t("forma_" + nombre)))
+            self._refrescar_formas()
+
+    def _restablecer_forma(self):
+        nombre = self._forma_actual()
+        if nombre and self._pregunta("restablecer_forma", "restablecer_forma_seguro", forma=t("forma_" + nombre)):
+            self.hacer(self.c.restablecer_forma, nombre)
+            self._refrescar_formas()
+
+    def _exportar_formas(self):
+        ruta, _ = QtWidgets.QFileDialog.getSaveFileName(self.padre_dialogos, t("exportar_formas"),
+                                                        os.path.join(self._carpeta(), "formas.json"),
+                                                        "JSON (*.json)")
+        if ruta:
+            n = self.hacer(self.c.exportar_formas, ruta)
+            if n:
+                self.avisar(t("formas_exportadas", n=n, ruta=ruta))
+
+    def _importar_formas(self):
+        ruta, _ = QtWidgets.QFileDialog.getOpenFileName(self.padre_dialogos, t("importar_formas"), self._carpeta(),
+                                                        "JSON (*.json)")
+        if ruta:
+            cargadas = self.hacer(self.c.importar_formas, ruta)
+            if cargadas is not None:
+                self.avisar(t("formas_importadas", n=len(cargadas)))
+            self._refrescar_formas()
+
+    # --- 5 · ajustar ---------------------------------------------------------------------------------
+
+    def _pagina_ajustar(self, capa):
+        s = self._seccion(capa, "sec_pesos")
+        s.addWidget(estilo.etiqueta(t("pesos_ayuda"), "tenue", ajuste=True))
+        self.combo_influencia = QtWidgets.QComboBox()
+        s.addWidget(_fila(QtWidgets.QLabel(t("influencia")), self.combo_influencia, 1))
+        s.addWidget(_boton(t("pintar_pesos"), lambda: self.hacer(self.c.pintar_pesos,
+                                                                  self.combo_influencia.currentData()), "primario"))
+        s.addWidget(_fila(_boton(t("espejo_pesos"), self._espejo_pesos, ayuda=t("espejo_pesos_ayuda")),
+                          _boton(t("restablecer_pesos"), self._restablecer_pesos)))
+
+        s = self._seccion(capa, "sec_controles")
+        self.deslizador_tamano = QtWidgets.QSlider(Qt.Horizontal)
+        self.deslizador_tamano.setRange(30, 300)
+        self.deslizador_tamano.setValue(int(round(float(self.c.ajustes["tamano_controles"]) * 100)))
+        self.etiqueta_tamano = QtWidgets.QLabel()
+        self.deslizador_tamano.valueChanged.connect(
+            lambda v: self.etiqueta_tamano.setText("{} %".format(v)))
+        self.deslizador_tamano.sliderReleased.connect(
+            lambda: self.hacer(self.c.tamano_controles, self.deslizador_tamano.value() / 100.0))
+        self.etiqueta_tamano.setText("{} %".format(self.deslizador_tamano.value()))
+        s.addWidget(_fila(QtWidgets.QLabel(t("tamano_controles")), self.deslizador_tamano, self.etiqueta_tamano))
+
+        s = self._seccion(capa, "sec_reconstruir")
+        s.addWidget(estilo.etiqueta(t("reconstruir_ayuda"), "tenue", ajuste=True))
+        s.addWidget(_fila(_boton(t("volver_a_guias"), self._volver_desde_ajustar),
+                          _boton(t("reconstruir"), self._reconstruir)))
+
+    def _refrescar_ajustar(self):
+        actual = self.combo_influencia.currentData()
+        self.combo_influencia.clear()
+        for inf in self.hacer(self.c.influencias) or []:
+            self.combo_influencia.addItem(inf, inf)
+        i = self.combo_influencia.findData(actual)
+        if i >= 0:
+            self.combo_influencia.setCurrentIndex(i)
+
+    def _espejo_pesos(self):
+        self.hacer(self.c.espejar_pesos, "L")
+        if not self.fallo:
+            self.avisar(t("pesos_espejados"))
+
+    def _restablecer_pesos(self):
+        if self._pregunta("restablecer_pesos", "restablecer_pesos_seguro"):
+            self.hacer(self.c.restablecer_pesos)
+            if not self.fallo:
+                self.avisar(t("pesos_restablecidos"))
+
+    def _volver_desde_ajustar(self):
+        self._volver()
+        self.ir_a(1)
+
+    # --- 6 · probar ----------------------------------------------------------------------------------
+
+    def _pagina_probar(self, capa):
+        s = self._seccion(capa, "sec_expresiones")
+        self.picker = picker.PanelExpresiones(self.c)
+        self.picker.setMinimumHeight(260)
+        s.addWidget(self.picker)
+        self.check_clave = QtWidgets.QCheckBox(t("clave_al_soltar"))
+        self.check_clave.toggled.connect(lambda v: setattr(self.picker, "clave_al_soltar", v))
+        s.addWidget(_fila(self.check_clave, 1, _boton(t("panel_grande"), self.abrir_expresiones)))
+
+        s = self._seccion(capa, "sec_poses")
+        self.combo_zona = QtWidgets.QComboBox()
+        for z in ZONAS_POSE:
+            self.combo_zona.addItem(t("zona_" + (z or "toda")), z)
+        s.addWidget(_fila(QtWidgets.QLabel(t("aplicar_en")), self.combo_zona, 1))
+        self.lista_poses = QtWidgets.QListWidget()
+        self.lista_poses.setViewMode(QtWidgets.QListView.IconMode)
+        self.lista_poses.setFlow(QtWidgets.QListView.LeftToRight)
+        self.lista_poses.setResizeMode(QtWidgets.QListView.Adjust)
+        self.lista_poses.setMovement(QtWidgets.QListView.Static)
+        self.lista_poses.setGridSize(QtCore.QSize(92, 30))
+        self.lista_poses.setMinimumHeight(130)
+        self.lista_poses.itemDoubleClicked.connect(lambda *_: self._aplicar_pose(1.0))
+        s.addWidget(self.lista_poses)
+        self.deslizador_pose = QtWidgets.QSlider(Qt.Horizontal)
+        self.deslizador_pose.setRange(0, 100)
+        self.deslizador_pose.setValue(100)
+        self.etiqueta_pose = QtWidgets.QLabel("100 %")
+        self.deslizador_pose.sliderPressed.connect(self._empezar_pose)
+        self.deslizador_pose.valueChanged.connect(self._mover_pose)
+        self.deslizador_pose.sliderReleased.connect(self._soltar_pose)
+        s.addWidget(_fila(QtWidgets.QLabel(t("intensidad")), self.deslizador_pose, self.etiqueta_pose))
+        s.addWidget(_fila(_boton(t("aplicar_pose"), lambda: self._aplicar_pose(self.deslizador_pose.value() / 100.0),
+                                 "primario"),
+                          _boton(t("guardar_pose"), self._guardar_pose),
+                          self._avanzado(_boton(t("borrar_pose"), self._borrar_pose))))
+
+        s = self._seccion(capa, "sec_animar")
+        self.combo_zona_clave = QtWidgets.QComboBox()
+        for z in ZONAS_POSE:
+            self.combo_zona_clave.addItem(t("zona_" + (z or "toda")), z)
+        s.addWidget(_fila(QtWidgets.QLabel(t("zona")), self.combo_zona_clave, 1))
+        s.addWidget(_fila(_boton(t("poner_clave"), self._clave, "primario"),
+                          _boton(t("seleccionar_zona"), self._seleccionar),
+                          _boton(t("restablecer_zona"), self._restablecer)))
+        s.addWidget(_fila(_boton(t("espejar_pose"), lambda: self._hecho(self.c.espejar_pose, "pose_espejada")),
+                          _boton(t("copiar_izq_der"), lambda: self._hecho(self.c.copiar_lado, "lado_copiado", "L")),
+                          self._avanzado(_boton(t("copiar_der_izq"),
+                                                lambda: self._hecho(self.c.copiar_lado, "lado_copiado", "R")))))
+
+        s = self._seccion(capa, "sec_rango")
+        s.addWidget(estilo.etiqueta(t("rango_ayuda"), "tenue", ajuste=True))
+        s.addWidget(_fila(_boton(t("crear_rango"), self._rango), _boton(t("quitar_animacion"), self._quitar_anim)))
+
+    def _zonas(self, combo):
+        z = combo.currentData()
+        return None if z is None else [z]
+
+    def _refrescar_probar(self):
+        actual = self.lista_poses.currentItem().data(Qt.UserRole) if self.lista_poses.currentItem() else None
+        self.lista_poses.clear()
+        for nombre in self.hacer(self.c.poses) or []:
+            texto = t("pose_" + nombre) if not self.c.es_propia(nombre) else nombre
+            item = QtWidgets.QListWidgetItem(texto)
+            item.setData(Qt.UserRole, nombre)
+            item.setTextAlignment(Qt.AlignCenter)
+            if self.c.es_propia(nombre):
+                item.setForeground(QtGui.QBrush(QtGui.QColor("#8fc0e3")))
+            self.lista_poses.addItem(item)
+            if nombre == actual:
+                self.lista_poses.setCurrentItem(item)
+        self.picker.olvidar_rangos()
+
+    def _pose_actual(self):
+        item = self.lista_poses.currentItem()
+        if item is None:
+            self.avisar(t("elige_pose"), "aviso")
+            return None
+        return item.data(Qt.UserRole)
+
+    def _aplicar_pose(self, porcentaje):
+        nombre = self._pose_actual()
+        if nombre:
+            self.hacer(self.c.aplicar_pose, nombre, porcentaje, self._zonas(self.combo_zona), self.check_clave.isChecked())
+            self.picker.leer()
+
+    def _empezar_pose(self):
+        nombre = self._pose_actual()
+        if nombre:
+            self.hacer(self.c.empezar_pose, nombre, self._zonas(self.combo_zona))
+
+    def _mover_pose(self, valor):
+        self.etiqueta_pose.setText("{} %".format(valor))
+        if self.deslizador_pose.isSliderDown():
+            self.c.mover_pose(valor / 100.0)
+
+    def _soltar_pose(self):
+        self.hacer(self.c.terminar_pose, self.check_clave.isChecked())
+        self.picker.leer()
+
+    def _guardar_pose(self):
+        nombre, ok = QtWidgets.QInputDialog.getText(self.padre_dialogos, t("guardar_pose"), t("nombre_pose"))
+        nombre = (nombre or "").strip()
+        if ok and nombre:
+            n = self.hacer(self.c.guardar_pose, nombre)
+            if n:
+                self.avisar(t("pose_guardada", nombre=nombre, n=n))
+            self._refrescar_probar()
+
+    def _borrar_pose(self):
+        nombre = self._pose_actual()
+        if not nombre:
+            return
+        if not self.c.es_propia(nombre):
+            self.avisar(t("pose_incluida"), "aviso")
+            return
+        if self._pregunta("borrar_pose", "borrar_pose_seguro", nombre=nombre):
+            self.hacer(self.c.borrar_pose, nombre)
+            self._refrescar_probar()
+
+    def _hecho(self, funcion, clave, *args):
+        self.hacer(funcion, *args)
+        if not self.fallo:
+            self.avisar(t(clave))
+        self.picker.leer()
+
+    def _clave(self):
+        n = self.hacer(self.c.poner_clave, self._zonas(self.combo_zona_clave))
+        if n is not None:
+            self.avisar(t("claves_puestas", n=n))
+
+    def _seleccionar(self):
+        ctrls = self.hacer(self.c.seleccionar, self._zonas(self.combo_zona_clave))
+        if ctrls is not None:
+            self.avisar(t("seleccionados", n=len(ctrls)))
+
+    def _restablecer(self):
+        self.hacer(self.c.restablecer, self._zonas(self.combo_zona_clave), self.check_clave.isChecked())
+        self.picker.leer()
+
+    def _rango(self):
+        r = self.hacer(self.c.animacion_rango)
+        if r:
+            self.avisar(t("rango_creado", inicio=r[0], fin=r[1]))
+
+    def _quitar_anim(self):
+        if self._pregunta("quitar_animacion", "quitar_animacion_seguro"):
+            self.hacer(self.c.quitar_animacion)
+            self.picker.leer()
+
+    def abrir_expresiones(self):
+        """Panel de expresiones grande en su propia ventana."""
+        ventana = getattr(self, "_ventana_expresiones", None)
+        if ventana is None:
+            ventana = QtWidgets.QDialog(self.padre_dialogos)
+            ventana.setWindowTitle(t("panel_expresiones"))
+            estilo.aplicar(ventana, OBJETO + "Expresiones")
+            capa = QtWidgets.QVBoxLayout(ventana)
+            grande = picker.PanelExpresiones(self.c)
+            grande.setMinimumSize(380, 470)
+            capa.addWidget(grande)
+            ventana.picker = grande
+            self._ventana_expresiones = ventana
+        ventana.picker.clave_al_soltar = self.check_clave.isChecked()
+        ventana.show()
+        ventana.raise_()
+        return ventana

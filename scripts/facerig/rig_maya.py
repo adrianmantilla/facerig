@@ -31,6 +31,16 @@ def _joint(nombre, posicion, padre, radio):
     return j
 
 
+def _etiquetar(j):
+    """Lado y nombre del joint, para que el espejo de pesos empareje L con R."""
+    corto = j.split("|")[-1]
+    lado = {"L_": 1, "R_": 2}.get(corto[:2], 0)
+    cmds.setAttr(j + ".side", lado)
+    cmds.setAttr(j + ".type", 18)  # otro
+    base = corto[2:] if corto[:2] in ("L_", "R_", "C_") else corto
+    cmds.setAttr(j + ".otherType", base.replace("_jnt", ""), type="string")
+
+
 def _color(nodo, rgb):
     for forma in cmds.listRelatives(nodo, shapes=True, fullPath=True) or []:
         cmds.setAttr(forma + ".overrideEnabled", 1)
@@ -114,6 +124,8 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
                 p = tuple(a[k] + (b[k] - a[k]) * t for k in range(3))
                 padre = _joint("C_lengua{:02d}_jnt".format(i + 1), p, padre, radio * 0.6)
                 lengua_j.append(padre)
+        for j in cmds.listRelatives(rig, allDescendents=True, type="joint", fullPath=True) or []:
+            _etiquetar(j)
         cmds.setAttr(rig + ".visibility", 0)
 
         # formas (antes que el skin)
