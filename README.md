@@ -37,6 +37,18 @@ en Formas, línea de tiempo en Probar) y al salir devuelve tu disposición. En m
 de paso; en **Avanzado** con el botón *Visores del paso*, y aparecen las opciones de más (unión al cuerpo, archivos de
 guías y formas, copiar derecha → izquierda, borrar FaceRig de la escena).
 
+## Capturas
+
+Probado en Maya 2027 con una cabeza de ejemplo (en `docs/capturas/` están todas).
+
+| Guías colocadas solas | Panel del paso Probar | Panel de expresiones |
+|---|---|---|
+| ![Guías](docs/capturas/2_guias_frente.jpg) | ![Probar](docs/capturas/6_probar.png) | ![Expresiones](docs/capturas/6_panel_grande.png) |
+
+| Alegría | Sorpresa | Boca abierta |
+|---|---|---|
+| ![Alegría](docs/capturas/6_alegria_frente.jpg) | ![Sorpresa](docs/capturas/6_sorpresa_frente.jpg) | ![Boca abierta](docs/capturas/6_boca_abierta_frente.jpg) |
+
 ## Qué crea en la escena
 
 | Nombre | Qué es |

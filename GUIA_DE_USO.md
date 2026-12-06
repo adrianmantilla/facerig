@@ -67,6 +67,10 @@ Cada forma nace aproximada para que el rig funcione desde el principio. Para mej
 
 **Ver al 100 %** enseña la forma sin moverla desde su control. **Restablecer** vuelve a la forma de partida.
 
+El **correctivo de boca abierta** entra solo cuando abres la mandíbula del todo: arregla las comisuras y la garganta.
+Si con la boca muy abierta queda un rincón marcado entre la papada y el cuello, o las comisuras se ven raras,
+esculpe esa forma y comprueba el resultado abriendo la boca con el control de la mandíbula.
+
 En Avanzado, **Exportar formas** guarda todas en un archivo para cargarlas en otra cabeza con la misma topología.
 
 ## 5 · Ajustar
