@@ -1,0 +1,106 @@
+# Guía de uso de FaceRig
+
+FaceRig lleva de la malla de una cabeza a una cara animable en seis pasos. Abre **FaceRig › Panel FaceRig**: arriba
+están los pasos, debajo una línea de ayuda y abajo los botones *Anterior* y *Siguiente*. El panel recuerda en la
+escena en qué paso ibas.
+
+Pulsa **Entrar en Modo FaceRig** para que Maya coloque los visores de cada paso. Al salir vuelve tu disposición.
+
+## Antes de empezar: el modelo
+
+| Requisito | Por qué |
+|---|---|
+| Mirando a +Z, Y arriba, centrado en X = 0, en centímetros | Las guías y el espejo cuentan con esos ejes. |
+| Sin historial, transformaciones congeladas, pivote en el origen | El paso 1 lo arregla con un botón. |
+| Expresión neutra, ojos abiertos | Las formas se miden desde la cara en reposo. |
+| Labios separados, con interior de boca | Si los labios comparten vértices, la boca no se puede abrir. |
+| Ojos como mallas aparte | Giran con sus joints y los párpados se cierran sobre ellos. |
+| Topología simétrica (muy recomendada) | Para copiar formas y pesos de un lado al otro vértice a vértice. Sin ella se hace por proximidad. |
+| Quads, bucles alrededor de ojos y boca, 5.000–20.000 caras | Deforma mejor. |
+
+Dientes y lengua son opcionales. Si la boca del modelo está un poco abierta (2–4 mm), elige *Entreabierta*: el rig
+crea la forma **Cerrar labios** activada en reposo y la boca se ve cerrada.
+
+## 1 · Preparar
+
+1. Selecciona las mallas de la cara (o nada, para buscar en toda la escena) y pulsa **Reconocer piezas**. Revisa lo
+   que ha encontrado y corrige con **Usar selección** lo que falte.
+2. Elige la **plantilla**: *Realista* o *Cartoon* (cejas más cerca de los ojos, boca más ancha).
+3. Pulsa **Revisar la cabeza**. Verde: bien. Ámbar: se puede seguir, pero mejor arreglarlo (muchos tienen botón
+   *Arreglar*). Rojo: hay que arreglarlo antes de construir.
+
+En modo Avanzado puedes indicar la **Unión al cuerpo**: el joint o control de la cabeza del rig del cuerpo. El rig
+facial lo seguirá.
+
+## 2 · Guías
+
+1. Pulsa **Colocar guías automáticamente**. Salen solas a partir de la cabeza, los ojos y los bordes de labios y
+   párpados.
+2. Muévelas en el visor. Con **Espejo** solo se mueven las del lado izquierdo del personaje (a la derecha en la vista
+   frontal); las grises del otro lado siguen en espejo. Con **Pegar a la piel**, las guías de la superficie se
+   deslizan sobre ella.
+3. Haz clic en una guía de la lista para seleccionarla en la escena.
+
+Las importantes: el **pivote de la mandíbula** va dentro de la cabeza, delante de la oreja; las **comisuras**, justo en
+la esquina de los labios; el **centro del ojo**, en el centro de la esfera del ojo.
+
+En Avanzado, **Exportar guías** guarda un archivo que se puede cargar en otra cabeza (se ajusta a su tamaño).
+
+## 3 · Construir
+
+Marca las piezas que quieras y pulsa **Construir el rig**. Se crean los joints, los pesos iniciales, las formas de
+partida y los controles. Ya se puede animar.
+
+¿Una guía mal puesta? **Volver a guías** quita el rig (guardando lo que hayas pintado y esculpido), mueve la guía y
+vuelve a construir.
+
+## 4 · Formas
+
+Cada forma nace aproximada para que el rig funcione desde el principio. Para mejorarla:
+
+1. Elígela en la lista y pulsa **Esculpir**. La cara se pone en reposo y la forma al 100 %.
+2. Escúlpela con las herramientas de Maya (Sculpt, Grab, Smooth…). En Modo FaceRig tienes al lado la cabeza neutra
+   para comparar.
+3. Pulsa **Terminar**. La forma vuelve a su control y queda como *esculpida*.
+4. Si es de un lado (sonrisa · izq.), **Copiar al otro lado** la pasa al derecho. Si es central (fruncir), puedes
+   **Simetrizar** desde la izquierda.
+
+**Ver al 100 %** enseña la forma sin moverla desde su control. **Restablecer** vuelve a la forma de partida.
+
+En Avanzado, **Exportar formas** guarda todas en un archivo para cargarlas en otra cabeza con la misma topología.
+
+## 5 · Ajustar
+
+- **Pintar pesos**: elige la influencia (por ejemplo `C_mandibula_jnt`) y pinta con la herramienta de Maya.
+- **Espejo de pesos** copia los del lado izquierdo al derecho.
+- **Pesos iniciales** vuelve al reparto por regiones.
+- **Tamaño** cambia el tamaño de las curvas de los controles (no mueve nada).
+- **Reconstruir** rehace el rig con las guías actuales y devuelve los pesos y las formas.
+
+## 6 · Probar y animar
+
+- **Panel de expresiones**: arrastra un punto para mover su control; clic para seleccionarlo en Maya (Mayús añade);
+  doble clic para devolverlo al reposo. *Poner clave al soltar* anima mientras arrastras. *Panel grande* lo abre en
+  su propia ventana.
+- **Poses**: elige una, la zona (toda la cara, boca, ojos…) y arrastra **Intensidad** para mezclarla con lo que
+  hay. *Aplicar* la pone desde el reposo. *Guardar pose…* añade la cara actual a *Mis poses*.
+- **Animar**: *Poner clave* a todos los controles de una zona, *Seleccionar* la zona, *Restablecer* la zona,
+  *Espejar pose* (la pasa al otro lado) y *Copiar izq. → der.*
+- **Animación de rango**: pone en la línea de tiempo abrir la boca, parpadear, alegría, sorpresa, enfado y visemas
+  para revisar cómo deforma la cara. *Quitar animación* borra las claves de la cara.
+
+Los párpados tienen tres atributos en su control: **parpadeo** (0 abierto, 1 cerrado), **altura del cierre** (dónde se
+juntan los párpados) y **seguimiento** (cuánto siguen a la mirada).
+
+## Atajos
+
+En el Editor de atajos (*Custom Scripts › FaceRig*) puedes poner tecla a: abrir el panel, el panel de expresiones,
+seleccionar los controles de la cara, poner clave a toda la cara, restablecer la cara y espejar la pose.
+
+## Si algo falla
+
+- **«La cara no mira hacia +Z»**: gira la cabeza y los ojos para que miren a +Z y congela.
+- **La boca no se abre bien**: revisa que los labios no compartan vértices y mueve el pivote de la mandíbula (paso 2)
+  más atrás y arriba, delante de la oreja.
+- **El párpado atraviesa el ojo**: baja *altura del cierre* o retoca los pesos de los joints `parpadoSup`/`parpadoInf`.
+- **Quiero empezar de cero**: en Avanzado, paso 3, *Borrar FaceRig de la escena*. Las mallas quedan como estaban.

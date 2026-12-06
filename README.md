@@ -1,2 +1,79 @@
-# facerig
-FaceRig: rigs faciales para Maya (joints + blendshapes)
+# FaceRig
+
+Rig facial para Autodesk Maya (2026 y 2027, Mac y Windows) en seis pasos guiados: de la malla de la cabeza a una
+cara lista para animar. Es **híbrido**: joints donde algo gira (mandíbula, ojos, párpados, lengua) y blendshapes donde
+la piel cambia de forma (boca, cejas, mejillas, nariz). Se anima desde los controles de la cara o desde un panel de
+expresiones, y se puede reconstruir sin perder los pesos pintados ni las formas esculpidas.
+
+*English summary: FaceRig builds a hybrid facial rig in Maya (joints for jaw, eyes, eyelids and tongue; blendshapes for
+mouth, brows, cheeks and nose) in six guided steps: prepare the meshes, place ~30 guides (auto-placed, mirrored and
+snapped to the skin), build, refine the generated starting shapes with Maya's sculpt tools, adjust weights and
+controls, and test. On-face controls plus an expression panel with 2D sliders, a pose library applied by percentage
+and by zone, keys by zone, pose mirroring and a range-of-motion animation. Rebuild keeps painted weights and sculpted
+shapes. Native nodes and Python only. Spanish UI, ready for translation. MIT licence.*
+
+## Instalar
+
+1. Descarga o clona esta carpeta y déjala donde vaya a quedarse (por ejemplo `Documentos/maya/FACERIG`).
+2. Abre Maya y arrastra `instalar.py` desde el Finder o el Explorador hasta el visor.
+3. Aparece el menú **FaceRig**. Se carga solo cada vez que abres Maya.
+
+Para desinstalar, borra `facerig.mod` de la carpeta `modules` de tus preferencias de Maya (la ruta sale en el
+Script Editor al instalar).
+
+## Los seis pasos
+
+| Paso | Qué hace |
+|---|---|
+| **1 · Preparar** | *Reconocer piezas* busca la cabeza, los ojos, los dientes y la lengua (por el nombre o por su forma y su sitio). *Revisar* comprueba historial, transformaciones, pivote, centrado, escala, orientación, simetría, densidad, n-gons y si la boca está cerrada o entreabierta; lo que se puede arreglar tiene botón. Plantilla realista o cartoon. |
+| **2 · Guías** | Unas 30 guías colocadas solas a partir de la cabeza, los ojos, el borde de los labios y de los párpados. Se mueven las del lado izquierdo del personaje: las del derecho van en espejo, y las de la piel se deslizan pegadas a ella. Se pueden exportar e importar entre cabezas. |
+| **3 · Construir** | Joints, `skinCluster` con pesos iniciales por regiones, `blendShape` con las formas de partida (antes del skin, para que las formas viajen con la mandíbula), controles en la cara y conjuntos de selección por zona. Todo en `facerig_GRP`. *Volver a guías* lo quita guardando pesos y formas. |
+| **4 · Formas** | Lista por zonas con su estado (de partida, esculpida, en espejo, importada). *Esculpir* abre la forma en el modo de edición del blendShape con la cara en reposo; *Terminar* la cierra. Copiar al otro lado, simetrizar, restablecer, exportar e importar. |
+| **5 · Ajustar** | Pintar pesos con la influencia elegida, espejo de pesos, volver a los pesos iniciales y tamaño de los controles. *Reconstruir* rehace el rig con las guías nuevas y devuelve lo pintado y lo esculpido. |
+| **6 · Probar** | Panel de expresiones (la cara dibujada con deslizadores 2D), biblioteca de poses (alegría, sorpresa, tristeza, enfado, miedo, asco y visemas) con porcentaje y por zona, *Mis poses*, clave por zona, espejar y copiar de un lado a otro, restablecer y animación de rango en la línea de tiempo. |
+
+**Modo FaceRig** reparte los visores de Maya según el paso (cámara frontal de la cara en Guías, cabeza neutra al lado
+en Formas, línea de tiempo en Probar) y al salir devuelve tu disposición. En modo **Sencillo** cambia solo al cambiar
+de paso; en **Avanzado** con el botón *Visores del paso*, y aparecen las opciones de más (unión al cuerpo, archivos de
+guías y formas, copiar derecha → izquierda, borrar FaceRig de la escena).
+
+## Qué crea en la escena
+
+| Nombre | Qué es |
+|---|---|
+| `facerig_GRP` | Grupo del rig: `facerig_rig_GRP` (joints, ocultos) y `facerig_controles_GRP`. |
+| `C_mandibula_jnt`, `L_ojo_jnt`, `L_parpadoSup_jnt`, `C_lengua01_jnt`… | Joints. Prefijo `L_` (izquierda del personaje, +X), `R_` o `C_`. |
+| `C_mandibula_CTRL`, `L_comisura_CTRL`, `C_mirada_CTRL`… | Controles. Los canales van de -1 a 1; azul izquierda, rojo derecha, amarillo centro. |
+| `facerig_formas` | El blendShape, con formas `sonrisa_L`, `fruncir_O`, `vis_A`… |
+| `facerig_skin` | El skinCluster de la cabeza. |
+| `facerig_boca_SET`, `facerig_ojos_SET`… | Controles por zona. |
+| `facerig_guias_GRP` | Guías (`L_ceja_med_guia`…), ocultas mientras el rig está construido. |
+| `facerig_datos` | Nodo con el proyecto (mallas, plantilla, guías, estado de cada forma) para retomarlo al reabrir. |
+
+Los nodos auxiliares se llaman `frn_*`. Solo se usan nodos de Maya: el rig se abre sin el plugin.
+
+## Lo que necesita el modelo
+
+Polígonos limpios mirando a +Z con Y arriba, centrado en X = 0 y en centímetros; expresión neutra con los ojos
+abiertos; labios separados (sin vértices compartidos) con interior de boca; ojos como mallas aparte. Muy
+recomendable: topología simétrica y bucles alrededor de ojos y boca, entre 5.000 y 20.000 caras. Con la boca
+entreabierta se crea la forma *Cerrar labios* activada en reposo. Más detalle en la [guía de uso](GUIA_DE_USO.md).
+
+## Ajustes
+
+En `<preferencias de Maya>/facerig/ajustes.json`: modo sencillo o avanzado, plantilla, si el Modo FaceRig cambia los
+visores solo, espejo y pegado de guías, tamaño de los controles y carpeta de datos (*Mis poses*, guías y formas
+exportadas).
+
+## Para desarrollar
+
+```
+python -m pytest tests                                  # lógica y panel sin Maya (PySide6 para las del panel)
+mayapy herramientas/prueba_maya.py [escena.mb]          # dentro de Maya, de las mallas al rig y vuelta
+```
+
+La lógica que no necesita Maya (guías, pesos, formas de partida, espejo, controles, poses, comprobaciones) está en
+módulos aparte de los que hablan con Maya (`*_maya.py`) y del panel (`panel.py`, `picker.py`), que solo habla con
+`api.Controlador`.
+
+Licencia MIT.
