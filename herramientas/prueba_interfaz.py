@@ -70,8 +70,21 @@ def main():
                            showOrnaments=False, widthHeight=(ancho, alto), percent=100, offScreen=True)
             if camara:
                 cmds.modelPanel(panel, edit=True, camera=anterior)
+            comprobar(not en_blanco(os.path.join(SALIDA, nombre + ".png")), "foto {} con imagen".format(nombre))
         except Exception as error:
             log("  (sin foto {}: {})".format(nombre, error))
+
+    def en_blanco(ruta):
+        """¿La imagen es de un solo color? (pasa si el visor se queda sin memoria gráfica)"""
+        from facerig.qt import QtGui
+        img = QtGui.QImage(ruta)
+        if img.isNull():
+            return True
+        colores = set()
+        for j in range(8):
+            for i in range(8):
+                colores.add(img.pixel(int((i + 0.5) * img.width() / 8), int((j + 0.5) * img.height() / 8)))
+        return len(colores) <= 1
 
     try:
         log("Maya {} - {}".format(cmds.about(version=True), cmds.about(operatingSystem=True)))

@@ -286,27 +286,30 @@ def _skin_fijo(malla, joint):
 def _pin_piel(cabeza, grupo):
     """proximityPin sobre la cabeza ya deformada, y el grupo donde cuelgan los controles pegados."""
     pin = _nodo("proximityPin", "piel_pin")
-    cmds.connectAttr(malla_maya.forma_original(cabeza) + ".outMesh", pin + ".originalGeometry")
+    original = malla_maya.forma_original(cabeza)
+    cmds.connectAttr(original + ".outMesh", pin + ".originalGeometry")
     cmds.connectAttr(malla_maya.forma_de(cabeza) + ".worldMesh[0]", pin + ".deformedGeometry")
     g = cmds.createNode("transform", name=PIEL, parent=grupo)
     cmds.setAttr(g + ".inheritsTransform", 0)  # el pin ya da posiciones del mundo
-    return {"nodo": pin, "grupo": g, "n": 0}
+    return {"nodo": pin, "grupo": g, "n": 0, "malla": om.MFnMesh(malla_maya.dag(original))}
 
 
 def _pegar(nombre, posicion, pin):
-    """Grupo que sigue a la piel en ``posicion``. Solo la posición: si siguiera el giro de la piel,
-    los controles se torcerían cuando la piel se estira. Devuelve el grupo."""
+    """Grupo que sigue al punto de la piel más cercano a ``posicion``. Solo la posición del punto:
+    si siguiera el giro de la piel, los controles se torcerían y, como van algo separados de la
+    cara, se moverían más que ella. Devuelve el grupo y el desfase del control respecto al punto."""
     i = pin["n"]
     pin["n"] += 1
+    q, _ = pin["malla"].getClosestPoint(om.MPoint(*posicion), om.MSpace.kObject)  # cabeza congelada
     g = cmds.createNode("transform", name=nombre + "_PIEL", parent=pin["grupo"])
-    m = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, posicion[0], posicion[1], posicion[2], 1.0]
+    m = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, q.x, q.y, q.z, 1.0]
     cmds.setAttr("{}.inputMatrix[{}]".format(pin["nodo"], i), m, type="matrix")
     solo = _nodo("pickMatrix", nombre + "_piel_pick")
     for canal in ("useRotate", "useScale", "useShear"):
         cmds.setAttr("{}.{}".format(solo, canal), 0)
     cmds.connectAttr("{}.outputMatrix[{}]".format(pin["nodo"], i), solo + ".inputMatrix")
     cmds.connectAttr(solo + ".outputMatrix", g + ".offsetParentMatrix")
-    return g
+    return g, (posicion[0] - q.x, posicion[1] - q.y, posicion[2] - q.z)
 
 
 def _anular(c):
@@ -354,14 +357,18 @@ def _crear_controles(definidos, grupo, jc, jm, lengua_j, tamano, pin=None):
         u = d["unidad"]
         posicion = d["posicion"]
         pegado = pin is not None and controles.en_piel(d)
-        padre = _pegar(nombre, posicion, pin) if pegado else contenedor(d["sigue"])
+        if pegado:
+            padre, desfase = _pegar(nombre, posicion, pin)
+        else:
+            padre = contenedor(d["sigue"])
         if d["zona"] == "lengua":
             posicion = cmds.xform(lengua_j[lengua_i], q=True, ws=True, t=True)
             if lengua_i > 0:
                 padre = "C_lengua{:02d}_CTRL".format(lengua_i)
             lengua_i += 1
         ofs = cmds.createNode("transform", name=nombres.desfase(nombre), parent=padre)
-        if pegado:  # el grupo de la piel ya está en su sitio
+        if pegado:  # el grupo de la piel está en el punto de la piel; el control, algo separado
+            cmds.setAttr(ofs + ".translate", desfase[0], desfase[1], desfase[2], type="double3")
             cmds.setAttr(ofs + ".scale", u, u, u, type="double3")
         else:
             cmds.xform(ofs, worldSpace=True, translation=posicion)
