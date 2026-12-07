@@ -13,9 +13,9 @@ Pulsa **Entrar en Modo FaceRig** para que Maya coloque los visores de cada paso.
 | Mirando a +Z, Y arriba, centrado en X = 0, en centímetros | Las guías y el espejo cuentan con esos ejes. |
 | Sin historial, transformaciones congeladas, pivote en el origen | El paso 1 lo arregla con un botón. |
 | Expresión neutra, ojos abiertos | Las formas se miden desde la cara en reposo. |
-| Labios separados, con interior de boca | Si los labios comparten vértices, la boca no se puede abrir. |
+| Labios separados, con interior de boca | Si los labios comparten vértices, la boca no se puede abrir. Si falta el interior, el paso 1 lo crea. |
 | Ojos como mallas aparte | Giran con sus joints y los párpados se cierran sobre ellos. |
-| Topología simétrica (muy recomendada) | Para copiar formas y pesos de un lado al otro vértice a vértice. Sin ella se hace por proximidad. |
+| Topología simétrica (muy recomendada) | Para copiar formas y pesos de un lado al otro vértice a vértice. Sin ella se hace por proximidad. El paso 1 puede simetrizarla. |
 | Quads, bucles alrededor de ojos y boca, 5.000–20.000 caras | Deforma mejor. |
 
 Dientes y lengua son opcionales. Si la boca del modelo está un poco abierta (2–4 mm), elige *Entreabierta*: el rig
@@ -27,7 +27,27 @@ crea la forma **Cerrar labios** activada en reposo y la boca se ve cerrada.
    que ha encontrado y corrige con **Usar selección** lo que falte.
 2. Elige la **plantilla**: *Realista* o *Cartoon* (cejas más cerca de los ojos, boca más ancha).
 3. Pulsa **Revisar la cabeza**. Verde: bien. Ámbar: se puede seguir, pero mejor arreglarlo (muchos tienen botón
-   *Arreglar*). Rojo: hay que arreglarlo antes de construir.
+   *Arreglar*). Rojo: hay que arreglarlo antes de construir. Con varios arreglos pendientes sale **Arreglar todo**,
+   que los hace en orden.
+
+### Cabezas generadas (imagen → 3D) o escaneadas
+
+Suelen traer problemas que no se ven hasta que la cara se mueve. *Revisar* los busca y *Arreglar* los corrige:
+
+| Aviso | Qué hace *Arreglar* |
+|---|---|
+| Agujeros y caras de más | Quita las caras sobrantes (aristas con tres caras) y tapa los agujeros pequeños. No toca la boca, los párpados ni el cuello. |
+| Simetría | Conserva la mitad izquierda del personaje (+X) y la refleja. La textura queda en espejo. Así las guías, las formas y los pesos del lado derecho casan con la malla. |
+| Normales bloqueadas o aristas duras | Las desbloquea y suaviza: si no, al deformar se ven facetas y costuras. |
+| Ojos que atraviesan los párpados | Pone los ojos en espejo y los mete lo justo (primero hacia la nariz, luego hacia atrás y, si hace falta, un poco más pequeños) para que el párpado no se meta en el ojo al parpadear. |
+| Hueco entre el párpado y el ojo | Cierra el párpado por dentro hasta el ojo (la *cuenca*), para que no se vea el interior de la cabeza. |
+| Boca sin interior | Crea un saco cosido al borde de los labios que abarca dientes y lengua, con su propio material rojo oscuro. Al abrir la boca ya no se ve el hueco. |
+| Escala rara | Lo escala todo a 30 cm de alto desde el origen. |
+
+Estos arreglos cambian la malla y no se deshacen con Ctrl+Z: la primera vez se guarda una copia de cada pieza en
+`originales_facerig_GRP` (oculto). Hay que hacerlos antes de colocar las guías. Lo que FaceRig añade por dentro
+(saco de la boca y cuencas) queda marcado en `interior_boca_SET` e `interior_ojos_SET` y no cuenta como borde de los
+labios ni de los párpados, que se siguen reconociendo igual.
 
 En modo Avanzado puedes indicar la **Unión al cuerpo**: el joint o control de la cabeza del rig del cuerpo. El rig
 facial lo seguirá.
@@ -86,6 +106,16 @@ Además de los controles de siempre, el rig trae:
   cuello, para miedo o esfuerzo). Son controles finos: se ocultan con *Detalle*.
 - **Mirada fija en el mundo**: el control de la mirada tiene **sigue cabeza** (1 por defecto). A 0, los ojos se quedan
   mirando al mismo sitio aunque la cabeza gire: lo natural al animar.
+- **Apretar los ojos** (atributo *apretar* del párpado, y *Apretar ojos* en el panel Probar): sube el párpado de abajo
+  y la mejilla, baja la ceja por el centro y arruga el lado del ojo. Para la risa fuerte, el llanto, la rabia o el
+  dolor. Con el ojo cerrado no añade nada.
+- **Inclinar la ceja** (girar el control grande de la ceja en Z, o el tirador redondo junto a la ceja en el panel):
+  sube el lado de fuera y baja el de dentro, o al revés. Para la tristeza (dentro arriba) y la rabia (dentro abajo).
+  Cada tramo de la ceja (dentro, medio, fuera) además sube **y baja** por separado.
+- **Comisura hacia dentro o hacia fuera** (el control de la comisura en Z, o el raíl vertical junto a ella en el
+  panel): la mete en la mejilla (el hoyuelo de la sonrisa contenida, el desprecio) o la saca.
+- **Apretar los labios** (atributo del control de la boca, *Apretar labios* en el panel): los labios se juntan y se
+  adelgazan, con el mentón un poco arriba. Para la concentración, la rabia contenida o el disgusto.
 
 Y tres piezas que se marcan aparte en *Piezas del rig*:
 
@@ -148,7 +178,10 @@ En Avanzado, **Exportar formas** guarda todas en un archivo para cargarlas en ot
 - **Boca**: *Labios pegajosos*, *Fruncir O* y *Fruncir U* mueven esos atributos del control de la boca.
 - **Ojos**: *Mirada sigue a la cabeza* y, con los extras cartoon, *Pupila* y *Tamaño del ojo* (los dos ojos a la vez).
 - **Poses**: cada una con su miniatura. Elige una, la zona (toda la cara, boca, ojos…) y arrastra **Intensidad** para mezclarla con lo que
-  hay. *Aplicar* la pone desde el reposo. *Guardar pose…* añade la cara actual a *Mis poses*.
+  hay. *Aplicar* la pone desde el reposo. *Guardar pose…* añade la cara actual a *Mis poses*. Además de las seis
+  emociones básicas y los visemas trae **risa, grito, terror, rabia, mueca, puchero, llanto, aburrimiento,
+  concentración y vergüenza**, y cuatro **asimétricas**: **guiño, picardía, duda y desprecio** (*Espejar pose* las
+  pasa al otro lado).
 - **Animar**: *Poner clave* a todos los controles de una zona, *Seleccionar* la zona, *Restablecer* la zona,
   *Espejar pose* (la pasa al otro lado) y *Copiar izq. → der.*
 - **Animación de rango**: pone en la línea de tiempo abrir la boca, parpadear, alegría, sorpresa, enfado y visemas
@@ -165,6 +198,9 @@ seleccionar los controles de la cara, poner clave a toda la cara, restablecer la
 ## Si algo falla
 
 - **«La cara no mira hacia +Z»**: gira la cabeza y los ojos para que miren a +Z y congela.
+- **«Este arreglo cambia la malla»**: los arreglos de malla del paso 1 se hacen antes de las guías. Quita guías y rig
+  con *Borrar FaceRig de la escena*, arregla y vuelve a colocar las guías.
+- **Quiero la malla de antes de los arreglos**: está oculta en `originales_facerig_GRP` (`<nombre>_original`).
 - **La boca no se abre bien**: revisa que los labios no compartan vértices y mueve el pivote de la mandíbula (paso 2)
   más atrás y arriba, delante de la oreja.
 - **El párpado atraviesa el ojo**: baja *altura del cierre* o retoca los pesos de los joints `parpadoSup`/`parpadoInf`.

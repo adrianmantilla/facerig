@@ -19,6 +19,7 @@ def _base(cabeza):
     if malla_maya.tiene_historial(t):
         cmds.delete(t, constructionHistory=True)
     if not malla_maya.congelada(t):
+        malla_maya.soltar_animacion(t)
         cmds.makeIdentity(t, apply=True, translate=True, rotate=True, scale=True, normal=0)
     return t
 
@@ -49,6 +50,7 @@ def escala(piezas, altura=ALTURA):
     f = altura / max(y1 - y0, 1e-6)
     for p in piezas:
         t = malla_maya.transform_de(p)
+        malla_maya.soltar_animacion(t)
         cmds.scale(f, f, f, t, pivot=(0, 0, 0), relative=True)
         cmds.makeIdentity(t, apply=True, translate=True, rotate=True, scale=True, normal=0)
         cmds.xform(t, worldSpace=True, pivots=(0, 0, 0))
@@ -59,6 +61,7 @@ def _mover_ojo(nombre, antes, despues):
     (c0, r0), (c1, r1) = antes, despues
     malla_maya.respaldo(nombre)
     t = malla_maya.transform_de(nombre)
+    malla_maya.soltar_animacion(t)
     cmds.xform(t, worldSpace=True, pivots=c0)
     f = r1 / max(r0, 1e-9)
     if abs(f - 1.0) > 1e-6:

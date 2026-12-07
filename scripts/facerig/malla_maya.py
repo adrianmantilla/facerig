@@ -214,8 +214,8 @@ def escribir(nombre, m):
     if tiene_historial(t):
         cmds.delete(t, constructionHistory=True)
     forma = forma_de(t)
+    juego = _juego_uv_valido(t) if m.con_uv else None
     fn = om.MFnMesh(dag(forma))
-    juego = fn.currentUVSetName()
     puntos = om.MPointArray([om.MPoint(*p) for p in m.puntos])
     cuentas = [len(c) for c in m.caras]
     ids = [v for c in m.caras for v in c]
@@ -227,9 +227,8 @@ def escribir(nombre, m):
         cmds.delete(forma)
         forma = cmds.rename(om.MFnDagNode(nueva).fullPathName(), nombre_forma)
         fn = om.MFnMesh(dag(forma))
-        juego = fn.currentUVSetName()
-    if m.con_uv and juego:
-        fn.clearUVs(juego)
+    if m.con_uv:
+        juego = _preparar_juego_uv(fn, juego)
         fn.setUVs([u for u, _ in m.uvs], [v for _, v in m.uvs], juego)
         cuentas_uv = [len(c) if c else 0 for c in m.caras_uv]
         fn.assignUVs(cuentas_uv, [u for c in m.caras_uv if c for u in c], juego)
@@ -254,6 +253,67 @@ def escribir(nombre, m):
         if caras:
             cmds.sets(caras_componentes(t, caras), name=conjunto)
     suavizar_normales(t)
+
+
+def _nombre_valido(nombre):
+    limpio = re.sub(r"[^A-Za-z0-9_]", "_", nombre or "")
+    return limpio if re.match(r"[A-Za-z_]", limpio) else "uv_" + limpio
+
+
+def _juego_uv_valido(t):
+    """El juego de UV actual, con un nombre que Maya acepta (los FBX de algunas webs traen guiones)."""
+    juego = om.MFnMesh(dag(forma_de(t))).currentUVSetName()
+    valido = _nombre_valido(juego)
+    if juego and valido != juego:
+        try:
+            cmds.polyUVSet(t, rename=True, uvSet=juego, newUVSet=valido)
+            if tiene_historial(t):
+                cmds.delete(t, constructionHistory=True)
+            juego = valido
+        except RuntimeError:
+            pass
+    return juego
+
+
+def _preparar_juego_uv(fn, juego):
+    """Tras cambiar la topología: deja un solo juego de UV, vacío y actual, y devuelve su nombre."""
+    for otro in list(fn.getUVSetNames()):
+        if otro != juego:  # sus UV ya no casan con las caras nuevas
+            try:
+                fn.deleteUVSet(otro)
+            except RuntimeError:
+                pass
+    try:
+        fn.clearUVs(juego)
+        return juego
+    except (RuntimeError, ValueError):
+        pass
+    nuevo = "map1" if juego != "map1" else "map1_facerig"
+    if nuevo not in list(fn.getUVSetNames()):
+        nuevo = fn.createUVSet(nuevo)
+    fn.setCurrentUVSetName(nuevo)
+    try:
+        fn.deleteUVSet(juego)
+    except (RuntimeError, ValueError):
+        pass
+    fn.clearUVs(nuevo)
+    return nuevo
+
+
+def soltar_animacion(nombre):
+    """Quita las claves de traslación, giro, escala y visibilidad de una pieza (las mallas importadas a veces
+    traen curvas fijas que impiden congelar). Si queda otra conexión (una restricción...), avisa."""
+    t = transform_de(nombre)
+    canales = [a + e for a in ("translate", "rotate", "scale") for e in "XYZ"] + ["visibility"]
+    for canal in canales:
+        for fuente in cmds.listConnections(t + "." + canal, source=True, destination=False, plugs=False) or []:
+            if cmds.nodeType(fuente).startswith("animCurve"):
+                cmds.delete(fuente)
+    for canal in canales[:-1] + ["translate", "rotate", "scale"]:
+        if cmds.listConnections(t + "." + canal, source=True, destination=False):
+            raise ErrorFaceRig("error_pieza_conectada", nombre=t.split("|")[-1])
+        if cmds.getAttr(t + "." + canal, lock=True):
+            cmds.setAttr(t + "." + canal, lock=False)
 
 
 def suavizar_normales(nombre):
@@ -305,6 +365,7 @@ def arreglar(nombre, que):
     if que == "historial":
         cmds.delete(t, constructionHistory=True)
     elif que == "congelar":
+        soltar_animacion(t)
         cmds.makeIdentity(t, apply=True, translate=True, rotate=True, scale=True, normal=0)
     elif que == "pivote":
         cmds.xform(t, worldSpace=True, pivots=(0, 0, 0))

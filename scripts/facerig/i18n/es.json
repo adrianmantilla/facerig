@@ -368,6 +368,7 @@
  "error_ya_construido": "El rig ya está construido. Vuelve a guías para cambiarlo.",
  "error_arreglar_con_rig": "Este arreglo cambia la malla: quita antes las guías y el rig («Borrar FaceRig de la escena»).",
  "error_sin_boca": "No encuentro el borde de los labios: la boca tiene que estar entreabierta.",
+ "error_pieza_conectada": "«{nombre}» tiene la posición, el giro o la escala conectados (una restricción o una expresión): suéltalos y vuelve a probar.",
  "zona_todo": "Todo",
  "zona_panel_ayuda": "Trabaja solo esta zona: el resto del panel se apaga y Poses y Animar pasan a esta zona.",
  "leyenda_clave": "clave en este fotograma",
