@@ -399,7 +399,8 @@ def datos(cabeza, ojos=None):
               "congelada": congelada(cabeza), "pivote_origen": pivote_en_origen(cabeza), "caja": c,
               "simetria": simetria, "bordes": bordes, "ojos": ojos, "vertices": len(pts),
               "normales_bloqueadas": bloqueadas, "aristas_duras": duras,
-              "no_manifold": len(reparar.no_manifold(m)) + len(reparar.vertices_pajarita(m, m.piel)),
+              "no_manifold": len(reparar.no_manifold(m)) + len(reparar.vertices_pajarita(m, m.piel))
+              + len(reparar.vertices_pellizco(m)),
               "boca_interior": reparar.BOCA in m.etiquetas}
     if ojos:
         piel = puntos_piel(m)
@@ -427,6 +428,20 @@ def caras_interiores(nombre):
     for conjunto in nombres.INTERIOR.values():
         salida.update(_caras_del_conjunto(conjunto, forma))
     return salida
+
+
+def vertices_interiores(nombre):
+    """Vértices que solo están en caras de dentro (interior de la boca, cuencas): no son piel."""
+    interiores = caras_interiores(nombre)
+    if not interiores:
+        return set()
+    fn = om.MFnMesh(dag(forma_de(nombre)))
+    cuentas, lista = fn.getVertices()
+    dentro, piel, k = set(), set(), 0
+    for i, n in enumerate(cuentas):
+        (dentro if i in interiores else piel).update(lista[k:k + n])
+        k += n
+    return dentro - piel
 
 
 def rayo_frontal(cabeza, x, y, z_min=None):

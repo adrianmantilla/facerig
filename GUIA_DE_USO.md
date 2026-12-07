@@ -36,7 +36,7 @@ Suelen traer problemas que no se ven hasta que la cara se mueve. *Revisar* los b
 
 | Aviso | Qué hace *Arreglar* |
 |---|---|
-| Agujeros y caras de más | Quita las caras sobrantes (aristas con tres caras) y tapa los agujeros pequeños. No toca la boca, los párpados ni el cuello. |
+| Agujeros y caras de más | Quita las caras sobrantes (aristas con tres caras), tapa los agujeros pequeños y separa los vértices «pellizcados» (dos trozos de piel que solo se tocan en un punto, que Maya no puede suavizar). No toca la boca, los párpados ni el cuello. |
 | Simetría | Conserva la mitad izquierda del personaje (+X) y la refleja. La textura queda en espejo. Así las guías, las formas y los pesos del lado derecho casan con la malla. |
 | Normales bloqueadas o aristas duras | Las desbloquea y suaviza: si no, al deformar se ven facetas y costuras. |
 | Ojos que atraviesan los párpados | Pone los ojos en espejo y los mete lo justo (primero hacia la nariz, luego hacia atrás y, si hace falta, un poco más pequeños) para que el párpado no se meta en el ojo al parpadear. |
@@ -70,6 +70,9 @@ En Avanzado, **Exportar guías** guarda un archivo que se puede cargar en otra c
 
 Marca las piezas que quieras y pulsa **Construir el rig**. Se crean los joints, los pesos iniciales, las formas de
 partida y los controles. Ya se puede animar.
+
+Si hay dientes, las formas de la boca los tienen en cuenta: al fruncir los labios (U, O), meterlos o poner la F, la
+piel que va por delante de los dientes se adelanta lo justo para no atravesarlos.
 
 Dos opciones vienen marcadas:
 

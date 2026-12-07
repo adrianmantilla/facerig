@@ -203,8 +203,9 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         lista = formas.lista(modulos, cerrar_labios=med["hueco"] > 0)
         bs = formas_maya.crear(cabeza)
         estados = {}
+        dientes = dientes_para_formas(mallas, cabeza, D)
         for nombre in lista:
-            indices, deltas = formas.generar(nombre, puntos, pos, normales, med)
+            indices, deltas = formas.generar(nombre, puntos, pos, normales, med, dientes)
             if respaldo and nombre in respaldo.get("formas", {}):
                 indices, deltas = respaldo["formas"][nombre]["i"], [tuple(d) for d in respaldo["formas"][nombre]["d"]]
                 estados[nombre] = respaldo.get("estados", {}).get(nombre, "esculpida")
@@ -344,6 +345,18 @@ def leer_pesos(skin, malla):
     valores, num = fn.getWeights(d, obj)
     nombres_inf = [p.partialPathName() for p in fn.influenceObjects()]
     return {nombre: [valores[i * num + k] for i in range(n)] for k, nombre in enumerate(nombres_inf)}
+
+
+def dientes_para_formas(mallas, cabeza, D):
+    """Los dientes vistos de frente (``formas.Dientes``) para que las formas de la boca no los atraviesen,
+    o None si no hay dientes. Usa los dientes en reposo aunque el rig esté en una pose."""
+    puntos = []
+    for clave in ("dientes_sup", "dientes_inf"):
+        if malla_maya.es_malla(mallas.get(clave)):
+            puntos.extend(malla_maya.puntos_base(mallas[clave], om.MSpace.kWorld))
+    if not puntos:
+        return None
+    return formas.Dientes(puntos, D, malla_maya.vertices_interiores(cabeza))
 
 
 def _skin_fijo(malla, joint):

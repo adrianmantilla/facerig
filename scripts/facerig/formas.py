@@ -267,8 +267,82 @@ def _cerrar_labios(puntos, med, salida):
         salida[i] = [0.0, signo * hueco / 2.0 * w, 0.0]
 
 
-def generar(nombre, puntos, pos, normales=None, med=None):
-    """Forma de partida: ``(indices, deltas)`` solo de los vértices que se mueven."""
+# hueco mínimo entre la piel de los labios y lo de delante de los dientes (en D)
+MARGEN_DIENTES = 0.04
+
+
+class Dientes(object):
+    """Lo más adelantado de los dientes visto de frente (una rejilla en X, Y), para que las formas de la
+    boca no metan la piel por detrás de ellos: al fruncir los labios (U, O) las comisuras van hacia
+    dentro y, si los dientes están cerca de los labios, los atraviesan.
+
+    ``interiores``: vértices de la cabeza que no son piel (el interior de la boca), que no se tocan.
+    """
+
+    def __init__(self, puntos, D, interiores=()):
+        self.celda = 0.03 * D
+        self.margen = MARGEN_DIENTES * D
+        self.interiores = set(interiores)
+        self.tabla = {}
+        for x, y, z in puntos:
+            k = self._clave(x, y)
+            if z > self.tabla.get(k, -1e30):
+                self.tabla[k] = z
+
+    def _clave(self, x, y):
+        return int(math.floor(x / self.celda)), int(math.floor(y / self.celda))
+
+    def z(self, x, y, alrededor=1):
+        """Z de lo de delante de los dientes en (x, y), o None si ahí no hay dientes. Con ``alrededor``
+        mira también las celdas vecinas (para quedarse del lado seguro)."""
+        cx, cy = self._clave(x, y)
+        vecinas = range(-alrededor, alrededor + 1)
+        zs = [self.tabla.get((cx + i, cy + j)) for i in vecinas for j in vecinas]
+        zs = [v for v in zs if v is not None]
+        return max(zs) if zs else None
+
+    def apartar(self, salida, puntos, suave=0.12):
+        """Corrige los deltas de ``salida`` para que la piel que estaba delante de los dientes no acabe
+        detrás: la adelanta lo justo, y a los vecinos (hasta ``suave`` D) un poco menos, para que no
+        quede un escalón."""
+        falta = {}
+        for i, d in salida.items():
+            if i in self.interiores:
+                continue
+            p = puntos[i]
+            antes = self.z(p[0], p[1], alrededor=0)
+            if antes is not None and p[2] < antes - self.margen:  # ya estaba por detrás (dentro de la boca)
+                continue
+            x, y, z = p[0] + d[0], p[1] + d[1], p[2] + d[2]
+            ahora = self.z(x, y)
+            if ahora is None:
+                continue
+            hueco = self.margen if antes is None else min(self.margen, p[2] - antes)
+            if z < ahora + hueco:
+                falta[i] = ahora + hueco - z
+        if not falta:
+            return
+        radio = suave * self.margen / MARGEN_DIENTES
+        for i, d in salida.items():
+            if i in self.interiores:
+                continue
+            p = puntos[i]
+            mas = falta.get(i, 0.0)
+            for j, f in falta.items():
+                if f <= mas:
+                    continue
+                q = puntos[j]
+                r2 = ((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2) / (radio * radio)
+                if r2 < 1.0:
+                    mas = max(mas, f * (1.0 - r2) ** 2)
+            d[2] += mas
+
+
+def generar(nombre, puntos, pos, normales=None, med=None, dientes=None):
+    """Forma de partida: ``(indices, deltas)`` solo de los vértices que se mueven.
+
+    Con ``dientes`` (un :class:`Dientes`), las formas de la boca no dejan la piel por detrás de ellos.
+    """
     forma, lado = buscar(nombre)
     med = dict(med or plantillas.medidas(pos))
     salida = {}
@@ -285,6 +359,8 @@ def generar(nombre, puntos, pos, normales=None, med=None):
             else:  # componente lateral de una forma de centro: a los dos lados
                 for l in nombres.LADOS:
                     _componente(comp, l, puntos, normales, pos, med, salida)
+    if dientes is not None and forma.zona == "boca" and forma.modulo != "mandibula":
+        dientes.apartar(salida, puntos)
     indices = sorted(i for i, d in salida.items() if abs(d[0]) + abs(d[1]) + abs(d[2]) > 1e-7)
     return indices, [tuple(salida[i]) for i in indices]
 

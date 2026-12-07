@@ -25,13 +25,14 @@ def _base(cabeza):
 
 
 def agujeros(cabeza, ojos=None):
-    """Quita las caras sobrantes y tapa los agujeros pequeños. Devuelve (quitadas, tapados)."""
+    """Quita las caras sobrantes, tapa los agujeros pequeños y separa los vértices pellizcados.
+    Devuelve (quitadas, tapados, separados)."""
     t = _base(cabeza)
     m = malla_maya.leer(t)
-    quitadas, tapados = reparar.arreglar_agujeros(m, ojos)
-    if quitadas or tapados:
+    quitadas, tapados, separados = reparar.arreglar_agujeros(m, ojos)
+    if quitadas or tapados or separados:
         malla_maya.escribir(t, m)
-    return quitadas, tapados
+    return quitadas, tapados, separados
 
 
 def simetria(cabeza, lado=1.0):

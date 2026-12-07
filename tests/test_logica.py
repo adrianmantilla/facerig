@@ -124,6 +124,42 @@ class Formas(unittest.TestCase):
             for k in range(3):
                 self.assertAlmostEqual(d[k], copiada[i][k], places=5)
 
+    def test_formas_no_atraviesan_los_dientes(self):
+        D = self.med["D"]
+        # unos «dientes» planos justo detrás de los labios
+        z_dientes = self.med["z_boca"] - 0.12 * D
+        y_boca, ancho = self.med["y_boca"], self.med["ancho_boca"]
+        planos = [(x * 0.05 * D, y_boca + y * 0.05 * D, z_dientes) for x in range(-40, 41) for y in range(-8, 9)
+                  if abs(x * 0.05 * D) < ancho * 0.6]
+        dientes = formas.Dientes(planos, D)
+        for nombre in ("fruncir_U", "vis_F", "labio_inf_dentro", "sonrisa_L"):
+            i_sin, d_sin = formas.generar(nombre, self.pts, self.pos, self.nor, self.med)
+            i_con, d_con = formas.generar(nombre, self.pts, self.pos, self.nor, self.med, dientes)
+            self.assertEqual(i_sin, i_con)
+            for i, a, b in zip(i_con, d_sin, d_con):
+                p = self.pts[i]
+                self.assertGreaterEqual(b[2], a[2] - 1e-9)  # solo adelanta
+                self.assertEqual((a[0], a[1]), (b[0], b[1]))
+                antes = dientes.z(p[0], p[1], alrededor=0)
+                if antes is not None and p[2] < antes - dientes.margen:
+                    continue
+                ahora = dientes.z(p[0] + b[0], p[1] + b[1])
+                if ahora is not None:
+                    hueco = dientes.margen if antes is None else min(dientes.margen, p[2] - antes)
+                    self.assertGreaterEqual(p[2] + b[2], ahora + hueco - 1e-6, nombre)
+
+    def test_dientes_no_tocan_el_interior(self):
+        D = 1.0
+        dientes = formas.Dientes([(x * 0.01, y * 0.01, 0.0) for x in range(-50, 51) for y in range(-20, 21)], D,
+                                 interiores=[1])
+        puntos = [(0.0, 0.0, 0.3), (0.0, 0.0, 0.3), (2.0, 0.0, 0.3), (0.0, 0.0, -0.5)]
+        salida = {0: [0.0, 0.0, -0.5], 1: [0.0, 0.0, -0.5], 2: [0.0, 0.0, -0.5], 3: [0.0, 0.0, 0.2]}
+        dientes.apartar(salida, puntos)
+        self.assertAlmostEqual(puntos[0][2] + salida[0][2], formas.MARGEN_DIENTES * D)  # piel: delante
+        self.assertEqual(salida[1], [0.0, 0.0, -0.5])  # interior de la boca: no se toca
+        self.assertEqual(salida[2], [0.0, 0.0, -0.5])  # sin dientes delante: tampoco
+        self.assertEqual(salida[3], [0.0, 0.0, 0.2])  # ya estaba detrás de los dientes
+
     def test_espejo_de_forma_que_pasa_del_centro(self):
         # boca estrecha: la sonrisa de un lado llega al otro lado de X = 0 y el espejo la copia entera
         parejas, _ = espejo.mapa(self.pts)
@@ -721,11 +757,33 @@ class Reparar(unittest.TestCase):
         # y un agujero de una cara
         m.quitar_caras([60])
         self.assertTrue(self.r.no_manifold(m))
-        quitadas, tapados = self.r.arreglar_agujeros(m)
-        self.assertEqual((quitadas, tapados), (1, 1))
+        quitadas, tapados, separados = self.r.arreglar_agujeros(m)
+        self.assertEqual((quitadas, tapados, separados), (1, 1, 0))
         self.assertEqual(self.r.no_manifold(m), [])
         self.assertEqual(self.r.ciclos_borde(m), [])
         self.assertTrue(all(cu for cu in m.caras_uv))
+
+    def test_pellizco_se_separa(self):
+        # dos esferas que se tocan en un vértice (el ecuador de una pegado al de la otra): todas las
+        # aristas tienen dos caras pero el vértice tiene dos abanicos
+        pa, ca, ua = _esfera(radio=5.0, centro=(5.0, 0.0, 0.0))
+        pb, cb, ub = _esfera(radio=5.0, centro=(-5.0, 0.0, 0.0))
+        n = len(pa)
+        toca_a = min(range(n), key=lambda i: abs(pa[i][0]) + abs(pa[i][1]) + abs(pa[i][2]))
+        toca_b = min(range(len(pb)), key=lambda i: abs(pb[i][0]) + abs(pb[i][1]) + abs(pb[i][2]))
+        caras = [list(c) for c in ca] + [[toca_a if i == toca_b else i + n for i in c] for c in cb]
+        caras_uv = [list(c) for c in ca] + [[i + len(ua) for i in c] for c in cb]
+        m = self.r.Malla(pa + pb, caras, ua + ub, caras_uv)
+        self.assertEqual(list(self.r.vertices_pellizco(m)), [toca_a])
+        self.assertEqual(self.r.no_manifold(m), [])
+        self.assertEqual(self.r.arreglar_agujeros(m), (0, 0, 1))
+        self.assertEqual(self.r.vertices_pellizco(m), {})
+        self.assertEqual(self.r.ciclos_borde(m), [])
+        # los dos vértices ya no están en el mismo sitio, y cada uno se queda en su esfera
+        a, b = m.puntos[toca_a], m.puntos[-1]
+        self.assertGreater(math.dist(a, b), 1e-3)
+        self.assertGreater(a[0], 0.0)
+        self.assertLess(b[0], 0.0)
 
     def test_pajarita_se_separa(self):
         m = self._malla()

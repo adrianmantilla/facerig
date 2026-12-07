@@ -250,6 +250,70 @@ def vertices_pajarita(m, valida=None):
     return [v for v, n in cuenta.items() if n > 2]
 
 
+def _abanicos(m, v, caras_v, ec):
+    """Grupos de caras alrededor de ``v`` unidas por aristas que salen de ``v``."""
+    vecinas = {f: set() for f in caras_v}
+    for f in caras_v:
+        c = m.caras[f]
+        k = c.index(v)
+        for w in (c[k - 1], c[(k + 1) % len(c)]):
+            for g in ec.get(_clave(v, w), ()):
+                if g != f and g in vecinas:
+                    vecinas[f].add(g)
+    grupos, vistas = [], set()
+    for f in caras_v:
+        if f in vistas:
+            continue
+        grupo, pila = [], [f]
+        vistas.add(f)
+        while pila:
+            g = pila.pop()
+            grupo.append(g)
+            for h in vecinas[g]:
+                if h not in vistas:
+                    vistas.add(h)
+                    pila.append(h)
+        grupos.append(grupo)
+    return grupos
+
+
+def vertices_pellizco(m):
+    """Vértices sin aristas de borde en los que se tocan dos trozos de superficie (dos abanicos de caras
+    que solo comparten ese vértice). Maya los marca como no-manifold y no puede suavizar sus normales."""
+    ec = aristas(m)
+    borde = set()
+    for (a, b), fs in ec.items():
+        if len(fs) != 2:
+            borde.add(a)
+            borde.add(b)
+    por_vertice = {}
+    for fi, c in enumerate(m.caras):
+        for v in c:
+            por_vertice.setdefault(v, []).append(fi)
+    return {v: grupos for v, fs in por_vertice.items() if v not in borde
+            for grupos in [_abanicos(m, v, fs, ec)] if len(grupos) > 1}
+
+
+def separar_pellizcos(m):
+    """Da a cada abanico de un vértice pellizcado su propio vértice, un poco metido hacia su abanico para
+    que no queden dos puntos en el mismo sitio. Devuelve cuántos vértices se separaron."""
+    pellizcos = vertices_pellizco(m)
+    for v, grupos in sorted(pellizcos.items()):
+        p = m.puntos[v]
+        grupos = sorted(grupos, key=len, reverse=True)
+        for n, grupo in enumerate(grupos):
+            vecinos = {w for f in grupo for w in m.caras[f] if w != v}
+            centro = [sum(m.puntos[w][k] for w in vecinos) / len(vecinos) for k in range(3)]
+            nuevo = tuple(p[k] + 0.05 * (centro[k] - p[k]) for k in range(3))
+            if n == 0:
+                m.puntos[v] = nuevo
+                continue
+            iv = m.anadir_punto(nuevo)
+            for f in grupo:
+                m.caras[f] = [iv if w == v else w for w in m.caras[f]]
+    return len(pellizcos)
+
+
 # --- tapar agujeros --------------------------------------------------------------------------------
 
 def _uv_y_material_del_borde(m, ciclo, valida=None):
@@ -291,9 +355,11 @@ def tapar(m, ciclo, etiqueta=None):
 
 
 def arreglar_agujeros(m, ojos=None, max_puntos=comprobaciones.MAX_PUNTOS_AGUJERO):
-    """Quita las caras sobrantes y tapa los agujeros pequeños (y los que tocan otro borde en un vértice).
+    """Quita las caras sobrantes, tapa los agujeros pequeños (y los que tocan otro borde en un vértice) y
+    separa los vértices pellizcados.
 
-    No toca la boca, los párpados ni el cuello. Devuelve ``(caras quitadas, agujeros tapados)``.
+    No toca la boca, los párpados ni el cuello. Devuelve ``(caras quitadas, agujeros tapados, vértices
+    separados)``.
     """
     sobrantes = caras_sobrantes(m)
     if sobrantes:
@@ -311,7 +377,7 @@ def arreglar_agujeros(m, ojos=None, max_puntos=comprobaciones.MAX_PUNTOS_AGUJERO
         tapados += hechos
         if not hechos:
             break
-    return len(sobrantes), tapados
+    return len(sobrantes), tapados, separar_pellizcos(m)
 
 
 # --- simetría --------------------------------------------------------------------------------------

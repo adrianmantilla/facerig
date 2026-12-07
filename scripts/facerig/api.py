@@ -410,7 +410,8 @@ class Controlador(object):
         med = plantillas.medidas(pos)
         med["hueco"] = datos.get("hueco", 0.0) if datos.get("boca") == "entreabierta" else 0.0
         puntos = malla_maya.puntos_base(cabeza)
-        indices, deltas = formas.generar(nombre, puntos, pos, None, med)
+        dientes = rig_maya.dientes_para_formas(datos["mallas"], cabeza, med["D"])
+        indices, deltas = formas.generar(nombre, puntos, pos, None, med, dientes)
         formas_maya.escribir(nombre, indices, deltas)
         self._marcar(nombre, "partida")
 
