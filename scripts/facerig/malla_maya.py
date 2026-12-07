@@ -43,9 +43,30 @@ def puntos(nombre, espacio=om.MSpace.kWorld):
     return [(p.x, p.y, p.z) for p in pts]
 
 
+def _historia(nombre, tipo):
+    """Nodos de ``tipo`` en el historial de la malla, sin entrar en otras mallas (objetivos de un blendShape,
+    joints...)."""
+    forma = forma_de(nombre)
+    return cmds.ls(cmds.listHistory(forma, pruneDagObjects=True) or [], type=tipo) if forma else []
+
+
+def historial_de_modelado(nombre):
+    """Nodos de modelado (cortes, proyecciones de UV, uniones...) en el historial de la malla."""
+    return _historia(nombre, "polyBase")
+
+
+def deformadores(nombre):
+    return _historia(nombre, "geometryFilter")
+
+
 def forma_original(nombre):
-    """La malla sin deformar (la «Orig» que alimenta a los deformadores), o la propia malla si no tiene."""
+    """La malla sin deformar (la «Orig» que alimenta a los deformadores), o la propia malla si no tiene.
+
+    Con historial de modelado, la malla intermedia es la de antes de modelar (otra topología, otras UV),
+    no la de un rig: entonces es la propia malla."""
     t = transform_de(nombre)
+    if historial_de_modelado(nombre):
+        return forma_de(nombre)
     for s in cmds.listRelatives(t, shapes=True, fullPath=True, type="mesh") or []:
         if not cmds.getAttr(s + ".intermediateObject"):
             continue
@@ -489,6 +510,8 @@ def escribir_uv(nombre, m):
     t = transform_de(nombre)
     forma = forma_original(nombre)
     if forma == forma_de(nombre) and tiene_historial(t):
+        if deformadores(t):  # historial de modelado debajo del rig: borrarlo se llevaría el rig
+            raise ErrorFaceRig("error_uv_historial", malla=t.split("|")[-1])
         cmds.delete(t, constructionHistory=True)  # si no, lo que hay antes en el historial las pisaría
         forma = forma_de(nombre)
     fn = om.MFnMesh(dag(forma))

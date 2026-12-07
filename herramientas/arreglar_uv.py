@@ -88,7 +88,8 @@ def arreglar(mallas=None, probar=True):
     """Separa las UV compartidas de cada malla. Devuelve {malla: (antes, nuevas, después)}."""
     from maya import cmds
 
-    from facerig import malla_maya, reparar
+    from facerig import i18n, malla_maya, reparar
+    from facerig.errores import ErrorFaceRig
     mallas = mallas if mallas is not None else mallas_elegidas()
     informe, fallos = {}, []
     for t in mallas:
@@ -102,7 +103,12 @@ def arreglar(mallas=None, probar=True):
         unfold_antes = probar_unfold(t) if probar and antes else None
         nuevas = reparar.separar_uv(m)
         if nuevas:
-            malla_maya.escribir_uv(t, m)
+            try:
+                malla_maya.escribir_uv(t, m)
+            except ErrorFaceRig as e:
+                print("  {}: {}".format(t.split("|")[-1], i18n.t(e.clave, **e.valores)))
+                fallos.append(t)
+                continue
         despues = reparar.uv_no_manifold(malla_maya.leer(t))
         maya_despues = maya_dice(t)
         unfold = probar_unfold(t) if probar else None

@@ -356,6 +356,7 @@
  "pose_vis_M": "M B P",
  "pose_vis_F": "F V",
  "error_archivo": "No se pudo leer el archivo {ruta}.",
+ "error_uv_historial": "{malla} tiene historial de modelado debajo del rig y no puedo cambiar sus UV sin llevármelo. Borra solo ese historial (Edit > Delete by Type > Non-Deformer History) y vuelve a probar.",
  "error_faltan_guias": "Falta la guía {guia}. Vuelve a colocar las guías (paso 2).",
  "error_forma_centro": "«{forma}» es una forma del centro: usa Simetrizar.",
  "error_no_congelada": "La malla {malla} no tiene las transformaciones congeladas. Arréglalo en el paso 1.",
