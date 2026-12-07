@@ -104,7 +104,8 @@ def es_detalle(nombre):
 def flechas(d):
     """Hacia dónde se mueve un control, para dibujar sus flechas. Los de detalle, los ojos, la cabeza y la
     lengua no llevan (su forma ya lo dice). «z» (un punto en el centro) solo en los redondos."""
-    sin_flechas = d["zona"] in ("cabeza", "lengua", "ojos", "orejas") and not d["nombre"].endswith("estirar_CTRL")
+    sin_flechas = ((d["zona"] in ("cabeza", "lengua", "ojos", "orejas") and not d["nombre"].endswith("estirar_CTRL"))
+                   or d["nombre"] == "C_boca_entera_CTRL")  # la cápsula alrededor de la boca ya lo dice
     if d["detalle"] or sin_flechas:
         return []
     salida = []
@@ -216,7 +217,7 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
                       (0.12 * D, 0.045 * D), sigue=sigue, canales={TY: (-1.0, 1.0)})
         # toda la boca: a un lado, arriba y abajo, y girada (rotateZ)
         nuevo("C_boca_entera_CTRL", "C", "boca", "capsula", (0.0, med["y_boca"], med["z_boca"] + 0.22 * D),
-              (med["ancho_boca"] * 1.5 + 0.1 * D, 0.62 * D), sigue="medio", unidad=0.12 * D,
+              (med["ancho_boca"] * 1.4 + 0.1 * D, 0.55 * D), sigue="medio", unidad=0.12 * D,
               canales={TX: (-1.0, 1.0), TY: (-1.0, 1.0), RZ: (-GIRO_BOCA, GIRO_BOCA)})
         atributos = [(a, 0.0, 1.0, 0.0) for a in ATRIBUTOS_BOCA]
         if cerrar_labios:

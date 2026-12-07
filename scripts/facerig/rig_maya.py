@@ -245,7 +245,7 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         for lado in nombres.LADOS:
             if lado in ojos_j:
                 if "cartoon" in modulos:  # antes del skin del ojo
-                    _formas_pupila(lado, mallas.get("ojo_" + lado))
+                    _formas_pupila(lado, mallas.get("ojo_" + lado), pos[nombres.con_lado(lado, "ojo")])
                 _skin_fijo(mallas.get("ojo_" + lado), ojos_j[lado])
         lengua_m = mallas.get("lengua")
         if malla_maya.es_malla(lengua_m):
@@ -588,14 +588,18 @@ def _espacio_mirada(grupo, ctrl="C_mirada_CTRL"):
     cmds.parent(ofs, espacio)
 
 
-def _formas_pupila(lado, ojo):
+def _formas_pupila(lado, ojo, centro_mundo):
     """Pupila más grande y más pequeña en la malla del ojo (blendShape propio, antes de su skin).
-    Se calcula en el espacio del objeto, alrededor del centro de su caja: el ojo mira a +Z."""
+    Se calcula en el espacio del objeto, alrededor del centro del ojo (la guía, donde gira): el ojo mira
+    a +Z. No vale el centro de la caja: la córnea abultada lo adelanta y la pupila saldría torcida."""
     if not ojo or not malla_maya.es_malla(ojo):
         return None
-    bs = cmds.blendShape(malla_maya.transform_de(ojo), name="frn_{}_ojo_formas".format(lado), frontOfChain=True)[0]
+    transform = malla_maya.transform_de(ojo)
+    bs = cmds.blendShape(transform, name="frn_{}_ojo_formas".format(lado), frontOfChain=True)[0]
     puntos = malla_maya.puntos(ojo, om.MSpace.kObject)
-    centro = tuple((min(p[k] for p in puntos) + max(p[k] for p in puntos)) / 2.0 for k in range(3))
+    inversa = om.MMatrix(cmds.xform(transform, query=True, worldSpace=True, matrix=True)).inverse()
+    c = om.MPoint(*centro_mundo) * inversa
+    centro = (c.x, c.y, c.z)
     for nombre, cantidad in (("pupila_grande", 0.6), ("pupila_pequena", -0.45)):
         indices, deltas = formas.pupila(puntos, centro, cantidad)
         formas_maya.anadir(ojo, nombre, indices, deltas, bs)
