@@ -232,6 +232,7 @@ def escribir(nombre, m):
         forma = cmds.rename(om.MFnDagNode(nueva).fullPathName(), nombre_forma)
         fn = om.MFnMesh(dag(forma))
     if m.con_uv:
+        reparar.separar_uv(m)  # cada UV de un solo vértice y un solo abanico (si no, Unfold no va)
         juego = _preparar_juego_uv(fn, juego)
         fn.setUVs([u for u, _ in m.uvs], [v for _, v in m.uvs], juego)
         cuentas_uv = [len(c) if c else 0 for c in m.caras_uv]
@@ -392,7 +393,7 @@ def datos(cabeza, ojos=None):
     pts = puntos(cabeza)
     _, simetria = espejo.mapa(pts)
     c = caja(cabeza)
-    m = leer(cabeza, espacio=om.MSpace.kWorld, con_uv=False)
+    m = leer(cabeza, espacio=om.MSpace.kWorld)
     bordes, ciclos, indices = reparar.reconocer(m, ojos)
     bloqueadas, duras = estado_normales(cabeza)
     salida = {"es_malla": True, "caras": total, "tris": tris, "ngons": ngons, "historial": tiene_historial(cabeza),
@@ -401,7 +402,7 @@ def datos(cabeza, ojos=None):
               "normales_bloqueadas": bloqueadas, "aristas_duras": duras,
               "no_manifold": len(reparar.no_manifold(m))
               + len(set(reparar.vertices_pajarita(m, m.piel)) | set(reparar.vertices_pellizco(m))),
-              "boca_interior": reparar.BOCA in m.etiquetas}
+              "boca_interior": reparar.BOCA in m.etiquetas, "uv_no_manifold": reparar.uv_no_manifold(m)}
     if ojos:
         piel = puntos_piel(m)
         salida["ojos_holgura"] = {lado: reparar.holgura_ojo(piel, cc, r) for lado, (cc, r) in ojos.items()}
@@ -479,6 +480,21 @@ def punta_nariz(cabeza, y_min, y_max):
         if abs(p[0]) < banda and y_min < p[1] < y_max and (mejor is None or p[2] > mejor[2]):
             mejor = p
     return mejor
+
+
+def escribir_uv(nombre, m):
+    """Escribe solo las UV de ``m`` (la misma malla, con las UV cambiadas) en el juego de UV actual. Con el
+    rig hecho van a la malla en reposo, y los deformadores las pasan tal cual."""
+    t = transform_de(nombre)
+    forma = forma_original(nombre)
+    if forma == forma_de(nombre) and tiene_historial(t):
+        cmds.delete(t, constructionHistory=True)  # si no, lo que hay antes en el historial las pisaría
+        forma = forma_de(nombre)
+    fn = om.MFnMesh(dag(forma))
+    juego = fn.currentUVSetName()
+    fn.setUVs([u for u, _ in m.uvs], [v for _, v in m.uvs], juego)
+    fn.assignUVs([len(c) if c else 0 for c in m.caras_uv], [u for c in m.caras_uv if c for u in c], juego)
+    fn.updateSurface()
 
 
 def escribir_puntos(nombre, pts, espacio=om.MSpace.kWorld):

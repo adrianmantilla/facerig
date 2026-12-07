@@ -106,6 +106,7 @@ exportadas).
 python -m pytest tests                                  # lógica y panel sin Maya (PySide6 para las del panel)
 mayapy herramientas/prueba_maya.py [escena.mb]          # dentro de Maya, de las mallas al rig y vuelta
 mayapy -u herramientas/preparar_cabeza.py escena.mb       # Revisar + Arreglar todo, guarda <escena>_preparada.mb
+mayapy -u herramientas/arreglar_uv.py escena.mb          # quita las «non-manifold UVs» (Unfold), guarda <escena>_uvok.mb
 mayapy -u herramientas/revisar_escena.py escena.mb        # informe de la escena y sus mallas en OBJ
 mayapy -u herramientas/exportar_poses.py escena_rig.mb    # la cara en cada pose, para mirarla fuera de Maya
 ```

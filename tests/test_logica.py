@@ -821,6 +821,19 @@ class Reparar(unittest.TestCase):
         # los bordes no se mueven
         self.assertEqual(m.puntos[0], (0.0, 0.0, 0.0))
 
+    def test_uv_sin_compartir(self):
+        # simetrizar deja las UV de la mitad reflejada compartidas con la otra mitad; separar_uv les da UV
+        # propias en el mismo sitio, y la cuenca y el saco de la boca ya salen con UV limpias
+        m = self._malla(desplazar=0.5)
+        s = self.r.simetrizar(m)
+        self.assertGreater(self.r.uv_no_manifold(s), 0)
+        antes = {(f, k): s.uvs[u] for f, cu in enumerate(s.caras_uv) if cu for k, u in enumerate(cu)}
+        self.assertGreater(self.r.separar_uv(s), 0)
+        self.assertEqual(self.r.uv_no_manifold(s), 0)
+        despues = {(f, k): s.uvs[u] for f, cu in enumerate(s.caras_uv) if cu for k, u in enumerate(cu)}
+        self.assertEqual(antes, despues)  # ninguna UV se mueve
+        self.assertEqual(self.r.separar_uv(s), 0)
+
     def test_pajarita_se_separa(self):
         m = self._malla()
         # dos caras que solo comparten un vértice
@@ -909,14 +922,17 @@ class Reparar(unittest.TestCase):
                  "pivote_origen": True, "caja": sintetica.caja(), "simetria": 0.4, "ojos": sintetica.rasgos()["ojos"],
                  "bordes": {"boca": sintetica.rasgos()["boca"], "agujeros": [[(0, 0, 0)] * 5]},
                  "normales_bloqueadas": 10, "aristas_duras": 0, "no_manifold": 3, "boca_interior": False,
-                 "ojos_holgura": {"L": 0.9, "R": 1.1}, "ojos_espejo": 0.2, "cuencas": {"L": (1.2, False)}}
+                 "ojos_holgura": {"L": 0.9, "R": 1.1}, "ojos_espejo": 0.2, "cuencas": {"L": (1.2, False)},
+                 "uv_no_manifold": 12}
         res = {r.clave: r for r in comprobaciones.revisar(datos)}
         for clave, arreglo in (("chk_simetria", "simetria"), ("chk_normales", "normales"),
                                ("chk_agujeros", "agujeros"), ("chk_ojos_dentro", "ojos"),
-                               ("chk_ojos_espejo", "ojos"), ("chk_cuencas", "ojos"), ("chk_boca_interior", "boca")):
+                               ("chk_ojos_espejo", "ojos"), ("chk_cuencas", "ojos"), ("chk_boca_interior", "boca"),
+                               ("chk_uv", "uv")):
             self.assertEqual((res[clave].estado, res[clave].arreglo), ("aviso", arreglo), clave)
         self.assertEqual(res["chk_ojos_dentro"].valores, {"pct": 10})
         datos.update({"simetria": 1.0, "normales_bloqueadas": 0, "no_manifold": 0, "boca_interior": True,
-                      "ojos_holgura": {"L": 1.02, "R": 1.02}, "ojos_espejo": 0.0, "cuencas": {"L": (1.2, True)}})
+                      "ojos_holgura": {"L": 1.02, "R": 1.02}, "ojos_espejo": 0.0, "cuencas": {"L": (1.2, True)},
+                      "uv_no_manifold": 0})
         datos["bordes"]["agujeros"] = []
         self.assertEqual(comprobaciones.pendientes(comprobaciones.revisar(datos)), [])

@@ -114,8 +114,8 @@ def revisar(datos):
 
     Claves de ``datos``: es_malla, caras, ngons, historial, congelada, pivote_origen, caja,
     simetria (0..1), bordes (reconocidos), ojos ({lado: (centro, radio)}). Si están: normales_bloqueadas,
-    aristas_duras, no_manifold, boca_interior, ojos_holgura ({lado: radios}), ojos_espejo (radios) y
-    cuencas ({lado: (hueco en radios, hecha)}).
+    aristas_duras, no_manifold, boca_interior, uv_no_manifold, ojos_holgura ({lado: radios}), ojos_espejo
+    (radios) y cuencas ({lado: (hueco en radios, hecha)}).
     """
     res = []
     if not datos.get("es_malla"):
@@ -169,6 +169,8 @@ def revisar(datos):
     agujeros, raras = len(bordes.get("agujeros") or []), datos.get("no_manifold", 0)
     res.append(_r("chk_agujeros", BIEN) if not agujeros and not raras
                else _r("chk_agujeros", AVISO, "agujeros", n=agujeros, m=raras))
+    uv_malas = datos.get("uv_no_manifold", 0)
+    res.append(_r("chk_uv", BIEN) if not uv_malas else _r("chk_uv", AVISO, "uv", n=uv_malas))
     boca = bordes.get("boca")
     if boca:
         res.append(_r("chk_boca_entreabierta", BIEN, hueco=round(boca["hueco"], 2)))
@@ -180,7 +182,8 @@ def revisar(datos):
 
 
 # en qué orden se arreglan (lo de antes deja la malla lista para lo de después)
-ORDEN_ARREGLOS = ("historial", "congelar", "pivote", "escala", "normales", "agujeros", "simetria", "ojos", "boca")
+ORDEN_ARREGLOS = ("historial", "congelar", "pivote", "escala", "normales", "agujeros", "simetria", "ojos", "boca",
+                  "uv")
 
 
 def pendientes(resultados):

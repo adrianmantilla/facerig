@@ -41,9 +41,12 @@ def simetria(cabeza, lado=1.0):
     malla_maya.escribir(t, reparar.simetrizar(malla_maya.leer(t), lado))
 
 
-def normales(cabeza):
-    """Desbloquea y suaviza las normales; si hay arrugas (caras dobladas, que se quedan duras), las quita."""
+def normales(cabeza, desplegar=True):
+    """Desbloquea y suaviza las normales; si hay arrugas (caras dobladas, que se quedan duras) y
+    ``desplegar``, las quita."""
     malla_maya.suavizar_normales(cabeza)
+    if not desplegar:
+        return
     t = _base(cabeza)
     m = malla_maya.leer(t)
     if reparar.pliegues(m):
@@ -128,3 +131,12 @@ def boca(cabeza, interiores=(), ojos=None):
         dentro = (a, b) if dentro is None else (tuple(map(min, dentro[0], a)), tuple(map(max, dentro[1], b)))
     reparar.saco_boca(m, ciclos[indices["boca"]], max(y_ojo - y_boca, 1e-3), dentro)
     malla_maya.escribir(t, m)
+
+
+def uv(cabeza):
+    """Separa las UV compartidas por varios vértices o abanicos (sin mover ninguna). Devuelve cuántas."""
+    m = malla_maya.leer(cabeza)
+    nuevas = reparar.separar_uv(m)
+    if nuevas:
+        malla_maya.escribir_uv(cabeza, m)
+    return nuevas

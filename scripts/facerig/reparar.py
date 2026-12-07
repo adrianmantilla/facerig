@@ -380,6 +380,73 @@ def separar_pellizcos(m):
     return len(pellizcos)
 
 
+# --- UV ------------------------------------------------------------------------------------------
+
+def _grupos_uv(m):
+    """Esquinas (cara, k) agrupadas como Maya entiende una UV: de un solo vértice y de un abanico unido
+    por aristas cuyas dos caras tienen las mismas UV en los dos extremos. ``{uv: [grupo, ...]}``."""
+    padre = {}
+
+    def raiz(a):
+        while padre[a] != a:
+            padre[a] = padre[padre[a]]
+            a = padre[a]
+        return a
+
+    lado = {}
+    for f, (c, cu) in enumerate(zip(m.caras, m.caras_uv)):
+        if not cu:
+            continue
+        n = len(c)
+        for k in range(n):
+            padre[(f, k)] = (f, k)
+        for k in range(n):
+            j = (k + 1) % n
+            a, b, ua, ub = c[k], c[j], cu[k], cu[j]
+            clave = (a, ua, b, ub) if a < b else (b, ub, a, ua)
+            lado.setdefault(clave, []).append((f, k, j))
+    for caras in lado.values():
+        if len(caras) != 2:
+            continue
+        (f, k, j), (g, i, h) = caras
+        # se unen las esquinas del mismo vértice de las dos caras de la arista
+        en_g = {m.caras[g][i]: (g, i), m.caras[g][h]: (g, h)}
+        for x in ((f, k), (f, j)):
+            rx, ry = raiz(x), raiz(en_g[m.caras[f][x[1]]])
+            if rx != ry:
+                padre[rx] = ry
+    grupos = {}
+    for (f, k) in padre:
+        grupos.setdefault((m.caras_uv[f][k], m.caras[f][k], raiz((f, k))), []).append((f, k))
+    salida = {}
+    for (u, _, _), esquinas in sorted(grupos.items()):
+        salida.setdefault(u, []).append(esquinas)
+    return salida
+
+
+def uv_no_manifold(m):
+    """Cuántas UV son de más de un vértice o de más de un abanico (Maya: «non-manifold UVs», y Unfold no
+    funciona)."""
+    if not m.con_uv:
+        return 0
+    return sum(1 for grupos in _grupos_uv(m).values() if len(grupos) > 1)
+
+
+def separar_uv(m):
+    """Da una UV propia (en el mismo sitio) a cada grupo de esquinas que compartía una UV con otro vértice o
+    con otro abanico. No mueve ninguna UV. Devuelve cuántas UV nuevas hizo."""
+    if not m.con_uv:
+        return 0
+    nuevas = 0
+    for u, grupos in _grupos_uv(m).items():
+        for esquinas in grupos[1:]:
+            nueva = m.anadir_uv(m.uvs[u])
+            for f, k in esquinas:
+                m.caras_uv[f][k] = nueva
+            nuevas += 1
+    return nuevas
+
+
 # --- tapar agujeros --------------------------------------------------------------------------------
 
 def _uv_y_material_del_borde(m, ciclo, valida=None):
@@ -662,13 +729,18 @@ def cuenca(m, ciclo, centro, radio, factor=RADIO_CUENCA):
     """Cierra el hueco entre el borde del párpado y el ojo: un anillo de caras desde el borde hasta un
     poco por dentro de la superficie del ojo (lo tapa el propio ojo). Usa las UV del borde."""
     uvs, material = _uv_y_material_del_borde(m, ciclo, m.piel)
+    medio = None
+    if m.con_uv and None not in uvs:
+        medio = [sum(m.uvs[u][k] for u in uvs) / len(uvs) for k in range(2)]
     anillo, anillo_uv = [], []
     for v, uv in zip(ciclo, uvs):
         p = m.puntos[v]
         d = [p[k] - centro[k] for k in range(3)]
         largo = math.sqrt(sum(c * c for c in d)) or 1.0
         anillo.append(m.anadir_punto([centro[k] + d[k] / largo * factor * radio for k in range(3)]))
-        anillo_uv.append(uv)
+        # UV propia, un poco hacia dentro (si no, las caras quedan sin área en el mapa de UV)
+        anillo_uv.append(None if medio is None else
+                         m.anadir_uv([m.uvs[uv][k] + 0.15 * (medio[k] - m.uvs[uv][k]) for k in range(2)]))
     n = len(ciclo)
     for k in range(n):
         j = (k + 1) % n
@@ -720,31 +792,37 @@ def saco_boca(m, ciclo, D, dentro=None):
         angulos.append((u / largo, v / largo))
     material = MATERIAL_BOCA
     previo = list(ciclo)
-    previo_uv = [m.anadir_uv((1.0 + 0.5 + 0.5 * math.atan2(s, c) / math.pi, 0.0)) for c, s in angulos] \
-        if m.con_uv else [None] * n
+    # UV: una tira a la derecha del mapa (U de 1 a 2) abierta por la costura: n + 1 columnas
+    tramos = [math.sqrt(sum((pts[(k + 1) % n][i] - pts[k][i]) ** 2 for i in range(3))) for k in range(n)]
+    total_largo = sum(tramos) or 1.0
+    columnas = [0.0]
+    for t in tramos:
+        columnas.append(columnas[-1] + t / total_largo)
     total = len(ANILLOS_BOCA) + 1
+
+    def fila_uv(v):
+        return [m.anadir_uv((1.0 + c, v)) for c in columnas] if m.con_uv else [None] * (n + 1)
+
+    previo_uv = fila_uv(0.0)
     for paso, (hondo, ancho, alto, curva, abarca) in enumerate(ANILLOS_BOCA, 1):
         w = ancho * mw
         h = max(alto * D, mh * 1.2)
         if abarca and dentro:
             w, h = max(w, k_ancho), max(h, k_alto)
         z_base = hondo * D * escala_fondo
-        anillo, anillo_uv = [], []
+        anillo = []
         for (c, s), p in zip(angulos, pts):
             z = cz + curva * (p[2] - cz) - z_base
             anillo.append(m.anadir_punto((cx + c * w, cy + s * h, z)))
-            if m.con_uv:
-                anillo_uv.append(m.anadir_uv((1.5 + 0.5 * math.atan2(s, c) / math.pi, paso / float(total))))
-            else:
-                anillo_uv.append(None)
+        anillo_uv = fila_uv(paso / float(total))
         for k in range(n):
             j = (k + 1) % n
             m.anadir_cara([previo[k], previo[j], anillo[j], anillo[k]],
-                          [previo_uv[k], previo_uv[j], anillo_uv[j], anillo_uv[k]], material, BOCA)
+                          [previo_uv[k], previo_uv[k + 1], anillo_uv[k + 1], anillo_uv[k]], material, BOCA)
         previo, previo_uv = anillo, anillo_uv
     fondo_p = m.anadir_punto((cx, cy, cz - fondo))
-    fondo_uv = m.anadir_uv((1.5, 1.0)) if m.con_uv else None
     for k in range(n):
         j = (k + 1) % n
-        m.anadir_cara([previo[k], previo[j], fondo_p], [previo_uv[k], previo_uv[j], fondo_uv], material, BOCA)
+        fondo_uv = m.anadir_uv((1.0 + (columnas[k] + columnas[k + 1]) / 2.0, 1.0)) if m.con_uv else None
+        m.anadir_cara([previo[k], previo[j], fondo_p], [previo_uv[k], previo_uv[k + 1], fondo_uv], material, BOCA)
     return fondo_p

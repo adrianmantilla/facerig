@@ -148,7 +148,11 @@ class Controlador(object):
         cabeza = self._cabeza()
         mallas = self.mallas()
         otras = [m for k, m in mallas.items() if k not in ("cabeza", "union") and malla_maya.es_malla(m)]
-        # con el rig hecho, el historial de la cabeza son sus deformadores: ningún arreglo los toca
+        # con el rig hecho, el historial de la cabeza son sus deformadores: ningún arreglo los toca (salvo
+        # las UV, que van a la malla en reposo)
+        if que == "uv":
+            reparar_maya.uv(cabeza)
+            return
         if self.construido() or (que not in ("historial", "congelar", "pivote", "normales")
                                  and guias_maya.existen()):
             raise ErrorFaceRig("error_arreglar_con_rig")
@@ -161,8 +165,8 @@ class Controlador(object):
                 malla_maya.respaldo(m)
         if que == "escala":
             reparar_maya.escala([cabeza] + otras)
-        elif que == "normales":
-            reparar_maya.normales(cabeza)
+        elif que == "normales":  # con guías puestas, sin cambiar la malla (solo las normales)
+            reparar_maya.normales(cabeza, desplegar=not guias_maya.existen())
         elif que == "agujeros":
             reparar_maya.agujeros(cabeza, self._ojos(mallas))
         elif que == "simetria":

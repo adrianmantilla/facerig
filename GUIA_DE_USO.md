@@ -36,13 +36,14 @@ Suelen traer problemas que no se ven hasta que la cara se mueve. *Revisar* los b
 
 | Aviso | Qué hace *Arreglar* |
 |---|---|
-| Agujeros y caras de más | Quita las caras sobrantes (aristas con tres caras), tapa los agujeros pequeños separa los vértices «pellizcados» (dos trozos de piel que solo se tocan en un punto) y alisa las arrugas de caras dobladas una sobre otra (las dos cosas Maya no las puede suavizar). No toca la boca, los párpados ni el cuello. |
+| Agujeros y caras de más | Quita las caras sobrantes (aristas con tres caras), tapa los agujeros pequeños, separa los vértices «pellizcados» (dos trozos de piel que solo se tocan en un punto) y alisa las arrugas de caras dobladas una sobre otra (las dos cosas Maya no las puede suavizar). No toca la boca, los párpados ni el cuello. |
 | Simetría | Conserva la mitad izquierda del personaje (+X) y la refleja. La textura queda en espejo. Así las guías, las formas y los pesos del lado derecho casan con la malla. |
 | Normales bloqueadas o aristas duras | Las desbloquea y suaviza (si no, al deformar se ven facetas y costuras) y alisa las arrugas que dejan aristas duras. |
 | Ojos que atraviesan los párpados | Pone los ojos en espejo y los mete lo justo (primero hacia la nariz, luego hacia atrás y, si hace falta, un poco más pequeños) para que el párpado no se meta en el ojo al parpadear. |
 | Hueco entre el párpado y el ojo | Cierra el párpado por dentro hasta el ojo (la *cuenca*), para que no se vea el interior de la cabeza. |
 | Boca sin interior | Crea un saco cosido al borde de los labios que abarca dientes y lengua, con su propio material rojo oscuro. Al abrir la boca ya no se ve el hueco. |
 | Escala rara | Lo escala todo a 30 cm de alto desde el origen. |
+| UV compartidas | Una misma UV usada por varios vértices o por trozos de malla que solo se tocan en un punto: Maya dice «Mesh has non-manifold UVs» y *Unfold* no funciona. Da a cada uno su propia UV en el mismo sitio, sin mover el mapa ni las costuras. También se puede hacer en cualquier malla, con el rig hecho o sin él, con `herramientas/arreglar_uv.py`. |
 
 Estos arreglos cambian la malla y no se deshacen con Ctrl+Z: la primera vez se guarda una copia de cada pieza en
 `originales_facerig_GRP` (oculto). Hay que hacerlos antes de colocar las guías. Lo que FaceRig añade por dentro
