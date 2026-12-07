@@ -343,5 +343,7 @@
  "eje_estirar": "estirar",
  "eje_sonrisa": "sonrisa",
  "eje_arriba": "arriba",
- "eje_arrugar": "arrugar"
+ "eje_arrugar": "arrugar",
+ "clave_al_soltar_ayuda": "Pone una clave en el control cada vez que sueltas un tirador.",
+ "clave_grande_ayuda": "Pone clave en este fotograma a los controles de la zona elegida (o de toda la cara)."
 }

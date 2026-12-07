@@ -114,6 +114,8 @@ En Avanzado, **Exportar formas** guarda todas en un archivo para cargarlas en ot
   - **Simetría**: al mover un lado, el otro se mueve igual. *Poner clave al soltar* anima mientras arrastras.
     *Panel grande* lo abre en un panel de Maya aparte: sale flotando y, arrastrándolo por su pestaña, se encaja
     donde quieras (junto al visor, debajo del panel FaceRig, como pestaña…). Maya lo guarda con tu espacio de trabajo.
+    Lleva arriba su propia **Simetría**, *Poner clave al soltar* y **Poner clave** (clave en este fotograma a la zona
+    elegida o a toda la cara), a la par con las de Probar. También se abre solo, desde el menú o el estante.
 - **Boca**: *Labios pegajosos*, *Fruncir O* y *Fruncir U* mueven esos atributos del control de la boca.
 - **Poses**: cada una con su miniatura. Elige una, la zona (toda la cara, boca, ojos…) y arrastra **Intensidad** para mezclarla con lo que
   hay. *Aplicar* la pone desde el reposo. *Guardar pose…* añade la cara actual a *Mis poses*.

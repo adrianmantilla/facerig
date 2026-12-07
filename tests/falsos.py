@@ -226,6 +226,7 @@ class ControladorFalso(object):
         self._valores = {}
 
     def poner_clave(self, zonas=None):
+        self.zonas_clave = getattr(self, "zonas_clave", []) + [zonas]
         return 42
 
     def seleccionar(self, zonas=None, anadir=False):

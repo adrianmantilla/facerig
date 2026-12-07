@@ -75,11 +75,61 @@ def _limpiar(capa):
             w.deleteLater()
 
 
+class PanelGrande(QtWidgets.QWidget):
+    """El panel de expresiones grande: barra con Simetría, Poner clave al soltar y Poner clave, y la cara
+    debajo. Funciona solo (con su controlador) y, si el panel FaceRig está abierto, se enlaza con Probar."""
+
+    def __init__(self, controlador, parent=None):
+        super(PanelGrande, self).__init__(parent)
+        self.c = controlador
+        nombre = OBJETO + "Grande"
+        estilo.aplicar(self, nombre)
+        self.setStyleSheet(self.styleSheet() + HOJA_EXTRA % {"raiz": "#" + nombre, "acento": estilo.ACENTO})
+        capa = QtWidgets.QVBoxLayout(self)
+        capa.setContentsMargins(6, 6, 6, 6)
+        capa.setSpacing(4)
+        self.boton_simetria = _boton(t("simetria"), papel="alternar", ayuda=t("simetria_ayuda"))
+        self.boton_simetria.setCheckable(True)
+        self.check_clave = QtWidgets.QCheckBox(t("clave_al_soltar"))
+        self.check_clave.setToolTip(t("clave_al_soltar_ayuda"))
+        self.boton_clave = _boton(t("poner_clave"), self.poner_clave, "primario", t("clave_grande_ayuda"))
+        capa.addWidget(_fila(self.boton_simetria, self.check_clave, 1, self.boton_clave))
+        self.picker = picker.PanelExpresiones(controlador)
+        self.picker.setMinimumSize(220, 275)
+        capa.addWidget(self.picker, 1)
+        self.mensaje = estilo.etiqueta("", "tenue")
+        capa.addWidget(self.mensaje)
+        self.boton_simetria.toggled.connect(self._simetria)
+        self.check_clave.toggled.connect(self._clave_al_soltar)
+
+    def _simetria(self, activa):
+        self.picker.simetria = activa
+
+    def _clave_al_soltar(self, activa):
+        self.picker.clave_al_soltar = activa
+
+    def poner_clave(self):
+        """Clave en este fotograma a los controles de la zona elegida, o de toda la cara."""
+        zona = self.picker.zona
+        try:
+            n = self.c.poner_clave(None if zona is None else [zona])
+        except ErrorFaceRig as error:
+            estilo.rol(self.mensaje, "aviso")
+            self.mensaje.setText(t(error.clave, **error.valores))
+            return None
+        except Exception as error:  # que un fallo de Maya no deje el panel colgado
+            estilo.rol(self.mensaje, "aviso")
+            self.mensaje.setText(t("error_inesperado", error=str(error)))
+            return None
+        estilo.rol(self.mensaje, "bien")
+        self.mensaje.setText(t("claves_puestas", n=n))
+        self.picker.leer()
+        return n
+
+
 def nuevo_grande(controlador, parent=None):
     """El panel de expresiones grande, sin ventana: Maya lo mete en su panel acoplable."""
-    grande = picker.PanelExpresiones(controlador, parent)
-    grande.setMinimumSize(220, 275)
-    return grande
+    return PanelGrande(controlador, parent)
 
 
 class PanelFaceRig(QtWidgets.QWidget):
@@ -773,6 +823,7 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.boton_simetria.setCheckable(True)
         self.boton_simetria.toggled.connect(self._simetria)
         self.check_clave = QtWidgets.QCheckBox(t("clave_al_soltar"))
+        self.check_clave.setToolTip(t("clave_al_soltar_ayuda"))
         self.check_clave.toggled.connect(self._clave_al_soltar)
         s.addWidget(_fila(self.boton_simetria, self.check_clave, 1, _boton(t("panel_grande"), self.abrir_expresiones)))
         self.titulo_boca = estilo.etiqueta(t("atributos_boca"))
@@ -875,25 +926,36 @@ class PanelFaceRig(QtWidgets.QWidget):
     def _pegajosos(self, v):
         self.deslizador_pegajosos.setValue(v)
 
+    def _grande(self):
+        return self.grande if sigue_vivo(self.grande) else None
+
     def _pickers(self):
-        return [self.picker] + ([self.grande] if sigue_vivo(self.grande) else [])
+        return [self.picker] + ([self.grande.picker] if self._grande() is not None else [])
 
     def usar_grande(self, grande):
-        """Enlaza el panel de expresiones grande, esté donde esté, con la simetría, la clave y la zona de
-        Probar. Devuelve el panel grande."""
+        """Enlaza el panel de expresiones grande, esté donde esté, con la simetría, la clave al soltar y la
+        zona de Probar (en los dos sentidos). Devuelve el panel grande."""
+        if grande is not self.grande:
+            grande.boton_simetria.toggled.connect(self.boton_simetria.setChecked)
+            grande.check_clave.toggled.connect(self.check_clave.setChecked)
+            grande.boton_clave.clicked.connect(lambda *_: self.picker.leer())
         self.grande = grande
-        grande.clave_al_soltar = self.check_clave.isChecked()
-        grande.simetria = self.boton_simetria.isChecked()
-        grande.poner_zona(self.picker.zona)
+        grande.boton_simetria.setChecked(self.boton_simetria.isChecked())
+        grande.check_clave.setChecked(self.check_clave.isChecked())
+        grande.picker.poner_zona(self.picker.zona)
         return grande
 
     def _simetria(self, activa):
         for pk in self._pickers():
             pk.simetria = activa
+        if self._grande() is not None:
+            self.grande.boton_simetria.setChecked(activa)
 
     def _clave_al_soltar(self, activa):
         for pk in self._pickers():
             pk.clave_al_soltar = activa
+        if self._grande() is not None:
+            self.grande.check_clave.setChecked(activa)
 
     def elegir_zona(self, zona):
         """Trabaja solo una zona: apaga el resto en el panel y la pone en Poses y Animar."""
@@ -997,10 +1059,11 @@ class PanelFaceRig(QtWidgets.QWidget):
             ventana.setWindowTitle(t("panel_expresiones"))
             estilo.aplicar(ventana, OBJETO + "Expresiones")
             capa = QtWidgets.QVBoxLayout(ventana)
-            ventana.picker = nuevo_grande(self.c)
-            capa.addWidget(ventana.picker)
+            capa.setContentsMargins(0, 0, 0, 0)
+            ventana.grande = nuevo_grande(self.c)
+            capa.addWidget(ventana.grande)
             self._ventana_expresiones = ventana
-        self.usar_grande(ventana.picker)
+        self.usar_grande(ventana.grande)
         ventana.show()
         ventana.raise_()
         return ventana

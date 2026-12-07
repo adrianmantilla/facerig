@@ -193,6 +193,18 @@ def main():
         ctrl_grande = interfaz_maya.CONTROL_EXPRESIONES
         comprobar(cmds.workspaceControl(ctrl_grande, exists=True) and p.grande is v,
                   "el panel grande es un panel de Maya enlazado con Probar")
+        v.boton_simetria.setChecked(True)
+        eventos()
+        comprobar(p.boton_simetria.isChecked() and v.picker.simetria and p.picker.simetria,
+                  "la simetría del panel grande va a la par con Probar")
+        from facerig import animacion_maya
+        v.boton_clave.click()
+        eventos()
+        con_clave = cmds.keyframe("L_comisura_CTRL", query=True, keyframeCount=True) or 0
+        comprobar(con_clave > 0, "Poner clave del panel grande pone claves ({})".format(v.mensaje.text()))
+        cmds.cutKey(animacion_maya.controles_rig(), clear=True)
+        v.boton_simetria.setChecked(False)
+        eventos()
         captura(v, "6_panel_grande")
         cmds.workspaceControl(ctrl_grande, edit=True, dockToMainWindow=("right", False))
         eventos()

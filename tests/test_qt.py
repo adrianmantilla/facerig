@@ -218,7 +218,7 @@ class Expresiones(Base):
     def test_ventana_grande(self):
         v = self.p.abrir_expresiones()
         self.assertTrue(v.isVisible())
-        self.assertIs(self.p.grande, v.picker)
+        self.assertIs(self.p.grande, v.grande)
         v.close()
 
     def test_grande_acoplable(self):
@@ -226,26 +226,62 @@ class Expresiones(Base):
         from facerig import panel
         abiertos = []
 
-        def abrir():
-            abiertos.append(panel.nuevo_grande(self.c))
-            return abiertos[-1]
+        def abrir():  # como en Maya: si ya está abierto, el mismo
+            if not abiertos:
+                abiertos.append(panel.nuevo_grande(self.c))
+            return abiertos[0]
 
+        self.c.detectar()
+        self.c.colocar_guias()
+        self.c.construir()
         self.p.abrir_grande = abrir
         self.p.boton_simetria.setChecked(True)
         self.p.check_clave.setChecked(True)
         self.p.elegir_zona("boca")
         g = self.p.abrir_expresiones()
         self.assertIs(g, abiertos[0])
-        self.assertTrue(g.simetria and g.clave_al_soltar)
-        self.assertEqual(g.zona, "boca")
+        # lleva su propia simetría y clave al soltar, al día con Probar
+        self.assertTrue(g.boton_simetria.isChecked() and g.check_clave.isChecked())
+        self.assertTrue(g.picker.simetria and g.picker.clave_al_soltar)
+        self.assertEqual(g.picker.zona, "boca")
+        # Probar → grande
         self.p.boton_simetria.setChecked(False)
-        self.assertFalse(g.simetria)
-        self.assertLessEqual(g.minimumWidth(), 240)  # cabe encajado en una columna estrecha
+        self.assertFalse(g.boton_simetria.isChecked() or g.picker.simetria)
+        # grande → Probar
+        g.boton_simetria.setChecked(True)
+        g.check_clave.setChecked(False)
+        self.assertTrue(self.p.boton_simetria.isChecked() and self.p.picker.simetria)
+        self.assertFalse(self.p.check_clave.isChecked() or self.p.picker.clave_al_soltar)
+        self.assertFalse(g.picker.clave_al_soltar)
+        # abrirlo otra vez no duplica nada
+        self.assertIs(self.p.abrir_expresiones(), g)
+        # Poner clave: la zona elegida
+        self.c.zonas_clave = []
+        g.boton_clave.click()
+        self.assertEqual(self.c.zonas_clave[-1], ["boca"])
+        self.assertIn("canales", g.mensaje.text())
+        self.assertLessEqual(g.minimumSizeHint().width(), 330)  # cabe encajado en una columna
         g.deleteLater()
         APP.processEvents()
         QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
         self.assertEqual(self.p._pickers(), [self.p.picker])
-        self.p.elegir_zona(None)  # sin errores aunque el grande ya no exista
+        self.p.boton_simetria.setChecked(False)  # sin errores aunque el grande ya no exista
+        self.p.elegir_zona(None)
+
+    def test_grande_sin_panel(self):
+        """Abierto desde el menú o el estante, sin el panel FaceRig: funciona solo."""
+        from facerig import panel
+        self.c.detectar()
+        self.c.colocar_guias()
+        self.c.construir()
+        g = panel.nuevo_grande(self.c)
+        g.boton_simetria.setChecked(True)
+        g.check_clave.setChecked(True)
+        self.assertTrue(g.picker.simetria and g.picker.clave_al_soltar)
+        self.c.zonas_clave = []
+        self.assertIsNotNone(g.poner_clave())
+        self.assertEqual(self.c.zonas_clave[-1], None)
+        g.grab()
 
 
 if __name__ == "__main__":

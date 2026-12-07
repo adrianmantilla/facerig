@@ -121,7 +121,7 @@ def expresiones():
 def al_cerrar_expresiones():
     g = grande()
     if g is not None:
-        g.temporizador.stop()
+        g.picker.temporizador.stop()
     _estado["grande"] = None
 
 
