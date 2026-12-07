@@ -147,7 +147,8 @@ def main():
 
         seccion("Aspecto de los controles")
         formas_com = cmds.listRelatives("L_comisura_CTRL", shapes=True, fullPath=True, type="nurbsCurve") or []
-        comprobar(len(formas_com) == 5, "la comisura lleva su círculo y 4 flechas ({} curvas)".format(len(formas_com)))
+        comprobar(len(formas_com) == 6, "la comisura lleva su círculo, 4 flechas y la marca de adelante/atrás ({} curvas)"
+                  .format(len(formas_com)))
         if cmds.attributeQuery("lineWidth", node=formas_com[0], exists=True):
             grueso = cmds.getAttr(formas_com[0] + ".lineWidth")
             fino = cmds.getAttr((cmds.listRelatives("C_labio_sup_CTRL", shapes=True, fullPath=True) or [""])[0]

@@ -213,15 +213,19 @@ def escribir(nombre, m):
     t = transform_de(nombre)
     if tiene_historial(t):
         cmds.delete(t, constructionHistory=True)
+    # las normales bloqueadas y las aristas duras se guardan por cara y vértice: con otra topología
+    # dejarían datos que no casan (y al final se suavizan igual)
+    suavizar_normales(t)
     forma = forma_de(t)
     juego = _juego_uv_valido(t) if m.con_uv else None
     fn = om.MFnMesh(dag(forma))
     puntos = om.MPointArray([om.MPoint(*p) for p in m.puntos])
     cuentas = [len(c) for c in m.caras]
     ids = [v for c in m.caras for v in c]
-    if hasattr(fn, "createInPlace"):
+    try:
         fn.createInPlace(puntos, cuentas, ids)
-    else:  # sin createInPlace: forma nueva en el mismo transform y fuera la vieja
+    except (AttributeError, RuntimeError):
+        # sin createInPlace, o si Maya no la acepta: forma nueva en el mismo transform y fuera la vieja
         nueva = om.MFnMesh().create(puntos, cuentas, ids, parent=dag(t).node())
         nombre_forma = forma.split("|")[-1]
         cmds.delete(forma)

@@ -2,7 +2,7 @@
 
 Pensado para cabezas generadas (imagen → 3D) o escaneadas. Reconoce las piezas (cabeza, ojos, dientes,
 lengua), revisa la cabeza y hace todos los arreglos que propone, en orden: historial, congelar,
-pivote, escala, agujeros y caras sobrantes, simetría, normales, ojos (en espejo, sin atravesar los
+pivote, escala, normales, agujeros y caras sobrantes, simetría, ojos (en espejo, sin atravesar los
 párpados y con el párpado cerrado por dentro) e interior de la boca. Las mallas de antes quedan
 ocultas en «originales_facerig_GRP».
 

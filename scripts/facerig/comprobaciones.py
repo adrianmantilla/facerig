@@ -180,7 +180,7 @@ def revisar(datos):
 
 
 # en qué orden se arreglan (lo de antes deja la malla lista para lo de después)
-ORDEN_ARREGLOS = ("historial", "congelar", "pivote", "escala", "agujeros", "simetria", "normales", "ojos", "boca")
+ORDEN_ARREGLOS = ("historial", "congelar", "pivote", "escala", "normales", "agujeros", "simetria", "ojos", "boca")
 
 
 def pendientes(resultados):
