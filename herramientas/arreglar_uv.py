@@ -1,9 +1,11 @@
 """Quita el error «Mesh has non-manifold UVs. Clean up the mesh before using unfold.» de Unfold.
 
 Ese error sale cuando una misma UV la usan varios vértices, o varios trozos de malla que solo se tocan en
-un punto. Esta herramienta da a cada uno su propia UV, en el mismo sitio: el mapa de UV no se mueve ni
-cambian las costuras que ya hubiera. Es lo mismo que el arreglo «UV» del paso Preparar, pero para
-cualquier malla de la escena.
+un punto, o cuando una cara está doblada sobre otra (un vértice con solo dos caras: Unfold triangula y le
+salen aristas con tres caras). Esta herramienta da a cada uno sus propias UV, en el mismo sitio: el mapa de
+UV no se mueve, la malla no cambia y solo se abren esas costuras diminutas. Es lo mismo que el arreglo «UV»
+del paso Preparar, pero para cualquier malla de la escena, también con el rig hecho. (El arreglo
+«Agujeros» de Preparar, además, quita de la malla los vértices con solo dos caras.)
 
 Desde la terminal (no toca la escena de entrada; guarda una copia):
 
@@ -95,6 +97,7 @@ def arreglar(mallas=None, probar=True):
             print("  {}: sin UV".format(t))
             continue
         antes = reparar.uv_no_manifold(m)
+        solapas = len(reparar.vertices_solapa(m))
         maya_antes = maya_dice(t)
         unfold_antes = probar_unfold(t) if probar and antes else None
         nuevas = reparar.separar_uv(m)
@@ -107,6 +110,9 @@ def arreglar(mallas=None, probar=True):
               "Unfold: {}".format(t.split("|")[-1], antes, maya_antes[0], maya_antes[1],
                                   "; Unfold antes: " + unfold_antes if unfold_antes else "",
                                   nuevas, despues, maya_despues[0], maya_despues[1], unfold or "bien"))
+        if solapas:
+            print("    ({} vértices con solo dos caras: Preparar → Arreglar «Agujeros» los quita de la malla)"
+                  .format(solapas))
         informe[t] = (antes, nuevas, despues)
         if despues or maya_despues[0] or unfold:
             fallos.append(t)

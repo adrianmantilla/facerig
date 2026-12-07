@@ -26,7 +26,7 @@ def _base(cabeza):
 
 def agujeros(cabeza, ojos=None):
     """Quita las caras sobrantes, tapa los agujeros pequeños, separa los vértices pellizcados y quita las
-    arrugas. Devuelve (quitadas, tapados, separados, arrugas)."""
+    arrugas y las solapas. Devuelve (quitadas, tapados, separados, arrugas, solapas)."""
     t = _base(cabeza)
     m = malla_maya.leer(t)
     hecho = reparar.arreglar_agujeros(m, ojos)

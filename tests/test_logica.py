@@ -757,8 +757,8 @@ class Reparar(unittest.TestCase):
         # y un agujero de una cara
         m.quitar_caras([60])
         self.assertTrue(self.r.no_manifold(m))
-        quitadas, tapados, separados, arrugas = self.r.arreglar_agujeros(m)
-        self.assertEqual((quitadas, tapados, separados, arrugas), (1, 1, 0, 0))
+        quitadas, tapados, separados, arrugas, solapas = self.r.arreglar_agujeros(m)
+        self.assertEqual((quitadas, tapados, separados, arrugas, solapas), (1, 1, 0, 0, 0))
         self.assertEqual(self.r.no_manifold(m), [])
         self.assertEqual(self.r.ciclos_borde(m), [])
         self.assertTrue(all(cu for cu in m.caras_uv))
@@ -776,7 +776,7 @@ class Reparar(unittest.TestCase):
         m = self.r.Malla(pa + pb, caras, ua + ub, caras_uv)
         self.assertEqual(list(self.r.vertices_pellizco(m)), [toca_a])
         self.assertEqual(self.r.no_manifold(m), [])
-        self.assertEqual(self.r.arreglar_agujeros(m), (0, 0, 1, 0))
+        self.assertEqual(self.r.arreglar_agujeros(m), (0, 0, 1, 0, 0))
         self.assertEqual(self.r.vertices_pellizco(m), {})
         self.assertEqual(self.r.ciclos_borde(m), [])
         # los dos vértices ya no están en el mismo sitio, y cada uno se queda en su esfera
@@ -833,6 +833,48 @@ class Reparar(unittest.TestCase):
         despues = {(f, k): s.uvs[u] for f, cu in enumerate(s.caras_uv) if cu for k, u in enumerate(cu)}
         self.assertEqual(antes, despues)  # ninguna UV se mueve
         self.assertEqual(self.r.separar_uv(s), 0)
+
+    def _plano_con_solapa(self):
+        # plano de quads; un quad partido en dos triángulos y uno de ellos cambiado por un quad con un vértice
+        # de más (v) y un triángulo doblado sobre él (comparten las dos aristas de v). Las UV, cosidas.
+        n = 6
+        pts = [(float(i), float(j), 0.0) for j in range(n + 1) for i in range(n + 1)]
+        caras = [[j * (n + 1) + i, j * (n + 1) + i + 1, (j + 1) * (n + 1) + i + 1, (j + 1) * (n + 1) + i]
+                 for j in range(n) for i in range(n)]
+        p0, p1, p2, p3 = caras.pop(3 * n + 3)
+        v = len(pts)
+        pts.append((p0 % (n + 1) + 0.6, p0 // (n + 1) + 0.5, 0.0))
+        caras += [[p0, p2, p3], [p0, p1, p2, v], [p2, p0, v]]
+        uvs = [(x / n, y / n) for x, y, _ in pts]
+        return self.r.Malla(pts, caras, uvs, [list(c) for c in caras]), v
+
+    def test_solapa_se_quita(self):
+        m, v = self._plano_con_solapa()
+        self.assertEqual(self.r.no_manifold(m), [])
+        self.assertEqual(self.r.vertices_pellizco(m), {})
+        self.assertEqual(self.r.vertices_solapa(m), [v])
+        self.assertEqual(len(self.r.caras_uv_diagonal(m)), 1)
+        caras = len(m.caras)
+        self.assertEqual(self.r.quitar_solapas(m), 1)
+        self.assertEqual(self.r.vertices_solapa(m), [])
+        self.assertEqual(self.r.caras_uv_diagonal(m), [])
+        self.assertEqual(self.r.uv_no_manifold(m), 0)
+        self.assertEqual(len(m.caras), caras - 1)
+        self.assertEqual(len(m.puntos), v)
+        self.assertEqual(len(self.r.ciclos_borde(m)), 1)
+        self.assertTrue(all(len(c) == len(cu) for c, cu in zip(m.caras, m.caras_uv)))
+
+    def test_uv_de_una_solapa_sin_tocar_la_malla(self):
+        # con el rig hecho no se puede cambiar la malla: separar_uv suelta la cara en el mapa
+        m, v = self._plano_con_solapa()
+        caras = [list(c) for c in m.caras]
+        antes = {(f, k): m.uvs[u] for f, cu in enumerate(m.caras_uv) for k, u in enumerate(cu)}
+        self.assertGreater(self.r.uv_no_manifold(m), 0)
+        self.assertGreater(self.r.separar_uv(m), 0)
+        self.assertEqual(self.r.uv_no_manifold(m), 0)
+        self.assertEqual(m.caras, caras)
+        despues = {(f, k): m.uvs[u] for f, cu in enumerate(m.caras_uv) for k, u in enumerate(cu)}
+        self.assertEqual(antes, despues)
 
     def test_pajarita_se_separa(self):
         m = self._malla()

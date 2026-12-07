@@ -401,7 +401,8 @@ def datos(cabeza, ojos=None):
               "simetria": simetria, "bordes": bordes, "ojos": ojos, "vertices": len(pts),
               "normales_bloqueadas": bloqueadas, "aristas_duras": duras,
               "no_manifold": len(reparar.no_manifold(m))
-              + len(set(reparar.vertices_pajarita(m, m.piel)) | set(reparar.vertices_pellizco(m))),
+              + len(set(reparar.vertices_pajarita(m, m.piel)) | set(reparar.vertices_pellizco(m))
+                    | set(reparar.vertices_solapa(m))),
               "boca_interior": reparar.BOCA in m.etiquetas, "uv_no_manifold": reparar.uv_no_manifold(m)}
     if ojos:
         piel = puntos_piel(m)

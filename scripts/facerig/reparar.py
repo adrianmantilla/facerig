@@ -192,7 +192,46 @@ def desplegar(m, limite=-0.95, vueltas=10, rondas=3):
         for ciclo in ciclos_borde(m, m.piel):
             if len(ciclo) <= 16 and any(tuple(m.puntos[v]) in tocadas for v in ciclo):
                 tapar(m, ciclo)
+        quitar_solapas(m)  # tapar junto a una cara que se queda puede doblar una sobre otra
     return al_principio
+
+
+def vertices_solapa(m):
+    """Vértices de dentro de la malla con solo dos caras: una se dobla sobre la otra (comparten las dos
+    aristas del vértice). Salen al tapar un hueco junto a una cara que se queda. Maya no los ve raros, pero
+    Unfold sí: al triangular, la diagonal de una cae sobre una arista de la otra («non-manifold UVs»)."""
+    caras_v, borde = {}, set()
+    for f, c in enumerate(m.caras):
+        for v in c:
+            caras_v.setdefault(v, []).append(f)
+    for e, fs in aristas(m).items():
+        if len(fs) == 1:
+            borde.update(e)
+    return sorted(v for v, fs in caras_v.items() if len(fs) == 2 and v not in borde)
+
+
+def quitar_solapas(m):
+    """Quita los vértices de ``vertices_solapa``: la cara doblada desaparece y la otra pierde ese vértice
+    (con su UV). No mueve nada más. Devuelve cuántos quitó."""
+    total = 0
+    for _ in range(5):  # al quitar uno puede quedar otro igual al lado
+        solapas = set(vertices_solapa(m))
+        if not solapas:
+            break
+        quitar = []
+        for f, c in enumerate(m.caras):
+            if solapas.isdisjoint(c):
+                continue
+            quedan = [k for k, v in enumerate(c) if v not in solapas]
+            if len(quedan) < 3:
+                quitar.append(f)
+                continue
+            m.caras[f] = [c[k] for k in quedan]
+            if m.con_uv and m.caras_uv[f]:
+                m.caras_uv[f] = [m.caras_uv[f][k] for k in quedan]
+        m.quitar_caras(quitar)
+        total += len(solapas)
+    return total
 
 
 def no_manifold(m, valida=None):
@@ -424,20 +463,44 @@ def _grupos_uv(m):
     return salida
 
 
+def caras_uv_diagonal(m):
+    """Caras de 4 o más lados con una diagonal que ya es una arista de UV de otra cara (pasa junto a una
+    solapa, ver ``vertices_solapa``). Unfold triangula la malla y ahí le salen aristas con tres caras."""
+    if not m.con_uv:
+        return []
+    lados = set()
+    for cu in m.caras_uv:
+        if cu:
+            for k in range(len(cu)):
+                lados.add(_clave(cu[k], cu[(k + 1) % len(cu)]))
+    salida = []
+    for f, cu in enumerate(m.caras_uv):
+        n = len(cu) if cu else 0
+        if n >= 4 and any(_clave(cu[i], cu[j]) in lados
+                          for i in range(n) for j in range(i + 2, n) if not (i == 0 and j == n - 1)):
+            salida.append(f)
+    return salida
+
+
 def uv_no_manifold(m):
-    """Cuántas UV son de más de un vértice o de más de un abanico (Maya: «non-manifold UVs», y Unfold no
-    funciona)."""
+    """Cuántas UV son de más de un vértice o de más de un abanico, más las caras de ``caras_uv_diagonal``
+    (Maya: «non-manifold UVs», y Unfold no funciona)."""
     if not m.con_uv:
         return 0
-    return sum(1 for grupos in _grupos_uv(m).values() if len(grupos) > 1)
+    return sum(1 for grupos in _grupos_uv(m).values() if len(grupos) > 1) + len(caras_uv_diagonal(m))
 
 
 def separar_uv(m):
     """Da una UV propia (en el mismo sitio) a cada grupo de esquinas que compartía una UV con otro vértice o
-    con otro abanico. No mueve ninguna UV. Devuelve cuántas UV nuevas hizo."""
+    con otro abanico, y suelta en el mapa (UV propias) las caras de ``caras_uv_diagonal``. No mueve
+    ninguna UV ni cambia la malla. Devuelve cuántas UV nuevas hizo."""
     if not m.con_uv:
         return 0
     nuevas = 0
+    # primero las caras sueltas: al quitarlas de un abanico de UV abierto, puede partirse en dos
+    for f in caras_uv_diagonal(m):
+        m.caras_uv[f] = [m.anadir_uv(m.uvs[u]) for u in m.caras_uv[f]]
+        nuevas += len(m.caras_uv[f])
     for u, grupos in _grupos_uv(m).items():
         for esquinas in grupos[1:]:
             nueva = m.anadir_uv(m.uvs[u])
@@ -491,8 +554,9 @@ def arreglar_agujeros(m, ojos=None, max_puntos=comprobaciones.MAX_PUNTOS_AGUJERO
     """Quita las caras sobrantes, tapa los agujeros pequeños (y los que tocan otro borde en un vértice) y
     separa los vértices pellizcados.
 
-    Al final quita las arrugas (caras dobladas una sobre otra). No toca la boca, los párpados ni el cuello.
-    Devuelve ``(caras quitadas, agujeros tapados, vértices separados, arrugas)``.
+    Al final quita las arrugas (caras dobladas una sobre otra) y los vértices con solo dos caras (solapas).
+    No toca la boca, los párpados ni el cuello.
+    Devuelve ``(caras quitadas, agujeros tapados, vértices separados, arrugas, solapas)``.
     """
     sobrantes = caras_sobrantes(m)
     if sobrantes:
@@ -511,7 +575,8 @@ def arreglar_agujeros(m, ojos=None, max_puntos=comprobaciones.MAX_PUNTOS_AGUJERO
         if not hechos:
             break
     separados = separar_pellizcos(m)
-    return len(sobrantes), tapados, separados, desplegar(m)
+    arrugas = desplegar(m)
+    return len(sobrantes), tapados, separados, arrugas, quitar_solapas(m)
 
 
 # --- simetría --------------------------------------------------------------------------------------
@@ -599,6 +664,7 @@ def simetrizar(m, lado=1.0, tol=None):
         cu = mitad.caras_uv[fi] if mitad.con_uv else None
         mitad.anadir_cara([espejo[v] for v in reversed(c)], list(reversed(cu)) if cu else None,
                           mitad.materiales[fi], mitad.etiquetas[fi])
+    quitar_solapas(mitad)  # una cara con dos aristas en X = 0 y su reflejo quedarían una sobre otra
     _triangular_ngons(mitad)
     return mitad
 
