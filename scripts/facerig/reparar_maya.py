@@ -25,14 +25,14 @@ def _base(cabeza):
 
 
 def agujeros(cabeza, ojos=None):
-    """Quita las caras sobrantes, tapa los agujeros pequeños y separa los vértices pellizcados.
-    Devuelve (quitadas, tapados, separados)."""
+    """Quita las caras sobrantes, tapa los agujeros pequeños, separa los vértices pellizcados y quita las
+    arrugas. Devuelve (quitadas, tapados, separados, arrugas)."""
     t = _base(cabeza)
     m = malla_maya.leer(t)
-    quitadas, tapados, separados = reparar.arreglar_agujeros(m, ojos)
-    if quitadas or tapados or separados:
+    hecho = reparar.arreglar_agujeros(m, ojos)
+    if any(hecho):
         malla_maya.escribir(t, m)
-    return quitadas, tapados, separados
+    return hecho
 
 
 def simetria(cabeza, lado=1.0):
@@ -42,7 +42,13 @@ def simetria(cabeza, lado=1.0):
 
 
 def normales(cabeza):
+    """Desbloquea y suaviza las normales; si hay arrugas (caras dobladas, que se quedan duras), las quita."""
     malla_maya.suavizar_normales(cabeza)
+    t = _base(cabeza)
+    m = malla_maya.leer(t)
+    if reparar.pliegues(m):
+        reparar.desplegar(m)
+        malla_maya.escribir(t, m)
 
 
 def escala(piezas, altura=ALTURA):

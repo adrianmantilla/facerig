@@ -36,9 +36,9 @@ Suelen traer problemas que no se ven hasta que la cara se mueve. *Revisar* los b
 
 | Aviso | Qué hace *Arreglar* |
 |---|---|
-| Agujeros y caras de más | Quita las caras sobrantes (aristas con tres caras), tapa los agujeros pequeños y separa los vértices «pellizcados» (dos trozos de piel que solo se tocan en un punto, que Maya no puede suavizar). No toca la boca, los párpados ni el cuello. |
+| Agujeros y caras de más | Quita las caras sobrantes (aristas con tres caras), tapa los agujeros pequeños separa los vértices «pellizcados» (dos trozos de piel que solo se tocan en un punto) y alisa las arrugas de caras dobladas una sobre otra (las dos cosas Maya no las puede suavizar). No toca la boca, los párpados ni el cuello. |
 | Simetría | Conserva la mitad izquierda del personaje (+X) y la refleja. La textura queda en espejo. Así las guías, las formas y los pesos del lado derecho casan con la malla. |
-| Normales bloqueadas o aristas duras | Las desbloquea y suaviza: si no, al deformar se ven facetas y costuras. |
+| Normales bloqueadas o aristas duras | Las desbloquea y suaviza (si no, al deformar se ven facetas y costuras) y alisa las arrugas que dejan aristas duras. |
 | Ojos que atraviesan los párpados | Pone los ojos en espejo y los mete lo justo (primero hacia la nariz, luego hacia atrás y, si hace falta, un poco más pequeños) para que el párpado no se meta en el ojo al parpadear. |
 | Hueco entre el párpado y el ojo | Cierra el párpado por dentro hasta el ojo (la *cuenca*), para que no se vea el interior de la cabeza. |
 | Boca sin interior | Crea un saco cosido al borde de los labios que abarca dientes y lengua, con su propio material rojo oscuro. Al abrir la boca ya no se ve el hueco. |

@@ -125,6 +125,76 @@ def _area(m, c):
     return 0.5 * math.sqrt(sx * sx + sy * sy + sz * sz)
 
 
+def _normal_cara(m, c):
+    """Normal unitaria de una cara (Newell), o None si no tiene área."""
+    nx = ny = nz = 0.0
+    n = len(c)
+    for k in range(n):
+        a, b = m.puntos[c[k]], m.puntos[c[(k + 1) % n]]
+        nx += (a[1] - b[1]) * (a[2] + b[2])
+        ny += (a[2] - b[2]) * (a[0] + b[0])
+        nz += (a[0] - b[0]) * (a[1] + b[1])
+    largo = math.sqrt(nx * nx + ny * ny + nz * nz)
+    return (nx / largo, ny / largo, nz / largo) if largo > 1e-12 else None
+
+
+def pliegues(m, limite=-0.95):
+    """Aristas de la piel entre dos caras dobladas una sobre otra (sus normales casi opuestas). En las
+    mallas generadas son arrugas diminutas; Maya no puede suavizarlas y se quedan como aristas duras."""
+    normales = [_normal_cara(m, c) for c in m.caras]
+    salida = []
+    for e, fs in aristas(m, m.piel).items():
+        if len(fs) != 2:
+            continue
+        a, b = normales[fs[0]], normales[fs[1]]
+        if a is None or b is None or a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < limite:
+            salida.append(e)
+    return salida
+
+
+def desplegar(m, limite=-0.95, vueltas=10, rondas=3):
+    """Quita las arrugas de caras dobladas una sobre otra. Primero alisa sus vértices (cada uno a la media
+    de sus vecinos); si alguna sigue doblada, quita sus dos caras, tapa el hueco y vuelve a alisar. No toca
+    los bordes. Devuelve cuántas arrugas había."""
+    al_principio = len(pliegues(m, limite))
+    for _ in range(rondas):
+        if not pliegues(m, limite):
+            break
+        vecinos = {}
+        for c in m.caras:
+            n = len(c)
+            for k in range(n):
+                vecinos.setdefault(c[k], set()).update((c[k - 1], c[(k + 1) % n]))
+        # quietos: los bordes y lo que toca el interior de la boca o las cuencas (bordes de labios y párpados)
+        borde = {v for e, fs in aristas(m).items() if len(fs) == 1 for v in e}
+        borde |= {v for i, c in enumerate(m.caras) if not m.piel(i) for v in c}
+        for _ in range(vueltas):
+            malas = pliegues(m, limite)
+            if not malas:
+                return al_principio
+            ec = aristas(m, m.piel)
+            mover = {v for e in malas for f in ec[e] for v in m.caras[f] if v not in borde}
+            nuevos = {v: tuple(sum(m.puntos[w][k] for w in vecinos[v]) / len(vecinos[v]) for k in range(3))
+                      for v in mover}
+            for v, p in nuevos.items():
+                m.puntos[v] = p
+        # las que no se despliegan: fuera sus caras y se tapa el hueco (si no tocan un borde)
+        ec = aristas(m, m.piel)
+        quitar = set()
+        for e in pliegues(m, limite):
+            fs = ec[e]
+            if not any(v in borde for f in fs for v in m.caras[f]):
+                quitar.update(fs)
+        if not quitar:
+            break
+        tocadas = {tuple(m.puntos[v]) for f in quitar for v in m.caras[f]}  # quitar_caras renumera
+        m.quitar_caras(sorted(quitar))
+        for ciclo in ciclos_borde(m, m.piel):
+            if len(ciclo) <= 16 and any(tuple(m.puntos[v]) in tocadas for v in ciclo):
+                tapar(m, ciclo)
+    return al_principio
+
+
 def no_manifold(m, valida=None):
     """Aristas con más de dos caras."""
     return [e for e, fs in aristas(m, valida).items() if len(fs) > 2]
@@ -354,8 +424,8 @@ def arreglar_agujeros(m, ojos=None, max_puntos=comprobaciones.MAX_PUNTOS_AGUJERO
     """Quita las caras sobrantes, tapa los agujeros pequeños (y los que tocan otro borde en un vértice) y
     separa los vértices pellizcados.
 
-    No toca la boca, los párpados ni el cuello. Devuelve ``(caras quitadas, agujeros tapados, vértices
-    separados)``.
+    Al final quita las arrugas (caras dobladas una sobre otra). No toca la boca, los párpados ni el cuello.
+    Devuelve ``(caras quitadas, agujeros tapados, vértices separados, arrugas)``.
     """
     sobrantes = caras_sobrantes(m)
     if sobrantes:
@@ -373,7 +443,8 @@ def arreglar_agujeros(m, ojos=None, max_puntos=comprobaciones.MAX_PUNTOS_AGUJERO
         tapados += hechos
         if not hechos:
             break
-    return len(sobrantes), tapados, separar_pellizcos(m)
+    separados = separar_pellizcos(m)
+    return len(sobrantes), tapados, separados, desplegar(m)
 
 
 # --- simetría --------------------------------------------------------------------------------------

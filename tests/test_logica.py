@@ -757,8 +757,8 @@ class Reparar(unittest.TestCase):
         # y un agujero de una cara
         m.quitar_caras([60])
         self.assertTrue(self.r.no_manifold(m))
-        quitadas, tapados, separados = self.r.arreglar_agujeros(m)
-        self.assertEqual((quitadas, tapados, separados), (1, 1, 0))
+        quitadas, tapados, separados, arrugas = self.r.arreglar_agujeros(m)
+        self.assertEqual((quitadas, tapados, separados, arrugas), (1, 1, 0, 0))
         self.assertEqual(self.r.no_manifold(m), [])
         self.assertEqual(self.r.ciclos_borde(m), [])
         self.assertTrue(all(cu for cu in m.caras_uv))
@@ -776,7 +776,7 @@ class Reparar(unittest.TestCase):
         m = self.r.Malla(pa + pb, caras, ua + ub, caras_uv)
         self.assertEqual(list(self.r.vertices_pellizco(m)), [toca_a])
         self.assertEqual(self.r.no_manifold(m), [])
-        self.assertEqual(self.r.arreglar_agujeros(m), (0, 0, 1))
+        self.assertEqual(self.r.arreglar_agujeros(m), (0, 0, 1, 0))
         self.assertEqual(self.r.vertices_pellizco(m), {})
         self.assertEqual(self.r.ciclos_borde(m), [])
         # los dos vértices ya no están en el mismo sitio, y cada uno se queda en su esfera
@@ -803,6 +803,23 @@ class Reparar(unittest.TestCase):
         ciclos = self.r.ciclos_borde(m)
         self.assertEqual(len(ciclos), 1)
         self.assertEqual(len(set(ciclos[0])), len(ciclos[0]))
+
+    def test_arrugas_se_despliegan(self):
+        # un plano de quads con un vértice pasado por encima de su vecino: las caras de alrededor quedan
+        # dobladas sobre las de al lado
+        n = 8
+        pts = [(float(i), float(j), 0.0) for j in range(n + 1) for i in range(n + 1)]
+        caras = [[j * (n + 1) + i, j * (n + 1) + i + 1, (j + 1) * (n + 1) + i + 1, (j + 1) * (n + 1) + i]
+                 for j in range(n) for i in range(n)]
+        m = self.r.Malla(pts, caras)
+        v = 4 * (n + 1) + 4
+        m.puntos[v] = (6.5, 4.0, 0.05)
+        self.assertTrue(self.r.pliegues(m))
+        self.assertGreater(self.r.desplegar(m), 0)
+        self.assertEqual(self.r.pliegues(m), [])
+        self.assertEqual(len(self.r.ciclos_borde(m)), 1)
+        # los bordes no se mueven
+        self.assertEqual(m.puntos[0], (0.0, 0.0, 0.0))
 
     def test_pajarita_se_separa(self):
         m = self._malla()
