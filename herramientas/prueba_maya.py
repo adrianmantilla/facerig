@@ -378,7 +378,9 @@ def main():
               [round(v, 2) for v in cmds.xform("L_oreja_punta_guia", q=True, ws=True, t=True)])
         r3 = c.construir()
         print("  ", r3)
-        comprobar(r3["controles"] > r["controles"] + 20, "construye con los extras ({} controles)".format(r3["controles"]))
+        extra = 4 + len(controles.puntos_retoque(guias_maya.leer())) + 1  # orejas, retoque y estirar
+        comprobar(r3["controles"] == r["controles"] + extra,
+                  "construye con los extras ({} → {} controles, {} nuevos)".format(r["controles"], r3["controles"], extra))
         for nodo in ("L_oreja01_jnt", "R_oreja03_jnt", "L_oreja_CTRL", "L_oreja_punta_CTRL", "C_estirar_CTRL",
                      "frn_estirar", "L_retoque_labio_sup_jnt", "C_retoque_labio_inf_CTRL", "R_retoque_ceja_ext_CTRL",
                      "L_parpado_inf_CTRL", "C_boca_entera_CTRL", "L_aleta_CTRL", "C_menton_CTRL", "R_cuello_CTRL",
@@ -458,16 +460,24 @@ def main():
         comprobar(d > 0.01, "la pupila mueve el ojo ({:.3f} cm)".format(d))
         d = mueve(cmds, ojo, lambda: cmds.setAttr("L_mirada_CTRL.pupila", -1), reposo)
         comprobar(d > 0.01, "y la encoge ({:.3f} cm)".format(d))
-        caja0 = cmds.exactWorldBoundingBox(ojo)
+        # medidas con los vértices: exactWorldBoundingBox no encoge con un squash (se queda con la caja de antes)
+        def ancho_x(malla):
+            xs = [q[0] for q in malla_maya.puntos(malla)]
+            return max(xs) - min(xs)
+
+        def alto_y(malla):
+            return max(q[1] for q in malla_maya.puntos(malla))
+
+        caja0 = ancho_x(ojo)
         cmds.setAttr("L_mirada_CTRL.tamano_ojo", 1.5)
-        caja1 = cmds.exactWorldBoundingBox(ojo)
+        caja1 = ancho_x(ojo)
         reposo()
-        comprobar(abs((caja1[3] - caja1[0]) / (caja0[3] - caja0[0]) - 1.5) < 0.05, "tamaño del ojo ×1,5")
-        alto0 = cmds.exactWorldBoundingBox(cabeza)[4]
+        comprobar(abs(caja1 / caja0 - 1.5) < 0.05, "tamaño del ojo ×1,5")
+        alto0 = alto_y(cabeza)
         cmds.setAttr("C_estirar_CTRL.translateY", 1)
-        alto1 = cmds.exactWorldBoundingBox(cabeza)[4]
+        alto1 = alto_y(cabeza)
         cmds.setAttr("C_estirar_CTRL.translateY", -1)
-        alto2 = cmds.exactWorldBoundingBox(cabeza)[4]
+        alto2 = alto_y(cabeza)
         reposo()
         comprobar(alto1 > alto0 + 0.5 and alto2 < alto0 - 0.5,
                   "estirar y aplastar la cabeza ({:.1f} → {:.1f} / {:.1f} cm)".format(alto0, alto1, alto2))
