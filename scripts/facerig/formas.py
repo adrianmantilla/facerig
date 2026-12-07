@@ -55,6 +55,10 @@ FORMAS = (
     Forma("ceja_med_subir", True, "cejas", "cejas", (C("ceja_med", (0.30, 0.25, 0.30), (0.0, 0.10, 0.0)),)),
     Forma("ceja_ext_subir", True, "cejas", "cejas", (C("ceja_ext", (0.28, 0.25, 0.30), (0.0, 0.09, 0.0)),)),
     Forma("ceja_bajar", True, "cejas", "cejas", (C("ceja_med", (0.60, 0.25, 0.40), (0.0, -0.08, 0.01)),)),
+    # bajar cada tramo por separado (enfado: la punta de dentro baja y la de fuera no)
+    Forma("ceja_int_bajar", True, "cejas", "cejas", (C("ceja_int", (0.28, 0.25, 0.30), (-0.015, -0.08, 0.01)),)),
+    Forma("ceja_med_bajar", True, "cejas", "cejas", (C("ceja_med", (0.30, 0.25, 0.30), (0.0, -0.08, 0.01)),)),
+    Forma("ceja_ext_bajar", True, "cejas", "cejas", (C("ceja_ext", (0.28, 0.25, 0.30), (0.0, -0.07, 0.0)),)),
     Forma("ceja_juntar", True, "cejas", "cejas", (C("ceja_int", (0.35, 0.25, 0.30), (-0.07, -0.02, 0.01)),)),
     # boca (centro)
     Forma("fruncir_O", False, "boca", "boca", (
@@ -65,10 +69,10 @@ FORMAS = (
         C("comisura", (0.45, 0.35, 0.45), (-0.20, 0.0, 0.05)),
         C(LS, (0.50, 0.20, 0.30), (0.0, 0.0, 0.12), mascara="sup"),
         C(LI, (0.50, 0.20, 0.30), (0.0, 0.0, 0.12), mascara="inf"))),
-    Forma("labio_sup_arriba", False, "boca", "boca", (C(LS, (0.55, 0.20, 0.35), (0.0, 0.07, 0.01), mascara="sup"),)),
+    Forma("labio_sup_arriba", False, "boca", "boca", (C(LS, (0.55, 0.20, 0.35), (0.0, 0.09, 0.02), mascara="sup"),)),
     Forma("labio_sup_abajo", False, "boca", "boca", (C(LS, (0.55, 0.20, 0.35), (0.0, -0.05, 0.0), mascara="sup"),)),
     Forma("labio_inf_arriba", False, "boca", "boca", (C(LI, (0.55, 0.20, 0.35), (0.0, 0.05, 0.0), mascara="inf"),)),
-    Forma("labio_inf_abajo", False, "boca", "boca", (C(LI, (0.55, 0.20, 0.35), (0.0, -0.07, 0.01), mascara="inf"),)),
+    Forma("labio_inf_abajo", False, "boca", "boca", (C(LI, (0.55, 0.20, 0.35), (0.0, -0.09, 0.02), mascara="inf"),)),
     # visemas básicos
     Forma("vis_A", False, "boca", "boca", (
         C(LI, (0.55, 0.22, 0.35), (0.0, -0.08, 0.0), mascara="inf"),
@@ -95,13 +99,13 @@ FORMAS = (
     Forma("cerrar_labios", False, "boca", "boca", ()),  # especial: depende del hueco entre labios
     # labios por tramos (izquierda y derecha; el del centro mueve el labio entero)
     Forma("labio_sup_tramo_arriba", True, "boca", "boca", (
-        C("X:labio_sup", (0.22, 0.20, 0.30), (0.0, 0.06, 0.01), mascara="sup"),)),
+        C("X:labio_sup", (0.22, 0.20, 0.30), (0.0, 0.075, 0.015), mascara="sup"),)),
     Forma("labio_sup_tramo_abajo", True, "boca", "boca", (
         C("X:labio_sup", (0.22, 0.20, 0.30), (0.0, -0.045, 0.0), mascara="sup"),)),
     Forma("labio_inf_tramo_arriba", True, "boca", "boca", (
         C("X:labio_inf", (0.22, 0.20, 0.30), (0.0, 0.045, 0.0), mascara="inf"),)),
     Forma("labio_inf_tramo_abajo", True, "boca", "boca", (
-        C("X:labio_inf", (0.22, 0.20, 0.30), (0.0, -0.06, 0.01), mascara="inf"),)),
+        C("X:labio_inf", (0.22, 0.20, 0.30), (0.0, -0.075, 0.015), mascara="inf"),)),
     # enrollar los labios: hacia fuera (morritos) y hacia dentro (labios metidos)
     Forma("labio_sup_fuera", False, "boca", "boca", (C(LS, (0.55, 0.15, 0.30), (0.0, 0.025, 0.05), mascara="sup"),)),
     Forma("labio_sup_dentro", False, "boca", "boca", (C(LS, (0.55, 0.15, 0.30), (0.0, -0.02, -0.05), mascara="sup"),)),
@@ -130,6 +134,24 @@ FORMAS = (
     Forma("cuello_tension", True, "mandibula", "mandibula", (
         C("C:menton", (0.35, 0.60, 0.40), (0.01, -0.03, 0.0), normal=0.025, desplazar=(0.32, -0.6, -0.35)),
         C("comisura", (0.30, 0.30, 0.30), (0.02, -0.05, -0.01)))),
+    # apretar el ojo (risa, rabia, guiño fuerte): sube la mejilla y la piel de debajo, baja la ceja y la
+    # esquina de fuera se arruga hacia el ojo (patas de gallo). Los párpados se cierran con sus joints.
+    Forma("ojo_apretar", True, "ojos", "ojos", (
+        C("parpado_inf", (0.45, 0.25, 0.35), (0.0, 0.05, 0.015), desplazar=(0.0, -0.10, 0.0)),
+        C("mejilla", (0.42, 0.35, 0.42), (0.0, 0.05, 0.02)),
+        C("ceja_med", (0.55, 0.22, 0.40), (0.0, -0.035, 0.01), desplazar=(0.0, -0.04, 0.0)),
+        C("ojo", (0.22, 0.24, 0.35), (-0.025, 0.005, 0.0), desplazar=(0.32, 0.0, 0.1)))),
+    # la comisura hacia dentro (hoyuelo, media sonrisa de lado) y hacia fuera (morro en esa esquina)
+    Forma("comisura_dentro", True, "boca", "boca", (
+        C("comisura", (0.30, 0.28, 0.30), (-0.015, 0.0, -0.05)),
+        C("comisura", (0.32, 0.30, 0.30), normal=0.012, desplazar=(0.14, 0.0, -0.05)))),
+    Forma("comisura_fuera", True, "boca", "boca", (C("comisura", (0.30, 0.28, 0.30), (-0.03, 0.0, 0.05)),)),
+    # labios apretados: finos, uno contra otro, y la barbilla sube un poco
+    Forma("labios_apretar", False, "boca", "boca", (
+        C(LS, (0.55, 0.15, 0.30), (0.0, -0.02, -0.025), mascara="sup"),
+        C(LI, (0.55, 0.15, 0.30), (0.0, 0.02, -0.025), mascara="inf"),
+        C("comisura", (0.30, 0.30, 0.30), (-0.01, 0.0, -0.01)),
+        C("C:menton", (0.40, 0.30, 0.35), (0.0, 0.015, 0.01), desplazar=(0.0, 0.1, 0.0)))),
 )
 
 ZONAS = ("boca", "cejas", "mejillas", "nariz", "ojos", "mandibula")

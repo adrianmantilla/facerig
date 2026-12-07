@@ -17,7 +17,7 @@ RZ = "rotateZ"
 ZONAS = ("cabeza", "mandibula", "ojos", "cejas", "boca", "mejillas", "lengua", "orejas")
 
 # Visemas y fruncidos que van como atributos del control de la boca
-ATRIBUTOS_BOCA = ("fruncir_O", "fruncir_U", "vis_A", "vis_E", "vis_O", "vis_M", "vis_F")
+ATRIBUTOS_BOCA = ("fruncir_O", "fruncir_U", "vis_A", "vis_E", "vis_O", "vis_M", "vis_F", "labios_apretar")
 
 # Colores RGB por lado (costumbre de Maya: izquierda azul, derecha rojo, centro amarillo). Intensos y algo
 # oscuros para que se lean sobre la piel gris clara del visor.
@@ -43,6 +43,7 @@ RADIO_RETOQUE = {"labio_sup": 0.16, "labio_inf": 0.16, "comisura": 0.16, "ceja_i
                  "ceja_ext": 0.2}
 
 GIRO_BOCA = 30.0              # grados de rotateZ del control de toda la boca para girarla del todo
+GIRO_CEJA = 30.0              # grados de rotateZ del control de la ceja para inclinarla del todo
 
 ANGULO_MANDIBULA = 25.0       # grados con el control a -1
 AVANCE_APERTURA = 0.3         # en D: al abrir, la mandíbula también se adelanta (el cóndilo resbala)
@@ -189,20 +190,21 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
         por_lados("parpado", "ojos", "arco", "parpado_sup", (0.0, 0.05, 0.1), (0.35 * D, 0.1 * D),
                   canales={TY: (-1.0, 1.0)},
                   atributos=[("parpadeo", 0.0, 1.0, 0.0), ("altura_cierre", 0.0, 1.0, 0.3),
-                             ("seguimiento", 0.0, 1.0, 0.3)])
+                             ("seguimiento", 0.0, 1.0, 0.3), ("apretar", 0.0, 1.0, 0.0)])
         por_lados("parpado_inf", "ojos", "arco_u", "parpado_inf", (0.0, -0.05, 0.1), (0.3 * D, 0.08 * D),
                   canales={TY: (-1.0, 1.0)})
 
     if "cejas" in modulos:
+        # girarla (rotateZ) la inclina: la punta de fuera sube y la de dentro baja, o al revés
         por_lados("ceja", "cejas", "ceja", "ceja_med", (0.0, 0.16, 0.12), (0.55 * D, 0.14 * D),
-                  canales={TY: (-1.0, 1.0), TX: (-1.0, 1.0)})
+                  canales={TY: (-1.0, 1.0), TX: (-1.0, 1.0), RZ: (-GIRO_CEJA, GIRO_CEJA)})
         for sub in ("ceja_int", "ceja_med", "ceja_ext"):
             por_lados(sub, "cejas", "pildora_v", sub, (0.0, 0.0, 0.08), (0.09 * D, 0.09 * D),
                       canales={TY: (-1.0, 1.0)})
 
     if "boca" in modulos:
         por_lados("comisura", "boca", "circulo", "comisura", (0.03, 0.0, 0.1), (0.11 * D, 0.11 * D), sigue="medio",
-                  canales={TX: (-1.0, 1.0), TY: (-1.0, 1.0)})
+                  canales={TX: (-1.0, 1.0), TY: (-1.0, 1.0), TZ: (-1.0, 1.0)})
         nuevo("C_labio_sup_CTRL", "C", "boca", "labio_sup", _desplazado(pos["C_labio_sup"], (0, 0.04, 0.12), D),
               (0.22 * D, 0.06 * D), canales={TY: (-1.0, 1.0), TZ: (-1.0, 1.0)})
         nuevo("C_labio_inf_CTRL", "C", "boca", "arco_u", _desplazado(pos["C_labio_inf"], (0, -0.04, 0.12), D),
@@ -274,10 +276,17 @@ def conductores(formas_presentes):
         tabla[f("mejilla_arriba")] = [(c("mejilla"), TY, 1.0), (c("comisura"), TY, 0.5)]
         tabla[f("hinchar")] = [(c("mejilla"), TZ, 1.0)]
         tabla[f("arrugar_nariz")] = [("C_nariz_CTRL", TY, 1.0), ("C_nariz_CTRL", TX, 0.5 * s)]
+        # inclinar la ceja (rotateZ): girar hacia fuera sube la punta de fuera y baja la de dentro
+        inclinar = {"int": -s / GIRO_CEJA, "med": 0.0, "ext": s / GIRO_CEJA}
         for zona in ("int", "med", "ext"):
-            tabla[f("ceja_{}_subir".format(zona))] = [(c("ceja"), TY, 1.0), (c("ceja_" + zona), TY, 1.0)]
-        tabla[f("ceja_bajar")] = [(c("ceja"), TY, -1.0), (c("ceja_int"), TY, -0.35), (c("ceja_med"), TY, -0.35),
-                                  (c("ceja_ext"), TY, -0.35)]
+            sub = [(c("ceja"), TY, 1.0), (c("ceja_" + zona), TY, 1.0)]
+            baja = [(c("ceja_" + zona), TY, -1.0)]
+            if inclinar[zona]:
+                sub.append((c("ceja"), RZ, inclinar[zona]))
+                baja.append((c("ceja"), RZ, -inclinar[zona]))
+            tabla[f("ceja_{}_subir".format(zona))] = sub
+            tabla[f("ceja_{}_bajar".format(zona))] = baja
+        tabla[f("ceja_bajar")] = [(c("ceja"), TY, -1.0)]
         tabla[f("ceja_juntar")] = [(c("ceja"), TX, -s)]
         tabla[f("labio_sup_tramo_arriba")] = [(nombres.control(lado, "labio_sup"), TY, 1.0)]
         tabla[f("labio_sup_tramo_abajo")] = [(nombres.control(lado, "labio_sup"), TY, -1.0)]
@@ -289,6 +298,9 @@ def conductores(formas_presentes):
         tabla[f("aleta_abrir")] = [(c("aleta"), TX, s)]
         tabla[f("aleta_cerrar")] = [(c("aleta"), TX, -s)]
         tabla[f("cuello_tension")] = [(c("cuello"), TY, -1.0)]
+        tabla[f("ojo_apretar")] = [(c("parpado"), "apretar", 1.0)]
+        tabla[f("comisura_dentro")] = [(c("comisura"), TZ, -1.0)]
+        tabla[f("comisura_fuera")] = [(c("comisura"), TZ, 1.0)]
     for a in ATRIBUTOS_BOCA:
         tabla[a] = [("C_boca_CTRL", a, 1.0)]
     tabla["cerrar_labios"] = [("C_boca_CTRL", "cerrar_labios", 1.0)]

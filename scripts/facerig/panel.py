@@ -36,10 +36,12 @@ HOJA_EXTRA = """
 # Zonas de los botones del panel de expresiones (None = toda la cara)
 ZONAS_PANEL = (None, "cejas", "ojos", "boca", "mejillas", "mandibula")
 # Atributos del control de la boca con deslizador en Probar: (atributo, texto)
-ATRIBUTOS_BOCA = (("pegajosos", "labios_pegajosos"), ("fruncir_O", "fruncir_o"), ("fruncir_U", "fruncir_u"))
+ATRIBUTOS_BOCA = (("pegajosos", "labios_pegajosos"), ("fruncir_O", "fruncir_o"), ("fruncir_U", "fruncir_u"),
+                  ("labios_apretar", "labios_apretar"))
 # Atributos de los ojos con deslizador en Probar: (control, atributo, texto, mínimo, máximo) en %; los del
 # lado izquierdo mueven también el derecho
 ATRIBUTOS_OJOS = (("C_mirada_CTRL", "sigue_cabeza", "mirada_sigue", 0, 100),
+                  ("L_parpado_CTRL", "apretar", "apretar_ojos", 0, 100),
                   ("L_mirada_CTRL", "pupila", "pupila", -100, 100),
                   ("L_mirada_CTRL", "tamano_ojo", "tamano_ojo", 50, 180))
 COLOR_FORMA = {"partida": "#9c9c9c", "esculpida": "#5fbf83", "espejo": "#8fc0e3", "importada": "#c9a0f0",

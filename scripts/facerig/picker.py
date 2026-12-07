@@ -28,6 +28,7 @@ Tirador.__new__.__defaults__ = (None, None, None, 1.0)
 
 ANCHO, ALTO = 200.0, 250.0
 TX, TY, TZ = "translateX", "translateY", "translateZ"
+RZ = "rotateZ"
 
 
 def _par(base, tipo, x, y, ancho, alto, canal_x, canal_y, zona, invertir_r=False, nombre=None, eje_x=None,
@@ -41,6 +42,7 @@ def _par(base, tipo, x, y, ancho, alto, canal_x, canal_y, zona, invertir_r=False
 
 TIRADORES = (
     _par("ceja_CTRL", "2d", 42, 30, 50, 22, TX, TY, "cejas", nombre="tir_ceja", eje_x="eje_lado", eje_y="eje_subir")
+    + _par("ceja_CTRL", "h", 42, 13, 26, 6, RZ, None, "cejas", nombre="tir_ceja_inclinar", eje_x="eje_inclinar")
     + _par("ceja_int_CTRL", "v", 20, 55, 8, 18, None, TY, "cejas", nombre="tir_ceja_int", eje_y="eje_subir")
     + _par("ceja_med_CTRL", "v", 42, 47, 8, 18, None, TY, "cejas", nombre="tir_ceja_med", eje_y="eje_subir")
     + _par("ceja_ext_CTRL", "v", 64, 54, 8, 18, None, TY, "cejas", nombre="tir_ceja_ext", eje_y="eje_subir")
@@ -50,6 +52,7 @@ TIRADORES = (
            eje_x="eje_hinchar", eje_y="eje_subir")
     + _par("comisura_CTRL", "2d", 40, 165, 22, 22, TX, TY, "boca", nombre="tir_comisura", eje_x="eje_estirar",
            eje_y="eje_sonrisa")
+    + _par("comisura_CTRL", "v", 64, 165, 6, 18, None, TZ, "boca", nombre="tir_comisura_z", eje_y="eje_adelante")
     + _par("parpado_inf_CTRL", "v", 40, 103, 8, 12, None, TY, "ojos", nombre="tir_parpado_inf", eje_y="eje_subir")
     + _par("aleta_CTRL", "h", 25, 129, 14, 8, TX, None, "mejillas", nombre="tir_aleta", eje_x="eje_abrir")
     + _par("labio_sup_CTRL", "v", 20, 150, 8, 12, None, TY, "boca", nombre="tir_labio_sup", eje_y="eje_subir")
@@ -346,8 +349,9 @@ class PanelExpresiones(QtWidgets.QWidget):
         for lado, sg in (("L", 1), ("R", -1)):
             sube = self._desplaz(lado + "_ceja_CTRL", TY, 5.0)
             junta = self._desplaz(lado + "_ceja_CTRL", TX, 3.0) * sg
-            interior = self._desplaz(lado + "_ceja_int_CTRL", TY, 3.0)
-            exterior = self._desplaz(lado + "_ceja_ext_CTRL", TY, 3.0)
+            inclina = self._desplaz(lado + "_ceja_CTRL", RZ, 4.0) * sg   # + : la punta de fuera sube
+            interior = self._desplaz(lado + "_ceja_int_CTRL", TY, 3.0) - inclina
+            exterior = self._desplaz(lado + "_ceja_ext_CTRL", TY, 3.0) + inclina
             ceja = QtGui.QPainterPath(QtCore.QPointF(100 + sg * 21 + junta, 56 - sube - interior))
             ceja.quadTo(100 + sg * 42 + junta, 44 - sube - self._desplaz(lado + "_ceja_med_CTRL", TY, 3.0),
                         100 + sg * 68 + junta * 0.5, 54 - sube * 0.8 - exterior)

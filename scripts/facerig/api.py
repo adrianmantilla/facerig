@@ -538,6 +538,12 @@ class Controlador(object):
             ojo = "L_mirada_CTRL_OFS"
             r = abs(cmds.getAttr(ojo + ".translateX")) * 1.5 if cmds.objExists(ojo) else 1.0
             return (-max(r, 0.1), max(r, 0.1))
+        if canal.startswith("rotate"):
+            eje = canal[-1].lower()
+            activo = cmds.transformLimits(control, query=True, **{"er" + eje: True})
+            if activo and all(activo):
+                return tuple(cmds.transformLimits(control, query=True, **{"r" + eje: True}))
+            return (-180.0, 180.0)
         try:
             mn = cmds.attributeQuery(canal, node=control, minimum=True)[0]
             mx = cmds.attributeQuery(canal, node=control, maximum=True)[0]

@@ -2,7 +2,8 @@
 
 Una pose es un diccionario ``{"control.canal": valor}`` con los canales en su rango -1..1
 (o 0..1 en los atributos). Lo que no aparece en la pose vale su valor por defecto.
-Las poses incluidas se escriben solo para el lado izquierdo y el centro con ``simetrica``.
+Las poses incluidas se escriben solo para el lado izquierdo y el centro con ``simetrica``, salvo las
+asimétricas (guiño, media sonrisa...), que llevan los dos lados.
 """
 
 import json
@@ -85,6 +86,72 @@ _EMOCIONES = {
                L_parpado_inf_CTRL__translateY=0.3, L_aleta_CTRL__translateX=0.4),
 }
 
+# Más emociones (de hojas de expresiones de personajes): risa con los ojos apretados, gritos, dientes, puchero...
+_EMOCIONES.update({
+    "risa": _p(L_comisura_CTRL__translateY=1.0, L_comisura_CTRL__translateX=0.4, L_mejilla_CTRL__translateY=0.9,
+               L_parpado_CTRL__apretar=0.7, L_parpado_inf_CTRL__translateY=0.4, L_ceja_CTRL__translateY=0.3,
+               L_ceja_int_CTRL__translateY=0.4, C_mandibula_CTRL__translateY=-0.45, C_labio_sup_CTRL__translateY=0.4,
+               C_labio_inf_CTRL__translateY=-0.2, L_aleta_CTRL__translateX=0.3),
+    "grito": _p(C_mandibula_CTRL__translateY=-0.9, L_comisura_CTRL__translateX=0.6, L_comisura_CTRL__translateY=-0.2,
+                L_ceja_CTRL__translateY=-0.6, L_ceja_CTRL__translateX=-0.7, L_ceja_CTRL__rotateZ=15.0,
+                L_parpado_CTRL__translateY=0.3, C_labio_sup_CTRL__translateY=0.6, C_labio_inf_CTRL__translateY=-0.4,
+                C_nariz_CTRL__translateY=0.4, L_cuello_CTRL__translateY=-0.8, C_boca_CTRL__vis_A=0.3,
+                L_aleta_CTRL__translateX=0.6),
+    "terror": _p(L_ceja_CTRL__translateY=0.9, L_ceja_int_CTRL__translateY=1.0, L_ceja_CTRL__translateX=-0.5,
+                 L_parpado_CTRL__translateY=1.0, L_parpado_inf_CTRL__translateY=-0.4, C_mandibula_CTRL__translateY=-0.7,
+                 L_comisura_CTRL__translateX=0.9, L_comisura_CTRL__translateY=-0.5, L_cuello_CTRL__translateY=-1.0,
+                 C_labio_sup_CTRL__translateY=0.3, C_labio_inf_CTRL__translateY=-0.5),
+    "rabia": _p(L_comisura_CTRL__translateX=0.8, L_comisura_CTRL__translateY=-0.3, C_labio_sup_CTRL__translateY=1.0,
+                C_labio_inf_CTRL__translateY=-1.0, L_labio_sup_CTRL__translateY=0.6, L_labio_inf_CTRL__translateY=-0.6,
+                L_ceja_CTRL__translateY=-0.9, L_ceja_CTRL__translateX=-0.8, L_ceja_CTRL__rotateZ=20.0,
+                L_ceja_int_CTRL__translateY=-0.6, C_nariz_CTRL__translateY=0.8, L_parpado_CTRL__apretar=0.4,
+                L_parpado_inf_CTRL__translateY=0.6, L_mejilla_CTRL__translateY=0.5, L_aleta_CTRL__translateX=0.8,
+                L_cuello_CTRL__translateY=-0.6),
+    "mueca": _p(L_comisura_CTRL__translateX=1.0, L_comisura_CTRL__translateY=-0.2, C_labio_sup_CTRL__translateY=0.5,
+                C_labio_inf_CTRL__translateY=-0.6, L_labio_sup_CTRL__translateY=0.3, L_labio_inf_CTRL__translateY=-0.4,
+                L_ceja_int_CTRL__translateY=0.7, L_ceja_CTRL__translateX=-0.3, L_parpado_CTRL__apretar=0.5,
+                L_cuello_CTRL__translateY=-0.7, C_mandibula_CTRL__translateY=-0.05),
+    "puchero": _p(C_menton_CTRL__translateY=1.0, C_labio_inf_CTRL__translateZ=0.8, C_labio_inf_CTRL__translateY=0.4,
+                  C_labio_sup_CTRL__translateZ=0.3, L_comisura_CTRL__translateY=-0.7, L_comisura_CTRL__translateZ=0.2,
+                  L_ceja_int_CTRL__translateY=0.7, L_ceja_CTRL__translateX=-0.3),
+    "llanto": _p(L_ceja_int_CTRL__translateY=1.0, L_ceja_CTRL__translateY=-0.2, L_ceja_CTRL__translateX=-0.5,
+                 L_ceja_CTRL__rotateZ=-10.0, L_parpado_CTRL__apretar=0.5, L_parpado_inf_CTRL__translateY=0.3,
+                 L_comisura_CTRL__translateY=-0.9, L_comisura_CTRL__translateX=0.6, C_mandibula_CTRL__translateY=-0.35,
+                 C_labio_inf_CTRL__translateY=-0.4, C_labio_sup_CTRL__translateY=0.3, C_menton_CTRL__translateY=0.4,
+                 L_cuello_CTRL__translateY=-0.5, L_mejilla_CTRL__translateY=0.3, C_nariz_CTRL__translateY=0.3),
+    "aburrimiento": _p(L_parpado_CTRL__translateY=-0.6, L_parpado_inf_CTRL__translateY=0.1,
+                       L_ceja_CTRL__translateY=-0.1, L_comisura_CTRL__translateY=-0.3, C_boca_CTRL__labios_apretar=0.2,
+                       C_menton_CTRL__translateY=0.2),
+    "concentracion": _p(L_ceja_CTRL__translateY=-0.5, L_ceja_CTRL__translateX=-0.6, L_ceja_CTRL__rotateZ=8.0,
+                        L_ceja_int_CTRL__translateY=-0.3, L_parpado_CTRL__translateY=-0.3,
+                        L_parpado_inf_CTRL__translateY=0.4, C_boca_CTRL__labios_apretar=0.8,
+                        L_comisura_CTRL__translateZ=-0.3, L_comisura_CTRL__translateY=-0.2, C_menton_CTRL__translateY=0.3,
+                        L_aleta_CTRL__translateX=0.3),
+    "verguenza": _p(L_comisura_CTRL__translateY=0.5, L_comisura_CTRL__translateZ=-0.4, L_ceja_int_CTRL__translateY=0.6,
+                    L_ceja_CTRL__translateX=-0.3, L_parpado_CTRL__translateY=-0.3, L_mejilla_CTRL__translateY=0.3,
+                    C_boca_CTRL__labios_apretar=0.4),
+})
+
+# Poses de un solo lado (guiño, media sonrisa...): se escriben con los dos lados y no se completan en
+# espejo. «Espejar pose» las pasa al otro lado.
+_ASIMETRICAS = {
+    "guino": _p(L_parpado_CTRL__parpadeo=1.0, L_parpado_CTRL__apretar=0.6, L_mejilla_CTRL__translateY=0.6,
+                L_parpado_inf_CTRL__translateY=0.4, L_comisura_CTRL__translateY=0.7, L_comisura_CTRL__translateZ=-0.3,
+                R_comisura_CTRL__translateY=0.4, L_ceja_CTRL__translateY=-0.3, R_ceja_CTRL__translateY=0.2,
+                C_boca_entera_CTRL__rotateZ=6.0),
+    "picardia": _p(L_comisura_CTRL__translateY=0.8, L_comisura_CTRL__translateX=0.3, L_comisura_CTRL__translateZ=-0.5,
+                   R_comisura_CTRL__translateY=-0.1, C_boca_entera_CTRL__translateX=0.25, C_boca_entera_CTRL__rotateZ=8.0,
+                   L_mejilla_CTRL__translateY=0.4, L_parpado_inf_CTRL__translateY=0.4, L_parpado_CTRL__translateY=-0.2,
+                   R_parpado_CTRL__translateY=-0.2, L_ceja_CTRL__translateY=-0.2, R_ceja_CTRL__translateY=0.4),
+    "duda": _p(L_ceja_CTRL__translateY=0.8, L_ceja_med_CTRL__translateY=0.5, L_ceja_CTRL__rotateZ=10.0,
+               R_ceja_CTRL__translateY=-0.6, R_ceja_CTRL__translateX=0.4, R_parpado_CTRL__translateY=-0.3,
+               R_parpado_inf_CTRL__translateY=0.4, C_boca_entera_CTRL__translateX=-0.3, R_comisura_CTRL__translateZ=-0.4,
+               R_comisura_CTRL__translateY=0.2, L_comisura_CTRL__translateY=-0.2, C_boca_CTRL__labios_apretar=0.4),
+    "desprecio": _p(L_comisura_CTRL__translateZ=-0.8, L_comisura_CTRL__translateY=0.35, L_labio_sup_CTRL__translateY=0.3,
+                    C_nariz_CTRL__translateX=0.3, C_nariz_CTRL__translateY=0.2, L_parpado_CTRL__translateY=-0.25,
+                    R_parpado_CTRL__translateY=-0.25, L_ceja_CTRL__translateY=-0.1, R_ceja_CTRL__translateY=0.2),
+}
+
 _VISEMAS = {
     "A": _p(C_mandibula_CTRL__translateY=-0.5, C_boca_CTRL__vis_A=1.0),
     "E": _p(C_mandibula_CTRL__translateY=-0.2, C_boca_CTRL__vis_E=1.0),
@@ -95,8 +162,10 @@ _VISEMAS = {
 }
 
 INCLUIDAS = {k: simetrica(v) for k, v in _EMOCIONES.items()}
+INCLUIDAS.update({k: dict(v) for k, v in _ASIMETRICAS.items()})
 INCLUIDAS.update({"vis_" + k: simetrica(v) for k, v in _VISEMAS.items()})
-EMOCIONES = tuple(_EMOCIONES)
+EMOCIONES = tuple(_EMOCIONES) + tuple(_ASIMETRICAS)
+ASIMETRICAS = tuple(_ASIMETRICAS)
 VISEMAS = tuple("vis_" + k for k in _VISEMAS)
 
 
@@ -208,6 +277,9 @@ RANGO = (
     ("sorpresa", INCLUIDAS["sorpresa"]),
     ("neutra", {}),
     ("enfado", INCLUIDAS["enfado"]),
+    ("neutra", {}),
+    ("risa", INCLUIDAS["risa"]),
+    ("guino", INCLUIDAS["guino"]),
     ("neutra", {}),
     ("vis_O", INCLUIDAS["vis_O"]),
     ("vis_M", INCLUIDAS["vis_M"]),

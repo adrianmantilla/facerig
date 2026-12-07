@@ -552,6 +552,18 @@ def _conectar_ojo(lado, jo, jc, pos):
             cmds.connectAttr(control + ".translateY", m + ".input1")
             cmds.setAttr(m + ".input2", factor * recorrido)
             cmds.connectAttr(m + ".output", "{}.input1D[{}]".format(inf, k + 2))
+    # apretar el ojo: los dos párpados se cierran a medias (con el parpadeo ya cerrado no suma más)
+    if cmds.attributeQuery("apretar", node=ctrl, exists=True):
+        abierto = cmds.createNode("reverse", name=p + "abierto_rev")
+        cmds.connectAttr(ctrl + ".parpadeo", abierto + ".inputX")
+        apretar = _crear("multDoubleLinear", p + "apretar_mdl")
+        cmds.connectAttr(ctrl + ".apretar", apretar + ".input1")
+        cmds.connectAttr(abierto + ".outputX", apretar + ".input2")
+        for nodo, indice, factor in ((sup, 3, 0.4), (inf, 4, -0.35)):
+            m = _crear("multDoubleLinear", p + "apretar_{}_mdl".format(indice))
+            cmds.connectAttr(apretar + ".output", m + ".input1")
+            cmds.setAttr(m + ".input2", factor * recorrido)
+            cmds.connectAttr(m + ".output", "{}.input1D[{}]".format(nodo, indice))
     cmds.connectAttr(inf + ".output1D", pesos.parpado(lado, "inf") + ".rotateX")
 
 

@@ -331,6 +331,17 @@ def main():
         cmds.setAttr("R_comisura_CTRL.translateY", 0.0)
         c.espejar_pose()
         comprobar(abs(cmds.getAttr("R_comisura_CTRL.translateY") - 0.9) < 1e-6, "espejar pasa la pose al otro lado")
+        c.restablecer()
+        c.aplicar_pose("guino", 1.0)
+        guino = (cmds.getAttr("L_parpado_CTRL.parpadeo"), cmds.getAttr("R_parpado_CTRL.parpadeo"))
+        c.espejar_pose()
+        otro = (cmds.getAttr("L_parpado_CTRL.parpadeo"), cmds.getAttr("R_parpado_CTRL.parpadeo"))
+        comprobar(guino == (1.0, 0.0) and otro == (0.0, 1.0), "pose asimétrica (guiño) y su espejo")
+        for nombre in poses.INCLUIDAS:
+            c.restablecer()
+            c.aplicar_pose(nombre, 1.0)
+        c.restablecer()
+        comprobar(True, "se aplican las {} poses incluidas".format(len(poses.INCLUIDAS)))
         c.empezar_pose("sorpresa", ["cejas"])
         c.mover_pose(0.5)
         c.terminar_pose()
@@ -409,7 +420,14 @@ def main():
                                           ("C_boca_entera_CTRL", "rotateZ", 30, "boca_girar_L"),
                                           ("R_aleta_CTRL", "translateX", -1, "aleta_abrir_R"),
                                           ("C_menton_CTRL", "translateY", 1, "menton_arriba"),
-                                          ("L_cuello_CTRL", "translateY", -1, "cuello_tension_L")):
+                                          ("L_cuello_CTRL", "translateY", -1, "cuello_tension_L"),
+                                          ("L_parpado_CTRL", "apretar", 1, "ojo_apretar_L"),
+                                          ("L_ceja_CTRL", "rotateZ", 30, "ceja_ext_subir_L"),
+                                          ("L_ceja_CTRL", "rotateZ", 30, "ceja_int_bajar_L"),
+                                          ("R_ceja_int_CTRL", "translateY", -1, "ceja_int_bajar_R"),
+                                          ("L_comisura_CTRL", "translateZ", -1, "comisura_dentro_L"),
+                                          ("R_comisura_CTRL", "translateZ", 1, "comisura_fuera_R"),
+                                          ("C_boca_CTRL", "labios_apretar", 1, "labios_apretar")):
             if not cmds.objExists(ctrl):
                 comprobar(False, "falta " + ctrl)
                 continue
@@ -423,6 +441,15 @@ def main():
         giro = cmds.getAttr(pesos.parpado("L", "inf") + ".rotateX")
         reposo()
         comprobar(giro < -1, "el párpado inferior sube con su control (rotateX {:.1f})".format(giro))
+        cmds.setAttr("L_parpado_CTRL.apretar", 1)
+        giros = (cmds.getAttr(pesos.parpado("L", "sup") + ".rotateX"), cmds.getAttr(pesos.parpado("L", "inf") + ".rotateX"))
+        cmds.setAttr("L_parpado_CTRL.parpadeo", 1)
+        cerrado = cmds.getAttr(pesos.parpado("L", "sup") + ".rotateX")
+        cmds.setAttr("L_parpado_CTRL.apretar", 0)
+        abierto_ = cmds.getAttr(pesos.parpado("L", "sup") + ".rotateX")
+        reposo()
+        comprobar(giros[0] > 2 and giros[1] < -1 and abs(cerrado - abierto_) < 1e-3,
+                  "apretar cierra los párpados a medias y no suma con el ojo cerrado ({:.1f}, {:.1f})".format(*giros))
 
         def donde(nodo):
             return cmds.xform(nodo, q=True, ws=True, t=True)

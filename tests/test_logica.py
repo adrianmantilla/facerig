@@ -174,7 +174,7 @@ class Controles(unittest.TestCase):
 
     def test_formas_y_flechas(self):
         defs = {d["nombre"]: d for d in self.defs}
-        self.assertEqual(sorted(defs["L_comisura_CTRL"]["flechas"]), ["+x", "+y", "-x", "-y"])
+        self.assertEqual(sorted(defs["L_comisura_CTRL"]["flechas"]), ["+x", "+y", "-x", "-y", "z"])
         self.assertEqual(sorted(defs["C_mandibula_CTRL"]["flechas"]), ["+x", "-x", "-y"])  # abrir es bajar
         self.assertIn("z", defs["L_mejilla_CTRL"]["flechas"])                                 # hinchar: hacia delante
         for n in ("L_ceja_int_CTRL", "C_labio_sup_CTRL", "C_nariz_CTRL", "C_boca_CTRL"):
@@ -583,3 +583,69 @@ class Extras(unittest.TestCase):
         self.assertNotIn("C_estirar_CTRL", normal)
         self.assertEqual(normal["L_mirada_CTRL"]["atributos"], [])
         self.assertTrue(poses.libre("C_estirar_CTRL"))
+
+
+class Expresiones(unittest.TestCase):
+    """Lo que piden las hojas de expresiones: apretar los ojos, cejas por tramos e inclinadas, comisuras
+    dentro y fuera, labios apretados y poses de un solo lado."""
+
+    def setUp(self):
+        self.pts = sintetica.puntos()
+        self.nor = sintetica.normales(self.pts)
+        self.pos = sintetica.guias()
+        self.med = plantillas.medidas(self.pos)
+        self.med["hueco"] = 0.3
+        self.lista = formas.lista(EXTRAS, cerrar_labios=True)
+        self.cond = controles.conductores(self.lista)
+
+    def _peso(self, forma, valores):
+        """Peso de una forma con unos valores de los canales (suma recortada a 0..1, como en Maya)."""
+        total = sum(valores.get((ctrl, canal), 0.0) * f for ctrl, canal, f in self.cond[forma])
+        return min(max(total, 0.0), 1.0)
+
+    def test_formas_nuevas_mueven(self):
+        for n in ("ojo_apretar_L", "ojo_apretar_R", "ceja_int_bajar_L", "ceja_ext_bajar_R", "comisura_dentro_L",
+                  "comisura_fuera_R", "labios_apretar"):
+            self.assertIn(n, self.lista)
+            indices, _ = formas.generar(n, self.pts, self.pos, self.nor, self.med)
+            self.assertTrue(indices, n)
+
+    def test_inclinar_ceja(self):
+        # girar la ceja izquierda +30 (vista de frente, a izquierdas): la punta de fuera sube y la de dentro baja
+        v = {("L_ceja_CTRL", "rotateZ"): controles.GIRO_CEJA}
+        self.assertEqual(self._peso("ceja_ext_subir_L", v), 1.0)
+        self.assertEqual(self._peso("ceja_int_bajar_L", v), 1.0)
+        self.assertEqual(self._peso("ceja_int_subir_L", v), 0.0)
+        self.assertEqual(self._peso("ceja_ext_bajar_L", v), 0.0)
+        # el derecho, en espejo (giro al revés): lo mismo en su lado
+        v = {("R_ceja_CTRL", "rotateZ"): -controles.GIRO_CEJA}
+        self.assertEqual(self._peso("ceja_ext_subir_R", v), 1.0)
+        self.assertEqual(self._peso("ceja_int_bajar_R", v), 1.0)
+        # bajar un tramo ya no baja la ceja entera
+        v = {("L_ceja_int_CTRL", "translateY"): -1.0}
+        self.assertEqual(self._peso("ceja_int_bajar_L", v), 1.0)
+        self.assertEqual(self._peso("ceja_bajar_L", v), 0.0)
+
+    def test_apretar_comisuras_y_labios(self):
+        self.assertEqual(self._peso("ojo_apretar_L", {("L_parpado_CTRL", "apretar"): 1.0}), 1.0)
+        self.assertEqual(self._peso("comisura_dentro_R", {("R_comisura_CTRL", "translateZ"): -1.0}), 1.0)
+        self.assertEqual(self._peso("comisura_fuera_R", {("R_comisura_CTRL", "translateZ"): -1.0}), 0.0)
+        self.assertEqual(self._peso("labios_apretar", {("C_boca_CTRL", "labios_apretar"): 0.5}), 0.5)
+
+    def test_poses_asimetricas(self):
+        guino = poses.INCLUIDAS["guino"]
+        self.assertEqual(guino["L_parpado_CTRL.parpadeo"], 1.0)
+        self.assertNotIn("R_parpado_CTRL.parpadeo", guino)
+        otro = poses.espejar(guino)
+        self.assertEqual(otro["R_parpado_CTRL.parpadeo"], 1.0)
+        self.assertEqual(otro["C_boca_entera_CTRL.rotateZ"], -guino["C_boca_entera_CTRL.rotateZ"])
+        for n in poses.ASIMETRICAS:
+            self.assertNotEqual(poses.espejar(poses.INCLUIDAS[n]), poses.INCLUIDAS[n], n)
+        # las simétricas siguen igual al espejarlas (giro de la ceja incluido)
+        for n in ("rabia", "llanto", "grito"):
+            self.assertEqual(poses.espejar(poses.INCLUIDAS[n]), poses.INCLUIDAS[n], n)
+
+    def test_miniaturas(self):
+        from facerig import miniaturas
+        for n in poses.INCLUIDAS:
+            self.assertIsNot(miniaturas.trazos(n), miniaturas.NEUTRA, n)
