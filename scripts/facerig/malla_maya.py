@@ -334,7 +334,7 @@ def estado_normales(nombre):
     duras = 0
     it = om.MItMeshEdge(d)
     while not it.isDone():
-        if not it.isSmooth:
+        if not it.isSmooth and not it.onBoundary():  # las del borde abierto cuentan siempre como duras
             duras += 1
         it.next()
     return bloqueadas, duras
