@@ -168,12 +168,15 @@ def main():
                   for f in cmds.listRelatives(ctrl, shapes=True, fullPath=True) or []
                   for i in range(cmds.getAttr(f + ".spans") + cmds.getAttr(f + ".degree"))]
             return max(xs) - min(xs)
+        base = float(c.ajustes["tamano_controles"]) or 1.0
         a0 = ancho_curvas("L_comisura_CTRL")
-        c.tamano_controles(1.5)
+        c.tamano_controles(base * 1.5)
         a1 = ancho_curvas("L_comisura_CTRL")
-        c.tamano_controles(1.0)
-        comprobar(abs(a1 / a0 - 1.5) < 0.02 and abs(ancho_curvas("L_comisura_CTRL") - a0) < 1e-4,
-                  "el tamaño de los controles escala también las flechas")
+        c.tamano_controles(base)
+        a2 = ancho_curvas("L_comisura_CTRL")
+        comprobar(abs(a1 / a0 - 1.5) < 0.02 and abs(a2 - a0) < 1e-4,
+                  "el tamaño de los controles escala también las flechas "
+                  "(ancho {:.3f} → {:.3f} → {:.3f}, tamaño base {:.2f})".format(a0, a1, a2, base))
 
         seccion("Controles mueven la cara")
         reposo = lambda: animacion_maya.restablecer()  # noqa: E731

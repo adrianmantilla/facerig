@@ -408,10 +408,12 @@ class Controlador(object):
         factor = valor / anterior
         for c in animacion_maya.controles_rig():
             for forma in cmds.listRelatives(c, shapes=True, fullPath=True, type="nurbsCurve") or []:
+                # En una curva cerrada (periódica) los últimos CVs son los primeros otra vez: se leen
+                # todos antes de mover ninguno para que cada punto se escale una sola vez.
                 n = cmds.getAttr(forma + ".spans") + cmds.getAttr(forma + ".degree")
-                for i in range(n):
-                    cv = "{}.cv[{}]".format(forma, i)
-                    p = cmds.xform(cv, query=True, objectSpace=True, translation=True)
+                cvs = ["{}.cv[{}]".format(forma, i) for i in range(n)]
+                antes = [cmds.xform(cv, query=True, objectSpace=True, translation=True) for cv in cvs]
+                for cv, p in zip(cvs, antes):
                     cmds.xform(cv, objectSpace=True, translation=[v * factor for v in p])
         self.ajustes["tamano_controles"] = valor
 
