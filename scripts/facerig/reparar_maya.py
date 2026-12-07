@@ -1,0 +1,120 @@
+"""Arreglos de «Preparar» que cambian la malla de la cabeza o mueven los ojos (parte de Maya).
+
+La geometría se calcula en ``reparar`` (sin Maya); aquí se lee la malla, se vuelve a escribir y se
+mueven las piezas. Antes de cambiar una malla se guarda una copia oculta en ``nombres.ORIGINALES``.
+"""
+
+from maya import cmds
+
+from facerig import malla_maya, reparar
+from facerig.errores import ErrorFaceRig
+
+# altura a la que «Arreglar» deja una cabeza de escala rara (cm)
+ALTURA = 30.0
+
+
+def _base(cabeza):
+    """Sin historial y con las transformaciones congeladas (los puntos del objeto = los del mundo)."""
+    t = malla_maya.transform_de(cabeza)
+    if malla_maya.tiene_historial(t):
+        cmds.delete(t, constructionHistory=True)
+    if not malla_maya.congelada(t):
+        cmds.makeIdentity(t, apply=True, translate=True, rotate=True, scale=True, normal=0)
+    return t
+
+
+def agujeros(cabeza, ojos=None):
+    """Quita las caras sobrantes y tapa los agujeros pequeños. Devuelve (quitadas, tapados)."""
+    t = _base(cabeza)
+    m = malla_maya.leer(t)
+    quitadas, tapados = reparar.arreglar_agujeros(m, ojos)
+    if quitadas or tapados:
+        malla_maya.escribir(t, m)
+    return quitadas, tapados
+
+
+def simetria(cabeza, lado=1.0):
+    """Conserva la mitad del lado ``lado`` (1 = izquierda del personaje, +X) y la refleja."""
+    t = _base(cabeza)
+    malla_maya.escribir(t, reparar.simetrizar(malla_maya.leer(t), lado))
+
+
+def normales(cabeza):
+    malla_maya.suavizar_normales(cabeza)
+
+
+def escala(piezas, altura=ALTURA):
+    """Escala todas las piezas desde el origen para que la cabeza mida ``altura``. Devuelve el factor."""
+    (_, y0, _), (_, y1, _) = malla_maya.caja(piezas[0])
+    f = altura / max(y1 - y0, 1e-6)
+    for p in piezas:
+        t = malla_maya.transform_de(p)
+        cmds.scale(f, f, f, t, pivot=(0, 0, 0), relative=True)
+        cmds.makeIdentity(t, apply=True, translate=True, rotate=True, scale=True, normal=0)
+        cmds.xform(t, worldSpace=True, pivots=(0, 0, 0))
+    return f
+
+
+def _mover_ojo(nombre, antes, despues):
+    (c0, r0), (c1, r1) = antes, despues
+    malla_maya.respaldo(nombre)
+    t = malla_maya.transform_de(nombre)
+    cmds.xform(t, worldSpace=True, pivots=c0)
+    f = r1 / max(r0, 1e-9)
+    if abs(f - 1.0) > 1e-6:
+        cmds.scale(f, f, f, t, pivot=c0, relative=True)
+    cmds.move(c1[0] - c0[0], c1[1] - c0[1], c1[2] - c0[2], t, relative=True, worldSpace=True)
+    cmds.makeIdentity(t, apply=True, translate=True, rotate=True, scale=True, normal=0)
+    cmds.xform(t, worldSpace=True, pivots=c1)
+
+
+def ojos(cabeza, mallas_ojos):
+    """Ojos en espejo, sin atravesar los párpados, y el párpado cerrado por dentro hasta el ojo.
+
+    ``mallas_ojos`` es ``{lado: malla}``. Devuelve ``{lado: (centro, radio)}`` de los ojos ya movidos.
+    """
+    t = _base(cabeza)
+    actuales = {lado: malla_maya.centro_y_radio(n) for lado, n in mallas_ojos.items()}
+    m = malla_maya.leer(t)
+    viejas = [i for i, e in enumerate(m.etiquetas) if e == reparar.CUENCA]
+    if viejas:  # se rehacen con los ojos en su sitio nuevo
+        m.quitar_caras(viejas)
+    nuevos = reparar.ajuste_ojos(malla_maya.puntos_piel(m), actuales)
+    for lado, nombre in mallas_ojos.items():
+        _mover_ojo(nombre, actuales[lado], nuevos[lado])
+    _, ciclos, indices = reparar.reconocer(m, nuevos)
+    hechas = 0
+    for lado, (c, r) in sorted(nuevos.items()):
+        if lado in indices:
+            reparar.cuenca(m, ciclos[indices[lado]], c, r)
+            hechas += 1
+    if hechas or viejas:
+        malla_maya.escribir(t, m)
+    return nuevos
+
+
+def boca(cabeza, interiores=(), ojos=None):
+    """Interior de la boca cosido al borde de los labios. ``interiores``: dientes y lengua (si hay)."""
+    t = _base(cabeza)
+    m = malla_maya.leer(t)
+    viejas = [i for i, e in enumerate(m.etiquetas) if e == reparar.BOCA]
+    if viejas:
+        m.quitar_caras(viejas)
+    rasgos, ciclos, indices = reparar.reconocer(m, ojos)
+    if "boca" not in indices:
+        raise ErrorFaceRig("error_sin_boca")
+    labios = rasgos["boca"]
+    y_boca = (labios["arriba"][1] + labios["abajo"][1]) / 2.0
+    if ojos:
+        y_ojo = sum(c[1] for c, _ in ojos.values()) / len(ojos)
+    else:
+        (_, y0, _), (_, y1, _) = m.caja()
+        y_ojo = y_boca + 0.21 * (y1 - y0)
+    dentro = None
+    for pieza in interiores:
+        if not malla_maya.es_malla(pieza):
+            continue
+        a, b = malla_maya.caja(pieza)
+        dentro = (a, b) if dentro is None else (tuple(map(min, dentro[0], a)), tuple(map(max, dentro[1], b)))
+    reparar.saco_boca(m, ciclos[indices["boca"]], max(y_ojo - y_boca, 1e-3), dentro)
+    malla_maya.escribir(t, m)

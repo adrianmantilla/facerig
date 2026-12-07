@@ -34,19 +34,21 @@ def reconocer_bordes(bordes, caja, ojos=None):
 
     ``bordes`` es una lista de listas de puntos (un bucle cada una).
     Devuelve ``{"boca": {...} | None, "parpados": {"L": {...}, "R": {...}}, "cuello": puntos | None,
-    "agujeros": [puntos]}``. Los agujeros son los bordes pequeños que no son nada de lo anterior
+    "agujeros": [puntos], "indices": {...}}``; ``indices`` dice la posición en ``bordes`` de cada cosa
+    (``"boca"``, ``"cuello"``, ``"L"``, ``"R"`` y la lista ``"agujeros"``). Los agujeros son los bordes pequeños que no son nada de lo anterior
     (mallas generadas o escaneadas suelen traerlos); no cuentan para la boca ni los párpados.
     """
     (x0, y0, z0), (x1, y1, z1) = caja
     ancho = max(x1 - x0, 1e-6)
     zc = (z0 + z1) / 2.0
     salida = {"boca": None, "parpados": {}, "cuello": None, "agujeros": []}
+    indices = {"agujeros": []}
     info = []
-    for pts in bordes:
+    for i, pts in enumerate(bordes):
         if len(pts) < 3:
             continue
         c, ancho_b, alto_b = _medir(pts)
-        info.append((c, pts, ancho_b, alto_b))
+        info.append((c, pts, ancho_b, alto_b, i))
     usados = []
     grandes = [b for b in info if len(b[1]) >= MIN_PUNTOS_BORDE]
     centrales = [b for b in grandes if abs(b[0][0]) < 0.06 * ancho]
@@ -56,6 +58,7 @@ def reconocer_bordes(bordes, caja, ojos=None):
         cuello = min(centrales, key=lambda b: b[0][1])
         if min(p[2] for p in cuello[1]) < zc:
             salida["cuello"] = cuello[1]
+            indices["cuello"] = cuello[4]
             usados.append(cuello)
             centrales = [b for b in centrales if b is not cuello]
     y_ojos = None
@@ -66,6 +69,7 @@ def reconocer_bordes(bordes, caja, ojos=None):
     if candidatas:
         elegido = max(candidatas, key=lambda b: (b[2], b[0][2]))
         usados.append(elegido)
+        indices["boca"] = elegido[4]
         c, pts = elegido[0], elegido[1]
         izq = max(pts, key=lambda p: p[0])
         der = min(pts, key=lambda p: p[0])
@@ -92,12 +96,16 @@ def reconocer_bordes(bordes, caja, ojos=None):
         if elegido is None:
             continue
         usados.append(elegido)
+        indices[lado] = elegido[4]
         c, pts = elegido[0], elegido[1]
         medio = [p for p in pts if abs(p[0] - c[0]) < 0.25 * elegido[2] / 2.0] or pts
         salida["parpados"][lado] = {"sup": max(medio, key=lambda p: p[1]),
                                     "inf": min(medio, key=lambda p: p[1]), "centro": c}
-    salida["agujeros"] = [b[1] for b in info if not any(b is u for u in usados)
-                          and len(b[1]) <= MAX_PUNTOS_AGUJERO]
+    for b in info:
+        if not any(b is u for u in usados) and len(b[1]) <= MAX_PUNTOS_AGUJERO:
+            salida["agujeros"].append(b[1])
+            indices["agujeros"].append(b[4])
+    salida["indices"] = indices
     return salida
 
 
@@ -105,7 +113,9 @@ def revisar(datos):
     """Lista de ``Resultado`` para la malla descrita en ``datos``.
 
     Claves de ``datos``: es_malla, caras, ngons, historial, congelada, pivote_origen, caja,
-    simetria (0..1), bordes (reconocidos), ojos ({lado: (centro, radio)}).
+    simetria (0..1), bordes (reconocidos), ojos ({lado: (centro, radio)}). Si están: normales_bloqueadas,
+    aristas_duras, no_manifold, boca_interior, ojos_holgura ({lado: radios}), ojos_espejo (radios) y
+    cuencas ({lado: (hueco en radios, hecha)}).
     """
     res = []
     if not datos.get("es_malla"):
@@ -120,7 +130,7 @@ def revisar(datos):
     res.append(_r("chk_centrada", BIEN) if abs(centro_x) < 0.02 * ancho
                else _r("chk_centrada", AVISO, None, x=round(centro_x, 2)))
     res.append(_r("chk_escala", BIEN, alto=round(alto, 1)) if 8.0 <= alto <= 90.0
-               else _r("chk_escala", AVISO, alto=round(alto, 1)))
+               else _r("chk_escala", AVISO, "escala", alto=round(alto, 1)))
 
     ojos = datos.get("ojos") or {}
     if not ojos:
@@ -130,24 +140,53 @@ def revisar(datos):
         delante = all(c[2] > zc for c, _ in ojos.values())
         res.append(_r("chk_orientacion", BIEN) if delante else _r("chk_orientacion", ERROR))
         res.append(_r("chk_ojos", BIEN, n=len(ojos)))
+        holgura = datos.get("ojos_holgura") or {}
+        if holgura:
+            peor = min(holgura.values())
+            res.append(_r("chk_ojos_dentro", BIEN) if peor >= 0.995
+                       else _r("chk_ojos_dentro", AVISO, "ojos", pct=int(round((1.0 - peor) * 100))))
+        if datos.get("ojos_espejo") is not None:
+            res.append(_r("chk_ojos_espejo", BIEN) if datos["ojos_espejo"] <= 0.02
+                       else _r("chk_ojos_espejo", AVISO, "ojos"))
+        cuencas = datos.get("cuencas") or {}
+        if cuencas:
+            abiertas = [lado for lado, (hueco, hecha) in cuencas.items() if hueco > 1.03 and not hecha]
+            res.append(_r("chk_cuencas", BIEN) if not abiertas else _r("chk_cuencas", AVISO, "ojos"))
 
     sim = datos.get("simetria", 0.0)
     res.append(_r("chk_simetria", BIEN, pct=round(sim * 100, 1)) if sim >= 0.98
-               else _r("chk_simetria", AVISO, pct=round(sim * 100, 1)))
+               else _r("chk_simetria", AVISO, "simetria", pct=round(sim * 100, 1)))
     caras = datos.get("caras", 0)
     res.append(_r("chk_densidad", BIEN, caras=caras) if 2000 <= caras <= 40000
                else _r("chk_densidad", AVISO, caras=caras))
     ngons = datos.get("ngons", 0)
     res.append(_r("chk_ngons", BIEN) if not ngons else _r("chk_ngons", AVISO, n=ngons))
+    bloqueadas, duras = datos.get("normales_bloqueadas", 0), datos.get("aristas_duras", 0)
+    res.append(_r("chk_normales", BIEN) if not bloqueadas and not duras
+               else _r("chk_normales", AVISO, "normales", bloqueadas=bloqueadas, duras=duras))
 
     bordes = datos.get("bordes") or {}
+    agujeros, raras = len(bordes.get("agujeros") or []), datos.get("no_manifold", 0)
+    res.append(_r("chk_agujeros", BIEN) if not agujeros and not raras
+               else _r("chk_agujeros", AVISO, "agujeros", n=agujeros, m=raras))
     boca = bordes.get("boca")
     if boca:
         res.append(_r("chk_boca_entreabierta", BIEN, hueco=round(boca["hueco"], 2)))
-        res.append(_r("chk_boca_interior", AVISO))
+        res.append(_r("chk_boca_interior", BIEN) if datos.get("boca_interior")
+                   else _r("chk_boca_interior", AVISO, "boca"))
     else:
         res.append(_r("chk_boca_cerrada", BIEN))
     return res
+
+
+# en qué orden se arreglan (lo de antes deja la malla lista para lo de después)
+ORDEN_ARREGLOS = ("historial", "congelar", "pivote", "escala", "agujeros", "simetria", "normales", "ojos", "boca")
+
+
+def pendientes(resultados):
+    """Arreglos que proponen los resultados, en el orden en que hay que hacerlos."""
+    hay = {r.arreglo for r in resultados if r.arreglo and r.estado != BIEN}
+    return [a for a in ORDEN_ARREGLOS if a in hay]
 
 
 def bloquea(resultados):

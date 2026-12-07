@@ -17,6 +17,11 @@ DATOS = "facerig_datos"
 BLENDSHAPE = "facerig_formas"
 SKIN = "facerig_skin"
 CAMARA_CARA = "facerig_caraFrente_cam"
+# lo que «Preparar» añade a la cabeza por dentro (caras marcadas con un conjunto) y las copias de lo
+# que cambia; fuera de facerig_GRP y sin el patrón facerig_*_SET: quitar el rig no los borra
+INTERIOR = {"boca": "interior_boca_SET", "cuenca": "interior_ojos_SET"}
+ORIGINALES = "originales_facerig_GRP"
+MATERIAL_BOCA = "boca_interior_MAT"
 
 
 def con_lado(lado, base):

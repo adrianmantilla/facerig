@@ -78,6 +78,11 @@ class ControladorFalso(object):
     def arreglar(self, que):
         self._apuntar("arreglar", que)
 
+    def arreglar_todo(self):
+        hechos = comprobaciones.pendientes(self.revisar())
+        self._apuntar("arreglar_todo")
+        return hechos
+
     # guías
     def colocar_guias(self, plantilla=None):
         if not self._datos["mallas"]["cabeza"]:

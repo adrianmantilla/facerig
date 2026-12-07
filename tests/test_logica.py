@@ -1,6 +1,7 @@
 """Pruebas de la lógica sin Maya: guías, pesos, formas, espejo, controles, poses, comprobaciones."""
 
 import json
+import math
 import os
 import tempfile
 import unittest
@@ -649,3 +650,160 @@ class Expresiones(unittest.TestCase):
         from facerig import miniaturas
         for n in poses.INCLUIDAS:
             self.assertIsNot(miniaturas.trazos(n), miniaturas.NEUTRA, n)
+
+
+def _esfera(n_lat=16, n_lon=24, radio=10.0, centro=(0.0, 0.0, 0.0), desplazar=0.0):
+    """Esfera de quads (triángulos en los polos), con UV. ``desplazar`` rompe la simetría."""
+    pts, uvs = [(centro[0], centro[1] + radio, centro[2])], [(0.5, 1.0)]
+    for i in range(1, n_lat):
+        a = math.pi * i / n_lat
+        for j in range(n_lon):
+            b = 2 * math.pi * (j + desplazar) / n_lon
+            pts.append((centro[0] + radio * math.sin(a) * math.sin(b), centro[1] + radio * math.cos(a),
+                        centro[2] + radio * math.sin(a) * math.cos(b)))
+            uvs.append((j / float(n_lon), 1.0 - i / float(n_lat)))
+    pts.append((centro[0], centro[1] - radio, centro[2]))
+    uvs.append((0.5, 0.0))
+    sur = len(pts) - 1
+
+    def v(i, j):
+        return 1 + (i - 1) * n_lon + j % n_lon
+
+    caras = []
+    for j in range(n_lon):
+        caras.append([0, v(1, j), v(1, j + 1)])
+    for i in range(1, n_lat - 1):
+        for j in range(n_lon):
+            caras.append([v(i, j), v(i + 1, j), v(i + 1, j + 1), v(i, j + 1)])
+    for j in range(n_lon):
+        caras.append([v(n_lat - 1, j), sur, v(n_lat - 1, j + 1)])
+    return pts, caras, uvs
+
+
+class Reparar(unittest.TestCase):
+    def setUp(self):
+        from facerig import reparar
+        self.r = reparar
+
+    def _malla(self, **kw):
+        pts, caras, uvs = _esfera(**kw)
+        return self.r.Malla(pts, caras, uvs, [list(c) for c in caras])
+
+    def test_esfera_cerrada(self):
+        m = self._malla()
+        self.assertEqual(self.r.ciclos_borde(m), [])
+        self.assertEqual(self.r.no_manifold(m), [])
+
+    def test_quita_aletas_y_tapa(self):
+        m = self._malla()
+        # una aleta: triángulo pegado a una arista que ya tiene dos caras
+        a, b = m.caras[40][0], m.caras[40][1]
+        m.anadir_cara([a, b, m.anadir_punto((0, 0, 0))], [0, 0, 0])
+        # y un agujero de una cara
+        m.quitar_caras([60])
+        self.assertTrue(self.r.no_manifold(m))
+        quitadas, tapados = self.r.arreglar_agujeros(m)
+        self.assertEqual((quitadas, tapados), (1, 1))
+        self.assertEqual(self.r.no_manifold(m), [])
+        self.assertEqual(self.r.ciclos_borde(m), [])
+        self.assertTrue(all(cu for cu in m.caras_uv))
+
+    def test_pajarita_se_separa(self):
+        m = self._malla()
+        # dos caras que solo comparten un vértice
+        f1 = m.caras[100]
+        f2 = next(i for i, c in enumerate(m.caras) if f1[2] in c and len(set(c) & set(f1)) == 1)
+        m.quitar_caras([100, f2])
+        self.assertEqual(len(self.r.vertices_pajarita(m)), 1)
+        ciclos = self.r.ciclos_borde(m)
+        self.assertEqual(sorted(len(c) for c in ciclos), [4, 4])
+        for c in ciclos:
+            self.r.tapar(m, c)
+        self.assertEqual(self.r.ciclos_borde(m), [])
+        self.assertEqual(self.r.no_manifold(m), [])
+
+    def test_simetrizar(self):
+        m = self._malla(desplazar=0.37)
+        self.assertLess(self.r.simetria(m), 0.5)
+        s = self.r.simetrizar(m)
+        self.assertEqual(self.r.simetria(s), 1.0)
+        self.assertEqual(self.r.ciclos_borde(s), [])
+        self.assertEqual(self.r.no_manifold(s), [])
+        self.assertTrue(all(len(c) <= 4 for c in s.caras))
+        self.assertTrue(all(cu and len(cu) == len(c) for c, cu in zip(s.caras, s.caras_uv)))
+
+    def _cara_con_boca_y_ojos(self):
+        m = self._malla(n_lat=32, n_lon=48)
+        boca, ojos = [], []
+        for i, c in enumerate(m.caras):
+            x, y, z = [sum(m.puntos[v][k] for v in c) / len(c) for k in range(3)]
+            if z > 0 and abs(x) < 3.0 and abs(y + 4.0) < 0.5:
+                boca.append(i)
+            if z > 0 and math.hypot(abs(x) - 3.5, y - 2.5) < 1.2:
+                ojos.append(i)
+        m.quitar_caras(boca + ojos)
+        return m
+
+    def test_reconoce_y_saco_de_boca(self):
+        m = self._cara_con_boca_y_ojos()
+        ojos = {"L": ((3.5, 2.5, 7.0), 1.5), "R": ((-3.5, 2.5, 7.0), 1.5)}
+        rasgos, ciclos, ind = self.r.reconocer(m, ojos)
+        self.assertIn("boca", ind)
+        self.assertIn("L", ind)
+        self.assertIn("R", ind)
+        n = len(m.caras)
+        self.r.saco_boca(m, ciclos[ind["boca"]], 6.5, ((-2.5, -5.5, 2.0), (2.5, -2.5, 8.0)))
+        self.assertGreater(len(m.caras), n)
+        self.assertEqual(self.r.no_manifold(m), [])
+        self.assertTrue(all(e == self.r.BOCA for e in m.etiquetas[n:]))
+        # el saco cierra la boca, pero para la piel el borde de los labios sigue ahí
+        self.assertEqual(len(self.r.ciclos_borde(m)), 2)
+        _, ciclos2, ind2 = self.r.reconocer(m, ojos)
+        self.assertEqual(sorted(ciclos2[ind2["boca"]]), sorted(ciclos[ind["boca"]]))
+        # todo el saco por dentro de la cabeza
+        nuevos = {v for c in m.caras[n:] for v in c}
+        self.assertTrue(all(math.sqrt(sum(x * x for x in m.puntos[v])) < 10.0 + 1e-6 for v in nuevos))
+
+    def test_ojos_en_espejo_y_sin_atravesar(self):
+        m = self._cara_con_boca_y_ojos()
+        ojos = {"L": ((3.5, 2.5, 8.2), 1.6), "R": ((-3.4, 2.6, 7.9), 1.5)}
+        piel = m.puntos
+        self.assertLess(min(self.r.holgura_ojo(piel, c, r) for c, r in ojos.values()), 1.0)
+        nuevos = self.r.ajuste_ojos(piel, ojos)
+        (cl, rl), (cr, rr) = nuevos["L"], nuevos["R"]
+        self.assertAlmostEqual(cl[0], -cr[0])
+        self.assertEqual((cl[1], cl[2], rl), (cr[1], cr[2], rr))
+        for c, r in nuevos.values():
+            self.assertGreaterEqual(self.r.holgura_ojo(piel, c, r), self.r.HOLGURA_OJO - 1e-6)
+        _, ciclos, ind = self.r.reconocer(m, nuevos)
+        n = len(m.caras)
+        anillo = self.r.cuenca(m, ciclos[ind["L"]], cl, rl)
+        self.assertTrue(all(m.etiquetas[i] == self.r.CUENCA for i in range(n, len(m.caras))))
+        for v in anillo:
+            d = math.sqrt(sum((m.puntos[v][k] - cl[k]) ** 2 for k in range(3)))
+            self.assertAlmostEqual(d, self.r.RADIO_CUENCA * rl)
+        self.assertEqual(self.r.no_manifold(m), [])
+
+    def test_pendientes_en_orden(self):
+        R = comprobaciones.Resultado
+        res = [R("chk_boca_interior", "aviso", {}, "boca"), R("chk_historial", "aviso", {}, "historial"),
+               R("chk_simetria", "bien", {}, None), R("chk_ojos_dentro", "aviso", {}, "ojos"),
+               R("chk_cuencas", "aviso", {}, "ojos")]
+        self.assertEqual(comprobaciones.pendientes(res), ["historial", "ojos", "boca"])
+
+    def test_revisar_propone_los_arreglos(self):
+        datos = {"es_malla": True, "caras": 8000, "ngons": 0, "historial": False, "congelada": True,
+                 "pivote_origen": True, "caja": sintetica.caja(), "simetria": 0.4, "ojos": sintetica.rasgos()["ojos"],
+                 "bordes": {"boca": sintetica.rasgos()["boca"], "agujeros": [[(0, 0, 0)] * 5]},
+                 "normales_bloqueadas": 10, "aristas_duras": 0, "no_manifold": 3, "boca_interior": False,
+                 "ojos_holgura": {"L": 0.9, "R": 1.1}, "ojos_espejo": 0.2, "cuencas": {"L": (1.2, False)}}
+        res = {r.clave: r for r in comprobaciones.revisar(datos)}
+        for clave, arreglo in (("chk_simetria", "simetria"), ("chk_normales", "normales"),
+                               ("chk_agujeros", "agujeros"), ("chk_ojos_dentro", "ojos"),
+                               ("chk_ojos_espejo", "ojos"), ("chk_cuencas", "ojos"), ("chk_boca_interior", "boca")):
+            self.assertEqual((res[clave].estado, res[clave].arreglo), ("aviso", arreglo), clave)
+        self.assertEqual(res["chk_ojos_dentro"].valores, {"pct": 10})
+        datos.update({"simetria": 1.0, "normales_bloqueadas": 0, "no_manifold": 0, "boca_interior": True,
+                      "ojos_holgura": {"L": 1.02, "R": 1.02}, "ojos_espejo": 0.0, "cuencas": {"L": (1.2, True)}})
+        datos["bordes"]["agujeros"] = []
+        self.assertEqual(comprobaciones.pendientes(comprobaciones.revisar(datos)), [])

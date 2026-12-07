@@ -7,7 +7,7 @@ Lo marcado como avanzado se oculta en modo sencillo.
 import os
 
 import facerig
-from facerig import estilo, miniaturas, nombres, picker
+from facerig import comprobaciones, estilo, miniaturas, nombres, picker
 from facerig.errores import ErrorFaceRig
 from facerig.i18n import t
 from facerig.qt import QtCore, QtGui, QtWidgets, sigue_vivo
@@ -450,6 +450,8 @@ class PanelFaceRig(QtWidgets.QWidget):
         if resultados is None:
             return
         _limpiar(self.capa_resultados)
+        if len(comprobaciones.pendientes(resultados)) > 1:
+            self.capa_resultados.addWidget(_boton(t("arreglar_todo"), self._arreglar_todo, "primario"))
         for r in resultados:
             fila = QtWidgets.QWidget()
             capa = QtWidgets.QHBoxLayout(fila)
@@ -471,6 +473,13 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.hacer(self.c.arreglar, que)
         if not self.fallo:
             self._revisar()
+
+    def _arreglar_todo(self):
+        hechos = self.hacer(self.c.arreglar_todo)
+        if self.fallo:
+            return
+        self._revisar()
+        self.avisar(t("arreglado_todo", lista=", ".join(t("arreglo_" + h) for h in hechos or [])))
 
     # --- 2 · guías -----------------------------------------------------------------------------------
 

@@ -11,7 +11,7 @@ import os
 from maya import cmds, mel
 
 from facerig import (animacion_maya, comprobaciones, controles, deteccion, escena, espacio_maya, formas,
-                     formas_maya, guias_maya, malla_maya, nombres, pesos, plantillas, poses, rig_maya)
+                     formas_maya, guias_maya, malla_maya, nombres, pesos, plantillas, poses, reparar_maya, rig_maya)
 from facerig.errores import ErrorFaceRig
 
 PASOS = ("preparar", "guias", "construir", "formas", "ajustar", "probar")
@@ -135,13 +135,57 @@ class Controlador(object):
         escena.escribir(datos)
         return comprobaciones.revisar(info)
 
+    def _mallas_ojos(self, mallas):
+        salida = {}
+        for clave in ("ojo_L", "ojo_R"):
+            m = mallas.get(clave)
+            if malla_maya.es_malla(m):
+                salida["L" if malla_maya.centro_y_radio(m)[0][0] >= 0 else "R"] = m
+        return salida
+
     def arreglar(self, que):
+        """Hace uno de los arreglos que propone ``revisar`` (``Resultado.arreglo``)."""
         cabeza = self._cabeza()
-        piezas = [cabeza]
-        if que == "congelar":  # los ojos y los dientes también tienen que estar congelados
-            piezas += [m for k, m in self.mallas().items() if k not in ("cabeza", "union") and malla_maya.es_malla(m)]
-        for m in piezas:
-            malla_maya.arreglar(m, que)
+        mallas = self.mallas()
+        otras = [m for k, m in mallas.items() if k not in ("cabeza", "union") and malla_maya.es_malla(m)]
+        # con el rig hecho, el historial de la cabeza son sus deformadores: ningún arreglo los toca
+        if self.construido() or (que not in ("historial", "congelar", "pivote", "normales")
+                                 and guias_maya.existen()):
+            raise ErrorFaceRig("error_arreglar_con_rig")
+        if que in ("historial", "congelar", "pivote"):
+            for m in [cabeza] + (otras if que == "congelar" else []):  # ojos y dientes también, congelados
+                malla_maya.arreglar(m, que)
+            return
+        if que != "normales":  # copia oculta de cómo estaban las piezas (solo la primera vez)
+            for m in [cabeza] + otras:
+                malla_maya.respaldo(m)
+        if que == "escala":
+            reparar_maya.escala([cabeza] + otras)
+        elif que == "normales":
+            reparar_maya.normales(cabeza)
+        elif que == "agujeros":
+            reparar_maya.agujeros(cabeza, self._ojos(mallas))
+        elif que == "simetria":
+            reparar_maya.simetria(cabeza)
+        elif que == "ojos":
+            reparar_maya.ojos(cabeza, self._mallas_ojos(mallas))
+        elif que == "boca":
+            interiores = [mallas.get(k) for k in ("dientes_sup", "dientes_inf", "lengua")]
+            reparar_maya.boca(cabeza, [m for m in interiores if malla_maya.es_malla(m)], self._ojos(mallas))
+        else:
+            raise ValueError(que)
+        # la malla cambia por OpenMaya y eso no se deshace: que Ctrl+Z no deje la escena a medias
+        # (la copia de antes queda oculta en originales_facerig_GRP)
+        cmds.flushUndo()
+
+    def arreglar_todo(self):
+        """Todos los arreglos que propone ``revisar``, en orden. Devuelve los que ha hecho."""
+        hechos = []
+        for que in comprobaciones.ORDEN_ARREGLOS:
+            if que in comprobaciones.pendientes(self.revisar()):
+                self.arreglar(que)
+                hechos.append(que)
+        return hechos
 
     # --- 2 · guías ---------------------------------------------------------------------------------
 
