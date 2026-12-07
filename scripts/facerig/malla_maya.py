@@ -399,8 +399,8 @@ def datos(cabeza, ojos=None):
               "congelada": congelada(cabeza), "pivote_origen": pivote_en_origen(cabeza), "caja": c,
               "simetria": simetria, "bordes": bordes, "ojos": ojos, "vertices": len(pts),
               "normales_bloqueadas": bloqueadas, "aristas_duras": duras,
-              "no_manifold": len(reparar.no_manifold(m)) + len(reparar.vertices_pajarita(m, m.piel))
-              + len(reparar.vertices_pellizco(m)),
+              "no_manifold": len(reparar.no_manifold(m))
+              + len(set(reparar.vertices_pajarita(m, m.piel)) | set(reparar.vertices_pellizco(m))),
               "boca_interior": reparar.BOCA in m.etiquetas}
     if ojos:
         piel = puntos_piel(m)

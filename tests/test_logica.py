@@ -785,6 +785,25 @@ class Reparar(unittest.TestCase):
         self.assertGreater(a[0], 0.0)
         self.assertLess(b[0], 0.0)
 
+    def test_pellizco_en_un_borde(self):
+        # lo mismo, pero la esfera A tiene un agujero junto al vértice que toca la otra (como un trozo de
+        # piel cerrado pegado al borde del párpado)
+        pa, ca, ua = _esfera(radio=5.0, centro=(5.0, 0.0, 0.0))
+        pb, cb, ub = _esfera(radio=5.0, centro=(-5.0, 0.0, 0.0))
+        n = len(pa)
+        toca_a = min(range(n), key=lambda i: abs(pa[i][0]) + abs(pa[i][1]) + abs(pa[i][2]))
+        toca_b = min(range(len(pb)), key=lambda i: abs(pb[i][0]) + abs(pb[i][1]) + abs(pb[i][2]))
+        caras = [list(c) for c in ca] + [[toca_a if i == toca_b else i + n for i in c] for c in cb]
+        caras_uv = [list(c) for c in ca] + [[i + len(ua) for i in c] for c in cb]
+        m = self.r.Malla(pa + pb, caras, ua + ub, caras_uv)
+        m.quitar_caras([next(i for i, c in enumerate(ca) if toca_a in c)])
+        self.assertEqual(list(self.r.vertices_pellizco(m)), [toca_a])
+        self.assertEqual(self.r.separar_pellizcos(m), 1)
+        self.assertEqual(self.r.vertices_pellizco(m), {})
+        ciclos = self.r.ciclos_borde(m)
+        self.assertEqual(len(ciclos), 1)
+        self.assertEqual(len(set(ciclos[0])), len(ciclos[0]))
+
     def test_pajarita_se_separa(self):
         m = self._malla()
         # dos caras que solo comparten un vértice

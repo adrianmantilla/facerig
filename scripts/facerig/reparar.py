@@ -278,19 +278,15 @@ def _abanicos(m, v, caras_v, ec):
 
 
 def vertices_pellizco(m):
-    """Vértices sin aristas de borde en los que se tocan dos trozos de superficie (dos abanicos de caras
-    que solo comparten ese vértice). Maya los marca como no-manifold y no puede suavizar sus normales."""
+    """Vértices en los que se tocan dos trozos de superficie (dos abanicos de caras que solo comparten
+    ese vértice), también en un borde: un trozo cerrado pegado al borde del párpado, o dos agujeros que se
+    tocan en un punto. Maya los marca como no-manifold y no puede suavizar sus normales."""
     ec = aristas(m)
-    borde = set()
-    for (a, b), fs in ec.items():
-        if len(fs) != 2:
-            borde.add(a)
-            borde.add(b)
     por_vertice = {}
     for fi, c in enumerate(m.caras):
         for v in c:
             por_vertice.setdefault(v, []).append(fi)
-    return {v: grupos for v, fs in por_vertice.items() if v not in borde
+    return {v: grupos for v, fs in por_vertice.items()
             for grupos in [_abanicos(m, v, fs, ec)] if len(grupos) > 1}
 
 
