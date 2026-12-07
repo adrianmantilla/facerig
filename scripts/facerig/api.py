@@ -489,6 +489,21 @@ class Controlador(object):
     def reposo(self, control, canal):
         return animacion_maya.defecto("{}.{}".format(control, canal))
 
+    def estado_claves(self, pares):
+        """``{control: "clave" | "animado"}`` de los ``(control, canal)`` dados que tienen animación:
+        «clave» si alguno de sus canales tiene clave en el fotograma actual."""
+        ahora = cmds.currentTime(query=True)
+        salida = {}
+        for control, canal in pares:
+            atributo = "{}.{}".format(control, canal)
+            if salida.get(control) == "clave" or not cmds.objExists(atributo):
+                continue
+            if not cmds.keyframe(atributo, query=True, keyframeCount=True):
+                continue
+            aqui = cmds.keyframe(atributo, query=True, time=(ahora, ahora), keyframeCount=True)
+            salida[control] = "clave" if aqui else "animado"
+        return salida
+
     def rango(self, control, canal):
         """Límites de un canal: los del control, los del atributo o, en la mirada, unos razonables."""
         if not cmds.objExists(control):

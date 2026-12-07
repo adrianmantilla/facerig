@@ -43,6 +43,12 @@ def claves_usadas():
     usadas |= {"forma_" + n for n in formas.lista(cerrar_labios=True)}
     usadas |= {"estado_" + e for e in ("partida", "esculpida", "espejo", "importada", "edicion")}
     usadas |= {"pose_" + n for n in poses.INCLUIDAS}
+    from facerig import picker
+    from facerig.panel import ATRIBUTOS_BOCA, ZONAS_PANEL
+    usadas |= {x for h in picker.TIRADORES for x in (h.nombre, h.eje_x, h.eje_y) if x}
+    usadas |= {"lado_corto_L", "lado_corto_R"}
+    usadas |= {texto for _, texto in ATRIBUTOS_BOCA} | {texto + "_ayuda" for _, texto in ATRIBUTOS_BOCA}
+    usadas |= {"zona_" + z for z in ZONAS_PANEL if z}
     return {u for u in usadas if not u.endswith("_")}
 
 

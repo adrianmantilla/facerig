@@ -59,6 +59,18 @@ Dos opciones vienen marcadas:
   apertura de la mandíbula se suelta el centro). Con la boca poco abierta los labios se quedan juntos, y al abrir más
   se despegan de las comisuras hacia el centro. Viene a 0: súbelo cuando lo quieras ver.
 
+### Cómo se leen los controles
+
+- **Colores**: azul el lado izquierdo del personaje, rojo el derecho y ámbar el centro.
+- **Flechas**: cada control grande lleva flechas pequeñas hacia donde se puede mover. El punto en el centro de la
+  mejilla quiere decir «hacia delante» (hinchar).
+- **Formas**: la ceja es una banda arqueada; el párpado, un arco sobre el ojo; la mirada, unas gafas con una diana en
+  cada ojo; la mandíbula, una U bajo el mentón. El rombo con rayas del mentón es el control de la boca: no se mueve,
+  solo lleva atributos (visemas, fruncir, labios pegajosos).
+- **Detalle**: los controles finos (subcejas, labios, nariz y el rombo de la boca) se dibujan más finos. El atributo
+  **Detalle** del control de la cabeza los oculta para animar el gesto grande sin ruido.
+- Las líneas son más gruesas y se dibujan **siempre delante** de la malla, así que no se esconden al girar la cámara.
+
 ¿Una guía mal puesta? **Volver a guías** quita el rig (guardando lo que hayas pintado y esculpido), mueve la guía y
 vuelve a construir.
 
@@ -91,17 +103,23 @@ En Avanzado, **Exportar formas** guarda todas en un archivo para cargarlas en ot
 
 ## 6 · Probar y animar
 
-- **Panel de expresiones**: arrastra un punto para mover su control; clic para seleccionarlo en Maya (Mayús añade);
-  doble clic para devolverlo al reposo. *Poner clave al soltar* anima mientras arrastras. *Panel grande* lo abre en
-  su propia ventana.
-- **Poses**: elige una, la zona (toda la cara, boca, ojos…) y arrastra **Intensidad** para mezclarla con lo que
+- **Panel de expresiones**: una cara dibujada con un tirador sobre cada rasgo. Arrastra un punto para mover su
+  control; clic para seleccionarlo en Maya (Mayús añade); doble clic para devolverlo al reposo.
+  - Lo que solo sube y baja es un raíl; lo que va en dos ejes, una casilla con una cruz en el reposo. Al moverlo
+    sale una estela desde el reposo y la casilla se tiñe, así se ve de un vistazo qué está tocado.
+  - Al pasar el ratón sale el nombre del control y sus valores.
+  - Un rombo rojo relleno marca los controles con clave en este fotograma; uno hueco, los animados.
+  - La cara dibujada sigue a los controles: cejas, párpados, mirada, comisuras y mandíbula.
+  - Los botones de arriba (*Cejas*, *Ojos*, *Boca*…) dejan tocar solo esa zona y la ponen también en Poses y Animar.
+  - **Simetría**: al mover un lado, el otro se mueve igual. *Poner clave al soltar* anima mientras arrastras.
+    *Panel grande* lo abre en su propia ventana.
+- **Boca**: *Labios pegajosos*, *Fruncir O* y *Fruncir U* mueven esos atributos del control de la boca.
+- **Poses**: cada una con su miniatura. Elige una, la zona (toda la cara, boca, ojos…) y arrastra **Intensidad** para mezclarla con lo que
   hay. *Aplicar* la pone desde el reposo. *Guardar pose…* añade la cara actual a *Mis poses*.
 - **Animar**: *Poner clave* a todos los controles de una zona, *Seleccionar* la zona, *Restablecer* la zona,
   *Espejar pose* (la pasa al otro lado) y *Copiar izq. → der.*
 - **Animación de rango**: pone en la línea de tiempo abrir la boca, parpadear, alegría, sorpresa, enfado y visemas
   para revisar cómo deforma la cara. *Quitar animación* borra las claves de la cara.
-
-**Labios pegajosos** (debajo del panel de expresiones) sube o baja el atributo *pegajosos* del control de la boca.
 
 Los párpados tienen tres atributos en su control: **parpadeo** (0 abierto, 1 cerrado), **altura del cierre** (dónde se
 juntan los párpados) y **seguimiento** (cuánto siguen a la mirada).

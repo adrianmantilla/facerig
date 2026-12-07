@@ -259,6 +259,10 @@ class ControladorFalso(object):
     def reposo(self, control, canal):
         return 0.0
 
+    def estado_claves(self, pares):
+        controles_ = {c for c, _ in pares}
+        return {c: e for c, e in getattr(self, "claves", {}).items() if c in controles_}
+
     def rango(self, control, canal):
         return (0.0, 1.0) if canal == "parpadeo" else (-1.0, 1.0)
 

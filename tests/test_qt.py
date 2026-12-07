@@ -174,6 +174,47 @@ class Expresiones(Base):
         self.assertEqual(self.c.valor("C_mandibula_CTRL", "translateY"), 0.0)
         pk.grab()  # que se dibuje sin errores
 
+    def test_simetria_zona_y_claves(self):
+        self.c.detectar()
+        self.c.colocar_guias()
+        self.c.construir()
+        self.p.ir_a(5)
+        pk = self.p.picker
+        pk.resize(400, 500)
+        APP.processEvents()
+        pk.olvidar_rangos()
+        self.p.boton_simetria.setChecked(True)
+        com = [h for h in pk.tiradores() if h.control == "L_comisura_CTRL"][0]
+        caja = pk._caja(com)
+        pk._mover(com, QtCore.QPointF(caja.right(), caja.top()))   # estirar y sonreír a tope
+        self.assertAlmostEqual(self.c.valor("L_comisura_CTRL", "translateX"), 1.0, places=2)
+        self.assertAlmostEqual(self.c.valor("R_comisura_CTRL", "translateX"), -1.0, places=2)  # espejo en X
+        self.assertAlmostEqual(self.c.valor("R_comisura_CTRL", "translateY"), 1.0, places=2)
+        lineas = pk.texto_etiqueta(com)
+        self.assertIn("izq.", lineas[0])
+        self.assertTrue(any("1,00" in x for x in lineas[1:]))
+        # zona: solo la boca responde
+        self.p.elegir_zona("boca")
+        self.assertEqual(self.p.combo_zona.currentData(), "boca")
+        mand = [h for h in pk.tiradores() if h.control == "C_mandibula_CTRL"][0]
+        self.assertIsNone(pk._tirador_en(pk._punto(mand)))
+        self.assertIs(pk._tirador_en(pk._punto(com)), com)
+        self.p.elegir_zona(None)
+        self.assertIs(pk._tirador_en(pk._punto(mand)), mand)
+        # claves: el rombo sale para los controles animados
+        self.c.claves = {"L_comisura_CTRL": "clave", "C_mandibula_CTRL": "animado"}
+        pk.leer()
+        self.assertEqual(pk._claves.get("L_comisura_CTRL"), "clave")
+        pk._encima = com
+        pk.grab()
+
+    def test_miniaturas_de_poses(self):
+        from facerig import miniaturas, poses
+        for nombre in list(poses.INCLUIDAS) + ["mi_pose"]:
+            imagen = miniaturas.pixmap(nombre).toImage()
+            pintados = sum(1 for x in range(0, 40, 2) for y in range(0, 40, 2) if imagen.pixelColor(x, y).alpha() > 0)
+            self.assertGreater(pintados, 10, nombre)
+
     def test_ventana_grande(self):
         v = self.p.abrir_expresiones()
         self.assertTrue(v.isVisible())

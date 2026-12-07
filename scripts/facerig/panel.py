@@ -7,7 +7,7 @@ Lo marcado como avanzado se oculta en modo sencillo.
 import os
 
 import facerig
-from facerig import estilo, picker
+from facerig import estilo, miniaturas, picker
 from facerig.errores import ErrorFaceRig
 from facerig.i18n import t
 from facerig.qt import QtCore, QtGui, QtWidgets
@@ -25,7 +25,17 @@ HOJA_EXTRA = """
     border-radius: 5px; padding: 5px 6px; font-weight: 600; text-align: left; }
 %(raiz)s QToolButton[rol="pasobtn"]:hover:!checked { background: #424242; color: #ececec; }
 %(raiz)s QToolButton[rol="pasobtn"]:checked { background: %(acento)s; color: white; border-color: #3579a8; }
+%(raiz)s QToolButton[rol="zonabtn"] { background: #383838; color: #c4c4c4; border: 1px solid #2c2c2c;
+    border-radius: 10px; padding: 2px 7px; font-weight: 600; font-size: 8.5pt; }
+%(raiz)s QToolButton[rol="zonabtn"]:hover:!checked { background: #424242; color: #ececec; }
+%(raiz)s QToolButton[rol="zonabtn"]:checked { background: %(acento)s; color: white; border-color: #3579a8; }
+%(raiz)s QPushButton[rol="alternar"]:checked { background: #2f4556; border: 1px solid %(acento)s; color: #d8ecfa;
+    font-weight: 600; }
 """
+# Zonas de los botones del panel de expresiones (None = toda la cara)
+ZONAS_PANEL = (None, "cejas", "ojos", "boca", "mejillas", "mandibula")
+# Atributos del control de la boca con deslizador en Probar: (atributo, texto)
+ATRIBUTOS_BOCA = (("pegajosos", "labios_pegajosos"), ("fruncir_O", "fruncir_o"), ("fruncir_U", "fruncir_u"))
 COLOR_FORMA = {"partida": "#9c9c9c", "esculpida": "#5fbf83", "espejo": "#8fc0e3", "importada": "#c9a0f0",
                "edicion": "#e0a840"}
 
@@ -720,20 +730,57 @@ class PanelFaceRig(QtWidgets.QWidget):
 
     def _pagina_probar(self, capa):
         s = self._seccion(capa, "sec_expresiones")
+        zonas = QtWidgets.QWidget()
+        fila_zonas = QtWidgets.QHBoxLayout(zonas)
+        fila_zonas.setContentsMargins(0, 0, 0, 0)
+        fila_zonas.setSpacing(3)
+        self.grupo_zonas = QtWidgets.QButtonGroup(zonas)
+        self.grupo_zonas.setExclusive(True)
+        self.botones_zona = {}
+        for z in ZONAS_PANEL:
+            b = QtWidgets.QToolButton()
+            b.setText(t("zona_" + z) if z else t("zona_todo"))
+            b.setCheckable(True)
+            b.setChecked(z is None)
+            estilo.rol(b, "zonabtn")
+            b.setToolTip(t("zona_panel_ayuda"))
+            b.clicked.connect(lambda *_, z=z: self.elegir_zona(z))
+            self.grupo_zonas.addButton(b)
+            self.botones_zona[z] = b
+            fila_zonas.addWidget(b)
+        fila_zonas.addStretch(1)
+        s.addWidget(zonas)
         self.picker = picker.PanelExpresiones(self.c)
-        self.picker.setMinimumHeight(260)
+        self.picker.setMinimumHeight(300)
         s.addWidget(self.picker)
+        leyenda = QtWidgets.QLabel('<span style="color:#ff5a5f">&#9670;</span> {} &nbsp;&nbsp; '
+                                   '<span style="color:#ff5a5f">&#9671;</span> {} &nbsp;&nbsp; {}'.format(
+                                       t("leyenda_clave"), t("leyenda_animado"), t("leyenda_reposo")))
+        leyenda.setWordWrap(True)
+        estilo.rol(leyenda, "tenue")
+        s.addWidget(leyenda)
+        self.boton_simetria = _boton(t("simetria"), papel="alternar", ayuda=t("simetria_ayuda"))
+        self.boton_simetria.setCheckable(True)
+        self.boton_simetria.toggled.connect(self._simetria)
         self.check_clave = QtWidgets.QCheckBox(t("clave_al_soltar"))
-        self.check_clave.toggled.connect(lambda v: setattr(self.picker, "clave_al_soltar", v))
-        s.addWidget(_fila(self.check_clave, 1, _boton(t("panel_grande"), self.abrir_expresiones)))
-        self.deslizador_pegajosos = QtWidgets.QSlider(Qt.Horizontal)
-        self.deslizador_pegajosos.setRange(0, 100)
-        self.deslizador_pegajosos.setToolTip(t("labios_pegajosos_ayuda"))
-        self.etiqueta_pegajosos = QtWidgets.QLabel("0 %")
-        self.deslizador_pegajosos.valueChanged.connect(self._pegajosos)
-        self.fila_pegajosos = _fila(QtWidgets.QLabel(t("labios_pegajosos")), self.deslizador_pegajosos,
-                                    self.etiqueta_pegajosos)
-        s.addWidget(self.fila_pegajosos)
+        self.check_clave.toggled.connect(self._clave_al_soltar)
+        s.addWidget(_fila(self.boton_simetria, self.check_clave, 1, _boton(t("panel_grande"), self.abrir_expresiones)))
+        self.titulo_boca = estilo.etiqueta(t("atributos_boca"))
+        s.addWidget(self.titulo_boca)
+        self.filas_boca = {}
+        for atributo, texto in ATRIBUTOS_BOCA:
+            deslizador = QtWidgets.QSlider(Qt.Horizontal)
+            deslizador.setRange(0, 100)
+            deslizador.setToolTip(t(texto + "_ayuda"))
+            etiqueta = QtWidgets.QLabel("0 %")
+            etiqueta.setMinimumWidth(40)
+            deslizador.valueChanged.connect(lambda v, a=atributo, e=etiqueta: self._atributo_boca(a, e, v))
+            nombre = QtWidgets.QLabel(t(texto))
+            nombre.setMinimumWidth(112)
+            fila = _fila(nombre, deslizador, etiqueta)
+            s.addWidget(fila)
+            self.filas_boca[atributo] = (fila, deslizador, etiqueta)
+        self.fila_pegajosos, self.deslizador_pegajosos, self.etiqueta_pegajosos = self.filas_boca["pegajosos"]
 
         s = self._seccion(capa, "sec_poses")
         self.combo_zona = QtWidgets.QComboBox()
@@ -745,8 +792,9 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.lista_poses.setFlow(QtWidgets.QListView.LeftToRight)
         self.lista_poses.setResizeMode(QtWidgets.QListView.Adjust)
         self.lista_poses.setMovement(QtWidgets.QListView.Static)
-        self.lista_poses.setGridSize(QtCore.QSize(92, 30))
-        self.lista_poses.setMinimumHeight(130)
+        self.lista_poses.setIconSize(QtCore.QSize(40, 40))
+        self.lista_poses.setGridSize(QtCore.QSize(88, 74))
+        self.lista_poses.setMinimumHeight(240)
         self.lista_poses.itemDoubleClicked.connect(lambda *_: self._aplicar_pose(1.0))
         s.addWidget(self.lista_poses)
         self.deslizador_pose = QtWidgets.QSlider(Qt.Horizontal)
@@ -788,7 +836,7 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.lista_poses.clear()
         for nombre in self.hacer(self.c.poses) or []:
             texto = t("pose_" + nombre) if not self.c.es_propia(nombre) else nombre
-            item = QtWidgets.QListWidgetItem(texto)
+            item = QtWidgets.QListWidgetItem(QtGui.QIcon(miniaturas.pixmap(nombre)), texto)
             item.setData(Qt.UserRole, nombre)
             item.setTextAlignment(Qt.AlignCenter)
             if self.c.es_propia(nombre):
@@ -797,18 +845,48 @@ class PanelFaceRig(QtWidgets.QWidget):
             if nombre == actual:
                 self.lista_poses.setCurrentItem(item)
         self.picker.olvidar_rangos()
-        hay = bool(self.hacer(self.c.existe_control, CONTROL_BOCA, "pegajosos"))
-        self.fila_pegajosos.setVisible(hay)
-        if hay:
-            v = int(round(100 * (self.hacer(self.c.valor, CONTROL_BOCA, "pegajosos") or 0.0)))
-            self.deslizador_pegajosos.blockSignals(True)
-            self.deslizador_pegajosos.setValue(v)
-            self.deslizador_pegajosos.blockSignals(False)
-            self.etiqueta_pegajosos.setText("{} %".format(v))
+        alguno = False
+        for atributo, (fila, deslizador, etiqueta) in self.filas_boca.items():
+            hay = bool(self.hacer(self.c.existe_control, CONTROL_BOCA, atributo))
+            fila.setVisible(hay)
+            alguno = alguno or hay
+            if hay:
+                v = int(round(100 * (self.hacer(self.c.valor, CONTROL_BOCA, atributo) or 0.0)))
+                deslizador.blockSignals(True)
+                deslizador.setValue(v)
+                deslizador.blockSignals(False)
+                etiqueta.setText("{} %".format(v))
+        self.titulo_boca.setVisible(alguno)
+
+    def _atributo_boca(self, atributo, etiqueta, v):
+        etiqueta.setText("{} %".format(v))
+        self.hacer(self.c.poner_valor, CONTROL_BOCA, atributo, v / 100.0)
 
     def _pegajosos(self, v):
-        self.etiqueta_pegajosos.setText("{} %".format(v))
-        self.hacer(self.c.poner_valor, CONTROL_BOCA, "pegajosos", v / 100.0)
+        self.deslizador_pegajosos.setValue(v)
+
+    def _pickers(self):
+        ventana = getattr(self, "_ventana_expresiones", None)
+        return [self.picker] + ([ventana.picker] if ventana is not None else [])
+
+    def _simetria(self, activa):
+        for pk in self._pickers():
+            pk.simetria = activa
+
+    def _clave_al_soltar(self, activa):
+        for pk in self._pickers():
+            pk.clave_al_soltar = activa
+
+    def elegir_zona(self, zona):
+        """Trabaja solo una zona: apaga el resto en el panel y la pone en Poses y Animar."""
+        if zona in self.botones_zona and not self.botones_zona[zona].isChecked():
+            self.botones_zona[zona].setChecked(True)
+        for pk in self._pickers():
+            pk.poner_zona(zona)
+        for combo in (self.combo_zona, self.combo_zona_clave):
+            i = 0 if zona is None else combo.findData(zona)
+            if i >= 0:
+                combo.setCurrentIndex(i)
 
     def _pose_actual(self):
         item = self.lista_poses.currentItem()
@@ -901,6 +979,8 @@ class PanelFaceRig(QtWidgets.QWidget):
             ventana.picker = grande
             self._ventana_expresiones = ventana
         ventana.picker.clave_al_soltar = self.check_clave.isChecked()
+        ventana.picker.simetria = self.boton_simetria.isChecked()
+        ventana.picker.poner_zona(self.picker.zona)
         ventana.show()
         ventana.raise_()
         return ventana

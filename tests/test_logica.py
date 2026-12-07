@@ -172,6 +172,27 @@ class Controles(unittest.TestCase):
             pts, grado, cerrada = controles.puntos_curva(d["tipo"], 1.0, 0.5)
             self.assertGreaterEqual(len(pts), 3)
 
+    def test_formas_y_flechas(self):
+        defs = {d["nombre"]: d for d in self.defs}
+        self.assertEqual(sorted(defs["L_comisura_CTRL"]["flechas"]), ["+x", "+y", "-x", "-y"])
+        self.assertEqual(sorted(defs["C_mandibula_CTRL"]["flechas"]), ["+x", "-x", "-y"])  # abrir es bajar
+        self.assertIn("z", defs["L_mejilla_CTRL"]["flechas"])                                 # hinchar: hacia delante
+        for n in ("L_ceja_int_CTRL", "C_labio_sup_CTRL", "C_nariz_CTRL", "C_boca_CTRL"):
+            self.assertTrue(defs[n]["detalle"], n)
+            self.assertEqual(defs[n]["flechas"], [], n)
+        for n in ("L_ceja_CTRL", "L_comisura_CTRL", "C_mandibula_CTRL", "L_parpado_CTRL", "C_mirada_CTRL"):
+            self.assertFalse(defs[n]["detalle"], n)
+        for d in self.defs:
+            partes = controles.formas_control(d["tipo"], 1.0, 0.5, d["flechas"])
+            self.assertEqual(len(partes), 1 + len(d["flechas"]) + {"diana": 4, "rombo_rayas": 3}.get(d["tipo"], 0))
+            for pts, grado, cerrada in partes:
+                self.assertTrue(cerrada or len(pts) > grado, d["nombre"])
+                if cerrada:
+                    self.assertEqual(len(pts), 8)  # se hacen con un círculo de 8 secciones
+        # las flechas quedan fuera de la forma
+        pts = controles.formas_control("circulo", 1.0, 1.0, ["+y"])[1][0]
+        self.assertGreater(min(p[1] for p in pts), 0.5)
+
     def test_en_piel(self):
         en_piel = {d["nombre"] for d in self.defs if controles.en_piel(d)}
         for n in ("L_comisura_CTRL", "C_mandibula_CTRL", "L_ceja_CTRL", "C_boca_CTRL", "L_parpado_CTRL"):

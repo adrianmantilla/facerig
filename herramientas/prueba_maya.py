@@ -144,6 +144,37 @@ def main():
         except ErrorFaceRig as error:
             comprobar(error.clave == "error_ya_construido", "construir dos veces avisa")
 
+        seccion("Aspecto de los controles")
+        formas_com = cmds.listRelatives("L_comisura_CTRL", shapes=True, fullPath=True, type="nurbsCurve") or []
+        comprobar(len(formas_com) == 5, "la comisura lleva su círculo y 4 flechas ({} curvas)".format(len(formas_com)))
+        if cmds.attributeQuery("lineWidth", node=formas_com[0], exists=True):
+            grueso = cmds.getAttr(formas_com[0] + ".lineWidth")
+            fino = cmds.getAttr((cmds.listRelatives("C_labio_sup_CTRL", shapes=True, fullPath=True) or [""])[0]
+                                + ".lineWidth")
+            comprobar(abs(grueso - 2.5) < 1e-3 and abs(fino - 1.5) < 1e-3,
+                      "grosor de línea: principales {:.1f}, detalle {:.1f}".format(grueso, fino))
+        if cmds.attributeQuery("alwaysDrawOnTop", node=formas_com[0], exists=True):
+            comprobar(all(cmds.getAttr(f + ".alwaysDrawOnTop") for f in formas_com), "se dibujan siempre delante")
+        else:
+            print("   info: esta versión de Maya no tiene alwaysDrawOnTop")
+        comprobar(cmds.attributeQuery("detalle", node="C_cabeza_CTRL", exists=True), "interruptor Detalle en la cabeza")
+        fina = cmds.listRelatives("L_ceja_int_CTRL", shapes=True, fullPath=True)[0]
+        cmds.setAttr("C_cabeza_CTRL.detalle", 0)
+        oculto = not cmds.getAttr(fina + ".visibility") and cmds.getAttr(formas_com[0] + ".visibility")
+        cmds.setAttr("C_cabeza_CTRL.detalle", 1)
+        comprobar(oculto and cmds.getAttr(fina + ".visibility"), "Detalle oculta y enseña solo los controles finos")
+        def ancho_curvas(ctrl):
+            xs = [cmds.xform("{}.cv[{}]".format(f, i), query=True, objectSpace=True, translation=True)[0]
+                  for f in cmds.listRelatives(ctrl, shapes=True, fullPath=True) or []
+                  for i in range(cmds.getAttr(f + ".spans") + cmds.getAttr(f + ".degree"))]
+            return max(xs) - min(xs)
+        a0 = ancho_curvas("L_comisura_CTRL")
+        c.tamano_controles(1.5)
+        a1 = ancho_curvas("L_comisura_CTRL")
+        c.tamano_controles(1.0)
+        comprobar(abs(a1 / a0 - 1.5) < 0.02 and abs(ancho_curvas("L_comisura_CTRL") - a0) < 1e-4,
+                  "el tamaño de los controles escala también las flechas")
+
         seccion("Controles mueven la cara")
         reposo = lambda: animacion_maya.restablecer()  # noqa: E731
         d = mueve(cmds, cabeza, lambda: cmds.setAttr("C_mandibula_CTRL.translateY", -1), reposo)

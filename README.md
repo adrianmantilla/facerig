@@ -27,10 +27,10 @@ Script Editor al instalar).
 |---|---|
 | **1 · Preparar** | *Reconocer piezas* busca la cabeza, los ojos, los dientes y la lengua (por el nombre o por su forma y su sitio). *Revisar* comprueba historial, transformaciones, pivote, centrado, escala, orientación, simetría, densidad, n-gons y si la boca está cerrada o entreabierta; lo que se puede arreglar tiene botón. Plantilla realista o cartoon. |
 | **2 · Guías** | Unas 30 guías colocadas solas a partir de la cabeza, los ojos, el borde de los labios y de los párpados. Se mueven las del lado izquierdo del personaje: las del derecho van en espejo, y las de la piel se deslizan pegadas a ella. Se pueden exportar e importar entre cabezas. |
-| **3 · Construir** | Joints, `skinCluster` con pesos iniciales por regiones, `blendShape` con las formas de partida (antes del skin, para que las formas viajen con la mandíbula), controles en la cara pegados a la piel (`proximityPin`), labios pegajosos que se despegan de las comisuras al centro y conjuntos de selección por zona. Todo en `facerig_GRP`. *Volver a guías* lo quita guardando pesos y formas. |
+| **3 · Construir** | Joints, `skinCluster` con pesos iniciales por regiones, `blendShape` con las formas de partida (antes del skin, para que las formas viajen con la mandíbula), controles en la cara pegados a la piel (`proximityPin`), con flechas que dicen hacia dónde se mueven, líneas gruesas que se dibujan siempre delante y un interruptor *Detalle* para ocultar los finos, labios pegajosos que se despegan de las comisuras al centro y conjuntos de selección por zona. Todo en `facerig_GRP`. *Volver a guías* lo quita guardando pesos y formas. |
 | **4 · Formas** | Lista por zonas con su estado (de partida, esculpida, en espejo, importada). *Esculpir* abre la forma en el modo de edición del blendShape con la cara en reposo; *Terminar* la cierra. Copiar al otro lado, simetrizar, restablecer, exportar e importar. |
 | **5 · Ajustar** | Pintar pesos con la influencia elegida, espejo de pesos, volver a los pesos iniciales y tamaño de los controles. *Reconstruir* rehace el rig con las guías nuevas y devuelve lo pintado y lo esculpido. |
-| **6 · Probar** | Panel de expresiones (la cara dibujada con deslizadores 2D), biblioteca de poses (alegría, sorpresa, tristeza, enfado, miedo, asco y visemas) con porcentaje y por zona, *Mis poses*, clave por zona, espejar y copiar de un lado a otro, restablecer y animación de rango en la línea de tiempo. |
+| **6 · Probar** | Panel de expresiones (una cara dibujada que sigue a los controles, con raíles y casillas, estela desde el reposo, marcas de clave, zonas y simetría), atributos de la boca, biblioteca de poses con miniaturas (alegría, sorpresa, tristeza, enfado, miedo, asco y visemas) con porcentaje y por zona, *Mis poses*, clave por zona, espejar y copiar de un lado a otro, restablecer y animación de rango en la línea de tiempo. |
 
 **Modo FaceRig** reparte los visores de Maya según el paso (cámara frontal de la cara en Guías, cabeza neutra al lado
 en Formas, línea de tiempo en Probar) y al salir devuelve tu disposición. En modo **Sencillo** cambia solo al cambiar
@@ -44,6 +44,10 @@ Probado en Maya 2027 con una cabeza de ejemplo (en `docs/capturas/` están todas
 | Guías colocadas solas | Panel del paso Probar | Panel de expresiones |
 |---|---|---|
 | ![Guías](docs/capturas/2_guias_frente.jpg) | ![Probar](docs/capturas/6_probar.png) | ![Expresiones](docs/capturas/6_panel_grande.png) |
+
+| Controles en reposo | Con «Detalle» apagado |
+|---|---|
+| ![Reposo](docs/capturas/6_reposo_frente.jpg) | ![Sin detalle](docs/capturas/6_reposo_sin_detalle.jpg) |
 
 | Alegría | Sorpresa | Boca abierta |
 |---|---|---|
@@ -59,7 +63,7 @@ Probado en Maya 2027 con una cabeza de ejemplo (en `docs/capturas/` están todas
 |---|---|
 | `facerig_GRP` | Grupo del rig: `facerig_rig_GRP` (joints, ocultos) y `facerig_controles_GRP`. |
 | `C_mandibula_jnt`, `L_ojo_jnt`, `L_parpadoSup_jnt`, `C_lengua01_jnt`… | Joints. Prefijo `L_` (izquierda del personaje, +X), `R_` o `C_`. |
-| `C_mandibula_CTRL`, `L_comisura_CTRL`, `C_mirada_CTRL`… | Controles. Los canales van de -1 a 1; azul izquierda, rojo derecha, amarillo centro. |
+| `C_mandibula_CTRL`, `L_comisura_CTRL`, `C_mirada_CTRL`… | Controles. Los canales van de -1 a 1; azul izquierda, rojo derecha, ámbar centro. `C_cabeza_CTRL.detalle` oculta los finos. |
 | `facerig_formas` | El blendShape, con formas `sonrisa_L`, `fruncir_O`, `vis_A`… |
 | `facerig_skin` | El skinCluster de la cabeza. |
 | `facerig_boca_SET`, `facerig_ojos_SET`… | Controles por zona. |

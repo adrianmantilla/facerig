@@ -65,8 +65,7 @@ def _color(nodo, rgb):
         cmds.setAttr(forma + ".overrideColorRGB", *rgb)
 
 
-def _curva(nombre, tipo, ancho, alto):
-    pts, grado, cerrada = controles.puntos_curva(tipo, ancho, alto)
+def _una_curva(nombre, pts, grado, cerrada):
     if cerrada:
         c = cmds.circle(name=nombre, normal=(0, 0, 1), radius=1.0, sections=8, constructionHistory=False)[0]
         forma = cmds.listRelatives(c, shapes=True, fullPath=True)[0]
@@ -74,6 +73,41 @@ def _curva(nombre, tipo, ancho, alto):
             cmds.xform("{}.cv[{}]".format(forma, i), objectSpace=True, translation=p)
         return c
     return cmds.curve(name=nombre, degree=grado, point=pts)
+
+
+def _curva(nombre, tipo, ancho, alto, flechas=(), grosor=None):
+    """El control con todas sus curvas (forma, marcas y flechas) como formas de un mismo transform."""
+    partes = controles.formas_control(tipo, ancho, alto, flechas)
+    c = _una_curva(nombre, *partes[0])
+    for pts, grado, cerrada in partes[1:]:
+        extra = _una_curva(nombre + "_tmp", pts, grado, cerrada)
+        forma = cmds.listRelatives(extra, shapes=True, fullPath=True)[0]
+        cmds.parent(forma, c, shape=True, relative=True)
+        cmds.delete(extra)
+    for i, forma in enumerate(cmds.listRelatives(c, shapes=True, fullPath=True) or []):
+        forma = cmds.rename(forma, "{}Shape{}".format(nombre, i + 1 if i else ""))
+        _dibujo(forma, grosor)
+    return c
+
+
+def _dibujo(forma, grosor):
+    """Línea más gruesa y siempre delante de la malla (si la versión de Maya lo tiene)."""
+    if grosor and cmds.attributeQuery("lineWidth", node=forma, exists=True):
+        cmds.setAttr(forma + ".lineWidth", grosor)
+    if cmds.attributeQuery("alwaysDrawOnTop", node=forma, exists=True):
+        cmds.setAttr(forma + ".alwaysDrawOnTop", 1)
+
+
+def _interruptor_detalle(detalles, cabeza="C_cabeza_CTRL"):
+    """Atributo «detalle» en el control de la cabeza: enseña u oculta los controles finos."""
+    if not detalles or not cmds.objExists(cabeza):
+        return
+    if not cmds.attributeQuery("detalle", node=cabeza, exists=True):
+        cmds.addAttr(cabeza, longName="detalle", niceName="Detalle", attributeType="bool", defaultValue=True)
+        cmds.setAttr(cabeza + ".detalle", channelBox=True)
+    for c in detalles:
+        for forma in cmds.listRelatives(c, shapes=True, fullPath=True) or []:
+            cmds.connectAttr(cabeza + ".detalle", forma + ".visibility", force=True)
 
 
 def _bloquear(nodo, canales):
@@ -374,7 +408,8 @@ def _crear_controles(definidos, grupo, jc, jm, lengua_j, tamano, pin=None):
             cmds.xform(ofs, worldSpace=True, translation=posicion)
             cmds.xform(ofs, worldSpace=True, scale=(u, u, u))
         ancho, alto = d["tamano"]
-        c = _curva(nombre, d["tipo"], ancho * tamano / u, alto * tamano / u)
+        grosor = controles.GROSOR["detalle" if d.get("detalle") else "principal"]
+        c = _curva(nombre, d["tipo"], ancho * tamano / u, alto * tamano / u, d.get("flechas", ()), grosor)
         c = cmds.parent(c, ofs, relative=True)[0]
         _color(c, controles.COLORES[d["lado"]])
         canales = d["canales"]
@@ -396,6 +431,7 @@ def _crear_controles(definidos, grupo, jc, jm, lengua_j, tamano, pin=None):
             cmds.addAttr(c, longName=a, attributeType="double", minValue=mn, maxValue=mx, defaultValue=defecto,
                          keyable=True)
         creados.append(c)
+    _interruptor_detalle([c for c, d in zip(creados, definidos) if d.get("detalle")])
     return creados
 
 
