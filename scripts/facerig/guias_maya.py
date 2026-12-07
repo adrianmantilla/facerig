@@ -182,7 +182,16 @@ def rasgos(mallas):
     lengua = mallas.get("lengua")
     if lengua and cmds.objExists(lengua):
         salida["lengua"] = malla_maya.caja(lengua)
-    oreja = plantillas.buscar_oreja(malla_maya.puntos(cabeza), c, y_ojo, y_boca)
+    puntos = malla_maya.puntos(cabeza)
+    D = max(y_ojo - y_boca, 1e-3)
+    menton = plantillas.buscar_menton(puntos, y_boca, D)
+    if menton:
+        salida["menton"] = menton
+        # sin el cuello largo ni los hombros, que harían la cabeza más ancha de lo que es
+        recortada = plantillas.caja_cabeza(puntos, menton[1] - 0.35 * D)
+        if recortada:
+            salida["caja"] = c = recortada
+    oreja = plantillas.buscar_oreja(puntos, c, y_ojo, y_boca)
     if oreja:
         salida["oreja"] = oreja
     return salida, bordes

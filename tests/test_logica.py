@@ -298,6 +298,56 @@ class Comprobaciones(unittest.TestCase):
         self.assertEqual(set(r["parpados"]), {"L", "R"})
         self.assertIsNotNone(r["cuello"])
 
+    def test_agujeros_no_son_parpados_ni_boca(self):
+        # mallas generadas: agujeritos más adelantados que el párpado o la boca
+        caja = sintetica.caja()
+        ojos = sintetica.rasgos()["ojos"]
+        boca = self._borde((0.0, 8.5, 8.4), 2.4, 0.15)
+        p_l = self._borde((2.8, 13.5, 7.5), 1.0, 0.5)
+        p_r = self._borde((-2.8, 13.5, 7.5), 1.0, 0.5)
+        cuello = self._borde((0.0, 0.5, -1.0), 4.0, 0.0)
+        junto_ojo = self._borde((1.6, 13.9, 8.6), 0.15, 0.15, n=12)   # más delante que el párpado
+        en_boca = self._borde((0.2, 9.2, 8.9), 0.1, 0.1, n=9)        # más delante que la boca
+        diminuto = self._borde((3.5, 12.0, 7.9), 0.05, 0.05, n=3)
+        r = comprobaciones.reconocer_bordes([junto_ojo, en_boca, diminuto, boca, p_l, p_r, cuello], caja, ojos)
+        self.assertAlmostEqual(r["parpados"]["L"]["centro"][0], 2.8, places=3)
+        self.assertAlmostEqual(r["parpados"]["L"]["sup"][1], 14.0, places=3)
+        self.assertAlmostEqual(r["boca"]["hueco"], 0.3, places=2)
+        self.assertEqual(len(r["agujeros"]), 3)
+
+    def test_menton_en_el_perfil(self):
+        # perfil: labio, hueco bajo el labio, barbilla hasta 0,65 D y después el cuello, muy atrás
+        y_boca, D = 10.0, 4.0
+        pts = []
+        for i in range(160):
+            k = 0.15 + i * 0.008
+            z = 9.0 if k < 0.25 else (8.6 if k < 0.65 else 3.0)
+            for x in (-0.1, 0.0, 0.1):
+                pts.append((x, y_boca - k * D, z))
+            pts.append((0.0, y_boca - k * D, -6.0))  # la nuca
+        m = plantillas.buscar_menton(pts, y_boca, D)
+        self.assertIsNotNone(m)
+        self.assertAlmostEqual((y_boca - m[1]) / D, 0.575, delta=0.02)
+        self.assertAlmostEqual(m[2], 8.6)
+        # sin cuello por debajo (cabeza cortada en la barbilla): no se adivina
+        self.assertIsNone(plantillas.buscar_menton([p for p in pts if p[1] > y_boca - 0.6 * D], y_boca, D))
+
+    def test_caja_sin_hombros_y_pivote_ante_la_oreja(self):
+        r = sintetica.rasgos()
+        normal = plantillas.estimar(r)[0]
+        # hombros: la caja de toda la malla es mucho más ancha que la cabeza
+        (x0, y0, z0), (x1, y1, z1) = r["caja"]
+        r["caja"] = ((3 * x0, y0 - 20, z0), (3 * x1, y1, z1))
+        r["oreja"] = {"raiz": (7.5, 12.0, -1.0), "punta": (8.0, 15.0, -2.0)}
+        r["menton"] = (0.0, 6.0, 7.0)
+        pos, exactas = plantillas.estimar(r)
+        self.assertLessEqual(pos["L_mandibula"][0], 0.85 * 7.5 + 1e-9)
+        self.assertLess(pos["L_mandibula"][0], normal["L_mandibula"][0] * 1.2)
+        self.assertEqual(pos["C_menton"], (0.0, 6.0, 7.0))
+        self.assertIn("C_menton", exactas)
+        pts = [(0.0, y, 0.0) for y in range(-10, 20)]
+        self.assertEqual(plantillas.caja_cabeza(pts, 5.0)[0][1], 5.0)
+
     def test_revisar(self):
         datos = {"es_malla": True, "caras": 8000, "ngons": 0, "historial": False, "congelada": True,
                  "pivote_origen": True, "caja": sintetica.caja(), "simetria": 1.0,

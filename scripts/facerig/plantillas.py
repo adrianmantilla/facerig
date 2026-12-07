@@ -116,6 +116,9 @@ def estimar(rasgos, plantilla="realista"):
         nariz: p — punta de la nariz
         lengua: caja de la lengua
         oreja: {"raiz": p, "punta": p} — oreja izquierda (ver ``buscar_oreja``)
+        menton: p — punto del mentón en el perfil (ver ``buscar_menton``)
+    ``caja`` debe ser la de la cabeza: si la malla trae cuello largo u hombros, mejor recortada por
+    debajo del mentón (ver ``caja_cabeza``).
     ``exactas`` son las guías sacadas de la propia malla: no hace falta pegarlas a la piel.
     """
     prop = PLANTILLAS.get(plantilla, PLANTILLAS["realista"])
@@ -182,9 +185,18 @@ def estimar(rasgos, plantilla="realista"):
         pos["L_comisura"] = (prop["comisura"] * D, y_boca, z_boca - 0.1 * D)
 
     pos["L_mejilla"] = (ojo[0] + 0.15 * r, y_boca + prop["mejilla"] * D, ojo[2])
-    pivote = (min(0.36 * ancho, x1 * 0.85), ojo[1] - 0.35 * D, zc + 0.05 * fondo)
+    x_pivote = min(0.36 * ancho, x1 * 0.85)
+    oreja = rasgos.get("oreja")
+    if oreja:  # delante de la oreja y por dentro de la piel
+        x_pivote = min(x_pivote, 0.85 * abs(oreja["raiz"][0]))
+    pivote = (x_pivote, ojo[1] - 0.35 * D, zc + 0.05 * fondo)
     pos["L_mandibula"] = pivote
-    pos["C_menton"] = (0.0, y_boca - prop["menton"] * D, z_boca)
+    menton = rasgos.get("menton")
+    if menton:
+        pos["C_menton"] = (0.0, menton[1], menton[2])
+        exactas.add("C_menton")
+    else:
+        pos["C_menton"] = (0.0, y_boca - prop["menton"] * D, z_boca)
     pos["C_cuello"] = (0.0, pivote[1] - 0.6 * D, pivote[2] - 0.1 * D)
 
     lengua = rasgos.get("lengua")
@@ -199,7 +211,6 @@ def estimar(rasgos, plantilla="realista"):
         pos["C_lengua_raiz"] = (0.0, y_boca - 0.05 * D, z_boca - 0.9 * D)
         pos["C_lengua_punta"] = (0.0, y_boca - 0.05 * D, z_boca - 0.2 * D)
 
-    oreja = rasgos.get("oreja")
     if oreja:
         pos["L_oreja"], pos["L_oreja_punta"] = tuple(oreja["raiz"]), tuple(oreja["punta"])
     else:  # a los lados de la cabeza, entre el ojo y la boca, algo por detrás del centro
@@ -211,6 +222,59 @@ def estimar(rasgos, plantilla="realista"):
     pos = completar_espejo(pos)
     exactas.update(nombres.espejo(n) for n in list(exactas))
     return pos, exactas
+
+
+def buscar_menton(puntos, y_boca, D):
+    """Mentón en el perfil central de la malla: ``(0, y, z)`` o None.
+
+    Recorre de la boca hacia abajo lo más adelantado de cada franja cerca de X = 0 (franjas que se
+    solapan, para que en una malla poco densa ninguna se quede sin piel de delante). La barbilla es
+    lo más adelantado entre 0,3 y 0,7 D por debajo de la boca; su borde de abajo, lo último que sigue
+    delante (a menos de 0,12 D de ella) antes de que la piel se vaya hacia atrás, al cuello, en dos
+    franjas seguidas. La guía va en la piel de delante, 0,075 D por encima de ese borde.
+    """
+    paso, medio = 0.025, 0.03
+    franjas, vertice = {}, {}
+    for p in puntos:
+        if abs(p[0]) > 0.06 * D:
+            continue
+        k = (y_boca - p[1]) / D
+        if not 0.2 - medio <= k <= 1.3 + medio:
+            continue
+        for b in range(int((k - medio) / paso) + 1, int((k + medio) / paso) + 1):
+            if p[2] > franjas.get(b, -1e30):
+                franjas[b] = p[2]
+                vertice[b] = p
+    barbilla = [(z, b) for b, z in franjas.items() if 0.3 <= b * paso <= 0.7]
+    if not barbilla:
+        return None
+    z_b, b_b = max(barbilla)
+    ultimo, detras = None, 0
+    for b in range(b_b, int(1.3 / paso) + 1):
+        z = franjas.get(b)
+        if z is None:
+            continue
+        if z < z_b - 0.25 * D:
+            detras += 1
+            if detras == 2:
+                break
+            continue
+        detras = 0
+        if z >= z_b - 0.12 * D:
+            ultimo = b
+    else:
+        return None  # la piel no se va hacia atrás: no se ve dónde acaba la barbilla
+    # la guía va en la cara de delante de la barbilla, algo por encima de donde se dobla hacia el cuello
+    p = vertice.get(ultimo - 3) or vertice[ultimo]
+    return (0.0, p[1], p[2])
+
+
+def caja_cabeza(puntos, y_corte):
+    """Caja de los puntos por encima de ``y_corte`` (la cabeza sin el cuello largo ni los hombros)."""
+    sel = [p for p in puntos if p[1] >= y_corte]
+    if len(sel) < 10:
+        return None
+    return (tuple(min(p[k] for p in sel) for k in range(3)), tuple(max(p[k] for p in sel) for k in range(3)))
 
 
 def buscar_oreja(puntos, caja, y_ojo, y_boca):

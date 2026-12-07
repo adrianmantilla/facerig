@@ -4,6 +4,7 @@ La parte de Maya (``malla_maya.datos``) reúne los números y los bordes abierto
 deciden los avisos y se reconocen la boca (borde de los labios) y los párpados.
 """
 
+import math
 from collections import namedtuple
 
 Resultado = namedtuple("Resultado", "clave estado valores arreglo")
@@ -14,37 +15,58 @@ def _r(clave, estado, arreglo=None, **valores):
     return Resultado(clave, estado, valores, arreglo)
 
 
+# Un borde con menos puntos es un agujero de la malla, no un párpado ni la boca
+MIN_PUNTOS_BORDE = 8
+# Agujeros que se pueden tapar sin más: bordes sin reconocer de hasta tantos puntos
+MAX_PUNTOS_AGUJERO = 30
+
+
+def _medir(pts):
+    n = float(len(pts))
+    c = (sum(p[0] for p in pts) / n, sum(p[1] for p in pts) / n, sum(p[2] for p in pts) / n)
+    ancho = max(p[0] for p in pts) - min(p[0] for p in pts)
+    alto = max(p[1] for p in pts) - min(p[1] for p in pts)
+    return c, ancho, alto
+
+
 def reconocer_bordes(bordes, caja, ojos=None):
     """Reconoce entre los bordes abiertos la boca, los párpados y el cuello.
 
     ``bordes`` es una lista de listas de puntos (un bucle cada una).
-    Devuelve ``{"boca": {...} | None, "parpados": {"L": {...}, "R": {...}}, "cuello": puntos | None}``.
+    Devuelve ``{"boca": {...} | None, "parpados": {"L": {...}, "R": {...}}, "cuello": puntos | None,
+    "agujeros": [puntos]}``. Los agujeros son los bordes pequeños que no son nada de lo anterior
+    (mallas generadas o escaneadas suelen traerlos); no cuentan para la boca ni los párpados.
     """
     (x0, y0, z0), (x1, y1, z1) = caja
     ancho = max(x1 - x0, 1e-6)
     zc = (z0 + z1) / 2.0
-    salida = {"boca": None, "parpados": {}, "cuello": None}
+    salida = {"boca": None, "parpados": {}, "cuello": None, "agujeros": []}
     info = []
     for pts in bordes:
         if len(pts) < 3:
             continue
-        n = float(len(pts))
-        c = (sum(p[0] for p in pts) / n, sum(p[1] for p in pts) / n, sum(p[2] for p in pts) / n)
-        info.append((c, pts))
-    centrales = [b for b in info if abs(b[0][0]) < 0.06 * ancho]
-    laterales = [b for b in info if abs(b[0][0]) >= 0.06 * ancho]
+        c, ancho_b, alto_b = _medir(pts)
+        info.append((c, pts, ancho_b, alto_b))
+    usados = []
+    grandes = [b for b in info if len(b[1]) >= MIN_PUNTOS_BORDE]
+    centrales = [b for b in grandes if abs(b[0][0]) < 0.06 * ancho]
+    laterales = [b for b in grandes if abs(b[0][0]) >= 0.06 * ancho]
     # cuello: el central más bajo y que llega hacia atrás
     if centrales:
         cuello = min(centrales, key=lambda b: b[0][1])
         if min(p[2] for p in cuello[1]) < zc:
             salida["cuello"] = cuello[1]
+            usados.append(cuello)
             centrales = [b for b in centrales if b is not cuello]
     y_ojos = None
     if ojos:
         y_ojos = sum(c[1] for c, _ in ojos.values()) / len(ojos)
+    # boca: el borde central más ancho por delante y por debajo de los ojos
     candidatas = [b for b in centrales if b[0][2] > zc and (y_ojos is None or b[0][1] < y_ojos)]
     if candidatas:
-        c, pts = max(candidatas, key=lambda b: b[0][2])
+        elegido = max(candidatas, key=lambda b: (b[2], b[0][2]))
+        usados.append(elegido)
+        c, pts = elegido[0], elegido[1]
         izq = max(pts, key=lambda p: p[0])
         der = min(pts, key=lambda p: p[0])
         media = (izq[0] - der[0]) / 2.0
@@ -53,16 +75,29 @@ def reconocer_bordes(bordes, caja, ojos=None):
         abajo = min(medio, key=lambda p: p[1])
         salida["boca"] = {"izq": izq, "der": der, "arriba": arriba, "abajo": abajo,
                           "hueco": max(arriba[1] - abajo[1], 0.0)}
-    for c, pts in laterales:
-        if c[2] < zc or (y_ojos is not None and abs(c[1] - y_ojos) > 0.15 * ancho):
+    # párpados: con el ojo conocido, el borde que lo rodea (centro cerca del ojo visto de frente y de un
+    # tamaño parecido); sin él, el borde lateral más adelantado a la altura de los ojos
+    for lado in ("L", "R"):
+        signo = 1.0 if lado == "L" else -1.0
+        del_lado = [b for b in laterales if b[0][0] * signo > 0 and b[0][2] > zc]
+        ojo = (ojos or {}).get(lado)
+        if ojo is not None:
+            (ox, oy, _), r = ojo
+            cerca = [b for b in del_lado if math.hypot(b[0][0] - ox, b[0][1] - oy) < 1.2 * r
+                     and b[2] >= 0.6 * r]
+            elegido = min(cerca, key=lambda b: math.hypot(b[0][0] - ox, b[0][1] - oy)) if cerca else None
+        else:
+            cerca = [b for b in del_lado if y_ojos is None or abs(b[0][1] - y_ojos) <= 0.15 * ancho]
+            elegido = max(cerca, key=lambda b: b[0][2]) if cerca else None
+        if elegido is None:
             continue
-        lado = "L" if c[0] > 0 else "R"
-        ancho_b = (max(p[0] for p in pts) - min(p[0] for p in pts)) / 2.0
-        medio = [p for p in pts if abs(p[0] - c[0]) < 0.25 * ancho_b] or pts
-        anterior = salida["parpados"].get(lado)
-        if anterior is None or c[2] > anterior["centro"][2]:
-            salida["parpados"][lado] = {"sup": max(medio, key=lambda p: p[1]),
-                                        "inf": min(medio, key=lambda p: p[1]), "centro": c}
+        usados.append(elegido)
+        c, pts = elegido[0], elegido[1]
+        medio = [p for p in pts if abs(p[0] - c[0]) < 0.25 * elegido[2] / 2.0] or pts
+        salida["parpados"][lado] = {"sup": max(medio, key=lambda p: p[1]),
+                                    "inf": min(medio, key=lambda p: p[1]), "centro": c}
+    salida["agujeros"] = [b[1] for b in info if not any(b is u for u in usados)
+                          and len(b[1]) <= MAX_PUNTOS_AGUJERO]
     return salida
 
 

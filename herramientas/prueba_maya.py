@@ -214,8 +214,11 @@ def main():
         if dientes:
             d = mueve(cmds, dientes, lambda: cmds.setAttr("C_mandibula_CTRL.translateY", -1), reposo)
             comprobar(d > 0.3, "y los dientes de abajo ({:.2f} cm)".format(d))
-        cmds.setAttr("C_mirada_CTRL.translateX", 3)
-        comprobar(abs(cmds.getAttr("L_ojo_jnt.rotateY")) > 5, "la mirada gira los ojos")
+        # la mirada está a 2,5 D delante de los ojos: moverla D la gira unos 20°, sea cual sea la escala
+        D_cara = plantillas.medidas(guias_maya.leer())["D"]
+        cmds.setAttr("C_mirada_CTRL.translateX", D_cara)
+        giro = abs(cmds.getAttr("L_ojo_jnt.rotateY"))
+        comprobar(giro > 10, "la mirada gira los ojos ({:.1f}°)".format(giro))
         cmds.setAttr("C_mirada_CTRL.translateX", 0)
         cmds.setAttr("L_parpado_CTRL.parpadeo", 1)
         comprobar(cmds.getAttr(pesos.parpado("L", "sup") + ".rotateX") > 5, "el parpadeo baja el párpado")
@@ -284,7 +287,11 @@ def main():
         destino = c.espejar_forma("sonrisa_L")
         i_l, _ = formas_maya.leer("sonrisa_L")
         i_r, _ = formas_maya.leer(destino)
-        comprobar(destino == "sonrisa_R" and abs(len(i_l) - len(i_r)) <= max(3, len(i_l) // 20),
+        # con topología simétrica salen casi los mismos vértices; si no, el espejo va por cercanía y la
+        # densidad de cada lado manda
+        simetrica = malla_maya.datos(c.mallas()["cabeza"]).get("simetria", 1.0) >= 0.9
+        margen = max(3, len(i_l) // 20) if simetrica else max(3, len(i_l) // 4)
+        comprobar(destino == "sonrisa_R" and abs(len(i_l) - len(i_r)) <= margen,
                   "espejo de sonrisa ({} y {} vértices)".format(len(i_l), len(i_r)))
         c.simetrizar_forma("fruncir_O")
         c.restablecer_forma("sonrisa_R")
@@ -441,7 +448,8 @@ def main():
         cmds.setAttr("L_retoque_labio_sup_CTRL.translateY", 1)
         j1 = cmds.getAttr("L_retoque_labio_sup_jnt.translateY")
         reposo()
-        comprobar(abs(j1 - j0 - unidad) < 1e-3, "el retoque mueve su joint ({:.3f} cm)".format(j1 - j0))
+        comprobar(abs(j1 - j0 - unidad) < 1e-3 * max(1.0, unidad),
+                  "el retoque mueve su joint ({:.3f} cm)".format(j1 - j0))
         for ctrl in ("L_retoque_labio_sup_CTRL", "C_retoque_labio_inf_CTRL", "R_retoque_ceja_med_CTRL"):
             d = mueve(cmds, cabeza, lambda: cmds.setAttr(ctrl + ".translateY", 1), reposo)
             comprobar(d > 0.3 * unidad, "{} mueve la piel ({:.2f} cm)".format(ctrl, d))
