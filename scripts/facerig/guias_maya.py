@@ -107,10 +107,10 @@ def pegar_a_piel(cabeza, activo, con_lengua=True):
             cmds.xform(g, worldSpace=True, translation=posicion)
 
 
-def leer(con_lengua=True):
+def leer(con_lengua=True, con_orejas=False):
     """Posiciones actuales de las guías (las R recalculadas en espejo si lo están)."""
     pos = {}
-    for clave in plantillas.todas(con_lengua):
+    for clave in plantillas.todas(con_lengua, con_orejas):
         g = nodo(clave)
         if not cmds.objExists(g):
             raise ErrorFaceRig("error_faltan_guias", guia=g)
@@ -121,6 +121,36 @@ def leer(con_lengua=True):
 def mostrar(visible):
     if cmds.objExists(nombres.GRUPO_GUIAS):
         cmds.setAttr(nombres.GRUPO_GUIAS + ".visibility", 1 if visible else 0)
+
+
+def mostrar_zona(zona, visible):
+    """Enseña u oculta las guías de una zona (las orejas solo se ven si el rig las lleva)."""
+    for clave in plantillas.todas():
+        if plantillas.definicion(clave).zona == zona and cmds.objExists(nodo(clave)):
+            cmds.setAttr(nodo(clave) + ".visibility", 1 if visible else 0)
+
+
+def completar(posiciones, cabeza=None, espejo=True, pegar=True):
+    """Crea las guías que falten (escenas de antes de que existieran, como las de las orejas)."""
+    if not existen():
+        return []
+    pos = plantillas.completar_espejo(posiciones)
+    med = plantillas.medidas(pos)
+    nuevas = []
+    for clave in plantillas.todas():
+        if cmds.objExists(nodo(clave)) or clave not in pos:
+            continue
+        g = _crear_bola(nodo(clave), 0.035 * med["D"])
+        cmds.parent(g, nombres.GRUPO_GUIAS)
+        cmds.xform(g, worldSpace=True, translation=pos[clave])
+        _color(g, COLOR_ESPEJO if clave.startswith("R_") and espejo else COLOR_GUIA)
+        for canal in ("rotate", "scale"):
+            for eje in "XYZ":
+                cmds.setAttr("{}.{}{}".format(g, canal, eje), lock=True, keyable=False)
+        nuevas.append(clave)
+    if nuevas and espejo:
+        activar_espejo(True)
+    return nuevas
 
 
 # --- colocación automática -------------------------------------------------------------------------
@@ -152,6 +182,9 @@ def rasgos(mallas):
     lengua = mallas.get("lengua")
     if lengua and cmds.objExists(lengua):
         salida["lengua"] = malla_maya.caja(lengua)
+    oreja = plantillas.buscar_oreja(malla_maya.puntos(cabeza), c, y_ojo, y_boca)
+    if oreja:
+        salida["oreja"] = oreja
     return salida, bordes
 
 

@@ -14,7 +14,9 @@ from collections import namedtuple
 
 from facerig import controles, nombres, pesos, plantillas
 
-# centro: base de guía lateral («comisura») o de centro («C:labio_sup»)
+# centro: base de guía lateral («comisura») o de centro («C:labio_sup»); «C:boca» es el centro de la boca;
+# «X:labio_sup» / «X:labio_inf», el tramo del labio entre el centro y la comisura de ese lado;
+# «O:comisura», la guía del otro lado (para formas laterales que tiran de los dos lados)
 # radios y delta en unidades de D; normal = empuje a lo largo de la normal (en D)
 # mascara: None, "sup" (por encima de la línea de la boca) o "inf"
 # desplazar: mover el centro de la zona (en D) respecto a la guía
@@ -91,9 +93,46 @@ FORMAS = (
         C("C:menton", (0.56, 0.40, 0.56), (0.0, -0.10, 0.0), desplazar=(0.0, -0.03, -0.65),
           fuera_mandibula=True))),
     Forma("cerrar_labios", False, "boca", "boca", ()),  # especial: depende del hueco entre labios
+    # labios por tramos (izquierda y derecha; el del centro mueve el labio entero)
+    Forma("labio_sup_tramo_arriba", True, "boca", "boca", (
+        C("X:labio_sup", (0.22, 0.20, 0.30), (0.0, 0.06, 0.01), mascara="sup"),)),
+    Forma("labio_sup_tramo_abajo", True, "boca", "boca", (
+        C("X:labio_sup", (0.22, 0.20, 0.30), (0.0, -0.045, 0.0), mascara="sup"),)),
+    Forma("labio_inf_tramo_arriba", True, "boca", "boca", (
+        C("X:labio_inf", (0.22, 0.20, 0.30), (0.0, 0.045, 0.0), mascara="inf"),)),
+    Forma("labio_inf_tramo_abajo", True, "boca", "boca", (
+        C("X:labio_inf", (0.22, 0.20, 0.30), (0.0, -0.06, 0.01), mascara="inf"),)),
+    # enrollar los labios: hacia fuera (morritos) y hacia dentro (labios metidos)
+    Forma("labio_sup_fuera", False, "boca", "boca", (C(LS, (0.55, 0.15, 0.30), (0.0, 0.025, 0.05), mascara="sup"),)),
+    Forma("labio_sup_dentro", False, "boca", "boca", (C(LS, (0.55, 0.15, 0.30), (0.0, -0.02, -0.05), mascara="sup"),)),
+    Forma("labio_inf_fuera", False, "boca", "boca", (C(LI, (0.55, 0.15, 0.30), (0.0, -0.025, 0.05), mascara="inf"),)),
+    Forma("labio_inf_dentro", False, "boca", "boca", (C(LI, (0.55, 0.15, 0.30), (0.0, 0.02, -0.05), mascara="inf"),)),
+    # toda la boca a la vez: a un lado, arriba, abajo y girada (sube la comisura de ese lado)
+    Forma("boca_lado", True, "boca", "boca", (C("C:boca", (0.80, 0.50, 0.55), (0.10, 0.0, -0.01)),)),
+    Forma("boca_arriba", False, "boca", "boca", (C("C:boca", (0.80, 0.50, 0.55), (0.0, 0.08, 0.0)),)),
+    Forma("boca_abajo", False, "boca", "boca", (C("C:boca", (0.80, 0.50, 0.55), (0.0, -0.08, 0.0)),)),
+    Forma("boca_girar", True, "boca", "boca", (
+        C("comisura", (0.45, 0.40, 0.45), (0.0, 0.08, 0.0)),
+        C("O:comisura", (0.45, 0.40, 0.45), (0.0, -0.08, 0.0)))),
+    # ojos: entrecerrar (la piel de debajo del ojo sube con el párpado inferior)
+    Forma("entrecerrar", True, "ojos", "ojos", (
+        C("parpado_inf", (0.45, 0.25, 0.35), (0.0, 0.045, 0.01), desplazar=(0.0, -0.12, 0.0)),)),
+    # aletas de la nariz
+    Forma("aleta_abrir", True, "nariz", "mejillas", (C("aleta", (0.17, 0.15, 0.17), (0.035, 0.01, 0.0), normal=0.01),)),
+    Forma("aleta_cerrar", True, "nariz", "mejillas", (C("aleta", (0.17, 0.15, 0.17), (-0.03, 0.0, 0.0)),)),
+    # mentón (puchero: la barbilla sube y se arruga, y empuja el labio de abajo)
+    Forma("menton_arriba", False, "mandibula", "mandibula", (
+        C("C:menton", (0.42, 0.32, 0.35), (0.0, 0.05, 0.025), desplazar=(0.0, 0.1, 0.0)),
+        C(LI, (0.45, 0.20, 0.30), (0.0, 0.025, 0.02), mascara="inf"))),
+    Forma("menton_abajo", False, "mandibula", "mandibula", (
+        C("C:menton", (0.42, 0.32, 0.35), (0.0, -0.04, -0.01), desplazar=(0.0, 0.1, 0.0)),)),
+    # tensión del cuello: tira de la comisura hacia abajo y marca el cuello de ese lado
+    Forma("cuello_tension", True, "mandibula", "mandibula", (
+        C("C:menton", (0.35, 0.60, 0.40), (0.01, -0.03, 0.0), normal=0.025, desplazar=(0.32, -0.6, -0.35)),
+        C("comisura", (0.30, 0.30, 0.30), (0.02, -0.05, -0.01)))),
 )
 
-ZONAS = ("boca", "cejas", "mejillas", "nariz")
+ZONAS = ("boca", "cejas", "mejillas", "nariz", "ojos", "mandibula")
 
 # Labios pegajosos: franjas de la boca, de la del centro (1) a la de las comisuras (N_PEGAR).
 # Cada una junta los labios lo que los separa la mandíbula abierta a APERTURA_PEGAR
@@ -136,10 +175,19 @@ def zona_de(nombre):
 
 
 def _centro(comp, lado, pos, med):
-    if comp.centro.startswith("C:"):
-        p = pos["C_" + comp.centro[2:]]
+    centro = comp.centro
+    if centro.startswith("O:"):  # el que llama ya ha cambiado de lado
+        centro = centro[2:]
+    if centro == "C:boca":
+        p = (0.0, med["y_boca"], med["z_boca"])
+    elif centro.startswith("X:"):  # tramo del labio: entre el centro del labio y la comisura
+        a = pos["C_" + centro[2:]]
+        b = pos[nombres.con_lado(lado, "comisura")]
+        p = tuple(a[k] + 0.55 * (b[k] - a[k]) for k in range(3))
+    elif centro.startswith("C:"):
+        p = pos["C_" + centro[2:]]
     else:
-        p = pos[nombres.con_lado(lado, comp.centro)]
+        p = pos[nombres.con_lado(lado, centro)]
     D = med["D"]
     s = nombres.SIGNO[lado] or 1.0
     return (p[0] + comp.desplazar[0] * D * s, p[1] + comp.desplazar[1] * D, p[2] + comp.desplazar[2] * D)
@@ -208,7 +256,8 @@ def generar(nombre, puntos, pos, normales=None, med=None):
         lados = (lado,) if forma.lateral else None
         for comp in forma.componentes:
             if lados is not None:
-                _componente(comp, lado, puntos, normales, pos, med, salida)
+                lado_comp = nombres.espejo("x_" + lado)[-1] if comp.centro.startswith("O:") else lado
+                _componente(comp, lado_comp, puntos, normales, pos, med, salida)
             elif comp.centro.startswith("C:"):
                 _componente(comp, "C", puntos, normales, pos, med, salida)
             else:  # componente lateral de una forma de centro: a los dos lados
@@ -216,6 +265,31 @@ def generar(nombre, puntos, pos, normales=None, med=None):
                     _componente(comp, l, puntos, normales, pos, med, salida)
     indices = sorted(i for i, d in salida.items() if abs(d[0]) + abs(d[1]) + abs(d[2]) > 1e-7)
     return indices, [tuple(salida[i]) for i in indices]
+
+
+def pupila(puntos, centro, cantidad, angulo=40.0):
+    """Pupila más grande (``cantidad`` > 0) o más pequeña (< 0) en un ojo que mira a +Z: los vértices
+    de la parte de delante se abren (o se cierran) alrededor del eje, sin salirse de la esfera.
+    Devuelve ``(indices, deltas)``."""
+    limite = math.radians(angulo)
+    indices, deltas = [], []
+    for i, p in enumerate(puntos):
+        v = (p[0] - centro[0], p[1] - centro[1], p[2] - centro[2])
+        r = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+        if r < 1e-9 or v[2] <= 0.0:
+            continue
+        theta = math.acos(max(-1.0, min(1.0, v[2] / r)))
+        if theta >= limite or theta < 1e-6:
+            continue
+        nuevo = theta + cantidad * theta * (1.0 - theta / limite)
+        lateral = math.sqrt(v[0] * v[0] + v[1] * v[1])
+        ux, uy = v[0] / lateral, v[1] / lateral
+        q = (r * math.sin(nuevo) * ux, r * math.sin(nuevo) * uy, r * math.cos(nuevo))
+        d = (q[0] - v[0], q[1] - v[1], q[2] - v[2])
+        if abs(d[0]) + abs(d[1]) + abs(d[2]) > 1e-9:
+            indices.append(i)
+            deltas.append(d)
+    return indices, deltas
 
 
 def _suave(e0, e1, x):

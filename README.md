@@ -64,6 +64,10 @@ Probado en Maya 2027 con una cabeza de ejemplo (en `docs/capturas/` están todas
 | `facerig_GRP` | Grupo del rig: `facerig_rig_GRP` (joints, ocultos) y `facerig_controles_GRP`. |
 | `C_mandibula_jnt`, `L_ojo_jnt`, `L_parpadoSup_jnt`, `C_lengua01_jnt`… | Joints. Prefijo `L_` (izquierda del personaje, +X), `R_` o `C_`. |
 | `C_mandibula_CTRL`, `L_comisura_CTRL`, `C_mirada_CTRL`… | Controles. Los canales van de -1 a 1; azul izquierda, rojo derecha, ámbar centro. `C_cabeza_CTRL.detalle` oculta los finos. |
+| `L_parpado_inf_CTRL`, `L_labio_sup_CTRL`, `C_boca_entera_CTRL`, `L_aleta_CTRL`, `C_menton_CTRL`, `L_cuello_CTRL` | Párpado inferior, labios por tramos, toda la boca (también girada en Z), aletas, mentón y cuello. `C_mirada_CTRL.sigue_cabeza` a 0 deja la mirada fija en el mundo. |
+| `L_oreja_CTRL`, `L_oreja_punta_CTRL`, `L_oreja01_jnt`… | Orejas (pieza aparte): cadena de joints con dos controles de giro. |
+| `L_retoque_labio_sup_CTRL`, `L_retoque_ceja_int_jnt`… | Capa de retoque (pieza aparte): un joint por control. `C_cabeza_CTRL.retoque` la oculta. |
+| `C_estirar_CTRL`, `frn_estirar`, `frn_L_ojo_formas` | Extras cartoon: estirar y aplastar la cabeza (squash), pupila y tamaño del ojo (en `L_mirada_CTRL`). |
 | `facerig_formas` | El blendShape, con formas `sonrisa_L`, `fruncir_O`, `vis_A`… |
 | `facerig_skin` | El skinCluster de la cabeza. |
 | `facerig_boca_SET`, `facerig_ojos_SET`… | Controles por zona. |

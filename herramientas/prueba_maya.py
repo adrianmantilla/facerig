@@ -89,7 +89,8 @@ def main():
     for nombre in interfaz_maya.COMANDOS:
         comprobar(cmds.runTimeCommand(nombre, exists=True), "existe la orden " + nombre)
 
-    from facerig import animacion_maya, formas_maya, malla_maya, nombres, pesos, plantillas, rig_maya
+    from facerig import (animacion_maya, controles, formas_maya, guias_maya, malla_maya, nombres, pesos, plantillas,
+                         poses, rig_maya)
     from facerig.ajustes import Ajustes
     from facerig.api import Controlador
     from facerig.errores import ErrorFaceRig
@@ -368,6 +369,115 @@ def main():
         comprobar(c.datos()["formas"].get("tristeza_R") == "esculpida", "y su estado")
         r2 = c.reconstruir()
         comprobar(r2["controles"] == r["controles"], "reconstruir")
+
+        seccion("Controles nuevos: orejas, retoque y cartoon")
+        c.volver_a_guias()
+        c.poner_modulos(c.modulos() + ["orejas", "retoque", "cartoon"])
+        comprobar(cmds.objExists("L_oreja_guia") and cmds.objExists("L_oreja_punta_guia"), "guías de las orejas")
+        print("  oreja:", [round(v, 2) for v in cmds.xform("L_oreja_guia", q=True, ws=True, t=True)],
+              [round(v, 2) for v in cmds.xform("L_oreja_punta_guia", q=True, ws=True, t=True)])
+        r3 = c.construir()
+        print("  ", r3)
+        comprobar(r3["controles"] > r["controles"] + 20, "construye con los extras ({} controles)".format(r3["controles"]))
+        for nodo in ("L_oreja01_jnt", "R_oreja03_jnt", "L_oreja_CTRL", "L_oreja_punta_CTRL", "C_estirar_CTRL",
+                     "frn_estirar", "L_retoque_labio_sup_jnt", "C_retoque_labio_inf_CTRL", "R_retoque_ceja_ext_CTRL",
+                     "L_parpado_inf_CTRL", "C_boca_entera_CTRL", "L_aleta_CTRL", "C_menton_CTRL", "R_cuello_CTRL",
+                     "L_labio_sup_CTRL", "C_mirada_ESPACIO"):
+            comprobar(cmds.objExists(nodo), "existe " + nodo)
+        comprobar(cmds.listRelatives("L_oreja_punta_CTRL_OFS", parent=True)[0] == "L_oreja_CTRL",
+                  "la punta de la oreja cuelga de la base")
+        sumas = [sum(v[i] for v in rig_maya.leer_pesos(nombres.SKIN, cabeza).values())
+                 for i in range(len(malla_maya.puntos(cabeza)))]
+        comprobar(all(abs(s_ - 1) < 1e-3 for s_ in sumas), "los pesos suman 1 con orejas y retoque")
+
+        for ctrl, canal, valor, forma in (("L_parpado_inf_CTRL", "translateY", 1, "entrecerrar_L"),
+                                          ("L_labio_sup_CTRL", "translateY", 1, "labio_sup_tramo_arriba_L"),
+                                          ("R_labio_inf_CTRL", "translateY", -1, "labio_inf_tramo_abajo_R"),
+                                          ("C_labio_inf_CTRL", "translateZ", 1, "labio_inf_fuera"),
+                                          ("C_labio_sup_CTRL", "translateZ", -1, "labio_sup_dentro"),
+                                          ("C_boca_entera_CTRL", "translateX", 1, "boca_lado_L"),
+                                          ("C_boca_entera_CTRL", "translateY", -1, "boca_abajo"),
+                                          ("C_boca_entera_CTRL", "rotateZ", 30, "boca_girar_L"),
+                                          ("R_aleta_CTRL", "translateX", -1, "aleta_abrir_R"),
+                                          ("C_menton_CTRL", "translateY", 1, "menton_arriba"),
+                                          ("L_cuello_CTRL", "translateY", -1, "cuello_tension_L")):
+            if not cmds.objExists(ctrl):
+                comprobar(False, "falta " + ctrl)
+                continue
+            cmds.setAttr("{}.{}".format(ctrl, canal), valor)
+            peso = cmds.getAttr(formas_maya.peso(forma))
+            reposo()
+            d = mueve(cmds, cabeza, lambda: cmds.setAttr("{}.{}".format(ctrl, canal), valor), reposo)
+            comprobar(abs(peso - 1.0) < 1e-3 and d > 0.02,
+                      "{}.{} = {} pone {} al 100 % y mueve la piel ({:.2f} cm)".format(ctrl, canal, valor, forma, d))
+        cmds.setAttr("L_parpado_inf_CTRL.translateY", 1)
+        giro = cmds.getAttr(pesos.parpado("L", "inf") + ".rotateX")
+        reposo()
+        comprobar(giro < -1, "el párpado inferior sube con su control (rotateX {:.1f})".format(giro))
+
+        def donde(nodo):
+            return cmds.xform(nodo, q=True, ws=True, t=True)
+
+        antes = donde("C_mirada_CTRL")
+        cmds.setAttr("C_cabeza_CTRL.rotateY", 30)
+        sigue = donde("C_mirada_CTRL")
+        cmds.setAttr("C_mirada_CTRL.sigue_cabeza", 0)
+        fija = donde("C_mirada_CTRL")
+        reposo()
+        comprobar(abs(sigue[0] - antes[0]) > 1.0 and max(abs(fija[k] - antes[k]) for k in range(3)) < 1e-3,
+                  "la mirada sigue a la cabeza a 1 y se queda fija en el mundo a 0")
+
+        cmds.setAttr("L_oreja_CTRL.rotateZ", 30)
+        comprobar(abs(cmds.getAttr("L_oreja01_jnt.rotateZ") - 30) < 1e-3, "el control de la oreja gira su joint")
+        reposo()
+        for ctrl in ("L_oreja_CTRL", "L_oreja_punta_CTRL"):
+            d = mueve(cmds, cabeza, lambda: cmds.setAttr(ctrl + ".rotateZ", 30), reposo)
+            comprobar(d > 0.01, "{} mueve la oreja ({:.2f} cm)".format(ctrl, d))
+
+        unidad = controles.UNIDAD_RETOQUE * plantillas.medidas(guias_maya.leer())["D"]
+        j0 = cmds.getAttr("L_retoque_labio_sup_jnt.translateY")
+        cmds.setAttr("L_retoque_labio_sup_CTRL.translateY", 1)
+        j1 = cmds.getAttr("L_retoque_labio_sup_jnt.translateY")
+        reposo()
+        comprobar(abs(j1 - j0 - unidad) < 1e-3, "el retoque mueve su joint ({:.3f} cm)".format(j1 - j0))
+        for ctrl in ("L_retoque_labio_sup_CTRL", "C_retoque_labio_inf_CTRL", "R_retoque_ceja_med_CTRL"):
+            d = mueve(cmds, cabeza, lambda: cmds.setAttr(ctrl + ".translateY", 1), reposo)
+            comprobar(d > 0.3 * unidad, "{} mueve la piel ({:.2f} cm)".format(ctrl, d))
+        forma_r = cmds.listRelatives("L_retoque_ceja_int_CTRL", shapes=True)[0]
+        forma_d = cmds.listRelatives("C_labio_sup_CTRL", shapes=True)[0]
+        cmds.setAttr("C_cabeza_CTRL.retoque", 0)
+        comprobar(not cmds.getAttr(forma_r + ".visibility") and cmds.getAttr(forma_d + ".visibility"),
+                  "«Retoque» oculta solo la capa de retoque")
+        cmds.setAttr("C_cabeza_CTRL.retoque", 1)
+
+        ojo = c.mallas().get("ojo_L")
+        cmds.setAttr("L_mirada_CTRL.pupila", 1)
+        comprobar(abs(cmds.getAttr("frn_L_ojo_formas.pupila_grande") - 1) < 1e-3, "pupila grande al 100 %")
+        reposo()
+        d = mueve(cmds, ojo, lambda: cmds.setAttr("L_mirada_CTRL.pupila", 1), reposo)
+        comprobar(d > 0.01, "la pupila mueve el ojo ({:.3f} cm)".format(d))
+        d = mueve(cmds, ojo, lambda: cmds.setAttr("L_mirada_CTRL.pupila", -1), reposo)
+        comprobar(d > 0.01, "y la encoge ({:.3f} cm)".format(d))
+        caja0 = cmds.exactWorldBoundingBox(ojo)
+        cmds.setAttr("L_mirada_CTRL.tamano_ojo", 1.5)
+        caja1 = cmds.exactWorldBoundingBox(ojo)
+        reposo()
+        comprobar(abs((caja1[3] - caja1[0]) / (caja0[3] - caja0[0]) - 1.5) < 0.05, "tamaño del ojo ×1,5")
+        alto0 = cmds.exactWorldBoundingBox(cabeza)[4]
+        cmds.setAttr("C_estirar_CTRL.translateY", 1)
+        alto1 = cmds.exactWorldBoundingBox(cabeza)[4]
+        cmds.setAttr("C_estirar_CTRL.translateY", -1)
+        alto2 = cmds.exactWorldBoundingBox(cabeza)[4]
+        reposo()
+        comprobar(alto1 > alto0 + 0.5 and alto2 < alto0 - 0.5,
+                  "estirar y aplastar la cabeza ({:.1f} → {:.1f} / {:.1f} cm)".format(alto0, alto1, alto2))
+        valores = {"C_boca_entera_CTRL.rotateZ": 12.0, "L_oreja_CTRL.rotateY": 10.0}
+        e = poses.espejar(valores)
+        comprobar(e == {"C_boca_entera_CTRL.rotateZ": -12.0, "R_oreja_CTRL.rotateY": -10.0}, "espejo de giros")
+        comprobar(len(c.seleccionar(["orejas"])) == 4, "seleccionar la zona Orejas")
+        n_claves = c.poner_clave(["orejas"])
+        comprobar(n_claves >= 12, "clave en las orejas ({} canales)".format(n_claves))
+        c.quitar_animacion()
 
         seccion("Guardar y abrir")
         ruta = os.path.join(temporal, "escena.mb")

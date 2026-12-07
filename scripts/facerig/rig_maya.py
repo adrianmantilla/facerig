@@ -98,16 +98,16 @@ def _dibujo(forma, grosor):
         cmds.setAttr(forma + ".alwaysDrawOnTop", 1)
 
 
-def _interruptor_detalle(detalles, cabeza="C_cabeza_CTRL"):
-    """Atributo «detalle» en el control de la cabeza: enseña u oculta los controles finos."""
+def _interruptor_detalle(detalles, cabeza="C_cabeza_CTRL", atributo="detalle", nombre_bonito="Detalle"):
+    """Atributo «detalle» (o «retoque») en el control de la cabeza: enseña u oculta esos controles finos."""
     if not detalles or not cmds.objExists(cabeza):
         return
-    if not cmds.attributeQuery("detalle", node=cabeza, exists=True):
-        cmds.addAttr(cabeza, longName="detalle", niceName="Detalle", attributeType="bool", defaultValue=True)
-        cmds.setAttr(cabeza + ".detalle", channelBox=True)
+    if not cmds.attributeQuery(atributo, node=cabeza, exists=True):
+        cmds.addAttr(cabeza, longName=atributo, niceName=nombre_bonito, attributeType="bool", defaultValue=True)
+        cmds.setAttr(cabeza + "." + atributo, channelBox=True)
     for c in detalles:
         for forma in cmds.listRelatives(c, shapes=True, fullPath=True) or []:
-            cmds.connectAttr(cabeza + ".detalle", forma + ".visibility", force=True)
+            cmds.connectAttr(cabeza + "." + atributo, forma + ".visibility", force=True)
 
 
 def _bloquear(nodo, canales):
@@ -136,10 +136,13 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
     if "ojos" in modulos and not ojos_ok:
         modulos.remove("ojos")
     con_lengua = "lengua" in modulos
-    pos = guias_maya.leer(con_lengua)
+    con_orejas = "orejas" in modulos
+    pos = guias_maya.leer(con_lengua, con_orejas)
     med = plantillas.medidas(pos)
     med["hueco"] = datos.get("hueco", 0.0) if datos.get("boca") == "entreabierta" else 0.0
+    med["y_arriba"] = malla_maya.caja(cabeza)[1][1]
     D = med["D"]
+    retoque = controles.puntos_retoque(pos, modulos) if "retoque" in modulos else []
 
     cmds.undoInfo(openChunk=True, chunkName="facerig_construir")
     try:
@@ -175,6 +178,23 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
                 p = tuple(a[k] + (b[k] - a[k]) * t for k in range(3))
                 padre = _joint("C_lengua{:02d}_jnt".format(i + 1), p, padre, radio * 0.6)
                 lengua_j.append(padre)
+        orejas_j = {}
+        if con_orejas:
+            for lado in nombres.LADOS:
+                raiz, punta = pos[nombres.con_lado(lado, "oreja")], pos[nombres.con_lado(lado, "oreja_punta")]
+                medio = tuple((raiz[k] + punta[k]) / 2.0 for k in range(3))
+                j1 = _joint(pesos.oreja(lado, 1), raiz, jc, radio * 0.7)
+                j2 = _joint(pesos.oreja(lado, 2), medio, j1, radio * 0.6)
+                _joint(pesos.oreja(lado, 3), punta, j2, radio * 0.4)
+                orejas_j[lado] = (j1, j2)
+        retoque_j = {}
+        for lado, sitio, p_, _, con in retoque:
+            padre = {"cabeza": jc, "mandibula": jm or jc}.get(con)
+            if padre is None:  # comisura: a medias entre la cabeza y la mandíbula
+                padre = cmds.createNode("transform", name="frn_{}_retoque_{}_medio".format(lado, sitio), parent=rig)
+                cmds.parentConstraint([jc] + ([jm] if jm else []), padre, maintainOffset=True,
+                                      name="frn_{}_retoque_{}_pc".format(lado, sitio))
+            retoque_j[(lado, sitio)] = _joint(controles.joint_retoque(lado, sitio), p_, padre, radio * 0.35)
         for j in cmds.listRelatives(rig, allDescendents=True, type="joint", fullPath=True) or []:
             _etiquetar(j)
         cmds.setAttr(rig + ".visibility", 0)
@@ -204,9 +224,14 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         if ojos_j:
             for lado in nombres.LADOS:
                 influencias.extend((pesos.parpado(lado, "sup"), pesos.parpado(lado, "inf")))
+        if orejas_j:
+            for lado in nombres.LADOS:
+                influencias.extend((pesos.oreja(lado, 1), pesos.oreja(lado, 2)))
+        influencias.extend(controles.joint_retoque(r[0], r[1]) for r in retoque)
         skin = cmds.skinCluster(influencias, malla_maya.transform_de(cabeza), name=nombres.SKIN, toSelectedBones=True,
                                 maximumInfluences=4, normalizeWeights=1, bindMethod=0, obeyMaxInfluences=False)[0]
-        tabla = pesos.calcular(puntos, pos, con_parpados=bool(ojos_j), con_mandibula=bool(jm))
+        tabla = pesos.calcular(puntos, pos, con_parpados=bool(ojos_j), con_mandibula=bool(jm),
+                               con_orejas=bool(orejas_j), retoque=retoque)
         if respaldo and respaldo.get("pesos"):
             for inf, valores in respaldo["pesos"].items():
                 if inf in tabla and len(valores) == len(puntos):
@@ -219,6 +244,8 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         _skin_fijo(mallas.get("dientes_inf"), jm or jc)
         for lado in nombres.LADOS:
             if lado in ojos_j:
+                if "cartoon" in modulos:  # antes del skin del ojo
+                    _formas_pupila(lado, mallas.get("ojo_" + lado))
                 _skin_fijo(mallas.get("ojo_" + lado), ojos_j[lado])
         lengua_m = mallas.get("lengua")
         if malla_maya.es_malla(lengua_m):
@@ -248,6 +275,16 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
                 _conectar_ojo(lado, ojos_j[lado], jc, pos)
         for i, j in enumerate(lengua_j):
             cmds.connectAttr("C_lengua{:02d}_CTRL.rotate".format(i + 1), j + ".rotate")
+        for lado, (j1, j2) in orejas_j.items():
+            cmds.connectAttr(nombres.control(lado, "oreja") + ".rotate", j1 + ".rotate")
+            cmds.connectAttr(nombres.control(lado, "oreja_punta") + ".rotate", j2 + ".rotate")
+        for (lado, sitio), j in retoque_j.items():
+            _conectar_retoque(controles.nombre_retoque(lado, sitio), j, controles.UNIDAD_RETOQUE * D)
+        _espacio_mirada(ctrls)
+        if "cartoon" in modulos:
+            for lado in ojos_j:
+                _conectar_pupila_y_tamano(lado, ojos_j[lado])
+            _estirar(mallas, jc, pos, med)
         for forma_, lista_c in controles.conductores(lista).items():
             _conectar_forma(bs, forma_, [c for c in lista_c if cmds.objExists(c[0])])
         if pegajosos:
@@ -393,6 +430,8 @@ def _crear_controles(definidos, grupo, jc, jm, lengua_j, tamano, pin=None):
         pegado = pin is not None and controles.en_piel(d)
         if pegado:
             padre, desfase = _pegar(nombre, posicion, pin)
+        elif d.get("padre"):  # cadena (orejas): cuelga del control anterior
+            padre = d["padre"]
         else:
             padre = contenedor(d["sigue"])
         if d["zona"] == "lengua":
@@ -413,14 +452,15 @@ def _crear_controles(definidos, grupo, jc, jm, lengua_j, tamano, pin=None):
         c = cmds.parent(c, ofs, relative=True)[0]
         _color(c, controles.COLORES[d["lado"]])
         canales = d["canales"]
-        libres = d["zona"] in ("cabeza", "lengua") or nombre.endswith("mirada_CTRL")
+        libres = (d["zona"] in ("cabeza", "lengua", "orejas") and not canales) or nombre.endswith("mirada_CTRL")
         if not libres:
-            _bloquear(c, ["rotate" + e for e in "XYZ"])
+            _bloquear(c, ["rotate" + e for e in "XYZ" if "rotate" + e not in canales])
             _bloquear(c, ["translate" + e for e in "XYZ" if "translate" + e not in canales])
             for canal, (mn, mx) in canales.items():
                 eje = canal[-1].lower()
-                cmds.transformLimits(c, **{"t" + eje: (mn, mx), "et" + eje: (True, True)})
-        elif d["zona"] == "lengua":
+                letra = "r" if canal.startswith("rotate") else "t"
+                cmds.transformLimits(c, **{letra + eje: (mn, mx), "e" + letra + eje: (True, True)})
+        elif d["zona"] in ("lengua", "orejas"):
             _bloquear(c, ["translate" + e for e in "XYZ"])
         elif nombre.endswith("mirada_CTRL"):
             _bloquear(c, ["rotate" + e for e in "XYZ"])
@@ -431,7 +471,9 @@ def _crear_controles(definidos, grupo, jc, jm, lengua_j, tamano, pin=None):
             cmds.addAttr(c, longName=a, attributeType="double", minValue=mn, maxValue=mx, defaultValue=defecto,
                          keyable=True)
         creados.append(c)
-    _interruptor_detalle([c for c, d in zip(creados, definidos) if d.get("detalle")])
+    _interruptor_detalle([c for c, d in zip(creados, definidos) if d.get("detalle") and not d.get("retoque")])
+    _interruptor_detalle([c for c, d in zip(creados, definidos) if d.get("retoque")], atributo="retoque",
+                         nombre_bonito="Retoque")
     return creados
 
 
@@ -502,7 +544,109 @@ def _conectar_ojo(lado, jo, jc, pos):
     inf = cmds.createNode("plusMinusAverage", name=p + "inf_pma")
     cmds.connectAttr(md2 + ".outputY", inf + ".input1D[0]")
     cmds.connectAttr(medio + ".output", inf + ".input1D[1]")
+    # el párpado de abajo: su control (subir = entrecerrar) y la mejilla, que lo empuja al sonreír
+    for k, (control, factor) in enumerate(((nombres.control(lado, "parpado_inf"), -0.3),
+                                           (nombres.control(lado, "mejilla"), -0.12))):
+        if cmds.objExists(control):
+            m = _crear("multDoubleLinear", p + "inf_{}_mdl".format(k))
+            cmds.connectAttr(control + ".translateY", m + ".input1")
+            cmds.setAttr(m + ".input2", factor * recorrido)
+            cmds.connectAttr(m + ".output", "{}.input1D[{}]".format(inf, k + 2))
     cmds.connectAttr(inf + ".output1D", pesos.parpado(lado, "inf") + ".rotateX")
+
+
+def _conectar_retoque(ctrl, joint, unidad):
+    """El joint de retoque se mueve lo que su control (en unidades del control) desde su sitio."""
+    if not cmds.objExists(ctrl):
+        return
+    base = cmds.getAttr(joint + ".translate")[0]
+    corto = ctrl.replace("_CTRL", "")
+    md = _nodo("multiplyDivide", corto + "_md")
+    cmds.connectAttr(ctrl + ".translate", md + ".input1")
+    cmds.setAttr(md + ".input2", unidad, unidad, unidad, type="double3")
+    suma = _nodo("plusMinusAverage", corto + "_pma")
+    cmds.setAttr(suma + ".input3D[0]", base[0], base[1], base[2], type="double3")
+    cmds.connectAttr(md + ".output", suma + ".input3D[1]")
+    cmds.connectAttr(suma + ".output3D", joint + ".translate")
+
+
+def _espacio_mirada(grupo, ctrl="C_mirada_CTRL"):
+    """«Sigue a la cabeza» de la mirada: a 1 va con la cabeza; a 0 se queda fija en el mundo (los ojos
+    siguen mirando al mismo sitio aunque la cabeza gire)."""
+    if not cmds.objExists(ctrl) or not cmds.attributeQuery("sigue_cabeza", node=ctrl, exists=True):
+        return
+    ofs = nombres.desfase(ctrl)
+    cabeza = cmds.listRelatives(ofs, parent=True, fullPath=True)[0]
+    espacio = cmds.createNode("transform", name="C_mirada_ESPACIO", parent=grupo)
+    mundo = cmds.createNode("transform", name="C_mirada_MUNDO", parent=grupo)
+    pc = cmds.parentConstraint(cabeza, mundo, espacio, maintainOffset=True, name="frn_mirada_espacio_pc")[0]
+    pesos_pc = cmds.parentConstraint(pc, query=True, weightAliasList=True)
+    cmds.connectAttr(ctrl + ".sigue_cabeza", "{}.{}".format(pc, pesos_pc[0]))
+    rev = _nodo("reverse", "mirada_espacio_rev")
+    cmds.connectAttr(ctrl + ".sigue_cabeza", rev + ".inputX")
+    cmds.connectAttr(rev + ".outputX", "{}.{}".format(pc, pesos_pc[1]))
+    cmds.parent(ofs, espacio)
+
+
+def _formas_pupila(lado, ojo):
+    """Pupila más grande y más pequeña en la malla del ojo (blendShape propio, antes de su skin).
+    Se calcula en el espacio del objeto, alrededor del centro de su caja: el ojo mira a +Z."""
+    if not ojo or not malla_maya.es_malla(ojo):
+        return None
+    bs = cmds.blendShape(malla_maya.transform_de(ojo), name="frn_{}_ojo_formas".format(lado), frontOfChain=True)[0]
+    puntos = malla_maya.puntos(ojo, om.MSpace.kObject)
+    centro = tuple((min(p[k] for p in puntos) + max(p[k] for p in puntos)) / 2.0 for k in range(3))
+    for nombre, cantidad in (("pupila_grande", 0.6), ("pupila_pequena", -0.45)):
+        indices, deltas = formas.pupila(puntos, centro, cantidad)
+        formas_maya.anadir(ojo, nombre, indices, deltas, bs)
+    return bs
+
+
+def _conectar_pupila_y_tamano(lado, jo):
+    """«pupila» (-1..1) y «tamano_ojo» del control de la mirada de ese lado (plantilla cartoon)."""
+    ctrl = nombres.control(lado, "mirada")
+    if not cmds.objExists(ctrl):
+        return
+    bs = "frn_{}_ojo_formas".format(lado)
+    if cmds.attributeQuery("pupila", node=ctrl, exists=True) and cmds.objExists(bs):
+        cl = _nodo("clamp", "{}_pupila_clamp".format(lado))
+        cmds.setAttr(cl + ".maxR", 1.0)
+        cmds.setAttr(cl + ".maxG", 1.0)
+        cmds.connectAttr(ctrl + ".pupila", cl + ".inputR")
+        neg = _nodo("multDoubleLinear", "{}_pupila_neg_mdl".format(lado))
+        cmds.connectAttr(ctrl + ".pupila", neg + ".input1")
+        cmds.setAttr(neg + ".input2", -1.0)
+        cmds.connectAttr(neg + ".output", cl + ".inputG")
+        cmds.connectAttr(cl + ".outputR", formas_maya.peso("pupila_grande", bs))
+        cmds.connectAttr(cl + ".outputG", formas_maya.peso("pupila_pequena", bs))
+    if cmds.attributeQuery("tamano_ojo", node=ctrl, exists=True):
+        # el ojo y los dos párpados crecen alrededor del centro del ojo (la piel de alrededor les sigue)
+        for j in (jo, pesos.parpado(lado, "sup"), pesos.parpado(lado, "inf")):
+            for e in "XYZ":
+                cmds.connectAttr(ctrl + ".tamano_ojo", "{}.scale{}".format(j, e))
+
+
+def _estirar(mallas, jc, pos, med, ctrl="C_estirar_CTRL"):
+    """Estirar y aplastar la cabeza entera (cara, ojos, dientes y lengua) con un squash después del skin."""
+    if not cmds.objExists(ctrl):
+        return None
+    piezas = [malla_maya.transform_de(mallas.get(k)) for k in ("cabeza", "ojo_L", "ojo_R", "dientes_sup",
+                                                              "dientes_inf", "lengua")
+              if mallas.get(k) and malla_maya.es_malla(mallas.get(k))]
+    deformador, mango = cmds.nonLinear(piezas, type="squash", name="frn_estirar")
+    D = med["D"]
+    base = pos["C_menton"][1] - 0.25 * D
+    alto = max(med["y_arriba"] - base, D)
+    cmds.xform(mango, worldSpace=True, translation=(0.0, base, pos["L_ojo"][2] - 0.6 * D))
+    cmds.xform(mango, worldSpace=True, scale=(alto, alto, alto))
+    cmds.setAttr(deformador + ".lowBound", 0.0)
+    cmds.setAttr(deformador + ".highBound", 1.0)
+    cmds.parent(mango, jc)
+    md = _nodo("multDoubleLinear", "estirar_mdl")
+    cmds.connectAttr(ctrl + ".translateY", md + ".input1")
+    cmds.setAttr(md + ".input2", 0.5)
+    cmds.connectAttr(md + ".output", deformador + ".factor")
+    return deformador
 
 
 def _conectar_pegajosos(bs, ctrl="C_boca_CTRL"):

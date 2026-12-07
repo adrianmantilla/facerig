@@ -12,8 +12,9 @@ forma es la suma de sus conductores, recortada a 0..1.
 from facerig import nombres
 
 TX, TY, TZ = "translateX", "translateY", "translateZ"
+RZ = "rotateZ"
 
-ZONAS = ("cabeza", "mandibula", "ojos", "cejas", "boca", "mejillas", "lengua")
+ZONAS = ("cabeza", "mandibula", "ojos", "cejas", "boca", "mejillas", "lengua", "orejas")
 
 # Visemas y fruncidos que van como atributos del control de la boca
 ATRIBUTOS_BOCA = ("fruncir_O", "fruncir_U", "vis_A", "vis_E", "vis_O", "vis_M", "vis_F")
@@ -26,7 +27,22 @@ COLORES = {"L": (0.12, 0.45, 0.92), "R": (0.9, 0.2, 0.17), "C": (0.88, 0.6, 0.0)
 GROSOR = {"principal": 2.5, "detalle": 1.5}
 
 # Controles de detalle: más finos y se ocultan con el atributo «detalle» del control de la cabeza
-DETALLE = ("ceja_int", "ceja_med", "ceja_ext", "labio_sup", "labio_inf", "nariz", "boca")
+DETALLE = ("ceja_int", "ceja_med", "ceja_ext", "labio_sup", "labio_inf", "nariz", "boca", "aleta", "menton",
+           "cuello")
+
+# Capa de retoque: controles pequeños que mueven un joint cada uno, encima de las formas.
+# (sitio, lados, zona, va con): sitio es la guía o el tramo del labio.
+RETOQUE = (("labio_sup", ("C", "L", "R"), "boca", "cabeza"),
+           ("labio_inf", ("C", "L", "R"), "boca", "mandibula"),
+           ("comisura", ("L", "R"), "boca", "medio"),
+           ("ceja_int", ("L", "R"), "cejas", "cabeza"),
+           ("ceja_med", ("L", "R"), "cejas", "cabeza"),
+           ("ceja_ext", ("L", "R"), "cejas", "cabeza"))
+UNIDAD_RETOQUE = 0.06        # en D: lo que mueve un control de retoque a 1
+RADIO_RETOQUE = {"labio_sup": 0.16, "labio_inf": 0.16, "comisura": 0.16, "ceja_int": 0.2, "ceja_med": 0.2,
+                 "ceja_ext": 0.2}
+
+GIRO_BOCA = 30.0              # grados de rotateZ del control de toda la boca para girarla del todo
 
 ANGULO_MANDIBULA = 25.0       # grados con el control a -1
 AVANCE_APERTURA = 0.3         # en D: al abrir, la mandíbula también se adelanta (el cóndilo resbala)
@@ -43,9 +59,38 @@ def con_labios_pegajosos(modulos):
 
 
 def en_piel(d):
-    """¿Este control va pegado a la piel? (los de la cara; no la cabeza, la mirada ni la lengua)"""
-    return (d["sigue"] in ("cabeza", "medio", "mandibula") and d["zona"] not in ("cabeza", "lengua")
+    """¿Este control va pegado a la piel? (los de la cara; no la cabeza, la mirada, la lengua ni las orejas)"""
+    return (d["sigue"] in ("cabeza", "medio", "mandibula") and d["zona"] not in ("cabeza", "lengua", "orejas")
             and not d["nombre"].endswith("mirada_CTRL"))
+
+
+def es_retoque(nombre):
+    return "_retoque_" in nombre
+
+
+def nombre_retoque(lado, sitio):
+    return nombres.control(lado, "retoque_" + sitio)
+
+
+def joint_retoque(lado, sitio):
+    return nombres.joint(lado, "retoque_" + sitio)
+
+
+def puntos_retoque(pos, modulos=None):
+    """``[(lado, sitio, posición, zona, va_con)]`` de la capa de retoque (con ``modulos``, solo los de las
+    zonas que lleva el rig)."""
+    salida = []
+    for sitio, lados, zona, con in RETOQUE:
+        if modulos is not None and (zona not in modulos or (con == "mandibula" and "mandibula" not in modulos)):
+            continue
+        for lado in lados:
+            if sitio in ("labio_sup", "labio_inf") and lado != "C":
+                a, b = pos["C_" + sitio], pos[nombres.con_lado(lado, "comisura")]
+                p = tuple(a[k] + 0.55 * (b[k] - a[k]) for k in range(3))
+            else:
+                p = pos[nombres.con_lado(lado, sitio)]
+            salida.append((lado, sitio, p, zona, con))
+    return salida
 
 
 def es_detalle(nombre):
@@ -59,7 +104,8 @@ def es_detalle(nombre):
 def flechas(d):
     """Hacia dónde se mueve un control, para dibujar sus flechas. Los de detalle, los ojos, la cabeza y la
     lengua no llevan (su forma ya lo dice). «z» (un punto en el centro) solo en los redondos."""
-    if d["detalle"] or d["zona"] in ("cabeza", "lengua", "ojos"):
+    sin_flechas = d["zona"] in ("cabeza", "lengua", "ojos", "orejas") and not d["nombre"].endswith("estirar_CTRL")
+    if d["detalle"] or sin_flechas:
         return []
     salida = []
     for canal, eje in ((TX, "x"), (TY, "y")):
@@ -83,17 +129,22 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
 
     nombre, lado, zona, tipo (forma de la curva), posicion (mundo), unidad (escala del _OFS),
     tamano (ancho, alto en unidades de mundo), sigue (cabeza | mandibula | medio | mirada | None),
-    canales {canal: (min, max)}, atributos [(nombre, min, max, defecto)], detalle (bool: control fino)
-    y flechas (hacia dónde se mueve, para dibujarlo: "+x", "-x", "+y", "-y", "z").
+    canales {canal: (min, max)}, atributos [(nombre, min, max, defecto)], detalle (bool: control fino),
+    flechas (hacia dónde se mueve, para dibujarlo: "+x", "-x", "+y", "-y", "z"), padre (control del que
+    cuelga en una cadena, o None) y retoque (bool: capa de retoque).
+
+    ``med`` puede traer ``y_arriba`` (lo más alto de la cabeza) para el control de estirar.
     """
     D = med["D"]
     u = 0.12 * D
     salida = []
 
-    def nuevo(nombre, lado, zona, tipo, posicion, tamano, sigue="cabeza", unidad=u, canales=None, atributos=()):
+    def nuevo(nombre, lado, zona, tipo, posicion, tamano, sigue="cabeza", unidad=u, canales=None, atributos=(),
+              padre=None):
         d = {"nombre": nombre, "lado": lado, "zona": zona, "tipo": tipo, "posicion": posicion,
              "tamano": tamano, "sigue": sigue, "unidad": unidad, "canales": dict(canales or {}),
-             "atributos": list(atributos), "detalle": es_detalle(nombre)}
+             "atributos": list(atributos), "detalle": es_detalle(nombre) or es_retoque(nombre), "padre": padre,
+             "retoque": es_retoque(nombre)}
         d["flechas"] = flechas(d)
         salida.append(d)
 
@@ -105,25 +156,41 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
 
     cuello = pos["C_cuello"]
     nuevo("C_cabeza_CTRL", "C", "cabeza", "circulo_y", cuello, (1.6 * D, 1.6 * D), sigue=None, unidad=1.0)
+    cartoon = "cartoon" in modulos
+    if cartoon:  # estirar y aplastar toda la cabeza
+        arriba = med.get("y_arriba", pos["L_ojo"][1] + 2.2 * D)
+        nuevo("C_estirar_CTRL", "C", "cabeza", "circulo", (0.0, arriba + 0.35 * D, pos["L_ojo"][2] - 0.5 * D),
+              (0.3 * D, 0.3 * D), canales={TY: (-1.0, 1.0)})
 
     if "mandibula" in modulos:
         nuevo("C_mandibula_CTRL", "C", "mandibula", "arco_u", _desplazado(pos["C_menton"], (0, 0.03, 0.18), D),
               (0.7 * D, 0.25 * D), unidad=0.25 * D,
               canales={TY: (-1.0, 0.2), TX: (-1.0, 1.0), TZ: (-1.0, 1.0)})
+        nuevo("C_menton_CTRL", "C", "mandibula", "pildora_v", _desplazado(pos["C_menton"], (0, -0.06, 0.1), D),
+              (0.07 * D, 0.11 * D), sigue="mandibula", canales={TY: (-1.0, 1.0)})
+        for lado in nombres.LADOS:
+            m = pos["C_menton"]
+            p = (m[0] + 0.32 * D * nombres.SIGNO[lado], m[1] - 0.6 * D, m[2] - 0.25 * D)
+            nuevo(nombres.control(lado, "cuello"), lado, "mandibula", "pildora_v", p, (0.07 * D, 0.13 * D),
+                  canales={TY: (-1.0, 0.0)})
 
     if "ojos" in modulos:
         ojo = pos["L_ojo"]
         delante = ojo[2] + 2.5 * D
         nuevo("C_mirada_CTRL", "C", "ojos", "capsula", (0.0, ojo[1], delante),
-              (2.0 * ojo[0] + 2.6 * med["radio_ojo"], 2.6 * med["radio_ojo"]), unidad=1.0)
+              (2.0 * ojo[0] + 2.6 * med["radio_ojo"], 2.6 * med["radio_ojo"]), unidad=1.0,
+              atributos=[("sigue_cabeza", 0.0, 1.0, 1.0)])
+        extra = [("pupila", -1.0, 1.0, 0.0), ("tamano_ojo", 0.5, 1.8, 1.0)] if cartoon else []
         for lado in nombres.LADOS:
             o = pos[nombres.con_lado(lado, "ojo")]
             nuevo(nombres.control(lado, "mirada"), lado, "ojos", "diana", (o[0], o[1], delante),
-                  (1.2 * med["radio_ojo"], 1.2 * med["radio_ojo"]), sigue="mirada", unidad=1.0)
+                  (1.2 * med["radio_ojo"], 1.2 * med["radio_ojo"]), sigue="mirada", unidad=1.0, atributos=extra)
         por_lados("parpado", "ojos", "arco", "parpado_sup", (0.0, 0.05, 0.1), (0.35 * D, 0.1 * D),
                   canales={TY: (-1.0, 1.0)},
                   atributos=[("parpadeo", 0.0, 1.0, 0.0), ("altura_cierre", 0.0, 1.0, 0.3),
                              ("seguimiento", 0.0, 1.0, 0.3)])
+        por_lados("parpado_inf", "ojos", "arco_u", "parpado_inf", (0.0, -0.05, 0.1), (0.3 * D, 0.08 * D),
+                  canales={TY: (-1.0, 1.0)})
 
     if "cejas" in modulos:
         por_lados("ceja", "cejas", "ceja", "ceja_med", (0.0, 0.16, 0.12), (0.55 * D, 0.14 * D),
@@ -136,9 +203,21 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
         por_lados("comisura", "boca", "circulo", "comisura", (0.03, 0.0, 0.1), (0.11 * D, 0.11 * D), sigue="medio",
                   canales={TX: (-1.0, 1.0), TY: (-1.0, 1.0)})
         nuevo("C_labio_sup_CTRL", "C", "boca", "labio_sup", _desplazado(pos["C_labio_sup"], (0, 0.04, 0.12), D),
-              (0.22 * D, 0.06 * D), canales={TY: (-1.0, 1.0)})
+              (0.22 * D, 0.06 * D), canales={TY: (-1.0, 1.0), TZ: (-1.0, 1.0)})
         nuevo("C_labio_inf_CTRL", "C", "boca", "arco_u", _desplazado(pos["C_labio_inf"], (0, -0.04, 0.12), D),
-              (0.22 * D, 0.06 * D), sigue="mandibula", canales={TY: (-1.0, 1.0)})
+              (0.22 * D, 0.06 * D), sigue="mandibula", canales={TY: (-1.0, 1.0), TZ: (-1.0, 1.0)})
+        for lado in nombres.LADOS:  # tramos de los labios, entre el centro y la comisura
+            com = pos[nombres.con_lado(lado, "comisura")]
+            for labio, dy, tipo, sigue in (("labio_sup", 0.03, "arco", "cabeza"),
+                                           ("labio_inf", -0.03, "arco_u", "mandibula")):
+                c = pos["C_" + labio]
+                p = tuple(c[k] + 0.55 * (com[k] - c[k]) for k in range(3))
+                nuevo(nombres.control(lado, labio), lado, "boca", tipo, _desplazado(p, (0, dy, 0.12), D),
+                      (0.12 * D, 0.045 * D), sigue=sigue, canales={TY: (-1.0, 1.0)})
+        # toda la boca: a un lado, arriba y abajo, y girada (rotateZ)
+        nuevo("C_boca_entera_CTRL", "C", "boca", "capsula", (0.0, med["y_boca"], med["z_boca"] + 0.22 * D),
+              (med["ancho_boca"] * 1.5 + 0.1 * D, 0.62 * D), sigue="medio", unidad=0.12 * D,
+              canales={TX: (-1.0, 1.0), TY: (-1.0, 1.0), RZ: (-GIRO_BOCA, GIRO_BOCA)})
         atributos = [(a, 0.0, 1.0, 0.0) for a in ATRIBUTOS_BOCA]
         if cerrar_labios:
             atributos.append(("cerrar_labios", 0.0, 1.0, 1.0))
@@ -155,11 +234,29 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
                   canales={TY: (-1.0, 1.0), TZ: (-0.2, 1.0)})
         nuevo("C_nariz_CTRL", "C", "mejillas", "triangulo", _desplazado(pos["C_nariz"], (0, -0.05, 0.12), D),
               (0.09 * D, 0.075 * D), canales={TY: (0.0, 1.0), TX: (-1.0, 1.0)})
+        por_lados("aleta", "mejillas", "circulo", "aleta", (0.04, 0.0, 0.08), (0.06 * D, 0.06 * D),
+                  canales={TX: (-1.0, 1.0)})
 
     if "lengua" in modulos:
         for i in range(n_lengua):
             nuevo("C_lengua{:02d}_CTRL".format(i + 1), "C", "lengua", "circulo_z", None,
                   (0.35 * D * (1.0 - 0.15 * i), 0.2 * D * (1.0 - 0.15 * i)), sigue="lengua", unidad=1.0)
+
+    if "orejas" in modulos and "L_oreja" in pos:
+        for lado in nombres.LADOS:
+            raiz, punta = pos[nombres.con_lado(lado, "oreja")], pos[nombres.con_lado(lado, "oreja_punta")]
+            largo = max(sum((punta[k] - raiz[k]) ** 2 for k in range(3)) ** 0.5, 0.2 * D)
+            medio = tuple((raiz[k] + punta[k]) / 2.0 for k in range(3))
+            base = nombres.control(lado, "oreja")
+            nuevo(base, lado, "orejas", "circulo_x", raiz, (0.55 * largo, 0.55 * largo), unidad=1.0)
+            nuevo(nombres.control(lado, "oreja_punta"), lado, "orejas", "circulo_x", medio,
+                  (0.4 * largo, 0.4 * largo), unidad=1.0, padre=base)
+
+    if "retoque" in modulos:
+        for lado, sitio, p, zona, con in puntos_retoque(pos, modulos):
+            nuevo(nombre_retoque(lado, sitio), lado, zona, "circulo", _desplazado(p, (0, 0, 0.04), D),
+                  (0.05 * D, 0.05 * D), sigue=con, unidad=UNIDAD_RETOQUE * D,
+                  canales={TX: (-1.0, 1.0), TY: (-1.0, 1.0), TZ: (-1.0, 1.0)})
     return salida
 
 
@@ -181,6 +278,16 @@ def conductores(formas_presentes):
         tabla[f("ceja_bajar")] = [(c("ceja"), TY, -1.0), (c("ceja_int"), TY, -0.35), (c("ceja_med"), TY, -0.35),
                                   (c("ceja_ext"), TY, -0.35)]
         tabla[f("ceja_juntar")] = [(c("ceja"), TX, -s)]
+        tabla[f("labio_sup_tramo_arriba")] = [(nombres.control(lado, "labio_sup"), TY, 1.0)]
+        tabla[f("labio_sup_tramo_abajo")] = [(nombres.control(lado, "labio_sup"), TY, -1.0)]
+        tabla[f("labio_inf_tramo_arriba")] = [(nombres.control(lado, "labio_inf"), TY, 1.0)]
+        tabla[f("labio_inf_tramo_abajo")] = [(nombres.control(lado, "labio_inf"), TY, -1.0)]
+        tabla[f("boca_lado")] = [("C_boca_entera_CTRL", TX, s)]
+        tabla[f("boca_girar")] = [("C_boca_entera_CTRL", RZ, s / GIRO_BOCA)]
+        tabla[f("entrecerrar")] = [(c("parpado_inf"), TY, 1.0)]
+        tabla[f("aleta_abrir")] = [(c("aleta"), TX, s)]
+        tabla[f("aleta_cerrar")] = [(c("aleta"), TX, -s)]
+        tabla[f("cuello_tension")] = [(c("cuello"), TY, -1.0)]
     for a in ATRIBUTOS_BOCA:
         tabla[a] = [("C_boca_CTRL", a, 1.0)]
     tabla["cerrar_labios"] = [("C_boca_CTRL", "cerrar_labios", 1.0)]
@@ -189,6 +296,14 @@ def conductores(formas_presentes):
     tabla["labio_inf_arriba"] = [("C_labio_inf_CTRL", TY, 1.0)]
     tabla["labio_inf_abajo"] = [("C_labio_inf_CTRL", TY, -1.0)]
     tabla["boca_abierta_corr"] = [("C_mandibula_CTRL", TY, -1.0)]
+    tabla["labio_sup_fuera"] = [("C_labio_sup_CTRL", TZ, 1.0)]
+    tabla["labio_sup_dentro"] = [("C_labio_sup_CTRL", TZ, -1.0)]
+    tabla["labio_inf_fuera"] = [("C_labio_inf_CTRL", TZ, 1.0)]
+    tabla["labio_inf_dentro"] = [("C_labio_inf_CTRL", TZ, -1.0)]
+    tabla["boca_arriba"] = [("C_boca_entera_CTRL", TY, 1.0)]
+    tabla["boca_abajo"] = [("C_boca_entera_CTRL", TY, -1.0)]
+    tabla["menton_arriba"] = [("C_menton_CTRL", TY, 1.0)]
+    tabla["menton_abajo"] = [("C_menton_CTRL", TY, -1.0)]
     return {k: v for k, v in tabla.items() if k in formas_presentes}
 
 
@@ -266,10 +381,12 @@ def puntos_curva(tipo, ancho, alto):
     """CVs de la curva de un control en su plano local XY (mira a +Z). Devuelve (puntos, grado, cerrada)."""
     import math
     a, b = ancho / 2.0, alto / 2.0
-    if tipo in ("circulo", "circulo_y", "circulo_z"):
+    if tipo in ("circulo", "circulo_y", "circulo_z", "circulo_x"):
         pts = [(a * math.cos(2 * math.pi * i / 8), b * math.sin(2 * math.pi * i / 8), 0.0) for i in range(8)]
         if tipo == "circulo_y":
             pts = [(x, 0.0, y) for x, y, _ in pts]
+        elif tipo == "circulo_x":  # anillo alrededor del eje X (orejas)
+            pts = [(0.0, y, x) for x, y, _ in pts]
         return pts, 3, True
     if tipo == "rect":
         return [(-a, -b, 0), (a, -b, 0), (a, b, 0), (-a, b, 0), (-a, -b, 0)], 1, False

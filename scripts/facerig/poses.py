@@ -12,34 +12,49 @@ from facerig import nombres
 
 TX, TY, TZ = "translateX", "translateY", "translateZ"
 
+# Canales que cambian de signo en el espejo (plano X = 0): mover en X y girar en Y o en Z.
+INVERTIDOS = (TX, "rotateY", "rotateZ")
+
+
+def en_espejo(canal, valor):
+    return -valor if canal in INVERTIDOS else valor
+
+
+_ZONAS = {"cabeza": "cabeza", "estirar": "cabeza", "mandibula": "mandibula", "menton": "mandibula",
+          "cuello": "mandibula", "mirada": "ojos", "parpado": "ojos", "parpado_inf": "ojos",
+          "ceja": "cejas", "ceja_int": "cejas", "ceja_med": "cejas", "ceja_ext": "cejas",
+          "comisura": "boca", "labio_sup": "boca", "labio_inf": "boca", "boca": "boca", "boca_entera": "boca",
+          "mejilla": "mejillas", "nariz": "mejillas", "aleta": "mejillas", "oreja": "orejas",
+          "oreja_punta": "orejas"}
+
 
 def zona(control):
     """Zona de un control por su nombre."""
     base = control[2:].replace("_CTRL", "")
     if base.startswith("lengua"):
         return "lengua"
-    return {"cabeza": "cabeza", "mandibula": "mandibula", "mirada": "ojos", "parpado": "ojos",
-            "ceja": "cejas", "ceja_int": "cejas", "ceja_med": "cejas", "ceja_ext": "cejas",
-            "comisura": "boca", "labio_sup": "boca", "labio_inf": "boca", "boca": "boca",
-            "mejilla": "mejillas", "nariz": "mejillas"}.get(base)
+    if base.startswith("retoque_"):  # capa de retoque: la zona de su sitio
+        sitio = base[len("retoque_"):]
+        return "cejas" if sitio.startswith("ceja") else "boca"
+    return _ZONAS.get(base)
 
 
 def simetrica(valores):
-    """Añade a una pose el lado derecho: mismo valor, con translateX cambiado de signo."""
+    """Añade a una pose el lado derecho: mismo valor, en espejo (translateX y los giros en Y y Z al revés)."""
     salida = dict(valores)
     for clave, v in valores.items():
         control, canal = clave.split(".")
         if control.startswith("L_"):
-            salida[nombres.espejo(control) + "." + canal] = -v if canal == TX else v
+            salida[nombres.espejo(control) + "." + canal] = en_espejo(canal, v)
     return salida
 
 
 def espejar(valores):
-    """La pose del otro lado: se cambian L y R y se invierte translateX (también en los de centro)."""
+    """La pose del otro lado: se cambian L y R y se invierten X y los giros en Y y Z (también en el centro)."""
     salida = {}
     for clave, v in valores.items():
         control, canal = clave.split(".")
-        salida[nombres.espejo(control) + "." + canal] = -v if canal == TX else v
+        salida[nombres.espejo(control) + "." + canal] = en_espejo(canal, v)
     return salida
 
 
@@ -50,20 +65,24 @@ def _p(**valores):
 _EMOCIONES = {
     "alegria": _p(L_comisura_CTRL__translateY=0.9, L_comisura_CTRL__translateX=0.3,
                   L_mejilla_CTRL__translateY=0.6, L_ceja_CTRL__translateY=0.2,
-                  L_parpado_CTRL__parpadeo=0.15, C_mandibula_CTRL__translateY=-0.15),
+                  L_parpado_CTRL__parpadeo=0.15, C_mandibula_CTRL__translateY=-0.15,
+                  L_parpado_inf_CTRL__translateY=0.35),
     "sorpresa": _p(L_ceja_CTRL__translateY=1.0, L_ceja_int_CTRL__translateY=0.3,
-                   C_mandibula_CTRL__translateY=-0.5, L_parpado_CTRL__translateY=0.4, C_boca_CTRL__fruncir_O=0.2),
+                   C_mandibula_CTRL__translateY=-0.5, L_parpado_CTRL__translateY=0.4, C_boca_CTRL__fruncir_O=0.2,
+                   L_parpado_inf_CTRL__translateY=-0.3),
     "tristeza": _p(L_comisura_CTRL__translateY=-0.8, L_ceja_int_CTRL__translateY=0.8,
                    L_ceja_CTRL__translateY=-0.2, L_ceja_CTRL__translateX=-0.3, C_labio_inf_CTRL__translateY=0.2,
-                   L_parpado_CTRL__parpadeo=0.2),
+                   L_parpado_CTRL__parpadeo=0.2, C_menton_CTRL__translateY=0.5),
     "enfado": _p(L_ceja_CTRL__translateY=-0.9, L_ceja_CTRL__translateX=-0.6, C_nariz_CTRL__translateY=0.5,
                  L_comisura_CTRL__translateY=-0.3, L_comisura_CTRL__translateX=0.2,
-                 C_labio_sup_CTRL__translateY=0.3, L_parpado_CTRL__parpadeo=0.15),
+                 C_labio_sup_CTRL__translateY=0.3, L_parpado_CTRL__parpadeo=0.15,
+                 L_parpado_inf_CTRL__translateY=0.5, L_aleta_CTRL__translateX=0.6),
     "miedo": _p(L_ceja_int_CTRL__translateY=1.0, L_ceja_CTRL__translateY=0.5, L_ceja_CTRL__translateX=-0.4,
                 L_comisura_CTRL__translateX=0.8, L_comisura_CTRL__translateY=-0.3,
-                C_mandibula_CTRL__translateY=-0.2, L_parpado_CTRL__translateY=0.6),
+                C_mandibula_CTRL__translateY=-0.2, L_parpado_CTRL__translateY=0.6, L_cuello_CTRL__translateY=-0.7),
     "asco": _p(C_nariz_CTRL__translateY=0.9, C_labio_sup_CTRL__translateY=0.8, L_ceja_CTRL__translateY=-0.4,
-               L_comisura_CTRL__translateY=-0.4, L_mejilla_CTRL__translateY=0.5),
+               L_comisura_CTRL__translateY=-0.4, L_mejilla_CTRL__translateY=0.5,
+               L_parpado_inf_CTRL__translateY=0.3, L_aleta_CTRL__translateX=0.4),
 }
 
 _VISEMAS = {
@@ -81,12 +100,13 @@ EMOCIONES = tuple(_EMOCIONES)
 VISEMAS = tuple("vis_" + k for k in _VISEMAS)
 
 
-# Controles que una pose no toca si no los nombra (cabeza, mirada y lengua se animan aparte).
-LIBRES = ("cabeza", "lengua")
+# Controles que una pose no toca si no los nombra (cabeza, mirada, lengua, orejas y la capa de retoque se
+# animan aparte).
+LIBRES = ("cabeza", "lengua", "orejas")
 
 
 def libre(control):
-    return zona(control) in LIBRES or "mirada" in control
+    return zona(control) in LIBRES or "mirada" in control or "_retoque_" in control
 
 
 def aplicar(pose, porcentaje, canales, defectos, zonas=None, base=None):
@@ -121,7 +141,7 @@ def copiar_lado(valores, desde="L"):
         if control.startswith(prefijo):
             destino = nombres.espejo(control) + "." + canal
             if destino in valores:
-                salida[destino] = -v if canal == TX else v
+                salida[destino] = en_espejo(canal, v)
     return salida
 
 

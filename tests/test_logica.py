@@ -342,3 +342,194 @@ class Deteccion(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+EXTRAS = TODOS + ["orejas", "retoque", "cartoon"]
+
+
+def _con_orejas():
+    """La cabeza sintética con una oreja de lámina a cada lado."""
+    import math
+    oreja = []
+    for i in range(9):
+        for j in range(5):
+            y, z = 10.0 + 3.5 * i / 8, -1.5 + 1.0 * j / 4
+            base = sintetica.RX * math.sqrt(max(0.0, 1 - ((y - 11) / 11) ** 2 - (z / 9) ** 2))
+            for k in range(4):
+                oreja.append((base + 0.2 + 1.4 * k / 3 * (0.5 + 0.5 * i / 8), y, z))
+    return sintetica.puntos() + oreja + [(-x, y, z) for x, y, z in oreja]
+
+
+class Orejas(unittest.TestCase):
+    def setUp(self):
+        self.pos = sintetica.guias()
+        self.med = plantillas.medidas(self.pos)
+
+    def test_buscar(self):
+        args = (sintetica.caja(), self.pos["L_ojo"][1], self.med["y_boca"])
+        self.assertIsNone(plantillas.buscar_oreja(sintetica.puntos(), *args))   # sin orejas: nada
+        r = plantillas.buscar_oreja(_con_orejas(), *args)
+        self.assertIsNotNone(r)
+        self.assertGreater(r["punta"][1], r["raiz"][1])
+        self.assertGreater(r["punta"][0], r["raiz"][0] - 0.01)
+        self.assertGreater(r["raiz"][0], 7.0)
+
+    def test_guias(self):
+        self.assertIn("L_oreja", plantillas.todas())
+        self.assertNotIn("L_oreja", plantillas.todas(con_orejas=False))
+        self.assertNotIn("orejas", plantillas.por_zona(con_orejas=False))
+        self.assertNotIn("R_oreja_punta", plantillas.editables())
+
+    def test_pesos(self):
+        pts = _con_orejas()
+        tabla = pesos.calcular(pts, self.pos, con_orejas=True)
+        for i in range(len(pts)):
+            self.assertAlmostEqual(sum(v[i] for v in tabla.values()), 1.0, places=6)
+        punta = max(range(len(pts)), key=lambda i: pts[i][0] * (pts[i][1] > 12.5))
+        self.assertGreater(tabla[pesos.oreja("L", 2)][punta], 0.5)
+        self.assertEqual(tabla[pesos.oreja("R", 2)][punta], 0.0)
+        cara = min(range(len(pts)), key=lambda i: abs(pts[i][0]) + abs(pts[i][1] - 11) - pts[i][2])
+        self.assertEqual(tabla[pesos.oreja("L", 1)][cara], 0.0)
+
+    def test_controles(self):
+        defs = {d["nombre"]: d for d in controles.definir(self.pos, self.med, EXTRAS)}
+        self.assertEqual(defs["L_oreja_punta_CTRL"]["padre"], "L_oreja_CTRL")
+        self.assertEqual(defs["L_oreja_CTRL"]["canales"], {})
+        self.assertFalse(controles.en_piel(defs["L_oreja_CTRL"]))
+        self.assertNotIn("L_oreja_CTRL", {d["nombre"] for d in controles.definir(self.pos, self.med, TODOS)})
+
+
+class Retoque(unittest.TestCase):
+    def setUp(self):
+        self.pts = sintetica.puntos()
+        self.pos = sintetica.guias()
+        self.med = plantillas.medidas(self.pos)
+        self.retoque = controles.puntos_retoque(self.pos, EXTRAS)
+
+    def test_puntos(self):
+        self.assertEqual(len(self.retoque), 14)  # 8 en los labios y 3 por ceja
+        sin_cejas = controles.puntos_retoque(self.pos, ["boca", "mandibula"])
+        self.assertEqual(len(sin_cejas), 8)
+        self.assertEqual(len(controles.puntos_retoque(self.pos, ["boca"])), 5)  # el de abajo va con la mandíbula
+        for lado, sitio, p, zona, con in self.retoque:
+            if lado == "L":
+                self.assertGreater(p[0], 0.0)
+
+    def test_pesos(self):
+        tabla = pesos.calcular(self.pts, self.pos, retoque=self.retoque)
+        for i in range(len(self.pts)):
+            self.assertAlmostEqual(sum(v[i] for v in tabla.values()), 1.0, places=6)
+            self.assertTrue(all(v[i] >= -1e-12 for v in tabla.values()))
+        for lado, sitio, p, _, _ in self.retoque:
+            jnt = controles.joint_retoque(lado, sitio)
+            cerca = min(range(len(self.pts)), key=lambda i: sum((self.pts[i][k] - p[k]) ** 2 for k in range(3)))
+            self.assertGreater(tabla[jnt][cerca], 0.2, jnt)
+            lejos = max(range(len(self.pts)), key=lambda i: self.pts[i][1])
+            self.assertEqual(tabla[jnt][lejos], 0.0)
+        # el labio de arriba no se lleva el de abajo
+        sup = tabla[controles.joint_retoque("C", "labio_sup")]
+        y_boca = self.med["y_boca"]
+        self.assertTrue(all(sup[i] < 0.05 for i, p in enumerate(self.pts) if p[1] < y_boca - 0.05 * self.med["D"]))
+
+    def test_controles(self):
+        defs = {d["nombre"]: d for d in controles.definir(self.pos, self.med, EXTRAS)}
+        r = defs[controles.nombre_retoque("L", "comisura")]
+        self.assertTrue(r["retoque"] and r["detalle"])
+        self.assertEqual(r["sigue"], "medio")
+        self.assertEqual(defs[controles.nombre_retoque("C", "labio_inf")]["sigue"], "mandibula")
+        self.assertEqual(set(r["canales"]), {controles.TX, controles.TY, controles.TZ})
+        self.assertTrue(poses.libre(r["nombre"]))
+        self.assertEqual(poses.zona(controles.nombre_retoque("R", "ceja_ext")), "cejas")
+
+
+class Extras(unittest.TestCase):
+    """Los controles nuevos: párpado inferior, tramos y enrollar labios, boca entera, aletas, mentón,
+    cuello, mirada en el mundo y cartoon."""
+
+    def setUp(self):
+        self.pts = sintetica.puntos()
+        self.nor = sintetica.normales(self.pts)
+        self.pos = sintetica.guias()
+        self.med = plantillas.medidas(self.pos)
+        self.med["hueco"] = 0.3
+        self.defs = controles.definir(self.pos, self.med, EXTRAS, cerrar_labios=True)
+
+    def test_nombres_conductores_y_zonas(self):
+        por_nombre = {d["nombre"]: d for d in self.defs}
+        self.assertEqual(len(por_nombre), len(self.defs))
+        for n in por_nombre:
+            if n.startswith("L_"):
+                self.assertIn(nombres.espejo(n), por_nombre)
+        lista = formas.lista(EXTRAS, cerrar_labios=True)
+        cond = controles.conductores(lista)
+        self.assertEqual(set(cond), set(lista))
+        for forma, entradas in cond.items():
+            for ctrl, canal, _ in entradas:
+                d = por_nombre[ctrl]
+                self.assertTrue(canal in d["canales"] or canal in [a[0] for a in d["atributos"]], (forma, canal))
+        for d in self.defs:
+            self.assertEqual(poses.zona(d["nombre"]), d["zona"], d["nombre"])
+            partes = controles.formas_control(d["tipo"], 1.0, 0.5, d["flechas"])
+            self.assertTrue(partes, d["nombre"])
+
+    def test_formas_nuevas(self):
+        nuevas = ("labio_sup_tramo_arriba_L", "labio_inf_tramo_abajo_R", "labio_sup_fuera", "labio_inf_dentro",
+                  "boca_lado_L", "boca_arriba", "boca_girar_L", "entrecerrar_L", "aleta_abrir_L", "aleta_cerrar_R",
+                  "menton_arriba", "menton_abajo", "cuello_tension_L")
+        lista = formas.lista(EXTRAS)
+        for n in nuevas:
+            self.assertIn(n, lista)
+            indices, deltas = formas.generar(n, self.pts, self.pos, self.nor, self.med)
+            self.assertTrue(indices, n)
+        # los tramos y el entrecerrar van en su lado
+        for n in ("labio_sup_tramo_arriba_L", "entrecerrar_L", "aleta_abrir_L"):
+            indices, _ = formas.generar(n, self.pts, self.pos, self.nor, self.med)
+            self.assertTrue(all(self.pts[i][0] > -0.3 for i in indices), n)
+        # girar la boca: sube su comisura y baja la otra
+        indices, deltas = formas.generar("boca_girar_L", self.pts, self.pos, self.nor, self.med)
+        d = dict(zip(indices, deltas))
+        cl = min(d, key=lambda i: sum((self.pts[i][k] - self.pos["L_comisura"][k]) ** 2 for k in range(3)))
+        cr = min(d, key=lambda i: sum((self.pts[i][k] - self.pos["R_comisura"][k]) ** 2 for k in range(3)))
+        self.assertGreater(d[cl][1], 0.0)
+        self.assertLess(d[cr][1], 0.0)
+        # el cuello está por debajo del mentón y en su lado
+        indices, _ = formas.generar("cuello_tension_L", self.pts, self.pos, self.nor, self.med)
+        self.assertTrue(any(self.pts[i][1] < self.pos["C_menton"][1] and self.pts[i][0] > 0 for i in indices))
+
+    def test_espejo_de_giros(self):
+        valores = {"C_boca_entera_CTRL.rotateZ": 12.0, "L_oreja_CTRL.rotateY": 10.0, "L_oreja_CTRL.rotateX": 5.0}
+        e = poses.espejar(valores)
+        self.assertEqual(e["C_boca_entera_CTRL.rotateZ"], -12.0)
+        self.assertEqual(e["R_oreja_CTRL.rotateY"], -10.0)
+        self.assertEqual(e["R_oreja_CTRL.rotateX"], 5.0)
+        s = poses.simetrica({"L_oreja_punta_CTRL.rotateZ": 20.0})
+        self.assertEqual(s["R_oreja_punta_CTRL.rotateZ"], -20.0)
+
+    def test_pupila(self):
+        import math
+        esfera = []
+        for i in range(1, 16):
+            a = math.pi * i / 16
+            for j in range(24):
+                b = 2 * math.pi * j / 24
+                esfera.append((math.sin(a) * math.cos(b), math.sin(a) * math.sin(b), math.cos(a)))
+        indices, deltas = formas.pupila(esfera, (0.0, 0.0, 0.0), 0.6)
+        self.assertTrue(indices)
+        for i, d in zip(indices, deltas):
+            p = esfera[i]
+            q = [p[k] + d[k] for k in range(3)]
+            self.assertAlmostEqual(sum(c * c for c in q), 1.0, places=6)   # sigue en la esfera
+            self.assertGreater(p[2], 0.0)                                   # solo la parte de delante
+            self.assertGreaterEqual(math.hypot(q[0], q[1]), math.hypot(p[0], p[1]) - 1e-9)  # se abre
+        _, deltas_menos = formas.pupila(esfera, (0.0, 0.0, 0.0), -0.6)
+        self.assertTrue(deltas_menos)
+
+    def test_cartoon_y_mirada(self):
+        por_nombre = {d["nombre"]: d for d in self.defs}
+        self.assertIn("C_estirar_CTRL", por_nombre)
+        self.assertIn("pupila", [a[0] for a in por_nombre["L_mirada_CTRL"]["atributos"]])
+        self.assertIn("sigue_cabeza", [a[0] for a in por_nombre["C_mirada_CTRL"]["atributos"]])
+        normal = {d["nombre"]: d for d in controles.definir(self.pos, self.med, TODOS)}
+        self.assertNotIn("C_estirar_CTRL", normal)
+        self.assertEqual(normal["L_mirada_CTRL"]["atributos"], [])
+        self.assertTrue(poses.libre("C_estirar_CTRL"))

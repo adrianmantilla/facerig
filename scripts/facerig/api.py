@@ -10,7 +10,7 @@ import os
 
 from maya import cmds, mel
 
-from facerig import (animacion_maya, comprobaciones, deteccion, escena, espacio_maya, formas,
+from facerig import (animacion_maya, comprobaciones, controles, deteccion, escena, espacio_maya, formas,
                      formas_maya, guias_maya, malla_maya, nombres, pesos, plantillas, poses, rig_maya)
 from facerig.errores import ErrorFaceRig
 
@@ -152,8 +152,12 @@ class Controlador(object):
         cabeza = self._cabeza()
         if self.construido():
             raise ErrorFaceRig("error_ya_construido")
+        if plantilla:  # la plantilla cartoon trae estirar la cabeza, pupilas y tamaño de ojos
+            modulos = [m for m in datos["modulos"] if m != "cartoon"]
+            datos["modulos"] = modulos + (["cartoon"] if plantilla == "cartoon" else [])
         pos, _ = guias_maya.estimar(datos["mallas"], datos["plantilla"])
         guias_maya.crear(pos, cabeza, espejo=self.ajustes["espejo_guias"], pegar=self.ajustes["pegar_guias"])
+        guias_maya.mostrar_zona("orejas", "orejas" in datos["modulos"])
         datos["guias"] = {k: list(v) for k, v in pos.items()}
         escena.escribir(datos)
         self._encuadrar_guias()
@@ -174,7 +178,7 @@ class Controlador(object):
             guias_maya.pegar_a_piel(self._cabeza(), activo)
 
     def guias_por_zona(self):
-        return plantillas.por_zona()
+        return plantillas.por_zona(con_orejas="orejas" in self.datos()["modulos"])
 
     def seleccionar_guia(self, clave):
         g = guias_maya.nodo(clave)
@@ -182,12 +186,12 @@ class Controlador(object):
             cmds.select(g, replace=True)
 
     def guardar_guias_en_escena(self):
-        pos = guias_maya.leer()
+        pos = guias_maya.leer(con_orejas=all(cmds.objExists(guias_maya.nodo(k)) for k in plantillas.todas()))
         escena.cambiar(guias={k: list(v) for k, v in pos.items()})
         return pos
 
     def exportar_guias(self, ruta):
-        pos = guias_maya.leer()
+        pos = guias_maya.leer(con_orejas=all(cmds.objExists(guias_maya.nodo(k)) for k in plantillas.todas()))
         datos = {"facerig_guias": 1, "plantilla": self.datos()["plantilla"],
                  "caja": [list(c) for c in malla_maya.caja(self._cabeza())],
                  "guias": {k: [round(c, 5) for c in v] for k, v in pos.items()}}
@@ -231,10 +235,23 @@ class Controlador(object):
 
     def poner_modulos(self, modulos):
         escena.cambiar(modulos=list(modulos))
+        if guias_maya.existen():
+            if "orejas" in modulos:
+                self._completar_guias()
+            guias_maya.mostrar_zona("orejas", "orejas" in modulos)
+
+    def _completar_guias(self):
+        """Escenas de antes: crea las guías que falten (las de las orejas) donde se calcula que van."""
+        if all(cmds.objExists(guias_maya.nodo(k)) for k in plantillas.todas()):
+            return
+        estimadas, _ = guias_maya.estimar(self.datos()["mallas"], self.datos()["plantilla"])
+        guias_maya.completar(estimadas, espejo=self.ajustes["espejo_guias"])
 
     def construir(self):
         if not guias_maya.existen():
             raise ErrorFaceRig("error_sin_guias")
+        if "orejas" in self.datos()["modulos"]:
+            self._completar_guias()
         self.guardar_guias_en_escena()
         respaldo = rig_maya.leer_respaldo()
         return rig_maya.construir(self.datos(), self.ajustes["tamano_controles"], respaldo=respaldo)
@@ -395,10 +412,13 @@ class Controlador(object):
             raise ErrorFaceRig("error_sin_rig")
         datos = self.datos()
         cabeza = self._cabeza()
-        pos = guias_maya.leer("lengua" in datos["modulos"])
         infl = set(self.influencias())
+        con_orejas = pesos.oreja("L", 1) in infl
+        pos = guias_maya.leer("lengua" in datos["modulos"], con_orejas)
+        retoque = [r for r in controles.puntos_retoque(pos) if controles.joint_retoque(r[0], r[1]) in infl]
         tabla = pesos.calcular(malla_maya.puntos_base(cabeza), pos,
-                               con_parpados=pesos.parpado("L", "sup") in infl, con_mandibula=pesos.MANDIBULA in infl)
+                               con_parpados=pesos.parpado("L", "sup") in infl, con_mandibula=pesos.MANDIBULA in infl,
+                               con_orejas=con_orejas, retoque=retoque)
         rig_maya.poner_pesos(nombres.SKIN, cabeza, tabla)
 
     def tamano_controles(self, valor):

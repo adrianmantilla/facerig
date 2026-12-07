@@ -15,13 +15,13 @@ su izquierda queda a la derecha de la pantalla, como en la cámara frontal).
 
 from collections import namedtuple
 
-from facerig import nombres
+from facerig import nombres, poses
 from facerig.i18n import t
 from facerig.qt import QtCore, QtGui, QtWidgets, posicion_local
 
 Qt = QtCore.Qt
 
-# tipo: "2d" (x e y), "v" (solo y). nombre/eje_x/eje_y: textos de la etiqueta. signo_y: -1 si el
+# tipo: "2d" (x e y), "v" (solo y), "h" (solo x). nombre/eje_x/eje_y: textos de la etiqueta. signo_y: -1 si el
 # texto del eje va al revés que el canal (la mandíbula se abre bajando).
 Tirador = namedtuple("Tirador", "control tipo x y ancho alto canal_x canal_y invertir_x zona nombre eje_x eje_y signo_y")
 Tirador.__new__.__defaults__ = (None, None, None, 1.0)
@@ -31,11 +31,12 @@ TX, TY, TZ = "translateX", "translateY", "translateZ"
 
 
 def _par(base, tipo, x, y, ancho, alto, canal_x, canal_y, zona, invertir_r=False, nombre=None, eje_x=None,
-         eje_y=None):
+         eje_y=None, signo_y=1.0):
     """Tiradores de los dos lados: el de la izquierda del personaje a la derecha de la pantalla."""
-    return [Tirador("L_" + base, tipo, ANCHO / 2 + x, y, ancho, alto, canal_x, canal_y, False, zona, nombre, eje_x, eje_y),
+    return [Tirador("L_" + base, tipo, ANCHO / 2 + x, y, ancho, alto, canal_x, canal_y, False, zona, nombre, eje_x, eje_y,
+                    signo_y),
             Tirador("R_" + base, tipo, ANCHO / 2 - x, y, ancho, alto, canal_x, canal_y, invertir_r, zona, nombre, eje_x,
-                    eje_y)]
+                    eje_y, signo_y)]
 
 
 TIRADORES = (
@@ -49,13 +50,24 @@ TIRADORES = (
            eje_x="eje_hinchar", eje_y="eje_subir")
     + _par("comisura_CTRL", "2d", 40, 165, 22, 22, TX, TY, "boca", nombre="tir_comisura", eje_x="eje_estirar",
            eje_y="eje_sonrisa")
+    + _par("parpado_inf_CTRL", "v", 40, 103, 8, 12, None, TY, "ojos", nombre="tir_parpado_inf", eje_y="eje_subir")
+    + _par("aleta_CTRL", "h", 25, 129, 14, 8, TX, None, "mejillas", nombre="tir_aleta", eje_x="eje_abrir")
+    + _par("labio_sup_CTRL", "v", 20, 150, 8, 12, None, TY, "boca", nombre="tir_labio_sup", eje_y="eje_subir")
+    + _par("labio_inf_CTRL", "v", 20, 184, 8, 12, None, TY, "boca", nombre="tir_labio_inf", eje_y="eje_subir")
+    + _par("cuello_CTRL", "v", 46, 240, 8, 12, None, TY, "mandibula", nombre="tir_cuello", eje_y="eje_tensar",
+           signo_y=-1.0)
     + [Tirador("C_mirada_CTRL", "2d", ANCHO / 2, 84, 30, 20, TX, TY, False, "ojos", "tir_mirada", "eje_lado", "eje_arriba"),
        Tirador("C_nariz_CTRL", "2d", ANCHO / 2, 111, 22, 14, TX, TY, False, "mejillas", "tir_nariz", "eje_lado",
                "eje_arrugar"),
        Tirador("C_labio_sup_CTRL", "v", ANCHO / 2, 149, 8, 12, None, TY, False, "boca", "tir_labio_sup", None, "eje_subir"),
        Tirador("C_labio_inf_CTRL", "v", ANCHO / 2, 185, 8, 12, None, TY, False, "boca", "tir_labio_inf", None, "eje_subir"),
        Tirador("C_mandibula_CTRL", "2d", ANCHO / 2, 212, 40, 22, TX, TY, False, "mandibula", "tir_mandibula", "eje_lado",
-               "eje_abrir", -1.0)]
+               "eje_abrir", -1.0),
+       Tirador("C_boca_entera_CTRL", "2d", 44, 214, 28, 20, TX, TY, False, "boca", "tir_boca_entera", "eje_lado",
+               "eje_subir"),
+       Tirador("C_menton_CTRL", "v", 134, 214, 8, 14, None, TY, False, "mandibula", "tir_menton", None, "eje_subir"),
+       Tirador("C_estirar_CTRL", "v", ANCHO / 2, 11, 8, 14, None, TY, False, "cabeza", "tir_estirar", None,
+               "eje_estirar")]
 )
 
 COLOR_LADO = {"L": QtGui.QColor(64, 140, 242), "R": QtGui.QColor(242, 77, 71), "C": QtGui.QColor(242, 204, 51)}
@@ -65,7 +77,7 @@ FONDO, SILUETA, BORDE_SILUETA, RASGO = "#2b2b2b", "#353535", "#474747", "#6a6a6a
 
 def espejar_valor(canal, valor):
     """Valor del control del otro lado (los del lado derecho no se escalan en negativo: X va al revés)."""
-    return -valor if canal == TX else valor
+    return poses.en_espejo(canal, valor)
 
 
 class PanelExpresiones(QtWidgets.QWidget):
@@ -346,9 +358,10 @@ class PanelExpresiones(QtWidgets.QWidget):
         for lado, cx in (("L", 140.0), ("R", 60.0)):
             parpadeo = self._valor(lado + "_parpado_CTRL", "parpadeo", 0.0)
             abierto = max(0.0, min(1.0, 1.0 - parpadeo + 0.25 * self._desplaz(lado + "_parpado_CTRL", TY, 1.0)))
+            sube_inf = max(-1.0, min(1.0, self._desplaz(lado + "_parpado_inf_CTRL", TY, 1.0)))
             ojo = QtGui.QPainterPath(QtCore.QPointF(cx - 19, 84))
             ojo.quadTo(cx, 84 - 13 * abierto - 1, cx + 19, 84)
-            ojo.quadTo(cx, 95, cx - 19, 84)
+            ojo.quadTo(cx, 95 - 6 * sube_inf, cx - 19, 84)
             p.drawPath(ojo)
             if abierto > 0.15:
                 p.save()
@@ -361,22 +374,31 @@ class PanelExpresiones(QtWidgets.QWidget):
                 p.restore()
         # nariz
         arruga = self._desplaz("C_nariz_CTRL", TY, 2.0)
-        nariz = QtGui.QPainterPath(QtCore.QPointF(87, 124 - arruga))
-        nariz.quadTo(90, 131 - arruga, 100, 131 - arruga)
-        nariz.quadTo(110, 131 - arruga, 113, 124 - arruga)
+        aleta_l = self._desplaz("L_aleta_CTRL", TX, 2.5)
+        aleta_r = -self._desplaz("R_aleta_CTRL", TX, 2.5)
+        nariz = QtGui.QPainterPath(QtCore.QPointF(87 - aleta_r, 124 - arruga))
+        nariz.quadTo(90 - aleta_r, 131 - arruga, 100, 131 - arruga)
+        nariz.quadTo(110 + aleta_l, 131 - arruga, 113 + aleta_l, 124 - arruga)
         p.drawPath(nariz)
         # boca: comisuras (sonrisa/estirar), labios y mandíbula abierta
+        # toda la boca se mueve con su control (a un lado y arriba o abajo)
+        bx = self._desplaz("C_boca_entera_CTRL", TX, 6.0)
+        by = -self._desplaz("C_boca_entera_CTRL", TY, 5.0)
+        p.save()
+        p.translate(bx, by)
         esq = {}
         for lado, sg in (("L", 1), ("R", -1)):
             esq[lado] = QtCore.QPointF(100 + sg * (38 + self._desplaz(lado + "_comisura_CTRL", TX, 5.0) * sg),
                                        164 - self._desplaz(lado + "_comisura_CTRL", TY, 6.0) + 0.5 * baja)
         sup = 160 - self._desplaz("C_labio_sup_CTRL", TY, 3.0)
         inf = 168 + baja - self._desplaz("C_labio_inf_CTRL", TY, 3.0)
+        sup_l, sup_r = (sup - self._desplaz(lado + "_labio_sup_CTRL", TY, 3.0) for lado in ("L", "R"))
+        inf_l, inf_r = (inf - self._desplaz(lado + "_labio_inf_CTRL", TY, 3.0) for lado in ("L", "R"))
         r, l_ = esq["R"], esq["L"]
         labio_sup = QtGui.QPainterPath(r)
-        labio_sup.quadTo(80, sup - 2, 92, sup - 1)
+        labio_sup.quadTo(80, sup_r - 2, 92, sup - 1)
         labio_sup.quadTo(100, sup + 1, 108, sup - 1)
-        labio_sup.quadTo(120, sup - 2, l_.x(), l_.y())
+        labio_sup.quadTo(120, sup_l - 2, l_.x(), l_.y())
         p.drawPath(labio_sup)
         if abrir > 0.05:
             hueco = QtGui.QPainterPath(r)
@@ -391,8 +413,10 @@ class PanelExpresiones(QtWidgets.QWidget):
             raya.quadTo(100, sup + 9, l_.x(), l_.y())
             p.drawPath(raya)
         labio_inf = QtGui.QPainterPath(r)
-        labio_inf.quadTo(100, inf + 16, l_.x(), l_.y())
+        labio_inf.quadTo(82, inf_r + 12, 100, inf + 8)
+        labio_inf.quadTo(118, inf_l + 12, l_.x(), l_.y())
         p.drawPath(labio_inf)
+        p.restore()
         lapiz.setColor(QtGui.QColor(90, 90, 90))
         p.setPen(lapiz)
         menton = QtGui.QPainterPath(QtCore.QPointF(86, 226 + baja))
@@ -423,6 +447,15 @@ class PanelExpresiones(QtWidgets.QWidget):
             p.drawLine(QtCore.QPointF(x, caja.top()), QtCore.QPointF(x, caja.bottom()))
             p.setPen(QtGui.QPen(QtGui.QColor("#666666"), 0.6 * s))
             p.drawLine(QtCore.QPointF(x - 2.6 * s, reposo.y()), QtCore.QPointF(x + 2.6 * s, reposo.y()))
+            radio = 3.4
+        elif h.tipo == "h":
+            y = caja.center().y()
+            lapiz = QtGui.QPen(QtGui.QColor("#4b4b4b"), 2.2 * s)
+            lapiz.setCapStyle(Qt.RoundCap)
+            p.setPen(lapiz)
+            p.drawLine(QtCore.QPointF(caja.left(), y), QtCore.QPointF(caja.right(), y))
+            p.setPen(QtGui.QPen(QtGui.QColor("#666666"), 0.6 * s))
+            p.drawLine(QtCore.QPointF(reposo.x(), y - 2.6 * s), QtCore.QPointF(reposo.x(), y + 2.6 * s))
             radio = 3.4
         else:
             if movido:

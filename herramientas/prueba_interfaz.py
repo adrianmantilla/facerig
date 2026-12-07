@@ -119,6 +119,7 @@ def main():
         # 2 · guías
         p.ir_a(1)
         n = p.hacer(c.colocar_guias)
+        c.poner_modulos(c.modulos() + ["orejas", "retoque", "cartoon"])  # para ver también los extras
         p.refrescar()
         p.ir_a(1)
         eventos()
@@ -253,6 +254,35 @@ def main():
         cmds.setAttr("L_parpado_CTRL.parpadeo", 1)
         cmds.setAttr("R_parpado_CTRL.parpadeo", 1)
         foto_visor("6_parpadeo_frente", nombres.CAMARA_CARA)
+        c.restablecer()
+        # controles nuevos
+        comprobar(p.filas_ojos["pupila"][0].isVisibleTo(p), "Probar enseña pupila y tamaño de ojo (cartoon)")
+        for ctrl, canal, valor in (("C_boca_entera_CTRL", "rotateZ", 18), ("L_labio_sup_CTRL", "translateY", 1),
+                                   ("C_labio_inf_CTRL", "translateZ", 1), ("R_labio_inf_CTRL", "translateY", -0.6)):
+            cmds.setAttr("{}.{}".format(ctrl, canal), valor)
+        foto_visor("7_boca_girada_labios", nombres.CAMARA_CARA)
+        c.restablecer()
+        for lado in "LR":
+            cmds.setAttr(lado + "_parpado_inf_CTRL.translateY", 1)
+            cmds.setAttr(lado + "_aleta_CTRL.translateX", 1 if lado == "L" else -1)
+            cmds.setAttr(lado + "_cuello_CTRL.translateY", -1)
+        cmds.setAttr("C_menton_CTRL.translateY", 1)
+        foto_visor("7_entrecerrar_aletas_menton_cuello", nombres.CAMARA_CARA)
+        c.restablecer()
+        for lado in "LR":
+            cmds.setAttr(lado + "_mirada_CTRL.tamano_ojo", 1.35)
+            cmds.setAttr(lado + "_mirada_CTRL.pupila", 0.9)
+        cmds.setAttr("C_estirar_CTRL.translateY", 0.6)
+        foto_visor("7_cartoon_ojos_estirar", nombres.CAMARA_CARA)
+        c.restablecer()
+        cmds.setAttr("L_oreja_CTRL.rotateZ", 25)
+        cmds.setAttr("L_oreja_punta_CTRL.rotateZ", 25)
+        foto_visor("7_oreja_doblada", nombres.CAMARA_CARA)
+        c.restablecer()
+        for ctrl, valor in (("L_retoque_labio_sup_CTRL", 1), ("C_retoque_labio_inf_CTRL", -1),
+                            ("L_retoque_ceja_ext_CTRL", 1), ("R_retoque_ceja_int_CTRL", -1)):
+            cmds.setAttr(ctrl + ".translateY", valor)
+        foto_visor("7_retoque", nombres.CAMARA_CARA)
         c.restablecer()
 
         # salir

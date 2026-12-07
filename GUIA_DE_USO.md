@@ -71,6 +71,33 @@ Dos opciones vienen marcadas:
   **Detalle** del control de la cabeza los oculta para animar el gesto grande sin ruido.
 - Las líneas son más gruesas y se dibujan **siempre delante** de la malla, así que no se esconden al girar la cámara.
 
+### Más control para animar
+
+Además de los controles de siempre, el rig trae:
+
+- **Párpado inferior** (arco bajo cada ojo): sube para **entrecerrar** (la piel de debajo del ojo sube con él) y baja
+  para abrir el ojo. Al sonreír, la mejilla también lo empuja un poco.
+- **Labios por tramos**: además del centro, cada labio tiene un control a cada lado, entre el centro y la comisura,
+  para hacer labios asimétricos (un lado arriba y el otro no). El control central del labio, hacia delante o hacia
+  atrás (*Z*), **enrolla** el labio hacia fuera (morritos) o hacia dentro.
+- **Boca entera** (la cápsula grande delante de la boca): mueve toda la boca a un lado, arriba y abajo, y al
+  **girarla** (rotar en Z) sube una comisura y baja la otra. Para el gesto de lado típico de la animación.
+- **Aletas de la nariz**, **mentón** (arriba arruga la barbilla como en un puchero) y **cuello** (tensa el lado del
+  cuello, para miedo o esfuerzo). Son controles finos: se ocultan con *Detalle*.
+- **Mirada fija en el mundo**: el control de la mirada tiene **sigue cabeza** (1 por defecto). A 0, los ojos se quedan
+  mirando al mismo sitio aunque la cabeza gire: lo natural al animar.
+
+Y tres piezas que se marcan aparte en *Piezas del rig*:
+
+- **Orejas**: dos guías por oreja (raíz y punta; se colocan solas si la oreja sobresale de la cabeza) y dos controles
+  de giro por oreja, la base y la punta, en cadena. Para doblar o mover las orejas de personajes cartoon o animales.
+- **Capa de retoque**: controles pequeños encima de todo (ocho en los labios y tres por ceja) que empujan la piel en
+  cualquier dirección para afinar la silueta de un fotograma. El atributo **Retoque** del control de la cabeza los
+  enseña u oculta. Las poses no los tocan.
+- **Extras cartoon** (se marca solo con la plantilla cartoon): **estirar y aplastar** la cabeza entera (el control
+  redondo encima de la cabeza), y en el control de la mirada de cada ojo **pupila** (más grande o más pequeña) y
+  **tamaño del ojo** (el ojo y sus párpados crecen juntos). Pupila y tamaño también están en el panel Probar.
+
 ¿Una guía mal puesta? **Volver a guías** quita el rig (guardando lo que hayas pintado y esculpido), mueve la guía y
 vuelve a construir.
 
@@ -109,7 +136,9 @@ En Avanzado, **Exportar formas** guarda todas en un archivo para cargarlas en ot
     sale una estela desde el reposo y la casilla se tiñe, así se ve de un vistazo qué está tocado.
   - Al pasar el ratón sale el nombre del control y sus valores.
   - Un rombo rojo relleno marca los controles con clave en este fotograma; uno hueco, los animados.
-  - La cara dibujada sigue a los controles: cejas, párpados, mirada, comisuras y mandíbula.
+  - La cara dibujada sigue a los controles: cejas, párpados (también el de abajo), mirada, aletas, comisuras, labios
+    por tramos, boca entera y mandíbula. El raíl de encima de la cabeza (cartoon) la estira; los del cuello, debajo
+    de la cara, lo tensan.
   - Los botones de arriba (*Cejas*, *Ojos*, *Boca*…) dejan tocar solo esa zona y la ponen también en Poses y Animar.
   - **Simetría**: al mover un lado, el otro se mueve igual. *Poner clave al soltar* anima mientras arrastras.
     *Panel grande* lo abre en un panel de Maya aparte: sale flotando y, arrastrándolo por su pestaña, se encaja
@@ -117,6 +146,7 @@ En Avanzado, **Exportar formas** guarda todas en un archivo para cargarlas en ot
     Lleva arriba su propia **Simetría**, *Poner clave al soltar* y **Poner clave** (clave en este fotograma a la zona
     elegida o a toda la cara), a la par con las de Probar. También se abre solo, desde el menú o el estante.
 - **Boca**: *Labios pegajosos*, *Fruncir O* y *Fruncir U* mueven esos atributos del control de la boca.
+- **Ojos**: *Mirada sigue a la cabeza* y, con los extras cartoon, *Pupila* y *Tamaño del ojo* (los dos ojos a la vez).
 - **Poses**: cada una con su miniatura. Elige una, la zona (toda la cara, boca, ojos…) y arrastra **Intensidad** para mezclarla con lo que
   hay. *Aplicar* la pone desde el reposo. *Guardar pose…* añade la cara actual a *Mis poses*.
 - **Animar**: *Poner clave* a todos los controles de una zona, *Seleccionar* la zona, *Restablecer* la zona,

@@ -34,9 +34,11 @@ GUIAS = (
     Guia("cuello", "C", "mandibula", False),
     Guia("lengua_raiz", "C", "lengua", False),
     Guia("lengua_punta", "C", "lengua", False),
+    Guia("oreja", "L", "orejas", False),        # raíz de la oreja (donde se une a la cabeza)
+    Guia("oreja_punta", "L", "orejas", False),  # punta de arriba de la oreja
 )
 
-ZONAS = ("ojos", "cejas", "nariz", "boca", "mejillas", "mandibula", "lengua")
+ZONAS = ("ojos", "cejas", "nariz", "boca", "mejillas", "mandibula", "lengua", "orejas")
 
 PLANTILLAS = {
     # proporciones respecto a D (distancia vertical ojo-boca) y r (radio del ojo)
@@ -47,11 +49,11 @@ PLANTILLAS = {
 }
 
 
-def todas(con_lengua=True):
+def todas(con_lengua=True, con_orejas=True):
     """Nombres de todas las guías (los dos lados), en orden."""
     salida = []
     for g in GUIAS:
-        if g.zona == "lengua" and not con_lengua:
+        if (g.zona == "lengua" and not con_lengua) or (g.zona == "orejas" and not con_orejas):
             continue
         if g.lado == "C":
             salida.append(nombres.con_lado("C", g.base))
@@ -60,9 +62,9 @@ def todas(con_lengua=True):
     return salida
 
 
-def editables(con_lengua=True):
+def editables(con_lengua=True, con_orejas=True):
     """Las guías que mueve el usuario: centro e izquierda (la derecha va en espejo)."""
-    return [n for n in todas(con_lengua) if not n.startswith("R_")]
+    return [n for n in todas(con_lengua, con_orejas) if not n.startswith("R_")]
 
 
 def definicion(nombre):
@@ -73,12 +75,14 @@ def definicion(nombre):
     raise KeyError(nombre)
 
 
-def por_zona(con_lengua=True):
+def por_zona(con_lengua=True, con_orejas=True):
     salida = {z: [] for z in ZONAS}
-    for n in todas(con_lengua):
+    for n in todas(con_lengua, con_orejas):
         salida[definicion(n).zona].append(n)
     if not con_lengua:
         salida.pop("lengua")
+    if not con_orejas:
+        salida.pop("orejas")
     return salida
 
 
@@ -111,6 +115,7 @@ def estimar(rasgos, plantilla="realista"):
         boca: {"izq": p, "der": p, "arriba": p, "abajo": p} — borde de los labios (boca entreabierta)
         nariz: p — punta de la nariz
         lengua: caja de la lengua
+        oreja: {"raiz": p, "punta": p} — oreja izquierda (ver ``buscar_oreja``)
     ``exactas`` son las guías sacadas de la propia malla: no hace falta pegarlas a la piel.
     """
     prop = PLANTILLAS.get(plantilla, PLANTILLAS["realista"])
@@ -194,9 +199,93 @@ def estimar(rasgos, plantilla="realista"):
         pos["C_lengua_raiz"] = (0.0, y_boca - 0.05 * D, z_boca - 0.9 * D)
         pos["C_lengua_punta"] = (0.0, y_boca - 0.05 * D, z_boca - 0.2 * D)
 
+    oreja = rasgos.get("oreja")
+    if oreja:
+        pos["L_oreja"], pos["L_oreja_punta"] = tuple(oreja["raiz"]), tuple(oreja["punta"])
+    else:  # a los lados de la cabeza, entre el ojo y la boca, algo por detrás del centro
+        raiz = (0.97 * x1, ojo[1] - 0.45 * D, zc - 0.08 * fondo)
+        pos["L_oreja"] = raiz
+        pos["L_oreja_punta"] = (raiz[0] + 0.12 * D, raiz[1] + 0.75 * D, raiz[2] - 0.15 * D)
+    exactas.update(("L_oreja", "L_oreja_punta"))  # van fuera de la cara: no se proyectan desde delante
+
     pos = completar_espejo(pos)
     exactas.update(nombres.espejo(n) for n in list(exactas))
     return pos, exactas
+
+
+def buscar_oreja(puntos, caja, y_ojo, y_boca):
+    """Oreja izquierda en la malla: ``{"raiz": p, "punta": p}`` o None si no sobresale nada.
+
+    Busca, entre la boca y algo por encima de los ojos y en la mitad de atrás de la cabeza, el punto
+    más hacia fuera (+X). En el corte horizontal de esa altura, el contorno de la cabeza delante y detrás
+    de ese punto dice por dónde iría la piel sin oreja (se ajusta una parábola); si el punto sobresale
+    claramente de ella, es la oreja. La punta es lo más alto de lo que sobresale; la raíz, el punto de
+    la piel de la cabeza a media altura de la oreja.
+    """
+    (x0, y0, z0), (x1, y1, z1) = caja
+    D = max(y_ojo - y_boca, 1e-3)
+    zc = (z0 + z1) / 2.0
+    fondo = z1 - z0
+    zona = [p for p in puntos if p[0] > 0 and y_boca - 0.3 * D <= p[1] <= y_ojo + 0.9 * D
+            and zc - 0.4 * fondo <= p[2] <= zc + 0.15 * fondo]
+    if not zona:
+        return None
+    fuera = max(zona, key=lambda p: p[0])
+    cabeza_x = _contorno_sin_oreja(puntos, fuera, D)
+    if cabeza_x is None or fuera[0] - cabeza_x < 0.08 * D:
+        return None  # no sobresale: sin oreja que animar
+    oreja = [p for p in zona if p[0] > cabeza_x + 0.02 * D and abs(p[2] - fuera[2]) < 0.8 * D
+             and abs(p[1] - fuera[1]) < 1.0 * D]
+    punta = max(oreja, key=lambda p: p[1] + 0.5 * p[0])  # arriba y hacia fuera
+    baja = min(oreja, key=lambda p: p[1])
+    raiz = (cabeza_x, (punta[1] + baja[1]) / 2.0, sum(p[2] for p in oreja) / len(oreja))
+    return {"raiz": raiz, "punta": punta}
+
+
+def _contorno_sin_oreja(puntos, fuera, D):
+    """X de la piel de la cabeza en el sitio de ``fuera`` si no hubiera oreja: parábola x(z) ajustada al
+    contorno del corte horizontal delante y detrás (entre 0,6 y 1,3 D de distancia en Z)."""
+    franjas = {}
+    for p in puntos:
+        if p[0] <= 0 or abs(p[1] - fuera[1]) > 0.12 * D:
+            continue
+        dz = p[2] - fuera[2]
+        if 0.6 * D <= abs(dz) <= 1.3 * D:
+            b = int(round(dz / (0.1 * D)))
+            if p[0] > franjas.get(b, (-1e9, 0))[0]:
+                franjas[b] = (p[0], dz)
+    if len([1 for _, dz in franjas.values() if dz > 0]) < 2 or len([1 for _, dz in franjas.values() if dz < 0]) < 2:
+        return None
+    # mínimos cuadrados de x = a + b·z + c·z² (z en D)
+    s = [[0.0] * 3 for _ in range(3)]
+    t = [0.0] * 3
+    for x, dz in franjas.values():
+        z = dz / D
+        fila = (1.0, z, z * z)
+        for i in range(3):
+            t[i] += fila[i] * x
+            for j in range(3):
+                s[i][j] += fila[i] * fila[j]
+    try:
+        a = _resolver3(s, t)[0]
+    except ZeroDivisionError:
+        return None
+    return a
+
+
+def _resolver3(m, v):
+    """Sistema 3×3 por Gauss con pivote."""
+    m = [list(f) + [v[i]] for i, f in enumerate(m)]
+    for c in range(3):
+        piv = max(range(c, 3), key=lambda f: abs(m[f][c]))
+        if abs(m[piv][c]) < 1e-12:
+            raise ZeroDivisionError
+        m[c], m[piv] = m[piv], m[c]
+        for f in range(3):
+            if f != c:
+                k = m[f][c] / m[c][c]
+                m[f] = [m[f][j] - k * m[c][j] for j in range(4)]
+    return [m[i][3] / m[i][i] for i in range(3)]
 
 
 def medidas(pos):

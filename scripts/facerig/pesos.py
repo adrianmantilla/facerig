@@ -8,13 +8,17 @@ La cara se reparte entre cuatro tipos de influencia:
   el de arriba no); hacia las mejillas la transición se abre.
 * ``L/R_parpadoSup_jnt`` y ``L/R_parpadoInf_jnt``: el anillo de piel alrededor del hueco de cada ojo,
   partido en mitad de arriba y mitad de abajo.
+* ``L/R_oreja01_jnt`` y ``L/R_oreja02_jnt`` (si hay orejas): lo que sobresale de la cabeza alrededor de
+  la línea raíz-punta de la oreja, repartido entre la base y la mitad de arriba.
+* Capa de retoque (si la hay): un joint por punto, que se queda con la piel de su alrededor
+  (quitándosela a los demás en proporción).
 
 El resultado es un punto de partida razonable: se afina después pintando pesos en Maya.
 """
 
 import math
 
-from facerig import plantillas
+from facerig import controles, nombres, plantillas
 
 CABEZA = "C_cabeza_jnt"
 MANDIBULA = "C_mandibula_jnt"
@@ -24,13 +28,23 @@ def parpado(lado, cual):
     return "{}_parpado{}_jnt".format(lado, "Sup" if cual == "sup" else "Inf")
 
 
-def influencias(con_parpados=True, con_mandibula=True):
+def oreja(lado, i):
+    """Joints de la oreja: 1 base, 2 mitad de arriba, 3 punta (sin pesos)."""
+    return "{}_oreja{:02d}_jnt".format(lado, i)
+
+
+def influencias(con_parpados=True, con_mandibula=True, con_orejas=False, retoque=()):
+    """``retoque``: lista de ``controles.puntos_retoque`` que lleva el rig."""
     salida = [CABEZA]
     if con_mandibula:
         salida.append(MANDIBULA)
     if con_parpados:
         for lado in ("L", "R"):
             salida.extend((parpado(lado, "sup"), parpado(lado, "inf")))
+    if con_orejas:
+        for lado in ("L", "R"):
+            salida.extend((oreja(lado, 1), oreja(lado, 2)))
+    salida.extend(controles.joint_retoque(r[0], r[1]) for r in retoque)
     return salida
 
 
@@ -89,11 +103,56 @@ def pesos_parpado(p, pos, med, lado):
     return fr * fh * arriba, fr * fh * (1.0 - arriba) * 0.85
 
 
-def calcular(puntos, pos, con_parpados=True, con_mandibula=True):
+def pesos_oreja(p, pos, med, lado):
+    """(peso de la base, peso de la mitad de arriba) de la oreja de ese lado."""
+    D = med["D"]
+    raiz, punta = pos[lado + "_oreja"], pos[lado + "_oreja_punta"]
+    eje = [punta[k] - raiz[k] for k in range(3)]
+    largo2 = sum(c * c for c in eje)
+    if largo2 < 1e-12:
+        return 0.0, 0.0
+    largo = math.sqrt(largo2)
+    t = sum((p[k] - raiz[k]) * eje[k] for k in range(3)) / largo2
+    tc = min(max(t, 0.0), 1.0)
+    q = [raiz[k] + tc * eje[k] for k in range(3)]
+    radio = 0.55 * largo
+    cerca = suave(1.3 * radio, 0.9 * radio, _distancia(p, q))
+    fuera = suave(-0.06 * D, 0.04 * D, nombres.SIGNO[lado] * (p[0] - raiz[0]))
+    w = cerca * fuera * suave(-0.35, -0.1, t)
+    if w <= 0.0:
+        return 0.0, 0.0
+    arriba = suave(0.25, 0.75, t)
+    return w * (1.0 - arriba), w * arriba
+
+
+def pesos_retoque(p, pos, med, retoque):
+    """``{joint: peso}`` de la capa de retoque en un punto (suma ≤ 1)."""
+    D = med["D"]
+    y_boca = med["y_boca"]
+    salida = {}
+    for lado, sitio, c, _, _ in retoque:
+        r = controles.RADIO_RETOQUE[sitio] * D
+        d = _distancia(p, c)
+        if d >= r:
+            continue
+        w = (1.0 - (d / r) ** 2) ** 2
+        if sitio == "labio_sup":
+            w *= suave(y_boca - 0.02 * D, y_boca + 0.02 * D, p[1])
+        elif sitio == "labio_inf":
+            w *= 1.0 - suave(y_boca - 0.02 * D, y_boca + 0.02 * D, p[1])
+        if w > 0.0:
+            salida[controles.joint_retoque(lado, sitio)] = w
+    total = sum(salida.values())
+    if total > 1.0:
+        salida = {k: v / total for k, v in salida.items()}
+    return salida
+
+
+def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=False, retoque=()):
     """Pesos de la cabeza: ``{influencia: [peso por vértice]}``, normalizados a 1 por vértice."""
     med = plantillas.medidas(pos)
-    nombres = influencias(con_parpados, con_mandibula)
-    salida = {n: [0.0] * len(puntos) for n in nombres}
+    lista = influencias(con_parpados, con_mandibula, con_orejas, retoque)
+    salida = {n: [0.0] * len(puntos) for n in lista}
     for i, p in enumerate(puntos):
         valores = {}
         if con_mandibula:
@@ -103,11 +162,22 @@ def calcular(puntos, pos, con_parpados=True, con_mandibula=True):
                 s, f = pesos_parpado(p, pos, med, lado)
                 valores[parpado(lado, "sup")] = s
                 valores[parpado(lado, "inf")] = f
+        if con_orejas:
+            for lado in ("L", "R"):
+                b, a = pesos_oreja(p, pos, med, lado)
+                valores[oreja(lado, 1)] = b
+                valores[oreja(lado, 2)] = a
         total = sum(valores.values())
         if total > 1.0:
             valores = {k: v / total for k, v in valores.items()}
             total = 1.0
         valores[CABEZA] = 1.0 - total
+        if retoque:  # el retoque se queda con su parte y el resto baja en proporción
+            extra = pesos_retoque(p, pos, med, retoque)
+            quita = sum(extra.values())
+            if quita > 0.0:
+                valores = {k: v * (1.0 - quita) for k, v in valores.items()}
+                valores.update(extra)
         for k, v in valores.items():
             salida[k][i] = v
     return salida

@@ -7,7 +7,7 @@ Lo marcado como avanzado se oculta en modo sencillo.
 import os
 
 import facerig
-from facerig import estilo, miniaturas, picker
+from facerig import estilo, miniaturas, nombres, picker
 from facerig.errores import ErrorFaceRig
 from facerig.i18n import t
 from facerig.qt import QtCore, QtGui, QtWidgets, sigue_vivo
@@ -17,8 +17,9 @@ OBJETO = "FaceRigPanel"
 PASOS = ("preparar", "guias", "construir", "formas", "ajustar", "probar")
 PIEZAS = ("cabeza", "ojo_L", "ojo_R", "dientes_sup", "dientes_inf", "lengua")
 CONTROL_BOCA = "C_boca_CTRL"
-MODULOS = ("mandibula", "ojos", "cejas", "boca", "mejillas", "lengua", "piel", "labios_pegajosos")
-ZONAS_POSE = (None, "boca", "ojos", "cejas", "mejillas", "mandibula")
+MODULOS = ("mandibula", "ojos", "cejas", "boca", "mejillas", "lengua", "orejas", "piel", "labios_pegajosos",
+           "retoque", "cartoon")
+ZONAS_POSE = (None, "boca", "ojos", "cejas", "mejillas", "mandibula", "orejas")
 COLOR_ESTADO = {"bien": "#5fbf83", "aviso": "#e0a840", "error": "#e05a50"}
 HOJA_EXTRA = """
 %(raiz)s QToolButton[rol="pasobtn"] { background: #383838; color: #c4c4c4; border: 1px solid #2c2c2c;
@@ -36,6 +37,11 @@ HOJA_EXTRA = """
 ZONAS_PANEL = (None, "cejas", "ojos", "boca", "mejillas", "mandibula")
 # Atributos del control de la boca con deslizador en Probar: (atributo, texto)
 ATRIBUTOS_BOCA = (("pegajosos", "labios_pegajosos"), ("fruncir_O", "fruncir_o"), ("fruncir_U", "fruncir_u"))
+# Atributos de los ojos con deslizador en Probar: (control, atributo, texto, mínimo, máximo) en %; los del
+# lado izquierdo mueven también el derecho
+ATRIBUTOS_OJOS = (("C_mirada_CTRL", "sigue_cabeza", "mirada_sigue", 0, 100),
+                  ("L_mirada_CTRL", "pupila", "pupila", -100, 100),
+                  ("L_mirada_CTRL", "tamano_ojo", "tamano_ojo", 50, 180))
 COLOR_FORMA = {"partida": "#9c9c9c", "esculpida": "#5fbf83", "espejo": "#8fc0e3", "importada": "#c9a0f0",
                "edicion": "#e0a840"}
 
@@ -842,6 +848,22 @@ class PanelFaceRig(QtWidgets.QWidget):
             s.addWidget(fila)
             self.filas_boca[atributo] = (fila, deslizador, etiqueta)
         self.fila_pegajosos, self.deslizador_pegajosos, self.etiqueta_pegajosos = self.filas_boca["pegajosos"]
+        self.titulo_ojos = estilo.etiqueta(t("atributos_ojos"))
+        s.addWidget(self.titulo_ojos)
+        self.filas_ojos = {}
+        for control, atributo, texto, mn, mx in ATRIBUTOS_OJOS:
+            deslizador = QtWidgets.QSlider(Qt.Horizontal)
+            deslizador.setRange(mn, mx)
+            deslizador.setToolTip(t(texto + "_ayuda"))
+            etiqueta = QtWidgets.QLabel("0 %")
+            etiqueta.setMinimumWidth(40)
+            deslizador.valueChanged.connect(
+                lambda v, c=control, a=atributo, e=etiqueta: self._atributo_ojos(c, a, e, v))
+            nombre = QtWidgets.QLabel(t(texto))
+            nombre.setMinimumWidth(112)
+            fila = _fila(nombre, deslizador, etiqueta)
+            s.addWidget(fila)
+            self.filas_ojos[atributo] = (fila, deslizador, etiqueta, control)
 
         s = self._seccion(capa, "sec_poses")
         self.combo_zona = QtWidgets.QComboBox()
@@ -918,6 +940,23 @@ class PanelFaceRig(QtWidgets.QWidget):
                 deslizador.blockSignals(False)
                 etiqueta.setText("{} %".format(v))
         self.titulo_boca.setVisible(alguno)
+        alguno = False
+        for atributo, (fila, deslizador, etiqueta, control) in self.filas_ojos.items():
+            hay = bool(self.hacer(self.c.existe_control, control, atributo))
+            fila.setVisible(hay)
+            alguno = alguno or hay
+            if hay:
+                v = int(round(100 * (self.hacer(self.c.valor, control, atributo) or 0.0)))
+                deslizador.blockSignals(True)
+                deslizador.setValue(v)
+                deslizador.blockSignals(False)
+                etiqueta.setText("{} %".format(v))
+        self.titulo_ojos.setVisible(alguno)
+
+    def _atributo_ojos(self, control, atributo, etiqueta, v):
+        etiqueta.setText("{} %".format(v))
+        for c in [control] + ([nombres.espejo(control)] if control.startswith("L_") else []):
+            self.hacer(self.c.poner_valor, c, atributo, v / 100.0)
 
     def _atributo_boca(self, atributo, etiqueta, v):
         etiqueta.setText("{} %".format(v))
