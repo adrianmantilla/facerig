@@ -78,16 +78,14 @@ def mapa(puntos, tolerancia=None):
 def espejar_forma(indices, deltas, parejas, puntos, hacia="R"):
     """Copia al otro lado lo que una forma hace en un lado.
 
-    Devuelve los deltas de la forma del lado ``hacia``: cada vértice de ese lado toma el
-    delta de su pareja con la X cambiada de signo.
+    Devuelve la forma reflejada entera (la del lado ``hacia``): cada vértice toma el delta de
+    su pareja con la X cambiada de signo. También los del otro lado de X = 0, porque una forma
+    de lado puede pasar un poco del centro (la sonrisa de una boca estrecha, el interior de la
+    boca) y esa parte también tiene que reflejarse.
     """
     origen = dict(zip(indices, deltas))
     salida = {}
-    for i, p in enumerate(puntos):
-        if hacia == "R" and p[0] > 0:
-            continue
-        if hacia == "L" and p[0] < 0:
-            continue
+    for i in range(len(puntos)):
         d = origen.get(parejas[i])
         if d is not None:
             salida[i] = (-d[0], d[1], d[2])

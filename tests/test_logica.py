@@ -124,6 +124,25 @@ class Formas(unittest.TestCase):
             for k in range(3):
                 self.assertAlmostEqual(d[k], copiada[i][k], places=5)
 
+    def test_espejo_de_forma_que_pasa_del_centro(self):
+        # boca estrecha: la sonrisa de un lado llega al otro lado de X = 0 y el espejo la copia entera
+        parejas, _ = espejo.mapa(self.pts)
+        pos = dict(self.pos)
+        for lado in ("L", "R"):
+            nombre = nombres.con_lado(lado, "comisura")
+            if nombre in pos:
+                x, y, z = pos[nombre]
+                pos[nombre] = (x * 0.25, y, z)
+        i_l, d_l = formas.generar("sonrisa_L", self.pts, pos, self.nor, self.med)
+        i_r, d_r = formas.generar("sonrisa_R", self.pts, pos, self.nor, self.med)
+        self.assertTrue(any(self.pts[i][0] < -1e-3 for i in i_l))
+        i2, d2 = espejo.espejar_forma(i_l, d_l, parejas, self.pts, hacia="R")
+        self.assertEqual(set(i_r), set(i2))
+        copiada = dict(zip(i2, d2))
+        for i, d in zip(i_r, d_r):
+            for k in range(3):
+                self.assertAlmostEqual(d[k], copiada[i][k], places=5)
+
     def test_labios_pegajosos(self):
         y_boca = self.med["y_boca"]
         franjas = [dict(zip(*formas.pegar_labios(self.pts, self.pos, self.med, b)))
