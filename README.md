@@ -57,6 +57,14 @@ Probado en Maya 2027 con una cabeza de ejemplo (en `docs/capturas/` están todas
 |---|---|---|
 | ![Labios sueltos](docs/capturas/6_labios_libres_32.jpg) | ![Labios pegajosos](docs/capturas/6_labios_pegados_32.jpg) | ![Control sobre la piel](docs/capturas/6_sonrisa_control_en_piel.jpg) |
 
+| Boca entera girada y labios por tramos | Entrecerrar, aletas, mentón y cuello | Retoque de labios y cejas |
+|---|---|---|
+| ![Boca girada](docs/capturas/7_boca_girada_labios.jpg) | ![Entrecerrar](docs/capturas/7_entrecerrar_aletas_menton_cuello.jpg) | ![Retoque](docs/capturas/7_retoque.jpg) |
+
+| Oreja doblada | Cartoon: ojos grandes, pupila y cabeza estirada |
+|---|---|
+| ![Oreja](docs/capturas/7_oreja_doblada.jpg) | ![Cartoon](docs/capturas/7_cartoon_ojos_estirar.jpg) |
+
 ## Qué crea en la escena
 
 | Nombre | Qué es |
