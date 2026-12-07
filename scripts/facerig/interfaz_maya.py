@@ -11,6 +11,7 @@ from facerig.i18n import t
 from facerig.qt import QtCore, QtGui, QtWidgets, destruir, shiboken, sigue_vivo, ventana_maya
 
 CONTROL = "FaceRigWorkspaceControl"
+CONTROL_EXPRESIONES = "FaceRigExpresionesWorkspaceControl"
 MENU = "FaceRigMenu"
 COMANDOS = {
     "FaceRigPanel": ("cmd_panel", "alternar()"),
@@ -22,7 +23,7 @@ COMANDOS = {
 }
 EVENTOS_ESCENA = ("SceneOpened", "NewSceneOpened")
 
-_estado = {"panel": None, "ajustes": None, "controlador": None, "trabajos": [], "pendiente": False}
+_estado = {"panel": None, "grande": None, "ajustes": None, "controlador": None, "trabajos": [], "pendiente": False}
 
 
 # --- objetos compartidos -----------------------------------------------------------------------------
@@ -49,6 +50,12 @@ def panel():
     return p if sigue_vivo(p) else None
 
 
+def grande():
+    """El panel de expresiones grande, si está abierto."""
+    g = _estado["grande"]
+    return g if sigue_vivo(g) else None
+
+
 # --- panel acoplable ---------------------------------------------------------------------------------
 
 def restaurar():
@@ -59,9 +66,11 @@ def restaurar():
     padre = shiboken.wrapInstance(int(puntero), QtWidgets.QWidget)
     p = panel()
     if p is None:
-        p = PanelFaceRig(controlador(), padre_dialogos=ventana_maya())
+        p = PanelFaceRig(controlador(), padre_dialogos=ventana_maya(), abrir_grande=expresiones)
         _estado["panel"] = p
     padre.layout().addWidget(p)
+    if grande() is not None:
+        p.usar_grande(grande())
 
 
 def mostrar():
@@ -77,6 +86,43 @@ def mostrar():
                           uiScript="import facerig.interfaz_maya as m\nm.restaurar()",
                           closeCommand="import facerig.interfaz_maya as m\nm.al_cerrar()")
     return panel()
+
+
+def restaurar_expresiones():
+    """Maya lo llama al crear (o recuperar) el panel de expresiones grande: mete la cara dentro."""
+    from maya import OpenMayaUI as omui
+    from facerig.panel import nuevo_grande
+    puntero = omui.MQtUtil.getCurrentParent()
+    padre = shiboken.wrapInstance(int(puntero), QtWidgets.QWidget)
+    g = grande()
+    if g is None:
+        g = nuevo_grande(controlador())
+        _estado["grande"] = g
+    padre.layout().addWidget(g)
+    if panel() is not None:
+        panel().usar_grande(g)
+
+
+def expresiones():
+    """Abre el panel de expresiones grande: un panel de Maya que se puede encajar donde se quiera (arrastrándolo
+    por la pestaña) o dejar flotando. Devuelve la cara del panel."""
+    if cmds.workspaceControl(CONTROL_EXPRESIONES, exists=True):
+        cmds.workspaceControl(CONTROL_EXPRESIONES, edit=True, restore=True, visible=True)
+        if grande() is not None:
+            return grande()
+        cmds.deleteUI(CONTROL_EXPRESIONES)
+    cmds.workspaceControl(CONTROL_EXPRESIONES, label=t("panel_expresiones"), retain=False, floating=True,
+                          initialWidth=420, initialHeight=540, minimumWidth=220,
+                          uiScript="import facerig.interfaz_maya as m\nm.restaurar_expresiones()",
+                          closeCommand="import facerig.interfaz_maya as m\nm.al_cerrar_expresiones()")
+    return grande()
+
+
+def al_cerrar_expresiones():
+    g = grande()
+    if g is not None:
+        g.temporizador.stop()
+    _estado["grande"] = None
 
 
 def alternar():
@@ -133,12 +179,6 @@ def _con_errores(funcion, *args):
     except Exception as error:
         cmds.warning("FaceRig: {}".format(error))
     return None
-
-
-def expresiones():
-    p = mostrar()
-    if p is not None:
-        p.abrir_expresiones()
 
 
 def seleccionar_cara():
@@ -242,9 +282,11 @@ def detener():
     p = panel()
     if p is not None:
         p.cerrar()
-    if cmds.workspaceControl(CONTROL, exists=True):
-        cmds.deleteUI(CONTROL)
-    if p is not None:
-        destruir(p)
-    _estado.update({"panel": None, "controlador": None})
+    for control in (CONTROL_EXPRESIONES, CONTROL):
+        if cmds.workspaceControl(control, exists=True):
+            cmds.deleteUI(control)
+    for widget in (grande(), p):
+        if widget is not None:
+            destruir(widget)
+    _estado.update({"panel": None, "grande": None, "controlador": None})
     quitar_menu()

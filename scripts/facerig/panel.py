@@ -10,7 +10,7 @@ import facerig
 from facerig import estilo, miniaturas, picker
 from facerig.errores import ErrorFaceRig
 from facerig.i18n import t
-from facerig.qt import QtCore, QtGui, QtWidgets
+from facerig.qt import QtCore, QtGui, QtWidgets, sigue_vivo
 
 Qt = QtCore.Qt
 OBJETO = "FaceRigPanel"
@@ -75,11 +75,21 @@ def _limpiar(capa):
             w.deleteLater()
 
 
+def nuevo_grande(controlador, parent=None):
+    """El panel de expresiones grande, sin ventana: Maya lo mete en su panel acoplable."""
+    grande = picker.PanelExpresiones(controlador, parent)
+    grande.setMinimumSize(220, 275)
+    return grande
+
+
 class PanelFaceRig(QtWidgets.QWidget):
-    def __init__(self, controlador, padre_dialogos=None, parent=None):
+    def __init__(self, controlador, padre_dialogos=None, parent=None, abrir_grande=None):
         super(PanelFaceRig, self).__init__(parent)
         self.c = controlador
         self.padre_dialogos = padre_dialogos or self
+        # En Maya, el panel de expresiones grande va en su propio panel acoplable: lo abre esta función.
+        self.abrir_grande = abrir_grande
+        self.grande = None
         self.avanzados = []
         self._ocupado = False
         self.fallo = False
@@ -866,8 +876,16 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.deslizador_pegajosos.setValue(v)
 
     def _pickers(self):
-        ventana = getattr(self, "_ventana_expresiones", None)
-        return [self.picker] + ([ventana.picker] if ventana is not None else [])
+        return [self.picker] + ([self.grande] if sigue_vivo(self.grande) else [])
+
+    def usar_grande(self, grande):
+        """Enlaza el panel de expresiones grande, esté donde esté, con la simetría, la clave y la zona de
+        Probar. Devuelve el panel grande."""
+        self.grande = grande
+        grande.clave_al_soltar = self.check_clave.isChecked()
+        grande.simetria = self.boton_simetria.isChecked()
+        grande.poner_zona(self.picker.zona)
+        return grande
 
     def _simetria(self, activa):
         for pk in self._pickers():
@@ -966,21 +984,23 @@ class PanelFaceRig(QtWidgets.QWidget):
             self.picker.leer()
 
     def abrir_expresiones(self):
-        """Panel de expresiones grande en su propia ventana."""
+        """Panel de expresiones grande. En Maya va en un panel acoplable propio (``abrir_grande``) que se
+        puede encajar en cualquier sitio del espacio de trabajo; sin Maya, en una ventana."""
+        if self.abrir_grande is not None:
+            grande = self.abrir_grande()
+            if sigue_vivo(grande):
+                self.usar_grande(grande)
+            return grande
         ventana = getattr(self, "_ventana_expresiones", None)
-        if ventana is None:
+        if not sigue_vivo(ventana):
             ventana = QtWidgets.QDialog(self.padre_dialogos)
             ventana.setWindowTitle(t("panel_expresiones"))
             estilo.aplicar(ventana, OBJETO + "Expresiones")
             capa = QtWidgets.QVBoxLayout(ventana)
-            grande = picker.PanelExpresiones(self.c)
-            grande.setMinimumSize(380, 470)
-            capa.addWidget(grande)
-            ventana.picker = grande
+            ventana.picker = nuevo_grande(self.c)
+            capa.addWidget(ventana.picker)
             self._ventana_expresiones = ventana
-        ventana.picker.clave_al_soltar = self.check_clave.isChecked()
-        ventana.picker.simetria = self.boton_simetria.isChecked()
-        ventana.picker.poner_zona(self.picker.zona)
+        self.usar_grande(ventana.picker)
         ventana.show()
         ventana.raise_()
         return ventana

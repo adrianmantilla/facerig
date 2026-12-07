@@ -218,7 +218,34 @@ class Expresiones(Base):
     def test_ventana_grande(self):
         v = self.p.abrir_expresiones()
         self.assertTrue(v.isVisible())
+        self.assertIs(self.p.grande, v.picker)
         v.close()
+
+    def test_grande_acoplable(self):
+        """En Maya el panel grande lo abre otra función (un panel acoplable) y queda enlazado con Probar."""
+        from facerig import panel
+        abiertos = []
+
+        def abrir():
+            abiertos.append(panel.nuevo_grande(self.c))
+            return abiertos[-1]
+
+        self.p.abrir_grande = abrir
+        self.p.boton_simetria.setChecked(True)
+        self.p.check_clave.setChecked(True)
+        self.p.elegir_zona("boca")
+        g = self.p.abrir_expresiones()
+        self.assertIs(g, abiertos[0])
+        self.assertTrue(g.simetria and g.clave_al_soltar)
+        self.assertEqual(g.zona, "boca")
+        self.p.boton_simetria.setChecked(False)
+        self.assertFalse(g.simetria)
+        self.assertLessEqual(g.minimumWidth(), 240)  # cabe encajado en una columna estrecha
+        g.deleteLater()
+        APP.processEvents()
+        QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        self.assertEqual(self.p._pickers(), [self.p.picker])
+        self.p.elegir_zona(None)  # sin errores aunque el grande ya no exista
 
 
 if __name__ == "__main__":
