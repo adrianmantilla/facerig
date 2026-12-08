@@ -35,7 +35,7 @@ class Controlador(object):
 
     def poner_paso(self, n):
         escena.cambiar(paso=int(n))
-        if espacio_maya.activo() and self.ajustes["espacio_auto"]:
+        if espacio_maya.activo():
             self.visores_paso(n)
 
     def construido(self):
@@ -657,13 +657,16 @@ class Controlador(object):
         except (RuntimeError, IndexError, TypeError):
             return (0.0, 1.0)
 
-    # --- Modo FaceRig ------------------------------------------------------------------------------
+    # --- espacios de trabajo FaceRig y FaceRig Avanzado ------------------------------------------------
 
     def modo_activo(self):
+        """¿Se está dentro de un espacio de trabajo de FaceRig?"""
         return espacio_maya.activo()
 
-    def entrar_modo(self):
-        espacio_maya.entrar()
+    def entrar_modo(self, modo=None):
+        """Entra en el espacio de trabajo de ``modo`` (sencillo | avanzado; por defecto, el de los ajustes)
+        o cambia de uno a otro, y pone los visores del paso."""
+        espacio_maya.entrar(modo or self.ajustes["modo"])
         self.visores_paso(self.paso())
 
     def salir_modo(self):

@@ -27,10 +27,13 @@ def metodos_publicos(ruta, clase):
 
 
 class Base(unittest.TestCase):
+    MODO = "avanzado"  # la mayoría de pruebas recorren los seis pasos de Avanzado
+
     def setUp(self):
         from facerig.panel import PanelFaceRig
         self.carpeta = tempfile.mkdtemp()
         self.ajustes = Ajustes(self.carpeta)
+        self.ajustes["modo"] = self.MODO
         self.c = ControladorFalso(self.ajustes, os.path.join(self.carpeta, "poses.json"))
         self.p = PanelFaceRig(self.c)
         self.p.resize(430, 900)
@@ -65,14 +68,20 @@ class Panel(Base):
             self.p.ir_a(i)
             self.assertEqual(self.p.paginas.currentIndex(), i)
             self.assertEqual(self.c.paso(), i)
-        self.p.poner_modo("avanzado")
-        self.assertTrue(self.p.boton_visores.isVisibleTo(self.p))
-        self.assertFalse(self.ajustes["espacio_auto"])
+        self.assertEqual(self.p.vistas.currentIndex(), 1)
+        # fuera de un espacio de FaceRig, cambiar de modo no entra en ninguno
         self.p.poner_modo("sencillo")
-        self.assertFalse(self.p.boton_visores.isVisibleTo(self.p))
-        self.p.boton_modo.setChecked(True)
-        self.assertTrue(self.c.modo_activo())
-        self.p.boton_modo.setChecked(False)
+        self.assertEqual(self.p.vistas.currentIndex(), 0)
+        self.assertFalse(self.c.modo_activo())
+        # el botón de la cabecera entra en el espacio del modo; dentro, cambiar de modo cambia de espacio
+        self.p.boton_espacio.click()
+        self.assertEqual(self.c._modo, "sencillo")
+        self.assertEqual(self.p.boton_espacio.text(), "Salir")
+        self.p.selector_modo.botones["avanzado"].click()
+        self.assertEqual(self.c._modo, "avanzado")
+        self.assertEqual(self.ajustes["modo"], "avanzado")
+        self.assertEqual(self.p.vistas.currentIndex(), 1)
+        self.p.boton_espacio.click()
         self.assertFalse(self.c.modo_activo())
 
     def test_flujo_completo(self):
@@ -141,6 +150,76 @@ class Panel(Base):
         self.p.boton_volver.click()
         self.assertFalse(self.c.construido())
         self.assertTrue(self.p.boton_construir.isEnabled())
+
+
+class Normal(Base):
+    MODO = "sencillo"
+
+    def test_dos_clics_hasta_animar(self):
+        from facerig.i18n import t
+        p = self.p
+        self.assertEqual(p.vistas.currentIndex(), 0)
+        self.assertEqual(p.paginas_normal.currentIndex(), 0)
+        self.assertEqual(p.pasos_normal.habilitados, {0})
+        p.selector_plantilla.botones["cartoon"].click()
+        self.assertEqual(self.c.datos()["plantilla"], "cartoon")
+        p.boton_preparar.click()                       # clic 1: piezas, revisión, arreglos y guías
+        self.assertEqual(self.c.datos()["mallas"]["cabeza"], "CARA")
+        self.assertIn(("arreglar_todo",), self.c.llamadas)
+        self.assertTrue(self.c.hay_guias())
+        self.assertEqual(p.paginas_normal.currentIndex(), 1)
+        self.assertEqual(self.c.paso(), 1)
+        self.assertEqual(p.pasos_normal.hechos, {0})
+        textos = [l.text() for l in p.findChildren(QtWidgets.QLabel)]
+        self.assertTrue(any("guías en la cara" in x for x in textos))
+        p.interruptor_espejo.click()
+        self.assertFalse(self.ajustes["espejo_guias"])
+        self.assertFalse(p.check_espejo.isChecked())   # Avanzado al día
+        p.boton_construir_normal.click()               # clic 2: construir y comprobar
+        self.assertTrue(self.c.construido())
+        self.assertEqual(p.paginas_normal.currentIndex(), 2)
+        self.assertEqual(self.c.paso(), 5)
+        self.assertIn("1 aviso", p.estado_animar.text())
+        self.assertGreater(p.lista_poses_normal.count(), 10)
+        p._pose_normal(p.lista_poses_normal.item(0))
+        self.assertEqual(self.c.llamadas[-1][:2], ("pose", "alegria"))
+        self.assertTrue(self.c.llamadas[-1][4])         # «clave al soltar» viene encendido
+        p.boton_clave_normal.click()
+        self.assertEqual(p.mensaje.text(), t("claves_puestas", n=42))
+        p.interruptor_simetria.click()
+        self.assertTrue(p.picker.simetria and p.picker_normal.simetria and p.boton_simetria.isChecked())
+        p.grab()
+
+    def test_volver_a_guias_desde_animar(self):
+        self.c.detectar()
+        self.c.colocar_guias()
+        self.c.construir()
+        self.p.refrescar()
+        self.assertEqual(self.p.paginas_normal.currentIndex(), 2)
+        self.p._pregunta = lambda *a, **k: False
+        self.p._elegir_normal(1)
+        self.assertTrue(self.c.construido())
+        self.p._pregunta = lambda *a, **k: True
+        self.p._elegir_normal(1)
+        self.assertFalse(self.c.construido())
+        self.assertEqual(self.p.paginas_normal.currentIndex(), 1)
+
+    def test_sin_cabeza(self):
+        self.c.detectar = lambda: {}
+        self.p.boton_preparar.click()
+        self.assertFalse(self.c.hay_guias())
+        self.assertEqual(self.p.paginas_normal.currentIndex(), 0)
+
+    def test_kit_tactil_se_pinta(self):
+        from facerig import estilo
+        for w in (estilo.BotonPrincipal("Construir rig"), estilo.Interruptor("Simetría"),
+                  estilo.Pasos(("Uno", "Dos", "Tres")), estilo.Tarjeta(), estilo.Segmento((("a", "A"), ("b", "B")))):
+            w.resize(w.sizeHint().expandedTo(QtCore.QSize(200, 60)))
+            w.grab()
+            w.setEnabled(False)
+            w.grab()
+        b = estilo.BotonPrincipal("x")
+        self.assertGreaterEqual(b.sizeHint().height(), 48)
 
 
 class Expresiones(Base):
@@ -264,7 +343,7 @@ class Expresiones(Base):
         g.deleteLater()
         APP.processEvents()
         QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
-        self.assertEqual(self.p._pickers(), [self.p.picker])
+        self.assertEqual(self.p._pickers(), [self.p.picker, self.p.picker_normal])
         self.p.boton_simetria.setChecked(False)  # sin errores aunque el grande ya no exista
         self.p.elegir_zona(None)
 
