@@ -45,7 +45,8 @@ def claves_usadas():
     usadas |= {"pose_" + n for n in poses.INCLUIDAS}
     from facerig import picker
     from facerig.panel import ATRIBUTOS_BOCA, ATRIBUTOS_OJOS, ZONAS_PANEL
-    usadas |= {x for h in picker.TIRADORES for x in (h.nombre, h.eje_x, h.eje_y) if x}
+    usadas |= {x for h in picker.TIRADORES for x in (h.nombre, h.eje_x, h.eje_y, h.corto) if x}
+    usadas |= {clave for _, clave, _, _ in picker.TARJETAS} | {clave for clave, _ in picker.COLUMNAS}
     usadas |= {"lado_corto_L", "lado_corto_R"}
     from facerig import comprobaciones
     usadas |= {"arreglo_" + a for a in comprobaciones.ORDEN_ARREGLOS}
