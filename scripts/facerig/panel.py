@@ -417,9 +417,9 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.lista_poses_normal.setFlow(QtWidgets.QListView.LeftToRight)
         self.lista_poses_normal.setResizeMode(QtWidgets.QListView.Adjust)
         self.lista_poses_normal.setMovement(QtWidgets.QListView.Static)
-        self.lista_poses_normal.setIconSize(QtCore.QSize(36, 36))
-        self.lista_poses_normal.setGridSize(QtCore.QSize(82, 66))
-        self.lista_poses_normal.setFixedHeight(3 * 66 + 10)  # tres filas: que no la aplaste la tarjeta
+        self.lista_poses_normal.setIconSize(QtCore.QSize(32, 32))
+        self.lista_poses_normal.setGridSize(QtCore.QSize(74, 62))
+        self.lista_poses_normal.setFixedHeight(3 * 62 + 10)  # tres filas: que no la aplaste la tarjeta
         self.lista_poses_normal.setToolTip(t("n_poses_ayuda"))
         self.lista_poses_normal.itemClicked.connect(self._pose_normal)
         capa.addWidget(self.lista_poses_normal)
