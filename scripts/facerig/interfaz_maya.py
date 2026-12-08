@@ -23,7 +23,8 @@ COMANDOS = {
 }
 EVENTOS_ESCENA = ("SceneOpened", "NewSceneOpened")
 
-_estado = {"panel": None, "grande": None, "ajustes": None, "controlador": None, "trabajos": [], "pendiente": False}
+_estado = {"panel": None, "grande": None, "ajustes": None, "controlador": None, "trabajos": [], "pendiente": False,
+          "cambio": False}
 
 
 # --- objetos compartidos -----------------------------------------------------------------------------
@@ -71,6 +72,7 @@ def restaurar():
     padre.layout().addWidget(p)
     if grande() is not None:
         p.usar_grande(grande())
+    _mirar_espacio_luego()
 
 
 def mostrar(entrar=True):
@@ -107,6 +109,7 @@ def restaurar_expresiones():
     padre.layout().addWidget(g)
     if panel() is not None:
         panel().usar_grande(g)
+    _mirar_espacio_luego()
 
 
 def expresiones():
@@ -129,6 +132,7 @@ def al_cerrar_expresiones():
     if g is not None:
         g.picker.temporizador.stop()
     _estado["grande"] = None
+    _mirar_espacio_luego()
 
 
 def alternar():
@@ -149,10 +153,49 @@ def restablecer_espacios():
 
 
 def al_cerrar():
+    """Maya lo llama al cerrar el panel: con su botón o porque se elige otro espacio de trabajo en el menú de Maya.
+    Aquí no se cambia de espacio ni se tocan los visores (Maya 2027 se cuelga si se le pide cambiar de espacio
+    mientras él está cambiando): se para el panel y se mira luego dónde se ha quedado Maya."""
     p = panel()
     if p is not None:
-        p.cerrar()
+        p.cerrar(salir=False)
     _estado["panel"] = None
+    _mirar_espacio_luego()
+
+
+def _mirar_espacio_luego():
+    """Pone FaceRig de acuerdo con el espacio de Maya cuando Maya termine lo que está haciendo (una sola vez aunque
+    se pida varias: al cambiar de espacio, Maya cierra y abre los dos paneles de FaceRig seguidos)."""
+    if cmds.about(batch=True) or _estado["cambio"]:
+        return
+    _estado["cambio"] = True
+    cmds.evalDeferred(_mirar_espacio, lowestPriority=True)
+
+
+def _mirar_espacio():
+    """Después de que Maya abra o cierre los paneles de FaceRig.
+
+    * Maya está en «FaceRig» o «FaceRig Avanzado» (elegido en su menú de espacios) con el panel abierto: FaceRig
+      pasa a ese modo (vista Normal o Avanzada, visores del paso) sin volver a montar el espacio.
+    * Se ha cerrado el panel dentro de un espacio de FaceRig: se sale y se vuelve al espacio de antes.
+    * Maya está en otro espacio (elegido en su menú): se sale del modo FaceRig sin cambiar de espacio.
+    """
+    _estado["cambio"] = False
+    from facerig import espacio_maya
+    modo = espacio_maya.modo_del_espacio()
+    p = panel()
+    abierto = p is not None and cmds.workspaceControl(CONTROL, exists=True) and cmds.workspaceControl(
+        CONTROL, query=True, visible=True)
+    if modo is None or not abierto:
+        if espacio_maya.activo():
+            _con_errores(controlador().salir_modo)
+        if p is not None:
+            p.refrescar()
+        return
+    if espacio_maya.modo_actual() == modo and ajustes()["modo"] == modo:
+        return
+    _con_errores(controlador().entrar_modo, modo)
+    p.poner_modo(modo)
 
 
 def _refrescar():

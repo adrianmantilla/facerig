@@ -92,6 +92,15 @@ def modo_actual():
     return _estado["modo"] if activo() else None
 
 
+def modo_del_espacio(nombre=None):
+    """sencillo | avanzado si ``nombre`` (por defecto, el espacio en el que está Maya) es uno de FaceRig; si no, None."""
+    nombre = espacio_actual() if nombre is None else nombre
+    for modo, espacio in ESPACIOS.items():
+        if espacio == nombre:
+            return modo
+    return None
+
+
 def espacio_actual():
     try:
         return cmds.workspaceLayoutManager(query=True, current=True)
