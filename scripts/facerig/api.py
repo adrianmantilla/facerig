@@ -153,7 +153,8 @@ class Controlador(object):
         if que == "uv":
             reparar_maya.uv(cabeza)
             return
-        if self.construido() or (que not in ("historial", "congelar", "pivote", "normales")
+        # separar los labios y el interior de la boca no mueven la cara: valen con las guías ya puestas
+        if self.construido() or (que not in ("historial", "congelar", "pivote", "normales", "labios", "boca")
                                  and guias_maya.existen()):
             raise ErrorFaceRig("error_arreglar_con_rig")
         if que in ("historial", "congelar", "pivote"):
@@ -173,6 +174,12 @@ class Controlador(object):
             reparar_maya.simetria(cabeza)
         elif que == "ojos":
             reparar_maya.ojos(cabeza, self._mallas_ojos(mallas))
+        elif que == "labios":  # por las guías de la boca si ya están; si no, por las que pondría FaceRig
+            if guias_maya.existen():
+                pos = guias_maya.leer(False)
+            else:
+                pos = guias_maya.estimar(mallas, self.datos().get("plantilla") or "realista")[0]
+            reparar_maya.labios(cabeza, pos, self._ojos(mallas))
         elif que == "boca":
             interiores = [mallas.get(k) for k in ("dientes_sup", "dientes_inf", "lengua")]
             reparar_maya.boca(cabeza, [m for m in interiores if malla_maya.es_malla(m)], self._ojos(mallas))
@@ -415,7 +422,11 @@ class Controlador(object):
         med["hueco"] = datos.get("hueco", 0.0) if datos.get("boca") == "entreabierta" else 0.0
         puntos = malla_maya.puntos_base(cabeza)
         dientes = rig_maya.dientes_para_formas(datos["mallas"], cabeza, med["D"])
-        indices, deltas = formas.generar(nombre, puntos, pos, None, med, dientes)
+        lados = rig_maya.zonas_cabeza(datos["mallas"], cabeza, puntos, pos, med)
+        mandibula = None
+        if cmds.objExists(nombres.SKIN):  # con los pesos que tenga ahora (pueden estar pintados)
+            mandibula = rig_maya.leer_pesos(nombres.SKIN, cabeza).get(pesos.MANDIBULA)
+        indices, deltas = formas.generar(nombre, puntos, pos, None, med, dientes, formas.Zonas(lados, mandibula))
         formas_maya.escribir(nombre, indices, deltas)
         self._marcar(nombre, "partida")
 
@@ -465,9 +476,11 @@ class Controlador(object):
         con_orejas = pesos.oreja("L", 1) in infl
         pos = guias_maya.leer("lengua" in datos["modulos"], con_orejas)
         retoque = [r for r in controles.puntos_retoque(pos) if controles.joint_retoque(r[0], r[1]) in infl]
-        tabla = pesos.calcular(malla_maya.puntos_base(cabeza), pos,
+        puntos = malla_maya.puntos_base(cabeza)
+        lados = rig_maya.zonas_cabeza(datos["mallas"], cabeza, puntos, pos, plantillas.medidas(pos))
+        tabla = pesos.calcular(puntos, pos,
                                con_parpados=pesos.parpado("L", "sup") in infl, con_mandibula=pesos.MANDIBULA in infl,
-                               con_orejas=con_orejas, retoque=retoque)
+                               con_orejas=con_orejas, retoque=retoque, lados=lados)
         rig_maya.poner_pesos(nombres.SKIN, cabeza, tabla)
 
     def tamano_controles(self, valor):

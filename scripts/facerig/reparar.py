@@ -344,7 +344,7 @@ def reconocer(m, ojos=None):
     """
     ciclos = ciclos_borde(m, m.piel)
     listas = [[m.puntos[v] for v in c] for c in ciclos]
-    rasgos = comprobaciones.reconocer_bordes(listas, m.caja(), ojos)
+    rasgos = comprobaciones.reconocer_bordes(listas, m.caja(), ojos, m.puntos)
     return rasgos, ciclos, rasgos.pop("indices")
 
 

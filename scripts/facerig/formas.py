@@ -196,6 +196,22 @@ def zona_de(nombre):
     return buscar(nombre)[0].zona
 
 
+class Zonas(object):
+    """Lo que las formas saben de cada vértice de la cabeza: de qué labio es (``abajo``, de 0 a 1, de
+    ``zonas.Lados``), el peso de la mandíbula (de ``pesos.calcular``) y, si la malla tiene el borde de los
+    labios, la distancia por la piel a ese borde. Sin esto, las formas cortan por la altura de la boca."""
+
+    def __init__(self, lados, mandibula=None):
+        self.lados = lados
+        self.mandibula = mandibula
+        D, cx = lados.D, lados.cx
+        self.abajo = [lados.abajo(i, (0.015 + 0.045 * pesos.suave(0.6 * cx, 1.2 * cx, abs(p[0]))) * D, arriba=1.0)
+                      for i, p in enumerate(lados.puntos)]
+
+    def con_boca(self):
+        return self.lados.con_boca()
+
+
 def _centro(comp, lado, pos, med):
     centro = comp.centro
     if centro.startswith("O:"):  # el que llama ya ha cambiado de lado
@@ -215,7 +231,7 @@ def _centro(comp, lado, pos, med):
     return (p[0] + comp.desplazar[0] * D * s, p[1] + comp.desplazar[1] * D, p[2] + comp.desplazar[2] * D)
 
 
-def _componente(comp, lado, puntos, normales, pos, med, salida):
+def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None):
     D = med["D"]
     cx, cy, cz = _centro(comp, lado, pos, med)
     rx, ry, rz = (r * D for r in comp.radios)
@@ -228,13 +244,19 @@ def _componente(comp, lado, puntos, normales, pos, med, salida):
         q = ux * ux + uy * uy + uz * uz
         if q >= 1.0:
             continue
-        if comp.mascara == "sup" and p[1] < y_boca:
-            continue
-        if comp.mascara == "inf" and p[1] >= y_boca:
-            continue
         w = (1.0 - q) ** 2
+        if comp.mascara is not None:
+            if zonas is not None:
+                w *= zonas.abajo[i] if comp.mascara == "inf" else 1.0 - zonas.abajo[i]
+            elif (comp.mascara == "sup") != (p[1] >= y_boca):
+                continue
+            if w <= 0.0:
+                continue
         if comp.fuera_mandibula:
-            w *= 1.0 - pesos.peso_mandibula(p, pos, med)
+            if zonas is not None and zonas.mandibula is not None:
+                w *= 1.0 - zonas.mandibula[i]
+            else:
+                w *= 1.0 - pesos.peso_mandibula(p, pos, med)
         d = salida.get(i)
         if d is None:
             d = salida[i] = [0.0, 0.0, 0.0]
@@ -248,11 +270,28 @@ def _componente(comp, lado, puntos, normales, pos, med, salida):
             d[2] += n[2] * empuje * w
 
 
-def _cerrar_labios(puntos, med, salida):
+def _cerrar_labios(puntos, med, salida, zonas=None):
+    """Junta los labios: cada uno va hasta la mitad del hueco. Con el borde de los labios medido en la
+    malla (``zonas``), el hueco de cada punto de la boca es el suyo (no el del centro), así que se tocan a
+    lo largo de toda la boca, y cada vértice se mueve con su labio aunque esté por encima o por debajo de la
+    línea."""
     hueco = med.get("hueco", 0.0)
     if hueco <= 0.0:
         return
     D = med["D"]
+    if zonas is not None and zonas.con_boca():
+        mapa = zonas.lados.mapa
+        alcance = 0.3 * D
+        for i, p in enumerate(puntos):
+            d = mapa.borde_boca(i)
+            if d is None or d >= alcance:
+                continue
+            h = mapa.hueco(p[0])
+            if h <= 0.0:
+                continue
+            w = (1.0 - (d / alcance) ** 2) ** 2
+            salida[i] = [0.0, (2.0 * zonas.abajo[i] - 1.0) * h / 2.0 * w, 0.0]
+        return
     cx = max(med["ancho_boca"] / 2.0, 1e-3) * 1.2
     alto = 0.3 * D
     y_boca, z_boca = med["y_boca"], med["z_boca"]
@@ -338,27 +377,28 @@ class Dientes(object):
             d[2] += mas
 
 
-def generar(nombre, puntos, pos, normales=None, med=None, dientes=None):
+def generar(nombre, puntos, pos, normales=None, med=None, dientes=None, zonas=None):
     """Forma de partida: ``(indices, deltas)`` solo de los vértices que se mueven.
 
-    Con ``dientes`` (un :class:`Dientes`), las formas de la boca no dejan la piel por detrás de ellos.
+    Con ``dientes`` (un :class:`Dientes`), las formas de la boca no dejan la piel por detrás de ellos. Con
+    ``zonas`` (un :class:`Zonas`), las que son solo de un labio lo saben por la piel, no por la altura.
     """
     forma, lado = buscar(nombre)
     med = dict(med or plantillas.medidas(pos))
     salida = {}
     if forma.base == "cerrar_labios":
-        _cerrar_labios(puntos, med, salida)
+        _cerrar_labios(puntos, med, salida, zonas)
     else:
         lados = (lado,) if forma.lateral else None
         for comp in forma.componentes:
             if lados is not None:
                 lado_comp = nombres.espejo("x_" + lado)[-1] if comp.centro.startswith("O:") else lado
-                _componente(comp, lado_comp, puntos, normales, pos, med, salida)
+                _componente(comp, lado_comp, puntos, normales, pos, med, salida, zonas)
             elif comp.centro.startswith("C:"):
-                _componente(comp, "C", puntos, normales, pos, med, salida)
+                _componente(comp, "C", puntos, normales, pos, med, salida, zonas)
             else:  # componente lateral de una forma de centro: a los dos lados
                 for l in nombres.LADOS:
-                    _componente(comp, l, puntos, normales, pos, med, salida)
+                    _componente(comp, l, puntos, normales, pos, med, salida, zonas)
     if dientes is not None and forma.zona == "boca" and forma.modulo != "mandibula":
         dientes.apartar(salida, puntos)
     indices = sorted(i for i, d in salida.items() if abs(d[0]) + abs(d[1]) + abs(d[2]) > 1e-7)
@@ -390,17 +430,45 @@ def pupila(puntos, centro, cantidad, angulo=40.0):
     return indices, deltas
 
 
+def apertura_suelta(pos, med):
+    """Apertura de la mandíbula (en unidades del control, 0 a 1) a la que «Cerrar labios» ya no hace falta:
+    cuando la mandíbula ha bajado el labio de abajo lo que medía el hueco entre los labios. None sin hueco."""
+    hueco = med.get("hueco", 0.0)
+    if hueco <= 0.0:
+        return None
+    piv, lab = pos["L_mandibula"], pos["C_labio_inf"]
+    ry, rz = lab[1] - piv[1], lab[2] - piv[2]
+
+    def baja(t):
+        a = math.radians(controles.ANGULO_MANDIBULA * t)
+        return ry - (ry * math.cos(a) - rz * math.sin(a))
+
+    if baja(1.0) <= hueco:
+        return 1.0
+    lo, hi = 0.0, 1.0
+    for _ in range(40):
+        mid = (lo + hi) / 2.0
+        if baja(mid) < hueco:
+            lo = mid
+        else:
+            hi = mid
+    return max(hi, 0.05)
+
+
 def _suave(e0, e1, x):
     return pesos.suave(e0, e1, x)
 
 
-def pegar_labios(puntos, pos, med, banda, n=N_PEGAR):
+def pegar_labios(puntos, pos, med, banda, n=N_PEGAR, zonas=None):
     """Forma de una franja de labios pegajosos: ``(indices, deltas)``.
 
     Con la mandíbula abierta a ``APERTURA_PEGAR``, cada labio va hasta la mitad del hueco que
     abre la mandíbula, así que se tocan. Los deltas van antes del skin: se corrigen con el giro
-    de la mandíbula para que, ya deformados, caigan donde deben.
+    de la mandíbula para que, ya deformados, caigan donde deben. Con ``zonas`` (y su peso de la
+    mandíbula), la pareja de cada vértice en el otro labio se busca por la piel.
     """
+    mand = zonas.mandibula if zonas is not None else None
+    mapa = zonas.lados.mapa if zonas is not None and zonas.con_boca() else None
     D = med["D"]
     y_boca, z_boca = med["y_boca"], med["z_boca"]
     cx = max(med["ancho_boca"] / 2.0, 1e-3)
@@ -422,12 +490,21 @@ def pegar_labios(puntos, pos, med, banda, n=N_PEGAR):
             franja = 1.0
         if franja <= 0.0:
             continue
-        cerca = 1.0 - _suave(0.0, 0.3 * D, abs(y - y_boca) - medio_hueco)
+        if mapa is not None:
+            d = mapa.borde_boca(i)
+            cerca = 0.0 if d is None else 1.0 - _suave(0.0, 0.3 * D, d)
+        else:
+            cerca = 1.0 - _suave(0.0, 0.3 * D, abs(y - y_boca) - medio_hueco)
         f = franja * cerca * (1.0 - _suave(0.9, 1.15, u))
         if f <= 1e-4:
             continue
-        w = pesos.peso_mandibula(p, pos, med)
-        wp = pesos.peso_mandibula((x, 2.0 * y_boca - y, z), pos, med)  # el punto del otro labio
+        if mand is not None:
+            w = mand[i]
+            j = zonas.lados.pareja(i)
+            wp = mand[j] if j is not None else pesos.peso_mandibula((x, 2.0 * y_boca - y, z), pos, med)
+        else:
+            w = pesos.peso_mandibula(p, pos, med)
+            wp = pesos.peso_mandibula((x, 2.0 * y_boca - y, z), pos, med)  # el punto del otro labio
         if abs(wp - w) < 1e-4:
             continue
         # cuánto abre la mandíbula en la línea de la boca

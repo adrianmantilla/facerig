@@ -13,12 +13,16 @@ La cara se reparte entre cuatro tipos de influencia:
 * Capa de retoque (si la hay): un joint por punto, que se queda con la piel de su alrededor
   (quitándosela a los demás en proporción).
 
+Junto a los labios y los párpados no se corta por la altura: con ``zonas.Lados`` (y su ``zonas.Mapa``)
+cada vértice sabe, por la piel, si es del labio de arriba o del de abajo, del párpado de arriba o del de
+abajo. Así sirve igual para una boca recta, una que se curva o un labio de arriba que cuelga.
+
 El resultado es un punto de partida razonable: se afina después pintando pesos en Maya.
 """
 
 import math
 
-from facerig import controles, nombres, plantillas
+from facerig import controles, nombres, plantillas, zonas
 
 CABEZA = "C_cabeza_jnt"
 MANDIBULA = "C_mandibula_jnt"
@@ -48,29 +52,30 @@ def influencias(con_parpados=True, con_mandibula=True, con_orejas=False, retoque
     return salida
 
 
-def suave(e0, e1, x):
-    """Paso suave de 0 (en e0) a 1 (en e1). Sirve también con e0 > e1."""
-    if e0 == e1:
-        return 1.0 if x >= e1 else 0.0
-    t = (x - e0) / (e1 - e0)
-    t = 0.0 if t < 0 else (1.0 if t > 1 else t)
-    return t * t * (3.0 - 2.0 * t)
+suave = zonas.suave
+
+
+def banda_mandibula(x, D, cx):
+    """Ancho de la transición labio de arriba / de abajo: seca junto a los labios y más abierta hacia las
+    mejillas."""
+    lateral = suave(0.6 * cx, 1.4 * cx, abs(x))
+    return 0.03 * D + lateral * 0.35 * D
 
 
 def _distancia(a, b):
     return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
 
 
-def peso_mandibula(p, pos, med):
+def peso_mandibula(p, pos, med, fy=None):
+    """Peso de la mandíbula en un punto. ``fy``: cuánto va del lado del labio de abajo (de
+    ``zonas.Lados.abajo``); sin él, se corta por la altura de la boca."""
     D = med["D"]
     x, y, z = p
     ax = abs(x)
-    cx = max(med["ancho_boca"] / 2.0, 1e-3)
     y_boca = med["y_boca"]
-    # corte seco junto a los labios, más abierto hacia las mejillas
-    lateral = suave(0.6 * cx, 1.4 * cx, ax)
-    banda = 0.03 * D + lateral * 0.35 * D
-    fy = suave(y_boca + 0.25 * banda, y_boca - banda, y)
+    if fy is None:
+        banda = banda_mandibula(x, D, max(med["ancho_boca"] / 2.0, 1e-3))
+        fy = suave(y_boca + 0.25 * banda, y_boca - banda, y)
     # línea mandíbula-mentón: por debajo es cuello y va con la cabeza
     pivote = pos["L_mandibula"]
     xp, zp = abs(pivote[0]), pivote[2]
@@ -88,18 +93,25 @@ def peso_mandibula(p, pos, med):
     return fy * fl * fz * fx
 
 
-def pesos_parpado(p, pos, med, lado):
+def radio_parpado(pos, lado):
     ojo = pos[lado + "_ojo"]
-    sup, inf = pos[lado + "_parpado_sup"], pos[lado + "_parpado_inf"]
-    r = max(_distancia(sup, ojo), _distancia(inf, ojo), 1e-3)
+    return max(_distancia(pos[lado + "_parpado_sup"], ojo), _distancia(pos[lado + "_parpado_inf"], ojo), 1e-3)
+
+
+def pesos_parpado(p, pos, med, lado, arriba=None):
+    """(peso del párpado de arriba, del de abajo). ``arriba``: cuánto va con el de arriba (de
+    ``zonas.Lados.arriba_ojo``); sin él, se corta a media altura entre las guías de los párpados."""
+    ojo = pos[lado + "_ojo"]
+    r = radio_parpado(pos, lado)
     if p[2] < ojo[2] - 0.2 * r:
         return 0.0, 0.0
     fr = suave(1.75 * r, 1.05 * r, _distancia(p, ojo))
     if fr <= 0.0:
         return 0.0, 0.0
     fh = suave(1.5 * r, 1.1 * r, abs(p[0] - ojo[0]))
-    corte = (sup[1] + inf[1]) / 2.0
-    arriba = suave(corte - 0.2 * r, corte + 0.2 * r, p[1])
+    if arriba is None:
+        corte = (pos[lado + "_parpado_sup"][1] + pos[lado + "_parpado_inf"][1]) / 2.0
+        arriba = suave(corte - 0.2 * r, corte + 0.2 * r, p[1])
     return fr * fh * arriba, fr * fh * (1.0 - arriba) * 0.85
 
 
@@ -125,10 +137,13 @@ def pesos_oreja(p, pos, med, lado):
     return w * (1.0 - arriba), w * arriba
 
 
-def pesos_retoque(p, pos, med, retoque):
-    """``{joint: peso}`` de la capa de retoque en un punto (suma ≤ 1)."""
+def pesos_retoque(p, pos, med, retoque, abajo=None):
+    """``{joint: peso}`` de la capa de retoque en un punto (suma ≤ 1). ``abajo``: cuánto es del labio de
+    abajo (sin él, por la altura de la boca)."""
     D = med["D"]
     y_boca = med["y_boca"]
+    if abajo is None:
+        abajo = 1.0 - suave(y_boca - 0.02 * D, y_boca + 0.02 * D, p[1])
     salida = {}
     for lado, sitio, c, _, _ in retoque:
         r = controles.RADIO_RETOQUE[sitio] * D
@@ -137,9 +152,9 @@ def pesos_retoque(p, pos, med, retoque):
             continue
         w = (1.0 - (d / r) ** 2) ** 2
         if sitio == "labio_sup":
-            w *= suave(y_boca - 0.02 * D, y_boca + 0.02 * D, p[1])
+            w *= 1.0 - abajo
         elif sitio == "labio_inf":
-            w *= 1.0 - suave(y_boca - 0.02 * D, y_boca + 0.02 * D, p[1])
+            w *= abajo
         if w > 0.0:
             salida[controles.joint_retoque(lado, sitio)] = w
     total = sum(salida.values())
@@ -148,18 +163,27 @@ def pesos_retoque(p, pos, med, retoque):
     return salida
 
 
-def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=False, retoque=()):
-    """Pesos de la cabeza: ``{influencia: [peso por vértice]}``, normalizados a 1 por vértice."""
+def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=False, retoque=(), lados=None):
+    """Pesos de la cabeza: ``{influencia: [peso por vértice]}``, normalizados a 1 por vértice.
+
+    ``lados``: un ``zonas.Lados`` de esa malla (con su ``zonas.Mapa``, si se tiene la malla entera); sin él
+    se usa la línea curva de la boca sacada de las guías."""
     med = plantillas.medidas(pos)
+    D = med["D"]
+    if lados is None:
+        lados = zonas.Lados(puntos, pos, med)
+    radios = {lado: radio_parpado(pos, lado) for lado in ("L", "R")} if con_parpados else {}
     lista = influencias(con_parpados, con_mandibula, con_orejas, retoque)
     salida = {n: [0.0] * len(puntos) for n in lista}
     for i, p in enumerate(puntos):
         valores = {}
         if con_mandibula:
-            valores[MANDIBULA] = peso_mandibula(p, pos, med)
+            fy = lados.abajo(i, banda_mandibula(p[0], D, lados.cx))
+            valores[MANDIBULA] = peso_mandibula(p, pos, med, fy)
         if con_parpados:
             for lado in ("L", "R"):
-                s, f = pesos_parpado(p, pos, med, lado)
+                arriba = lados.arriba_ojo(lado, i, 0.2 * radios[lado])
+                s, f = pesos_parpado(p, pos, med, lado, arriba)
                 valores[parpado(lado, "sup")] = s
                 valores[parpado(lado, "inf")] = f
         if con_orejas:
@@ -173,7 +197,7 @@ def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=Fals
             total = 1.0
         valores[CABEZA] = 1.0 - total
         if retoque:  # el retoque se queda con su parte y el resto baja en proporción
-            extra = pesos_retoque(p, pos, med, retoque)
+            extra = pesos_retoque(p, pos, med, retoque, lados.abajo(i, 0.02 * D, arriba=1.0))
             quita = sum(extra.values())
             if quita > 0.0:
                 valores = {k: v * (1.0 - quita) for k, v in valores.items()}

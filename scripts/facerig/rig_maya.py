@@ -11,7 +11,7 @@ import maya.api.OpenMaya as om
 import maya.api.OpenMayaAnim as oma
 from maya import cmds
 
-from facerig import controles, escena, formas, formas_maya, guias_maya, malla_maya, nombres, pesos, plantillas
+from facerig import controles, escena, formas, formas_maya, guias_maya, malla_maya, nombres, pesos, plantillas, zonas
 from facerig.errores import ErrorFaceRig
 
 PIEL = "facerig_piel_GRP"
@@ -199,13 +199,19 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
             _etiquetar(j)
         cmds.setAttr(rig + ".visibility", 0)
 
+        # zonas por la piel y pesos (las formas los usan: de qué labio es cada vértice, qué va con la mandíbula)
+        lados = zonas_cabeza(mallas, cabeza, puntos, pos, med)
+        tabla = pesos.calcular(puntos, pos, con_parpados=bool(ojos_j), con_mandibula=bool(jm),
+                               con_orejas=bool(orejas_j), retoque=retoque, lados=lados)
+        en_zonas = formas.Zonas(lados, tabla.get(pesos.MANDIBULA))
+
         # formas (antes que el skin)
         lista = formas.lista(modulos, cerrar_labios=med["hueco"] > 0)
         bs = formas_maya.crear(cabeza)
         estados = {}
         dientes = dientes_para_formas(mallas, cabeza, D)
         for nombre in lista:
-            indices, deltas = formas.generar(nombre, puntos, pos, normales, med, dientes)
+            indices, deltas = formas.generar(nombre, puntos, pos, normales, med, dientes, en_zonas)
             if respaldo and nombre in respaldo.get("formas", {}):
                 indices, deltas = respaldo["formas"][nombre]["i"], [tuple(d) for d in respaldo["formas"][nombre]["d"]]
                 estados[nombre] = respaldo.get("estados", {}).get(nombre, "esculpida")
@@ -215,7 +221,7 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         pegajosos = controles.con_labios_pegajosos(modulos)
         if pegajosos:  # franjas de labios pegajosos (las mueve la mandíbula, no se esculpen)
             for banda in range(1, formas.N_PEGAR + 1):
-                indices, deltas = formas.pegar_labios(puntos, pos, med, banda)
+                indices, deltas = formas.pegar_labios(puntos, pos, med, banda, zonas=en_zonas)
                 formas_maya.anadir(cabeza, formas.nombre_pegar(banda), indices, deltas, bs)
 
         # skin de la cabeza
@@ -231,8 +237,6 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         influencias.extend(controles.joint_retoque(r[0], r[1]) for r in retoque)
         skin = cmds.skinCluster(influencias, malla_maya.transform_de(cabeza), name=nombres.SKIN, toSelectedBones=True,
                                 maximumInfluences=4, normalizeWeights=1, bindMethod=0, obeyMaxInfluences=False)[0]
-        tabla = pesos.calcular(puntos, pos, con_parpados=bool(ojos_j), con_mandibula=bool(jm),
-                               con_orejas=bool(orejas_j), retoque=retoque)
         if respaldo and respaldo.get("pesos"):
             for inf, valores in respaldo["pesos"].items():
                 if inf in tabla and len(valores) == len(puntos):
@@ -286,8 +290,10 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
             for lado in ojos_j:
                 _conectar_pupila_y_tamano(lado, ojos_j[lado])
             _estirar(mallas, jc, pos, med)
+        suelta = formas.apertura_suelta(pos, med) if jm and cmds.objExists("C_mandibula_CTRL") else None
         for forma_, lista_c in controles.conductores(lista).items():
-            _conectar_forma(bs, forma_, [c for c in lista_c if cmds.objExists(c[0])])
+            _conectar_forma(bs, forma_, [c for c in lista_c if cmds.objExists(c[0])],
+                            suelta if forma_ == "cerrar_labios" else None)
         if pegajosos:
             _conectar_pegajosos(bs)
 
@@ -345,6 +351,29 @@ def leer_pesos(skin, malla):
     valores, num = fn.getWeights(d, obj)
     nombres_inf = [p.partialPathName() for p in fn.influenceObjects()]
     return {nombre: [valores[i * num + k] for i in range(n)] for k, nombre in enumerate(nombres_inf)}
+
+
+def ojos_de(mallas):
+    """``{"L": (centro, radio), ...}`` de las mallas de los ojos que haya."""
+    ojos = {}
+    for clave in ("ojo_L", "ojo_R"):
+        m = mallas.get(clave)
+        if malla_maya.es_malla(m):
+            centro, radio = malla_maya.centro_y_radio(m)
+            ojos["L" if centro[0] >= 0 else "R"] = (centro, radio)
+    return ojos
+
+
+def zonas_cabeza(mallas, cabeza, puntos, pos, med):
+    """``zonas.Lados`` de la cabeza (con su mapa por la piel) sobre ``puntos`` (los de reposo, en el orden
+    de la malla). Si algo falla al medir, se queda con la línea de la boca sacada de las guías."""
+    try:
+        m = malla_maya.leer(cabeza, con_uv=False)
+        m.puntos = [tuple(p) for p in puntos]
+        mapa = zonas.Mapa(m, ojos_de(mallas))
+    except Exception:  # noqa: BLE001 - sin mapa, los pesos siguen siendo los de siempre
+        mapa = None
+    return zonas.Lados(puntos, pos, med, mapa)
 
 
 def dientes_para_formas(mallas, cabeza, D):
@@ -720,7 +749,10 @@ def _conectar_pegajosos(bs, ctrl="C_boca_CTRL"):
         cmds.connectAttr(peso + ".output", formas_maya.peso(formas.nombre_pegar(banda), bs))
 
 
-def _conectar_forma(bs, forma_, conductores):
+def _conectar_forma(bs, forma_, conductores, suelta=None):
+    """Peso de la forma = suma de sus conductores (0 a 1). Con ``suelta`` (apertura de la mandíbula, en
+    unidades del control), la forma se apaga al abrir la boca hasta esa apertura: así «Cerrar labios» junta
+    los labios en reposo y los deja como están modelados con la boca abierta."""
     if not conductores:
         return
     pma = _nodo("plusMinusAverage", forma_ + "_suma")
@@ -732,7 +764,24 @@ def _conectar_forma(bs, forma_, conductores):
     cl = _nodo("clamp", forma_ + "_clamp")
     cmds.setAttr(cl + ".maxR", 1.0)
     cmds.connectAttr(pma + ".output1D", cl + ".inputR")
-    cmds.connectAttr(cl + ".outputR", formas_maya.peso(forma_, bs))
+    if not suelta:
+        cmds.connectAttr(cl + ".outputR", formas_maya.peso(forma_, bs))
+        return
+    neg = _nodo("multDoubleLinear", forma_ + "_apertura_mdl")
+    cmds.connectAttr("C_mandibula_CTRL.translateY", neg + ".input1")
+    cmds.setAttr(neg + ".input2", -1.0)
+    rv = _nodo("remapValue", forma_ + "_suelta_rv")
+    cmds.connectAttr(neg + ".output", rv + ".inputValue")
+    cmds.setAttr(rv + ".inputMin", 0.0)
+    cmds.setAttr(rv + ".inputMax", float(suelta))
+    cmds.setAttr(rv + ".outputMin", 1.0)
+    cmds.setAttr(rv + ".outputMax", 0.0)
+    for j in (0, 1):
+        cmds.setAttr("{}.value[{}].value_Interp".format(rv, j), 2)  # suave
+    mdl = _nodo("multDoubleLinear", forma_ + "_suelta_mdl")
+    cmds.connectAttr(cl + ".outputR", mdl + ".input1")
+    cmds.connectAttr(rv + ".outValue", mdl + ".input2")
+    cmds.connectAttr(mdl + ".output", formas_maya.peso(forma_, bs))
 
 
 def _crear_conjuntos(definidos):

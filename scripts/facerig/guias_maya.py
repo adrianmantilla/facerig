@@ -165,7 +165,8 @@ def rasgos(mallas):
         if m and cmds.objExists(m):
             centro, radio = malla_maya.centro_y_radio(m)
             ojos["L" if centro[0] >= 0 else "R"] = (centro, radio)
-    bordes = comprobaciones.reconocer_bordes(malla_maya.bucles_borde(cabeza), c, ojos)
+    puntos = malla_maya.puntos(cabeza)
+    bordes = comprobaciones.reconocer_bordes(malla_maya.bucles_borde(cabeza), c, ojos, puntos)
     salida = {"caja": c, "ojos": ojos, "boca": bordes["boca"]}
     parpados = {lado: {"sup": b["sup"], "inf": b["inf"]} for lado, b in bordes["parpados"].items()}
     if "L" not in parpados and "R" in parpados:
@@ -182,7 +183,6 @@ def rasgos(mallas):
     lengua = mallas.get("lengua")
     if lengua and cmds.objExists(lengua):
         salida["lengua"] = malla_maya.caja(lengua)
-    puntos = malla_maya.puntos(cabeza)
     D = max(y_ojo - y_boca, 1e-3)
     menton = plantillas.buscar_menton(puntos, y_boca, D)
     if menton:

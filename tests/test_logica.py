@@ -410,7 +410,13 @@ class Comprobaciones(unittest.TestCase):
                  "bordes": {"boca": None}, "ojos": sintetica.rasgos()["ojos"]}
         res = comprobaciones.revisar(datos)
         self.assertFalse(comprobaciones.bloquea(res))
-        self.assertTrue(all(r.estado == "bien" for r in res), [r for r in res if r.estado != "bien"])
+        # sin borde de los labios: solo avisa de que están unidos (y propone separarlos)
+        avisos = [r for r in res if r.estado != "bien"]
+        self.assertEqual([(r.clave, r.arreglo) for r in avisos], [("chk_labios", "labios")])
+        self.assertEqual(comprobaciones.pendientes(res), ["labios"])
+        datos["bordes"] = {"boca": {"hueco": 0.3}}
+        datos["boca_interior"] = True
+        self.assertTrue(all(r.estado == "bien" for r in comprobaciones.revisar(datos)))
         datos["ojos"] = {"L": ((2.8, 13.5, -5.0), 1.0)}
         self.assertTrue(comprobaciones.bloquea(comprobaciones.revisar(datos)))
         self.assertTrue(comprobaciones.bloquea(comprobaciones.revisar({"es_malla": False})))

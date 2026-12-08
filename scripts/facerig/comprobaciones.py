@@ -29,7 +29,26 @@ def _medir(pts):
     return c, ancho, alto
 
 
-def reconocer_bordes(bordes, caja, ojos=None):
+def _frente(puntos, caja):
+    """``(x, y) -> z`` de lo más adelantado de la cabeza cerca de la línea media a esa altura (o None)."""
+    (x0, y0, _), (x1, y1, _) = caja
+    paso = max((y1 - y0) / 60.0, 1e-6)
+    franja = 0.08 * (x1 - x0)
+    tabla = {}
+    for x, y, z in puntos:
+        if abs(x) <= franja:
+            k = int(math.floor(y / paso))
+            if z > tabla.get(k, -1e30):
+                tabla[k] = z
+
+    def z_en(y):
+        k = int(math.floor(y / paso))
+        zs = [tabla[j] for j in (k - 1, k, k + 1) if j in tabla]
+        return max(zs) if zs else None
+    return z_en
+
+
+def reconocer_bordes(bordes, caja, ojos=None, puntos=None):
     """Reconoce entre los bordes abiertos la boca, los párpados y el cuello.
 
     ``bordes`` es una lista de listas de puntos (un bucle cada una).
@@ -37,6 +56,9 @@ def reconocer_bordes(bordes, caja, ojos=None):
     "agujeros": [puntos], "indices": {...}}``; ``indices`` dice la posición en ``bordes`` de cada cosa
     (``"boca"``, ``"cuello"``, ``"L"``, ``"R"`` y la lista ``"agujeros"``). Los agujeros son los bordes pequeños que no son nada de lo anterior
     (mallas generadas o escaneadas suelen traerlos); no cuentan para la boca ni los párpados.
+
+    Con ``puntos`` (los de la cabeza), la boca tiene que estar delante, en la cara: un agujero metido
+    dentro de la cabeza no es el borde de los labios aunque esté a su altura.
     """
     (x0, y0, z0), (x1, y1, z1) = caja
     ancho = max(x1 - x0, 1e-6)
@@ -66,6 +88,14 @@ def reconocer_bordes(bordes, caja, ojos=None):
         y_ojos = sum(c[1] for c, _ in ojos.values()) / len(ojos)
     # boca: el borde central más ancho por delante y por debajo de los ojos
     candidatas = [b for b in centrales if b[0][2] > zc and (y_ojos is None or b[0][1] < y_ojos)]
+    if puntos is not None and candidatas:
+        z_en = _frente(puntos, caja)
+        fondo = max(z1 - z0, 1e-6)
+
+        def delante(b):
+            z_cara = z_en(b[0][1])
+            return z_cara is None or max(p[2] for p in b[1]) >= z_cara - 0.12 * fondo
+        candidatas = [b for b in candidatas if delante(b)]
     if candidatas:
         elegido = max(candidatas, key=lambda b: (b[2], b[0][2]))
         usados.append(elegido)
@@ -79,8 +109,8 @@ def reconocer_bordes(bordes, caja, ojos=None):
         abajo = min(medio, key=lambda p: p[1])
         salida["boca"] = {"izq": izq, "der": der, "arriba": arriba, "abajo": abajo,
                           "hueco": max(arriba[1] - abajo[1], 0.0)}
-    # párpados: con el ojo conocido, el borde que lo rodea (centro cerca del ojo visto de frente y de un
-    # tamaño parecido); sin él, el borde lateral más adelantado a la altura de los ojos
+    # párpados: con el ojo conocido, el borde que lo rodea (centro cerca del ojo visto de frente, de un
+    # tamaño parecido y el más ancho de esos); sin él, el borde lateral más adelantado a la altura de los ojos
     for lado in ("L", "R"):
         signo = 1.0 if lado == "L" else -1.0
         del_lado = [b for b in laterales if b[0][0] * signo > 0 and b[0][2] > zc]
@@ -89,7 +119,8 @@ def reconocer_bordes(bordes, caja, ojos=None):
             (ox, oy, _), r = ojo
             cerca = [b for b in del_lado if math.hypot(b[0][0] - ox, b[0][1] - oy) < 1.2 * r
                      and b[2] >= 0.6 * r]
-            elegido = min(cerca, key=lambda b: math.hypot(b[0][0] - ox, b[0][1] - oy)) if cerca else None
+            # el más ancho: los agujeritos de la piel del párpado también quedan cerca del centro del ojo
+            elegido = max(cerca, key=lambda b: (b[2], -math.hypot(b[0][0] - ox, b[0][1] - oy))) if cerca else None
         else:
             cerca = [b for b in del_lado if y_ojos is None or abs(b[0][1] - y_ojos) <= 0.15 * ancho]
             elegido = max(cerca, key=lambda b: b[0][2]) if cerca else None
@@ -176,14 +207,14 @@ def revisar(datos):
         res.append(_r("chk_boca_entreabierta", BIEN, hueco=round(boca["hueco"], 2)))
         res.append(_r("chk_boca_interior", BIEN) if datos.get("boca_interior")
                    else _r("chk_boca_interior", AVISO, "boca"))
-    else:
-        res.append(_r("chk_boca_cerrada", BIEN))
+    else:  # sin borde de los labios: la piel pasa de un labio al otro
+        res.append(_r("chk_labios", AVISO, "labios"))
     return res
 
 
 # en qué orden se arreglan (lo de antes deja la malla lista para lo de después)
-ORDEN_ARREGLOS = ("historial", "congelar", "pivote", "escala", "normales", "agujeros", "simetria", "ojos", "boca",
-                  "uv")
+ORDEN_ARREGLOS = ("historial", "congelar", "pivote", "escala", "normales", "agujeros", "simetria", "ojos", "labios",
+                  "boca", "uv")
 
 
 def pendientes(resultados):
