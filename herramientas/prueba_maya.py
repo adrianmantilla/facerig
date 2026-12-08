@@ -44,8 +44,9 @@ def seccion(texto):
 
 
 def cabeza_de_prueba(cmds):
-    """Cabeza sencilla: esfera aplastada con dos ojos (boca cerrada)."""
-    cabeza = cmds.polySphere(name="cabeza_geo", radius=1, subdivisionsAxis=48, subdivisionsHeight=40)[0]
+    """Cabeza sencilla: esfera aplastada con dos ojos (boca cerrada). Con tantos vértices como una cabeza de
+    verdad (unos 7.500): con menos, los controles pequeños (aleta, retoque) no tienen piel que mover."""
+    cabeza = cmds.polySphere(name="cabeza_geo", radius=1, subdivisionsAxis=96, subdivisionsHeight=80)[0]
     cmds.xform(cabeza, scale=(8, 11, 9), translation=(0, 11, 0))
     cmds.makeIdentity(cabeza, apply=True, translate=True, rotate=True, scale=True)
     cmds.delete(cabeza, constructionHistory=True)
