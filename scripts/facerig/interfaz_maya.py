@@ -77,7 +77,14 @@ def restaurar():
 
 def mostrar(entrar=True):
     """Abre el panel de FaceRig. Con ``entrar``, pasa además al espacio de trabajo de FaceRig (el de Normal o
-    el de Avanzado, según los ajustes): así se abre desde el menú y el estante."""
+    el de Avanzado, según los ajustes): así se abre desde el menú y el estante.
+
+    Primero se monta el espacio (que ya abre el panel dentro) y luego se abre el panel si aún falta: abrirlo antes
+    haría que Maya lo cerrara al cambiar de espacio y hubiera que abrirlo otra vez."""
+    if entrar and not cmds.about(batch=True):
+        from facerig import espacio_maya
+        if not espacio_maya.activo():
+            _con_errores(controlador().entrar_modo)
     if not (cmds.workspaceControl(CONTROL, exists=True) and panel() is not None):
         if cmds.workspaceControl(CONTROL, exists=True):
             cmds.deleteUI(CONTROL)
@@ -87,10 +94,6 @@ def mostrar(entrar=True):
                               closeCommand="import facerig.interfaz_maya as m\nm.al_cerrar()")
     else:
         cmds.workspaceControl(CONTROL, edit=True, restore=True, visible=True)
-    if entrar and not cmds.about(batch=True):
-        from facerig import espacio_maya
-        if not espacio_maya.activo():
-            _con_errores(controlador().entrar_modo)
     if panel() is not None:
         panel().refrescar()
     return panel()

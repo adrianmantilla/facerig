@@ -1,7 +1,7 @@
 """Espacios de trabajo de FaceRig: «FaceRig» (Normal) y «FaceRig Avanzado».
 
 Son espacios de trabajo de Maya de verdad (salen en su menú de espacios): se montan sobre el espacio
-clásico de Maya (panel de FaceRig a la izquierda del visor; en Avanzado, además, el panel de expresiones
+de partida de Maya (panel de FaceRig a la izquierda del visor; en Avanzado, además, el panel de expresiones
 y el Channel Box a la derecha) y se guardan con ``workspaceLayoutManager``.
 
 Dentro del espacio, los visores cambian según el paso (``paso``). Al entrar se guarda el espacio
@@ -19,7 +19,8 @@ from facerig import nombres
 OPCION = "facerig_espacio_guardado"
 OPCION_ANTERIOR = "facerig_espacio_anterior"
 ESPACIOS = {"sencillo": "FaceRig", "avanzado": "FaceRig Avanzado"}
-BASE = "Maya Classic"
+# El espacio de partida de Maya: «Maya Classic» o, en Maya 2027 recién instalado, «General».
+BASES = ("Maya Classic", "General")
 # Paneles de Maya que se ven (True) o se esconden (False) en cada espacio
 PANELES_MAYA = {
     "sencillo": {"ChannelBoxLayerEditor": False, "AttributeEditor": False, "ToolSettings": False,
@@ -101,6 +102,12 @@ def modo_del_espacio(nombre=None):
     return None
 
 
+def base():
+    """El espacio de partida de Maya que haya en esta versión, o None."""
+    espacios = _espacios()
+    return next((nombre for nombre in BASES if nombre in espacios), None)
+
+
 def espacio_actual():
     try:
         return cmds.workspaceLayoutManager(query=True, current=True)
@@ -119,15 +126,18 @@ def _espacios():
 def _poner_espacio(modo):
     """Monta el espacio de ``modo`` y lo guarda con su nombre (así sale en el menú de espacios de Maya).
 
-    Nunca se vuelve a elegir con ``setCurrent`` un espacio guardado de FaceRig: si sus paneles ya están abiertos,
-    Maya 2027 se cuelga al recolocarlos. Se parte siempre del espacio clásico de Maya (que no los tiene) y, para
-    pasar de Normal a Avanzado, solo se abren, cierran y encajan paneles."""
+    Nunca se vuelve a elegir con ``setCurrent`` un espacio guardado de FaceRig: se parte del espacio de partida de
+    Maya (que no tiene sus paneles) y, para pasar de Normal a Avanzado, solo se abren, cierran y encajan paneles.
+    Elegirlos en el menú de Maya sí vale: ``interfaz_maya._mirar_espacio`` pone FaceRig de acuerdo después.
+    Lo que cuelga Maya 2027 es pedirle un cambio de espacio mientras está haciendo otro (desde el cierre de un
+    panel, por ejemplo)."""
     from facerig import interfaz_maya
     nombre = ESPACIOS[modo]
     if espacio_actual() == nombre:
         return
-    if espacio_actual() not in ESPACIOS.values() and espacio_actual() != BASE:
-        _elegir(BASE)
+    actual, partida = espacio_actual(), base()
+    if partida and actual not in ESPACIOS.values() and actual != partida:
+        _elegir(partida)
     for control, ver in PANELES_MAYA[modo].items():
         if cmds.workspaceControl(control, exists=True):
             cmds.workspaceControl(control, edit=True, visible=ver)
@@ -205,7 +215,7 @@ def salir():
     _estado["modo"] = None
     anterior = cmds.optionVar(query=OPCION_ANTERIOR) if cmds.optionVar(exists=OPCION_ANTERIOR) else None
     if espacio_actual() in ESPACIOS.values():
-        if not (_elegir(anterior) or _elegir(BASE)):
+        if not (_elegir(anterior) or _elegir(base())):
             cmds.warning("FaceRig: no se pudo volver a tu espacio de trabajo ({})".format(anterior))
     cmds.optionVar(remove=OPCION_ANTERIOR)
     if guardado:

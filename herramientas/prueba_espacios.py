@@ -13,8 +13,9 @@ Mac, con preferencias limpias:
 
 Variables opcionales:
     FACERIG_INICIO     espacio de Maya en el que empieza (por defecto «Rigging» si existe; «Maya Classic» si no)
-    FACERIG_MENU_MEL   orden MEL que usa el menú de espacios de Maya, con %s en lugar del nombre
-                       (por defecto: workspaceLayoutManager -setCurrent "%s")
+    FACERIG_MENU_MEL   orden MEL del menú de espacios de Maya, con %s en lugar del nombre (por defecto la de
+                       Windows > Workspaces en Maya 2027, buildViewMenu.mel:
+                       evalDeferred("workspaceLayoutManager -setCurrent \"%s\""))
     FACERIG_ESCENA     escena que se abre antes de empezar
     FACERIG_NO_CERRAR  "1" para dejar Maya abierto al terminar
 """
@@ -28,7 +29,7 @@ sys.path.insert(0, os.path.join(RAIZ, "scripts"))
 
 SALIDA = os.environ.get("FACERIG_SALIDA") or os.path.join(os.path.expanduser("~"), "facerig_prueba_espacios")
 ESCENA = os.environ.get("FACERIG_ESCENA")
-ORDEN_MENU = os.environ.get("FACERIG_MENU_MEL") or 'workspaceLayoutManager -setCurrent "%s"'
+ORDEN_MENU = os.environ.get("FACERIG_MENU_MEL") or 'evalDeferred("workspaceLayoutManager -setCurrent \\"%s\\"")'
 ESPERA = 1500  # ms entre pasos: lo que tarda una persona en ir al menú
 lineas = []
 fallos = []
@@ -82,7 +83,8 @@ def main():
 
     espacios = espacio_maya._espacios()
     inicio = os.environ.get("FACERIG_INICIO") or ("Rigging" if "Rigging" in espacios else "Maya Classic")
-    log("Maya {} · espacios: {}".format(cmds.about(version=True), espacios))
+    partida = espacio_maya.base() or "Maya Classic"
+    log("Maya {} · espacios: {} · de partida: {}".format(cmds.about(version=True), espacios, partida))
     log("orden del menú: " + ORDEN_MENU)
 
     def menu(nombre):
@@ -148,27 +150,27 @@ def main():
     pasos = [
         ("ir al espacio «{}»".format(inicio), a_inicio, ver_inicio),
         ("abrir FaceRig (menú FaceRig > Panel)", lambda: interfaz_maya.mostrar(), ver_normal("abrir")),
+        # el botón Avanzado crea el espacio «FaceRig Avanzado»: desde aquí ya sale en el menú de Maya
+        ("botón Avanzado del panel", lambda: interfaz_maya.panel().poner_modo("avanzado"),
+         ver_avanzado("botón Avanzado")),
+        ("botón Normal del panel", lambda: interfaz_maya.panel().poner_modo("sencillo"),
+         ver_normal("botón Normal")),
         ("menú de Maya: «FaceRig Avanzado» con el panel abierto", lambda: menu("FaceRig Avanzado"),
          ver_avanzado("menú → Avanzado")),
         ("menú de Maya: «FaceRig»", lambda: menu("FaceRig"), ver_normal("menú → Normal")),
         ("menú de Maya: «FaceRig Avanzado» otra vez", lambda: menu("FaceRig Avanzado"),
          ver_avanzado("menú → Avanzado otra vez")),
-        ("botón Normal del panel", lambda: interfaz_maya.panel().poner_modo("sencillo"),
-         ver_normal("botón Normal")),
-        ("botón Avanzado del panel", lambda: interfaz_maya.panel().poner_modo("avanzado"),
-         ver_avanzado("botón Avanzado")),
         ("menú de Maya: «{}»".format(inicio), lambda: menu(inicio), ver_fuera("menú → " + inicio, inicio)),
         ("menú de Maya: «FaceRig Avanzado» con el panel cerrado", lambda: menu("FaceRig Avanzado"),
          ver_avanzado("menú → Avanzado desde fuera")),
-        # se entró desde el menú de Maya: FaceRig no sabe de qué espacio venía y vuelve al clásico
-        ("cerrar el panel con su botón", cerrar_panel, ver_fuera("cerrar el panel", "Maya Classic")),
+        # se entró desde el menú de Maya: FaceRig no sabe de qué espacio venía y vuelve al de partida
+        ("cerrar el panel con su botón", cerrar_panel, ver_fuera("cerrar el panel", partida)),
         ("botón del estante (entrar)", lambda: interfaz_maya.alternar(), ver_avanzado("estante")),
-        ("menú de Maya: «Maya Classic»", lambda: menu("Maya Classic"), ver_fuera("menú → Maya Classic",
-                                                                                 "Maya Classic")),
+        ("menú de Maya: «{}»".format(partida), lambda: menu(partida), ver_fuera("menú → " + partida, partida)),
         ("botón del estante (entrar) y Normal", lambda: (interfaz_maya.alternar(),
                                                          interfaz_maya.panel().poner_modo("sencillo")),
          ver_normal("estante y Normal")),
-        ("botón del estante (salir)", lambda: interfaz_maya.alternar(), ver_fuera("estante (salir)", "Maya Classic")),
+        ("botón del estante (salir)", lambda: interfaz_maya.alternar(), ver_fuera("estante (salir)", partida)),
     ]
 
     def hacer(n):
