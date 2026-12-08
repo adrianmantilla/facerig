@@ -29,6 +29,17 @@ def _medir(pts):
     return c, ancho, alto
 
 
+def _rodea(pts, x, y):
+    """El bucle, visto de frente, rodea el punto (x, y)."""
+    dentro = False
+    n = len(pts)
+    for k in range(n):
+        (xa, ya), (xb, yb) = pts[k][:2], pts[(k + 1) % n][:2]
+        if (ya > y) != (yb > y) and x < xa + (y - ya) * (xb - xa) / (yb - ya):
+            dentro = not dentro
+    return dentro
+
+
 def _frente(puntos, caja):
     """``(x, y) -> z`` de lo más adelantado de la cabeza cerca de la línea media a esa altura (o None)."""
     (x0, y0, _), (x1, y1, _) = caja
@@ -119,8 +130,10 @@ def reconocer_bordes(bordes, caja, ojos=None, puntos=None):
             (ox, oy, _), r = ojo
             cerca = [b for b in del_lado if math.hypot(b[0][0] - ox, b[0][1] - oy) < 1.2 * r
                      and b[2] >= 0.6 * r]
-            # el más ancho: los agujeritos de la piel del párpado también quedan cerca del centro del ojo
-            elegido = max(cerca, key=lambda b: (b[2], -math.hypot(b[0][0] - ox, b[0][1] - oy))) if cerca else None
+            # el que rodea el centro del ojo visto de frente (una raja en el pliegue del párpado puede ser igual
+            # de ancha) y, entre esos, el más ancho: los agujeritos de la piel del párpado también quedan cerca
+            elegido = max(cerca, key=lambda b: (_rodea(b[1], ox, oy), b[2],
+                                                -math.hypot(b[0][0] - ox, b[0][1] - oy))) if cerca else None
         else:
             cerca = [b for b in del_lado if y_ojos is None or abs(b[0][1] - y_ojos) <= 0.15 * ancho]
             elegido = max(cerca, key=lambda b: b[0][2]) if cerca else None
@@ -146,7 +159,7 @@ def revisar(datos):
     Claves de ``datos``: es_malla, caras, ngons, historial, congelada, pivote_origen, caja,
     simetria (0..1), bordes (reconocidos), ojos ({lado: (centro, radio)}). Si están: normales_bloqueadas,
     aristas_duras, no_manifold, boca_interior, uv_no_manifold, ojos_holgura ({lado: radios}), ojos_espejo
-    (radios) y cuencas ({lado: (hueco en radios, hecha)}).
+    (radios), cuencas ({lado: (hueco en radios, hecha)}) y ojos_tapados ({lado: caras de piel sobre el ojo}).
     """
     res = []
     if not datos.get("es_malla"):
@@ -171,6 +184,9 @@ def revisar(datos):
         delante = all(c[2] > zc for c, _ in ojos.values())
         res.append(_r("chk_orientacion", BIEN) if delante else _r("chk_orientacion", ERROR))
         res.append(_r("chk_ojos", BIEN, n=len(ojos)))
+        tapados = [lado for lado, n in (datos.get("ojos_tapados") or {}).items() if n]
+        if tapados:
+            res.append(_r("chk_ojos_tapados", AVISO, "abrir_ojos"))
         holgura = datos.get("ojos_holgura") or {}
         if holgura:
             peor = min(holgura.values())
@@ -213,8 +229,8 @@ def revisar(datos):
 
 
 # en qué orden se arreglan (lo de antes deja la malla lista para lo de después)
-ORDEN_ARREGLOS = ("historial", "congelar", "pivote", "escala", "normales", "agujeros", "simetria", "ojos", "labios",
-                  "boca", "uv")
+ORDEN_ARREGLOS = ("historial", "congelar", "pivote", "escala", "normales", "abrir_ojos", "agujeros", "simetria", "ojos",
+                  "labios", "boca", "uv")
 
 
 def pendientes(resultados):

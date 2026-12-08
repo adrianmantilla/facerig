@@ -154,9 +154,9 @@ class Controlador(object):
         if que == "uv":
             reparar_maya.uv(cabeza)
             return
-        # separar los labios y el interior de la boca no mueven la cara: valen con las guías ya puestas
-        if self.construido() or (que not in ("historial", "congelar", "pivote", "normales", "labios", "boca")
-                                 and guias_maya.existen()):
+        # abrir los ojos, separar los labios y el interior de la boca no mueven la cara: valen con las guías puestas
+        if self.construido() or (que not in ("historial", "congelar", "pivote", "normales", "abrir_ojos", "labios",
+                                             "boca") and guias_maya.existen()):
             raise ErrorFaceRig("error_arreglar_con_rig")
         if que in ("historial", "congelar", "pivote"):
             for m in [cabeza] + (otras if que == "congelar" else []):  # ojos y dientes también, congelados
@@ -173,7 +173,10 @@ class Controlador(object):
             reparar_maya.agujeros(cabeza, self._ojos(mallas))
         elif que == "simetria":
             reparar_maya.simetria(cabeza)
-        elif que == "ojos":
+        elif que == "abrir_ojos":  # quita piel, no mueve la cara: vale con las guías puestas
+            reparar_maya.abrir_ojos(cabeza, self._ojos(mallas))
+        elif que == "ojos":  # si la piel aún los tapa, primero se abren (con los ojos movidos ya no se vería)
+            reparar_maya.abrir_ojos(cabeza, self._ojos(mallas))
             reparar_maya.ojos(cabeza, self._mallas_ojos(mallas))
         elif que == "labios":  # por las guías de la boca si ya están; si no, por el pliegue que se ve
             reparar_maya.labios(cabeza, guias_maya.leer(False) if guias_maya.existen() else None,
@@ -203,6 +206,9 @@ class Controlador(object):
                     sin_labios = error  # sigue con lo demás y lo dice al final
                     continue
                 hechos.append(que)
+                # al reflejar la mitad pueden quedar agujeritos nuevos (en el centro, en los párpados)
+                if que == "simetria" and "agujeros" in comprobaciones.pendientes(self.revisar()):
+                    self.arreglar("agujeros")
         if sin_labios is not None:
             raise sin_labios
         return hechos

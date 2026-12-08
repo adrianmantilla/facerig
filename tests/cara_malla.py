@@ -20,9 +20,11 @@ def _z(x, y, pliegue):
     return z
 
 
-def cara(boca="abierta", curva=0.0, hueco=0.3, pliegue=0.0):
+def cara(boca="abierta", curva=0.0, hueco=0.3, pliegue=0.0, ojos_tapados=False):
     """``reparar.Malla`` de la cara. ``boca``: "abierta" (labios separados ``hueco`` en el centro) o
-    "cerrada" (la piel pasa de un labio a otro). ``curva``: cuánto suben las comisuras (y = curva · x²)."""
+    "cerrada" (la piel pasa de un labio a otro). ``curva``: cuánto suben las comisuras (y = curva · x²).
+    ``ojos_tapados``: la piel no se abre en los ojos, sigue por encima del globo (como en cabezas hechas con
+    IA)."""
     nx = int(round((X1 - X0) / PASO)) + 1
     ny = int(round((Y1 - Y0) / PASO)) + 1
     j_boca = int(round((Y_BOCA - Y0) / PASO))
@@ -48,12 +50,18 @@ def cara(boca="abierta", curva=0.0, hueco=0.3, pliegue=0.0):
     for j in range(ny - 1):
         for i in range(nx - 1):
             cx, cy = X0 + (i + 0.5) * PASO, Y0 + (j + 0.5) * PASO
-            if ((cx - OJO[0] * (1 if cx > 0 else -1)) / 1.0) ** 2 + ((cy - OJO[1]) / 0.45) ** 2 < 1.0:
+            if ((cx - OJO[0] * (1 if cx > 0 else -1)) / 1.0) ** 2 + ((cy - OJO[1]) / 0.45) ** 2 < 1.0 \
+                    and not ojos_tapados:
                 continue  # hueco del ojo
             c = [indice[(i, j)], indice[(i + 1, j)], indice[(i + 1, j + 1)], indice[(i, j + 1)]]
             if j + 1 == j_boca:  # fila de debajo de la boca: usa los vértices de abajo
                 c = [abajo.get(v, v) if k >= 2 else v for k, v in enumerate(c)]
             caras.append(c)
+    if ojos_tapados:  # lo que queda dentro del hueco, sobre la esfera del ojo
+        for lado, ((ex, ey, ez), r) in ojos().items():
+            for k, (x, y, z) in enumerate(puntos):
+                if ((x - ex) / 1.0) ** 2 + ((y - ey) / 0.45) ** 2 < 0.8:
+                    puntos[k] = (x, y, ez + math.sqrt(max(r * r - (x - ex) ** 2 - (y - ey) ** 2, 0.0)))
     return reparar.Malla(puntos, caras)
 
 

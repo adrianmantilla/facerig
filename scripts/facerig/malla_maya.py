@@ -428,6 +428,7 @@ def datos(cabeza, ojos=None):
     if ojos:
         piel = puntos_piel(m)
         salida["ojos_holgura"] = {lado: reparar.holgura_ojo(piel, cc, r) for lado, (cc, r) in ojos.items()}
+        salida["ojos_tapados"] = {lado: len(reparar.tapa_ojo(m, cc, r)) for lado, (cc, r) in ojos.items()}
         if len(ojos) == 2:
             (cl, rl), (cr, rr) = ojos["L"], ojos["R"]
             r = (rl + rr) / 2.0

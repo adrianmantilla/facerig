@@ -701,6 +701,80 @@ def simetria(m, tol=None):
 
 # --- ojos ------------------------------------------------------------------------------------------
 
+# lo que se aleja de la esfera del ojo la piel que lo tapa (en veces la distancia al centro de donde lo tapa)
+MARGEN_TAPA = 1.04
+
+
+def _delante_del_centro(m, f, centro):
+    """Altura (z) a la que la cara ``f`` pasa por delante del centro del ojo visto de frente, o None."""
+    cx, cy, _ = centro
+    c = m.caras[f]
+    for k in range(1, len(c) - 1):
+        a, b, d = m.puntos[c[0]], m.puntos[c[k]], m.puntos[c[k + 1]]
+        det = (b[1] - d[1]) * (a[0] - d[0]) + (d[0] - b[0]) * (a[1] - d[1])
+        if abs(det) < 1e-12:
+            continue
+        l1 = ((b[1] - d[1]) * (cx - d[0]) + (d[0] - b[0]) * (cy - d[1])) / det
+        l2 = ((d[1] - a[1]) * (cx - d[0]) + (a[0] - d[0]) * (cy - d[1])) / det
+        l3 = 1.0 - l1 - l2
+        if min(l1, l2, l3) >= -1e-9:  # también justo en un vértice o una arista (el polo de una tapa)
+            return l1 * a[2] + l2 * b[2] + l3 * d[2]
+    return None
+
+
+def tapa_ojo(m, centro, radio, margen=MARGEN_TAPA):
+    """Caras de la piel que tapan el ojo (mallas generadas: la piel sigue por encima del globo del ojo en vez
+    de abrirse entre los párpados). Se reconoce porque, vista de frente, la piel pasa por delante del centro
+    del ojo; la tapa es lo que sigue pegado a la esfera del ojo desde ahí. Vacío si el ojo se ve."""
+    cz = centro[2]
+    mejor = None
+    for f in range(len(m.caras)):
+        if not m.piel(f):
+            continue
+        z = _delante_del_centro(m, f, centro)
+        if z is None or z <= cz or z > cz + 1.6 * radio:
+            continue
+        if mejor is None or z > mejor[1]:
+            mejor = (f, z)
+    if mejor is None:
+        return set()
+    f0, z0 = mejor
+    lim = (margen * max(z0 - cz, radio)) ** 2  # el ojo puede estar ya metido: la tapa queda más lejos
+
+    def pegada(f):
+        return m.piel(f) and all(sum((m.puntos[v][k] - centro[k]) ** 2 for k in range(3)) <= lim
+                                 for v in m.caras[f])
+
+    if not pegada(f0):
+        return set()
+    vecinas = {}
+    for fs in aristas(m).values():
+        for f in fs:
+            vecinas.setdefault(f, set()).update(g for g in fs if g != f)
+    tapa, pila = {f0}, [f0]
+    while pila:
+        f = pila.pop()
+        for g in vecinas.get(f, ()):
+            if g not in tapa and pegada(g):
+                tapa.add(g)
+                pila.append(g)
+    return tapa
+
+
+def abrir_ojos(m, ojos):
+    """Quita la piel que tapa cada ojo (``tapa_ojo``): queda el hueco entre los párpados. Devuelve
+    ``{lado: caras quitadas}``."""
+    quitar, hechas = set(), {}
+    for lado, (centro, radio) in sorted(ojos.items()):
+        tapa = tapa_ojo(m, centro, radio)
+        if tapa:
+            quitar |= tapa
+            hechas[lado] = len(tapa)
+    if quitar:
+        m.quitar_caras(sorted(quitar))
+    return hechas
+
+
 def _cerca_del_ojo(puntos, centro, radio, alcance=1.9, atras=0.7):
     cx, cy, cz = centro
     salida = []

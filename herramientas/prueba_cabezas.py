@@ -151,6 +151,9 @@ def probar(cmds, ruta, salida):
         try:
             c.arreglar(que)
             hechos.append(que)
+            if que == "simetria" and "agujeros" in comprobaciones.pendientes(c.revisar()):
+                c.arreglar("agujeros")  # como Arreglar todo
+                hechos.append("agujeros")
         except ErrorFaceRig as error:
             if error.clave == "error_sin_labios":
                 sin_labios = True

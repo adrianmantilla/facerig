@@ -214,6 +214,50 @@ class Labios(unittest.TestCase):
         self.assertIsNone(r["boca"])
 
 
+class Ojos(unittest.TestCase):
+    def test_ojos_abiertos_no_se_tocan(self):
+        m = cara_malla.cara()
+        for centro, radio in cara_malla.ojos().values():
+            self.assertEqual(reparar.tapa_ojo(m, centro, radio), set())
+        self.assertEqual(reparar.abrir_ojos(m, cara_malla.ojos()), {})
+
+    def test_piel_sobre_el_ojo_se_quita(self):
+        m = cara_malla.cara(ojos_tapados=True)
+        ojos = cara_malla.ojos()
+        _, _, indices = reparar.reconocer(m, ojos)
+        self.assertNotIn("L", indices)
+        datos = {"es_malla": True, "caja": m.caja(), "ojos": ojos,
+                 "ojos_tapados": {lado: len(reparar.tapa_ojo(m, c, r)) for lado, (c, r) in ojos.items()}}
+        res = {r.clave: r for r in comprobaciones.revisar(datos)}
+        self.assertEqual(res["chk_ojos_tapados"].arreglo, "abrir_ojos")
+        hechas = reparar.abrir_ojos(m, ojos)
+        self.assertEqual(set(hechas), {"L", "R"})
+        _, ciclos, indices = reparar.reconocer(m, ojos)
+        for lado in ("L", "R"):
+            self.assertIn(lado, indices)
+            (cx, cy, _), _ = ojos[lado]
+            self.assertTrue(comprobaciones._rodea([m.puntos[v] for v in ciclos[indices[lado]]], cx, cy))
+        self.assertLess(comprobaciones.ORDEN_ARREGLOS.index("abrir_ojos"), comprobaciones.ORDEN_ARREGLOS.index("agujeros"))
+
+    def test_parpado_es_el_borde_que_rodea_el_ojo(self):
+        # una raja en el pliegue del párpado, más ancha que el ojo: no es el borde del párpado
+        m = cara_malla.cara()
+        ox, oy = cara_malla.OJO
+        def centro(c):
+            return [sum(m.puntos[v][k] for v in c) / len(c) for k in range(2)]
+        raja = [f for f, c in enumerate(m.caras)  # una fila de caras por encima del hueco, sin tocarlo
+                if abs(centro(c)[1] - (oy + 0.875)) < 0.01 and abs(abs(centro(c)[0]) - ox) < 1.4]
+        self.assertTrue(raja)
+        m.quitar_caras(raja)
+        ojos = cara_malla.ojos()
+        bordes, ciclos, indices = reparar.reconocer(m, ojos)
+        for lado in ("L", "R"):
+            (cx, cy, _), _ = ojos[lado]
+            borde = [m.puntos[v] for v in ciclos[indices[lado]]]
+            self.assertTrue(comprobaciones._rodea(borde, cx, cy))
+            self.assertLess(max(p[1] for p in borde), oy + 0.7)
+
+
 class Autocomprobar(unittest.TestCase):
     def _rig(self):
         m = cara_malla.cara()

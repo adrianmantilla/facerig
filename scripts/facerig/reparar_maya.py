@@ -106,6 +106,17 @@ def ojos(cabeza, mallas_ojos):
     return nuevos
 
 
+def abrir_ojos(cabeza, ojos):
+    """Quita la piel que tapa los ojos (``reparar.abrir_ojos``). ``ojos``: ``{lado: (centro, radio)}``.
+    Devuelve ``{lado: caras quitadas}``."""
+    t = _base(cabeza)
+    m = malla_maya.leer(t)
+    hechas = reparar.abrir_ojos(m, ojos or {})
+    if hechas:
+        malla_maya.escribir(t, m)
+    return hechas
+
+
 def labios(cabeza, pos=None, ojos=None):
     """Separa los labios unidos por la línea de la boca: la de las guías ``pos`` (las de los labios y las
     comisuras) o, sin guías, la que se ve en la malla. Devuelve cuántos vértices cortó; 0 si la boca ya
