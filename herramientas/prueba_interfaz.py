@@ -60,6 +60,26 @@ def main():
             widget.grab().save(os.path.join(SALIDA, nombre + ".png"))
         except Exception as error:
             log("  (sin captura {}: {})".format(nombre, error))
+        if hasattr(widget, "picker") and hasattr(widget, "ir_a"):   # el panel: que ningún paso pida barra
+            sin_barra_horizontal(widget, nombre)
+
+    def sin_barra_horizontal(panel, que):
+        """Comprueba que ningún desplazable visible del panel necesita barra horizontal; si la necesita,
+        anota los widgets que más ancho piden (para saber cuál ensancha el paso)."""
+        barras = [a for a in panel.findChildren(QtWidgets.QScrollArea)
+                  if a.isVisible() and a.horizontalScrollBar().maximum() > 0]
+        comprobar(not barras, "{}: cabe de ancho, sin barra horizontal".format(que))
+        for area in barras:
+            log("    visible {} px, contenido pide {} px".format(area.viewport().width(),
+                                                               area.widget().minimumSizeHint().width()))
+            anchos = []
+            for w in area.widget().findChildren(QtWidgets.QWidget):
+                if w.isVisible():
+                    texto = w.text() if hasattr(w, "text") and callable(w.text) else ""
+                    anchos.append((w.minimumSizeHint().width(), w.minimumWidth(), type(w).__name__, w.objectName(),
+                                   str(texto)[:30]))
+            for fila in sorted(anchos, reverse=True)[:12]:
+                log("      pide {} (mín. {}) {} {} {}".format(*fila))
 
     def foto_visor(nombre, camara=None, ancho=900, alto=900):
         """Captura del visor con playblast (el grab de Qt no ve el visor)."""

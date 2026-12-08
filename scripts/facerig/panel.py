@@ -71,6 +71,27 @@ def _boton(texto, accion=None, papel=None, ayuda=None):
     return b
 
 
+def _rejilla(columnas, *widgets):
+    """Botones en filas de ``columnas``, para que un panel estrecho no necesite barra horizontal.
+
+    Un elemento (widget, n) ocupa n columnas."""
+    w = QtWidgets.QWidget()
+    capa = QtWidgets.QGridLayout(w)
+    capa.setContentsMargins(0, 0, 0, 0)
+    capa.setHorizontalSpacing(6)
+    capa.setVerticalSpacing(4)
+    fila = columna = 0
+    for x in widgets:
+        x, ancho = x if isinstance(x, tuple) else (x, 1)
+        if columna + ancho > columnas:
+            fila, columna = fila + 1, 0
+        capa.addWidget(x, fila, columna, 1, ancho)
+        columna += ancho
+    for c in range(columnas):
+        capa.setColumnStretch(c, 1)
+    return w
+
+
 def _fila(*widgets, estirar=True):
     w = QtWidgets.QWidget()
     capa = QtWidgets.QHBoxLayout(w)
@@ -115,7 +136,6 @@ class PanelGrande(QtWidgets.QWidget):
         capa.addWidget(_fila(self.boton_simetria, self.check_clave, 1))
         capa.addWidget(self.boton_clave)
         self.picker = picker.PanelExpresiones(controlador)
-        self.picker.setMinimumSize(220, 275)
         capa.addWidget(self.picker, 1)
         self.mensaje = estilo.etiqueta("", "tenue")
         capa.addWidget(self.mensaje)
@@ -397,8 +417,6 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.estado_animar = estilo.etiqueta("", "bien", ajuste=True)
         capa.addWidget(self.estado_animar)
         self.picker_normal = picker.PanelExpresiones(self.c)
-        self.picker_normal.setMinimumHeight(260)
-        self.picker_normal.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
         capa.addWidget(self.picker_normal)
         self.interruptor_simetria = estilo.Interruptor(t("simetria"))
         self.interruptor_simetria.setToolTip(t("simetria_ayuda"))
@@ -859,7 +877,7 @@ class PanelFaceRig(QtWidgets.QWidget):
             ch = QtWidgets.QCheckBox(t("modulo_" + m))
             ch.setToolTip(t("modulo_{}_ayuda".format(m)))
             ch.toggled.connect(lambda *_: self._modulos_cambiados())
-            rejilla.addWidget(ch, i // 2, i % 2)
+            rejilla.addWidget(ch, i, 0)   # una columna: con dos, un panel estrecho necesitaba barra
             self.checks_modulo[m] = ch
         s.addLayout(rejilla)
 
@@ -941,7 +959,7 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.boton_espejo_forma = _boton(t("espejo_forma"), self._espejo_forma, ayuda=t("espejo_forma_ayuda"))
         self.boton_simetrizar = _boton(t("simetrizar"), self._simetrizar, ayuda=t("simetrizar_ayuda"))
         self.boton_restablecer_forma = _boton(t("restablecer_forma"), self._restablecer_forma)
-        s.addWidget(_fila(self.boton_espejo_forma, self.boton_simetrizar, self.boton_restablecer_forma))
+        s.addWidget(_rejilla(2, (self.boton_espejo_forma, 2), self.boton_simetrizar, self.boton_restablecer_forma))
         s = self._seccion(capa, "sec_formas_archivo")
         s.addWidget(_fila(_boton(t("exportar_formas"), self._exportar_formas),
                           _boton(t("importar_formas"), self._importar_formas), 1))
@@ -1061,8 +1079,8 @@ class PanelFaceRig(QtWidgets.QWidget):
         s.addWidget(_fila(QtWidgets.QLabel(t("influencia")), self.combo_influencia, 1))
         s.addWidget(_boton(t("pintar_pesos"), lambda: self.hacer(self.c.pintar_pesos,
                                                                   self.combo_influencia.currentData()), "primario"))
-        s.addWidget(_fila(_boton(t("espejo_pesos"), self._espejo_pesos, ayuda=t("espejo_pesos_ayuda")),
-                          _boton(t("restablecer_pesos"), self._restablecer_pesos)))
+        s.addWidget(_rejilla(1, _boton(t("espejo_pesos"), self._espejo_pesos, ayuda=t("espejo_pesos_ayuda")),
+                             _boton(t("restablecer_pesos"), self._restablecer_pesos)))
 
         s = self._seccion(capa, "sec_controles")
         self.deslizador_tamano = QtWidgets.QSlider(Qt.Horizontal)
@@ -1126,7 +1144,7 @@ class PanelFaceRig(QtWidgets.QWidget):
     def _pagina_probar(self, capa):
         s = self._seccion(capa, "sec_expresiones")
         zonas = QtWidgets.QWidget()
-        fila_zonas = QtWidgets.QHBoxLayout(zonas)
+        fila_zonas = QtWidgets.QGridLayout(zonas)   # en filas de tres, para que no ensanche el paso
         fila_zonas.setContentsMargins(0, 0, 0, 0)
         fila_zonas.setSpacing(3)
         self.grupo_zonas = QtWidgets.QButtonGroup(zonas)
@@ -1142,11 +1160,11 @@ class PanelFaceRig(QtWidgets.QWidget):
             b.clicked.connect(lambda *_, z=z: self.elegir_zona(z))
             self.grupo_zonas.addButton(b)
             self.botones_zona[z] = b
-            fila_zonas.addWidget(b)
-        fila_zonas.addStretch(1)
+            n = len(self.botones_zona) - 1
+            fila_zonas.addWidget(b, n // 3, n % 3)
         s.addWidget(zonas)
         self.picker = picker.PanelExpresiones(self.c)
-        self.picker.setMinimumHeight(300)
+        self.picker.ancho_maximo = 460   # la consola crece con el ancho: así no pasa del alto de la pantalla
         s.addWidget(self.picker)
         leyenda = QtWidgets.QLabel('<span style="color:#ff5a5f">&#9670;</span> {} &nbsp;&nbsp; '
                                    '<span style="color:#ff5a5f">&#9671;</span> {} &nbsp;&nbsp; {}'.format(
@@ -1160,7 +1178,8 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.check_clave = QtWidgets.QCheckBox(t("clave_al_soltar"))
         self.check_clave.setToolTip(t("clave_al_soltar_ayuda"))
         self.check_clave.toggled.connect(self._clave_al_soltar)
-        s.addWidget(_fila(self.boton_simetria, self.check_clave, 1, _boton(t("panel_grande"), self.abrir_expresiones)))
+        s.addWidget(_rejilla(2, self.boton_simetria, _boton(t("panel_grande"), self.abrir_expresiones)))
+        s.addWidget(self.check_clave)
         self.titulo_boca = estilo.etiqueta(t("atributos_boca"))
         s.addWidget(self.titulo_boca)
         self.filas_boca = {}
@@ -1227,16 +1246,16 @@ class PanelFaceRig(QtWidgets.QWidget):
         for z in ZONAS_POSE:
             self.combo_zona_clave.addItem(t("zona_" + (z or "toda")), z)
         s.addWidget(_fila(QtWidgets.QLabel(t("zona")), self.combo_zona_clave, 1))
-        s.addWidget(_fila(_boton(t("poner_clave"), self._clave, "primario"),
-                          _boton(t("seleccionar_zona"), self._seleccionar),
-                          _boton(t("restablecer_zona"), self._restablecer)))
-        s.addWidget(_fila(_boton(t("espejar_pose"), lambda: self._hecho(self.c.espejar_pose, "pose_espejada")),
-                          _boton(t("copiar_izq_der"), lambda: self._hecho(self.c.copiar_lado, "lado_copiado", "L")),
-                          _boton(t("copiar_der_izq"), lambda: self._hecho(self.c.copiar_lado, "lado_copiado", "R"))))
+        s.addWidget(_rejilla(2, (_boton(t("poner_clave"), self._clave, "primario"), 2),
+                             _boton(t("seleccionar_zona"), self._seleccionar),
+                             _boton(t("restablecer_zona"), self._restablecer),
+                             (_boton(t("espejar_pose"), lambda: self._hecho(self.c.espejar_pose, "pose_espejada")), 2),
+                             _boton(t("copiar_izq_der"), lambda: self._hecho(self.c.copiar_lado, "lado_copiado", "L")),
+                             _boton(t("copiar_der_izq"), lambda: self._hecho(self.c.copiar_lado, "lado_copiado", "R"))))
 
         s = self._seccion(capa, "sec_rango")
         s.addWidget(estilo.etiqueta(t("rango_ayuda"), "tenue", ajuste=True))
-        s.addWidget(_fila(_boton(t("crear_rango"), self._rango), _boton(t("quitar_animacion"), self._quitar_anim)))
+        s.addWidget(_rejilla(1, _boton(t("crear_rango"), self._rango), _boton(t("quitar_animacion"), self._quitar_anim)))
 
     def _zonas(self, combo):
         z = combo.currentData()
@@ -1299,6 +1318,7 @@ class PanelFaceRig(QtWidgets.QWidget):
         grande.boton_simetria.setChecked(self.boton_simetria.isChecked())
         grande.check_clave.setChecked(self.check_clave.isChecked())
         grande.picker.poner_zona(self.picker.zona)
+        grande.picker.olvidar_rangos()
         for pk in (grande.picker,):
             pk.simetria = self.boton_simetria.isChecked()
             pk.clave_al_soltar = self.check_clave.isChecked()

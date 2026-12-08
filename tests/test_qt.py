@@ -222,6 +222,22 @@ class Normal(Base):
         self.assertGreaterEqual(b.sizeHint().height(), 48)
 
 
+class Estrecho(Base):
+    def test_ningun_paso_pide_barra_horizontal(self):
+        """Con el panel a 330 px (lo normal acoplado en Maya) nada debe ensanchar los pasos."""
+        self.c.detectar()
+        self.c.colocar_guias()
+        self.c.construir()
+        self.p.resize(330, 900)
+        for paso in range(6):
+            self.p.ir_a(paso)
+            APP.processEvents()
+            for area in self.p.findChildren(QtWidgets.QScrollArea):
+                if area.isVisible():
+                    self.assertLessEqual(area.widget().minimumSizeHint().width(), area.viewport().width(),
+                                         "paso {}".format(paso))
+
+
 class Expresiones(Base):
     def test_arrastrar_y_doble_clic(self):
         self.c.detectar()
@@ -252,6 +268,17 @@ class Expresiones(Base):
         QtWidgets.QApplication.sendEvent(pk, ev)
         self.assertEqual(self.c.valor("C_mandibula_CTRL", "translateY"), 0.0)
         pk.grab()  # que se dibuje sin errores
+
+    def test_ve_el_rig_construido_despues(self):
+        from facerig import picker
+        pk = picker.PanelExpresiones(self.c)
+        pk.leer()
+        self.assertEqual(pk.tiradores(), [])
+        self.c.detectar()
+        self.c.colocar_guias()
+        self.c.construir()
+        pk.leer()
+        self.assertTrue(any(h.control == "C_mandibula_CTRL" for h in pk.tiradores()))
 
     def test_simetria_zona_y_claves(self):
         self.c.detectar()
