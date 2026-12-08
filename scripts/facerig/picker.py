@@ -189,6 +189,12 @@ class PanelExpresiones(QtWidgets.QWidget):
     def leer(self):
         if self._arrastre is not None:
             return
+        if self._existen is not None and not any(self._existen.values()):
+            # sin rig todavía (o el panel se abrió antes de construirlo): volver a mirar en cada lectura
+            self._existen = None
+            self._rangos, self._reposos = {}, {}
+            if self.tiradores():
+                self.update()
         pares = self._pares()
         nuevos = {par: self.c.valor(*par) for par in pares}
         claves = self.c.estado_claves(pares) or {}

@@ -253,6 +253,17 @@ class Expresiones(Base):
         self.assertEqual(self.c.valor("C_mandibula_CTRL", "translateY"), 0.0)
         pk.grab()  # que se dibuje sin errores
 
+    def test_ve_el_rig_construido_despues(self):
+        from facerig import picker
+        pk = picker.PanelExpresiones(self.c)
+        pk.leer()
+        self.assertEqual(pk.tiradores(), [])
+        self.c.detectar()
+        self.c.colocar_guias()
+        self.c.construir()
+        pk.leer()
+        self.assertTrue(any(h.control == "C_mandibula_CTRL" for h in pk.tiradores()))
+
     def test_simetria_zona_y_claves(self):
         self.c.detectar()
         self.c.colocar_guias()
