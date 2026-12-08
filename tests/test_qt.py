@@ -87,12 +87,15 @@ class Panel(Base):
     def test_flujo_completo(self):
         from facerig.i18n import t
         self.p.ir_a(0)
-        self.pulsar("revisar")
-        self.assertIn(t("chk_malla_error"), [l.text() for l in self.p.findChildren(QtWidgets.QLabel)])
+        self.pulsar("auditar")                         # la auditoría va en su propia ventana
+        dialogo = self.p.dialogo_auditoria
+        self.assertTrue(dialogo.isVisible())
+        self.assertIn(t("chk_malla_error"), [l.text() for l in dialogo.findChildren(QtWidgets.QLabel)])
         self.pulsar("reconocer_piezas")
         self.assertEqual(self.p.campos_malla["cabeza"].text(), "CARA")
-        self.pulsar("revisar")
-        arreglar = self.botones("arreglar")
+        self.pulsar("volver_a_revisar")
+        self.assertIn("Última auditoría", self.p.resumen_auditoria.text())
+        arreglar = [b for b in dialogo.findChildren(QtWidgets.QPushButton) if b.text() == t("arreglar")]
         self.assertTrue(arreglar)
         arreglar[0].click()
         self.assertIn(("arreglar", "historial"), self.c.llamadas)
@@ -183,7 +186,7 @@ class Normal(Base):
         self.assertGreater(p.lista_poses_normal.count(), 10)
         p._pose_normal(p.lista_poses_normal.item(0))
         self.assertEqual(self.c.llamadas[-1][:2], ("pose", "alegria"))
-        self.assertTrue(self.c.llamadas[-1][4])         # «clave al soltar» viene encendido
+        self.assertFalse(self.c.llamadas[-1][4])        # «clave al soltar» viene apagado
         p.boton_clave_normal.click()
         self.assertEqual(p.mensaje.text(), t("claves_puestas", n=42))
         p.interruptor_simetria.click()

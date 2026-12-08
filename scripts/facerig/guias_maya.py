@@ -211,6 +211,13 @@ def estimar(mallas, plantilla):
         p = malla_maya.rayo_frontal(cabeza, x, y, z_min=zc)
         if p is not None:
             pos[clave] = p
+    # boca hundida (el borde de los labios se mete hacia dentro): la comisura, a la piel que se ve de frente
+    boca = r.get("boca")
+    if boca and (malla_maya.comisura_hundida(cabeza, boca) or 0.0) > comprobaciones.COMISURA_HUNDIDA:
+        x, y, _ = pos["L_comisura"]
+        p = malla_maya.rayo_frontal(cabeza, x, y, z_min=zc)
+        if p is not None:
+            pos["L_comisura"] = p
     return plantillas.completar_espejo(pos), bordes
 
 

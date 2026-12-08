@@ -19,6 +19,12 @@ def _r(clave, estado, arreglo=None, **valores):
 MIN_PUNTOS_BORDE = 8
 # Agujeros que se pueden tapar sin más: bordes sin reconocer de hasta tantos puntos
 MAX_PUNTOS_AGUJERO = 30
+# Un ojo con un radio mayor que esta parte del ancho de la cabeza no es creíble (lo normal es 0,07-0,10)
+MAX_RADIO_OJO = 0.2
+# Dientes o lengua más anchos que esta parte de la cabeza no son creíbles
+MAX_PIEZA_BOCA = 0.6
+# La comisura está hundida si el borde de la boca queda tan por detrás de la piel (en anchos de boca)
+COMISURA_HUNDIDA = 0.15
 
 
 def _medir(pts):
@@ -160,12 +166,31 @@ def revisar(datos):
     simetria (0..1), bordes (reconocidos), ojos ({lado: (centro, radio)}). Si están: normales_bloqueadas,
     aristas_duras, no_manifold, boca_interior, uv_no_manifold, ojos_holgura ({lado: radios}), ojos_espejo
     (radios), cuencas ({lado: (hueco en radios, hecha)}) y ojos_tapados ({lado: caras de piel sobre el ojo}).
+
+    Auditoría del modelo (si están): datos_viejos ({"faltan": [piezas], "guias_fuera": n}), formas_sobrantes
+    ({malla: n}), sin_congelar ([nodos]), piezas ({pieza: caja}, de todas las piezas menos la cabeza),
+    comisura_hundida (anchos de boca) y restos ([mallas]).
     """
     res = []
+    viejos = datos.get("datos_viejos") or {}
+    if viejos.get("faltan") or viejos.get("guias_fuera"):
+        res.append(_r("chk_datos_viejos", AVISO, "reiniciar", lista=", ".join(viejos.get("faltan") or []) or "-",
+                      n=viejos.get("guias_fuera", 0)))
     if not datos.get("es_malla"):
-        return [_r("chk_malla", ERROR)]
+        return [_r("chk_malla", ERROR)] + res
     res.append(_r("chk_historial", AVISO, "historial") if datos.get("historial") else _r("chk_historial", BIEN))
-    res.append(_r("chk_congelada", BIEN) if datos.get("congelada") else _r("chk_congelada", AVISO, "congelar"))
+    sobrantes = datos.get("formas_sobrantes") or {}
+    if "formas_sobrantes" in datos:
+        res.append(_r("chk_formas", BIEN) if not sobrantes
+                   else _r("chk_formas", AVISO, "formas", lista=", ".join(sorted(sobrantes)),
+                           n=sum(sobrantes.values())))
+    sin_congelar = datos.get("sin_congelar")
+    if sin_congelar is None:
+        res.append(_r("chk_congelada", BIEN) if datos.get("congelada") else _r("chk_congelada", AVISO, "congelar"))
+    elif not sin_congelar and datos.get("congelada", True):
+        res.append(_r("chk_congelada", BIEN))
+    else:
+        res.append(_r("chk_piezas_congeladas", AVISO, "congelar", lista=", ".join(sin_congelar)))
     res.append(_r("chk_pivote", BIEN) if datos.get("pivote_origen") else _r("chk_pivote", AVISO, "pivote"))
 
     (x0, y0, z0), (x1, y1, z1) = datos["caja"]
@@ -176,6 +201,7 @@ def revisar(datos):
     res.append(_r("chk_escala", BIEN, alto=round(alto, 1)) if 8.0 <= alto <= 90.0
                else _r("chk_escala", AVISO, "escala", alto=round(alto, 1)))
 
+    res += _medidas(datos)
     ojos = datos.get("ojos") or {}
     if not ojos:
         res.append(_r("chk_ojos", AVISO))
@@ -199,6 +225,11 @@ def revisar(datos):
         if cuencas:
             abiertas = [lado for lado, (hueco, hecha) in cuencas.items() if hueco > 1.03 and not hecha]
             res.append(_r("chk_cuencas", BIEN) if not abiertas else _r("chk_cuencas", AVISO, "ojos"))
+        # sin el borde del párpado, los párpados se colocan por proporciones y el rig no sabe por dónde cerrar
+        if "bordes" in datos and "parpados" in (datos.get("bordes") or {}):
+            sin = [lado for lado in sorted(ojos) if lado not in datos["bordes"]["parpados"]]
+            res.append(_r("chk_parpados", BIEN) if not sin
+                       else _r("chk_parpados", AVISO, None, lados=", ".join(sin)))
 
     sim = datos.get("simetria", 0.0)
     res.append(_r("chk_simetria", BIEN, pct=round(sim * 100, 1)) if sim >= 0.98
@@ -223,14 +254,51 @@ def revisar(datos):
         res.append(_r("chk_boca_entreabierta", BIEN, hueco=round(boca["hueco"], 2)))
         res.append(_r("chk_boca_interior", BIEN) if datos.get("boca_interior")
                    else _r("chk_boca_interior", AVISO, "boca"))
+        hundida = datos.get("comisura_hundida")
+        if hundida is not None and hundida > COMISURA_HUNDIDA:
+            res.append(_r("chk_comisura", AVISO))
     else:  # sin borde de los labios: la piel pasa de un labio al otro
         res.append(_r("chk_labios", AVISO, "labios"))
+    restos = datos.get("restos")
+    if restos is not None:
+        res.append(_r("chk_restos", BIEN) if not restos else _r("chk_restos", AVISO, None, lista=", ".join(restos)))
     return res
 
 
+def _dentro_de(c, caja, holgura=0.1):
+    (x0, y0, z0), (x1, y1, z1) = caja
+    h = holgura * max(x1 - x0, y1 - y0, z1 - z0)
+    return x0 - h <= c[0] <= x1 + h and y0 - h <= c[1] <= y1 + h and z0 - h <= c[2] <= z1 + h
+
+
+def _medidas(datos):
+    """Que los ojos, los dientes y la lengua midan lo que puede medir una pieza de esta cabeza y estén en ella.
+
+    Una pieza que mide de más (una forma oculta de otro tamaño, una copia sin escalar dentro de la misma malla)
+    dispara todas las guías que salen de ella: es un error, no un aviso."""
+    piezas = datos.get("piezas")
+    if piezas is None:
+        return []
+    (x0, _, _), (x1, _, _) = datos["caja"]
+    ancho = max(x1 - x0, 1e-6)
+    malas = []
+    for pieza, caja in sorted(piezas.items()):
+        (a0, b0, c0), (a1, b1, c1) = caja
+        centro = ((a0 + a1) / 2.0, (b0 + b1) / 2.0, (c0 + c1) / 2.0)
+        mayor = max(a1 - a0, b1 - b0, c1 - c0)
+        tope = 2 * MAX_RADIO_OJO if pieza.startswith("ojo") else MAX_PIEZA_BOCA
+        if mayor > tope * ancho or not _dentro_de(centro, datos["caja"]):
+            malas.append(pieza)
+        elif pieza == "ojo_L" and centro[0] < 0 or pieza == "ojo_R" and centro[0] > 0:
+            malas.append(pieza)
+    if malas:
+        return [_r("chk_medidas", ERROR, None, lista=", ".join(malas))]
+    return [_r("chk_medidas", BIEN)]
+
+
 # en qué orden se arreglan (lo de antes deja la malla lista para lo de después)
-ORDEN_ARREGLOS = ("historial", "congelar", "pivote", "escala", "normales", "abrir_ojos", "agujeros", "simetria", "ojos",
-                  "labios", "boca", "uv")
+ORDEN_ARREGLOS = ("reiniciar", "formas", "historial", "congelar", "pivote", "escala", "normales", "abrir_ojos",
+                  "agujeros", "simetria", "ojos", "labios", "boca", "uv")
 
 
 def pendientes(resultados):
