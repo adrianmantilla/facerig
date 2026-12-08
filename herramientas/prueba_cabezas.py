@@ -12,8 +12,9 @@ Para cada cabeza (no toca el archivo de entrada; un .fbx se importa en una escen
 4. Medidas propias: labios juntos en reposo, sin cruzarse con la boca a medias, caras dadas la vuelta con la
    boca abierta.
 
-Guarda en la carpeta de salida ``<nombre>_facerig.mb``, ``<nombre>.json`` (lo de ``exportar_cara``, para verlo
-fuera de Maya) e ``informe.json`` con las medidas de todas, y escribe una tabla al final.
+Guarda en la carpeta de salida ``<nombre>_preparada.mb`` (antes de construir), ``<nombre>_facerig.mb``,
+``<nombre>.json`` (lo de ``exportar_cara``, para verlo fuera de Maya) e ``informe.json`` con las medidas de todas,
+y escribe una tabla al final.
 """
 
 import json
@@ -148,6 +149,10 @@ def probar(cmds, ruta, salida):
     info["quedan"] = quedan
     print("  quedan:", quedan or "nada")
 
+    base = os.path.join(salida, nombre)
+    cmds.file(rename=base + "_preparada.mb")  # lista para construir (sirve para prueba_maya.py)
+    cmds.file(save=True, type="mayaBinary")
+
     # 3 · Construir y autocomprobar
     c._comprobar_al_construir = lambda: None  # primero, sin corregir: para ver qué corrige
     c.construir()
@@ -180,7 +185,6 @@ def probar(cmds, ruta, salida):
     medio_boca = autocomprobar.medir_boca(reposo, medio, mapa, pos, med)
     info["baja_sup_medio"] = round(100 * medio_boca["baja_sup"], 2) if medio_boca else None
 
-    base = os.path.join(salida, nombre)
     cmds.file(rename=base + "_facerig.mb")
     cmds.file(save=True, type="mayaBinary")
     exportar_cara.exportar(base + ".json", c)
