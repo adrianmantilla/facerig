@@ -4,7 +4,9 @@
 
 Escribe: las piezas que reconoce FaceRig, cada malla visible (puntos del mundo en reposo y caras), las
 etiquetas de lo que FaceRig añadió por dentro de la cabeza, las guías (si hay) y, con el rig hecho, el peso
-de cada joint en cada vértice de la cabeza. No guarda la escena.
+de cada joint en cada vértice de la cabeza, los atributos del control de la boca, los pesos de las formas en
+reposo y la cabeza deformada en unas poses de prueba (boca abierta a medias y del todo, parpadeo). No guarda
+la escena.
 """
 
 import json
@@ -39,7 +41,11 @@ def main():
     if not datos["mallas"].get("cabeza") or not malla_maya.es_malla(datos["mallas"]["cabeza"]):
         print("Piezas:", c.detectar())
     mallas = c.mallas()
+    suyos = {}
     if rig_maya.construido():
+        if cmds.objExists("C_boca_CTRL"):  # como los dejó quien hizo el rig, antes de restablecer
+            for a in cmds.listAttr("C_boca_CTRL", userDefined=True, keyable=True) or []:
+                suyos["C_boca_CTRL." + a] = cmds.getAttr("C_boca_CTRL." + a)
         c.restablecer()
     out = {"escena": escena, "piezas": {k: v for k, v in mallas.items() if v}, "mallas": {}, "datos": datos}
     for forma in cmds.ls(type="mesh", noIntermediate=True, long=True) or []:
@@ -66,11 +72,57 @@ def main():
     if skin:
         tabla = rig_maya.leer_pesos(skin, cabeza)
         out["pesos"] = {k: list(v) for k, v in tabla.items()}
+        out.update(_poses(cmds, om, malla_maya, cabeza, suyos))
     with open(salida, "w") as f:
         json.dump(out, f)
     print("Guardado:", salida, {k: len(v["puntos"]) for k, v in out["mallas"].items()},
           "guías", len(out["guias"]), "pesos", bool(skin))
     os._exit(0)
+
+
+POSES = (
+    ("abrir_medio", {"C_mandibula_CTRL.translateY": -0.5}),
+    ("abrir", {"C_mandibula_CTRL.translateY": -1.0}),
+    ("parpadeo", {"L_parpado_CTRL.parpadeo": 1.0, "R_parpado_CTRL.parpadeo": 1.0}),
+)
+
+
+def _poses(cmds, om, malla_maya, cabeza, suyos):
+    """Atributos de la boca, formas activas en reposo y la cabeza deformada (mundo) en cada pose: con los
+    valores de fábrica y, si quien hizo el rig cambió los de la boca (``suyos``), también con los suyos."""
+    salida = {"atributos": {}, "atributos_suyos": suyos, "formas_reposo": {}, "poses": {}}
+    if cmds.objExists("C_boca_CTRL"):
+        for a in cmds.listAttr("C_boca_CTRL", userDefined=True, keyable=True) or []:
+            salida["atributos"]["C_boca_CTRL." + a] = cmds.getAttr("C_boca_CTRL." + a)
+    for bs in cmds.ls(cmds.listHistory(cabeza, pruneDagObjects=True) or [], type="blendShape"):
+        for alias in cmds.aliasAttr(bs, query=True)[::2] if cmds.aliasAttr(bs, query=True) else []:
+            v = cmds.getAttr(bs + "." + alias)
+            if abs(v) > 1e-6:
+                salida["formas_reposo"][alias] = v
+    fn = om.MFnMesh(malla_maya.dag(malla_maya.forma_de(cabeza)))
+
+    def leer():
+        return [(p.x, p.y, p.z) for p in fn.getPoints(om.MSpace.kWorld)]
+
+    def posar(nombre, valores):
+        antes = {}
+        for attr, v in valores.items():
+            if cmds.objExists(attr) and not cmds.getAttr(attr, lock=True):
+                antes[attr] = cmds.getAttr(attr)
+                cmds.setAttr(attr, v)
+        salida["poses"][nombre] = leer()
+        for attr, v in antes.items():
+            cmds.setAttr(attr, v)
+
+    posar("reposo", {})
+    for nombre, valores in POSES:
+        posar(nombre, valores)
+    distintos = {a: v for a, v in suyos.items() if abs(v - salida["atributos"].get(a, v)) > 1e-6}
+    if distintos:
+        posar("reposo_suyos", distintos)
+        for nombre, valores in POSES:
+            posar(nombre + "_suyos", dict(distintos, **valores))
+    return salida
 
 
 if __name__ == "__main__":
