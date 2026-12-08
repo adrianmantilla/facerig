@@ -30,6 +30,12 @@ fallos = []
 def log(texto):
     lineas.append(texto)
     print(texto)
+    try:  # el registro se escribe sobre la marcha: si Maya se cuelga, queda hasta dónde llegó
+        os.makedirs(SALIDA, exist_ok=True)
+        with open(os.path.join(SALIDA, "registro.txt"), "a" if len(lineas) > 1 else "w", encoding="utf-8") as f:
+            f.write(texto + "\n")
+    except OSError:
+        pass
 
 
 def comprobar(condicion, texto):
@@ -344,6 +350,17 @@ def main():
 
         interfaz_maya.anadir_a_estanteria()
         comprobar(True, "añadir al estante")
+
+        # como haría el usuario: elegir «FaceRig Avanzado» en el menú de espacios de Maya, desde el suyo
+        log("  espacios de Maya: {}".format(espacio_maya._espacios()))
+        if "FaceRig Avanzado" in espacio_maya._espacios():
+            log("  (eligiendo «FaceRig Avanzado» desde el menú de Maya...)")
+            cmds.workspaceLayoutManager(setCurrent="FaceRig Avanzado")
+            eventos()
+            comprobar(interfaz_maya.panel() is not None, "elegir «FaceRig Avanzado» en Maya abre el panel")
+            cmds.workspaceLayoutManager(setCurrent=anterior)
+            eventos()
+            comprobar(espacio_maya.espacio_actual() == anterior, "y se vuelve al de antes sin colgarse")
         interfaz_maya.detener()
         comprobar(not cmds.menu(interfaz_maya.MENU, exists=True), "detener quita el menú")
     except Exception:

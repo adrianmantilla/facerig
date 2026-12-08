@@ -184,7 +184,8 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.vistas.addWidget(self._vista_avanzada())
         capa.addWidget(self.vistas, 1)
 
-        pie = QtWidgets.QWidget()
+        pie = QtWidgets.QFrame()
+        estilo.rol(pie, "pie")
         pie_capa = QtWidgets.QVBoxLayout(pie)
         pie_capa.setContentsMargins(14, 8, 14, 10)
         self.mensaje = estilo.etiqueta("", None, ajuste=True)

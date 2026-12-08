@@ -1,8 +1,8 @@
 """Espacios de trabajo de FaceRig: «FaceRig» (Normal) y «FaceRig Avanzado».
 
-Son espacios de trabajo de Maya de verdad (salen en su menú de espacios). La primera vez se montan
-(panel de FaceRig a la izquierda del visor; en Avanzado, además, el panel de expresiones y el
-Channel Box a la derecha) y se guardan con ``workspaceLayoutManager``; las siguientes solo se eligen.
+Son espacios de trabajo de Maya de verdad (salen en su menú de espacios): se montan sobre el espacio
+clásico de Maya (panel de FaceRig a la izquierda del visor; en Avanzado, además, el panel de expresiones
+y el Channel Box a la derecha) y se guardan con ``workspaceLayoutManager``.
 
 Dentro del espacio, los visores cambian según el paso (``paso``). Al entrar se guarda el espacio
 del usuario y la disposición de sus visores; al salir se devuelve todo tal cual. Nada de esto toca
@@ -108,26 +108,29 @@ def _espacios():
 
 
 def _poner_espacio(modo):
+    """Monta el espacio de ``modo`` y lo guarda con su nombre (así sale en el menú de espacios de Maya).
+
+    Nunca se vuelve a elegir con ``setCurrent`` un espacio guardado de FaceRig: si sus paneles ya están abiertos,
+    Maya 2027 se cuelga al recolocarlos. Se parte siempre del espacio clásico de Maya (que no los tiene) y, para
+    pasar de Normal a Avanzado, solo se abren, cierran y encajan paneles."""
     from facerig import interfaz_maya
     nombre = ESPACIOS[modo]
     if espacio_actual() == nombre:
         return
-    if _elegir(nombre):  # ya guardado de otra vez
-        interfaz_maya.mostrar(entrar=False)
-        if modo == "avanzado":
-            interfaz_maya.expresiones()
-        return
-    # primera vez: se monta sobre el espacio clásico de Maya y se guarda con su nombre
-    if espacio_actual() != BASE:
+    if espacio_actual() not in ESPACIOS.values() and espacio_actual() != BASE:
         _elegir(BASE)
     for control, ver in PANELES_MAYA[modo].items():
         if cmds.workspaceControl(control, exists=True):
             cmds.workspaceControl(control, edit=True, visible=ver)
     interfaz_maya.mostrar(entrar=False)
-    _acoplar(interfaz_maya.CONTROL, (("ToolBox", "right"),), "left", 400)
+    if cmds.workspaceControl(interfaz_maya.CONTROL, query=True, floating=True):
+        _acoplar(interfaz_maya.CONTROL, (("ToolBox", "right"),), "left", 400)
     if modo == "avanzado":
         interfaz_maya.expresiones()
-        _acoplar(interfaz_maya.CONTROL_EXPRESIONES, (("ChannelBoxLayerEditor", "left"),), "right", 380)
+        if cmds.workspaceControl(interfaz_maya.CONTROL_EXPRESIONES, query=True, floating=True):
+            _acoplar(interfaz_maya.CONTROL_EXPRESIONES, (("ChannelBoxLayerEditor", "left"),), "right", 380)
+    elif cmds.workspaceControl(interfaz_maya.CONTROL_EXPRESIONES, exists=True):
+        cmds.workspaceControl(interfaz_maya.CONTROL_EXPRESIONES, edit=True, close=True)
     try:
         cmds.workspaceLayoutManager(saveAs=nombre)
     except (RuntimeError, TypeError) as error:

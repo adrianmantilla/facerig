@@ -66,6 +66,7 @@ HOJA = """
 %(raiz)s QFrame[rol="pista"] { background: %(hundida)s; border: 1px solid #0b0b0c; border-bottom-color: #2a2b2f;
     border-radius: 9px; }
 %(raiz)s QFrame[rol="cabecera"] { background: transparent; }
+%(raiz)s QFrame[rol="pie"] { background: #18191b; border: none; border-top: 1px solid #0b0b0c; }
 
 %(raiz)s QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #393a3f, stop:1 #2a2b2f);
     color: #dcdde0; border: 1px solid %(filo_oscuro)s; border-top-color: %(filo_claro)s; border-radius: 9px;
