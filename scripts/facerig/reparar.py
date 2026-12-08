@@ -561,8 +561,10 @@ def arreglar_agujeros(m, ojos=None, max_puntos=comprobaciones.MAX_PUNTOS_AGUJERO
     sobrantes = caras_sobrantes(m)
     if sobrantes:
         m.quitar_caras(sobrantes)
-    tapados = 0
-    for _ in range(4):  # al tapar se pueden separar pajaritas nuevas: unas pocas vueltas bastan
+    tapados = separados = 0
+    # al tapar se pueden separar pajaritas nuevas, y al separar un pellizco junto al párpado puede quedar un
+    # agujerito suelto: unas pocas vueltas de las dos cosas bastan
+    for _ in range(6):
         _, ciclos, indices = reconocer(m, ojos)
         guardar = {indices.get(k) for k in ("boca", "cuello", "L", "R")}
         hechos = 0
@@ -572,9 +574,10 @@ def arreglar_agujeros(m, ojos=None, max_puntos=comprobaciones.MAX_PUNTOS_AGUJERO
             tapar(m, ciclo)
             hechos += 1
         tapados += hechos
-        if not hechos:
+        nuevos = separar_pellizcos(m)
+        separados += nuevos
+        if not hechos and not nuevos:
             break
-    separados = separar_pellizcos(m)
     arrugas = desplegar(m)
     return len(sobrantes), tapados, separados, arrugas, quitar_solapas(m)
 
