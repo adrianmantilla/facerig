@@ -13,7 +13,7 @@ Pulsa **Entrar en Modo FaceRig** para que Maya coloque los visores de cada paso.
 | Mirando a +Z, Y arriba, centrado en X = 0, en centímetros | Las guías y el espejo cuentan con esos ejes. |
 | Sin historial, transformaciones congeladas, pivote en el origen | El paso 1 lo arregla con un botón. |
 | Expresión neutra, ojos abiertos | Las formas se miden desde la cara en reposo. |
-| Labios separados, con interior de boca | Si los labios comparten vértices, la boca no se puede abrir. Si falta el interior, el paso 1 lo crea. |
+| Labios separados, con interior de boca | Si los labios están unidos (la piel pasa de uno a otro), el paso 1 los separa por la línea de la boca. Si falta el interior, también lo crea. |
 | Ojos como mallas aparte | Giran con sus joints y los párpados se cierran sobre ellos. |
 | Topología simétrica (muy recomendada) | Para copiar formas y pesos de un lado al otro vértice a vértice. Sin ella se hace por proximidad. El paso 1 puede simetrizarla. |
 | Quads, bucles alrededor de ojos y boca, 5.000–20.000 caras | Deforma mejor. |
@@ -41,6 +41,7 @@ Suelen traer problemas que no se ven hasta que la cara se mueve. *Revisar* los b
 | Normales bloqueadas o aristas duras | Las desbloquea y suaviza (si no, al deformar se ven facetas y costuras) y alisa las arrugas que dejan aristas duras. |
 | Ojos que atraviesan los párpados | Pone los ojos en espejo y los mete lo justo (primero hacia la nariz, luego hacia atrás y, si hace falta, un poco más pequeños) para que el párpado no se meta en el ojo al parpadear. |
 | Hueco entre el párpado y el ojo | Cierra el párpado por dentro hasta el ojo (la *cuenca*), para que no se vea el interior de la cabeza. |
+| Labios unidos | Corta la piel por la línea de la boca: el pliegue que se ve de frente o, si no lo hay (labios lisos), la línea de las guías de los labios y las comisuras (colócalas antes en el paso 2 y vuelve a *Arreglar*). Los labios quedan juntos en reposo y ya se pueden abrir. |
 | Boca sin interior | Crea un saco cosido al borde de los labios que abarca dientes y lengua, con su propio material rojo oscuro. Al abrir la boca ya no se ve el hueco. |
 | Escala rara | Lo escala todo a 30 cm de alto desde el origen. |
 | UV que Unfold no acepta | Una misma UV usada por varios vértices o por trozos de malla que solo se tocan en un punto, o una cara doblada sobre otra: *Unfold* dice «Mesh has non-manifold UVs». Da a cada uno sus propias UV en el mismo sitio, sin mover el mapa ni cambiar la malla (solo abre esas costuras diminutas). También se puede hacer en cualquier malla, con el rig hecho o sin él, con `herramientas/arreglar_uv.py`. |
@@ -48,7 +49,15 @@ Suelen traer problemas que no se ven hasta que la cara se mueve. *Revisar* los b
 Estos arreglos cambian la malla y no se deshacen con Ctrl+Z: la primera vez se guarda una copia de cada pieza en
 `originales_facerig_GRP` (oculto). Hay que hacerlos antes de colocar las guías. Lo que FaceRig añade por dentro
 (saco de la boca y cuencas) queda marcado en `interior_boca_SET` e `interior_ojos_SET` y no cuenta como borde de los
-labios ni de los párpados, que se siguen reconociendo igual.
+labios ni de los párpados, que se siguen reconociendo igual. Separar los labios y crear el interior de la boca no
+mueven la cara, así que se pueden hacer también con las guías ya puestas.
+
+### Cómo se adapta a cada cabeza
+
+FaceRig no usa medidas fijas: mide cada cabeza. Busca por la piel el borde de los labios y el de los párpados y, desde
+ahí, decide qué vértice va con el labio de arriba y cuál con el de abajo (aunque la boca sea curva o esté inclinada),
+hasta dónde llega la mandíbula y qué parte de la piel sigue a cada párpado. Lo mismo sirve para las formas de la boca:
+cada una mueve solo su labio. Por eso conviene que la cabeza tenga el borde de los labios (o que *Preparar* lo cree).
 
 En modo Avanzado puedes indicar la **Unión al cuerpo**: el joint o control de la cabeza del rig del cuerpo. El rig
 facial lo seguirá.
@@ -71,6 +80,10 @@ En Avanzado, **Exportar guías** guarda un archivo que se puede cargar en otra c
 
 Marca las piezas que quieras y pulsa **Construir el rig**. Se crean los joints, los pesos iniciales, las formas de
 partida y los controles. Ya se puede animar.
+
+Al terminar, FaceRig **comprueba el rig solo**: abre la boca del todo y cierra los ojos, mira dónde acaba la piel y
+corrige lo que sale mal (un vértice del labio de arriba que baja con la mandíbula, uno del de abajo que se queda
+atrás, un párpado que no llega o se pasa). El resultado sale en el paso 5.
 
 Si hay dientes, las formas de la boca los tienen en cuenta: al fruncir los labios (U, O), meterlos o poner la F, la
 piel que va por delante de los dientes se adelanta lo justo para no atravesarlos.
@@ -156,7 +169,9 @@ En Avanzado, **Exportar formas** guarda todas en un archivo para cargarlas en ot
 
 ## 5 · Ajustar
 
-- **Pintar pesos**: elige la influencia (por ejemplo `C_mandibula_jnt`) y pinta con la herramienta de Maya.
+- **Comprobar el rig**: repite la comprobación del final de *Construir* (después de pintar pesos, por ejemplo) y
+  enseña qué tal salen la boca y los párpados. Verde: bien o ya corregido; ámbar: mira esa zona (dice cuánto baja el
+  labio de arriba, cuánto sigue el de abajo a la mandíbula o cuántos grados le faltan al párpado).- **Pintar pesos**: elige la influencia (por ejemplo `C_mandibula_jnt`) y pinta con la herramienta de Maya.
 - **Espejo de pesos** copia los del lado izquierdo al derecho.
 - **Pesos iniciales** vuelve al reparto por regiones.
 - **Tamaño** cambia el tamaño de las curvas de los controles (no mueve nada).
@@ -205,7 +220,10 @@ seleccionar los controles de la cara, poner clave a toda la cara, restablecer la
 - **«Este arreglo cambia la malla»**: los arreglos de malla del paso 1 se hacen antes de las guías. Quita guías y rig
   con *Borrar FaceRig de la escena*, arregla y vuelve a colocar las guías.
 - **Quiero la malla de antes de los arreglos**: está oculta en `originales_facerig_GRP` (`<nombre>_original`).
-- **La boca no se abre bien**: revisa que los labios no compartan vértices y mueve el pivote de la mandíbula (paso 2)
-  más atrás y arriba, delante de la oreja.
+- **La boca no se abre bien**: mira *Comprobar el rig* (paso 5). Si dice que no encuentra el borde de los labios,
+  vuelve a *Revisar* en el paso 1 y separa los labios. Si no, mueve el pivote de la mandíbula (paso 2) más atrás y
+  arriba, delante de la oreja.
+- **«No se ha encontrado por dónde separar los labios»**: los labios son lisos y no hay pliegue que seguir. Coloca las
+  guías (paso 2), pon las de los labios y las comisuras en la línea de la boca y vuelve a *Arreglar*.
 - **El párpado atraviesa el ojo**: baja *altura del cierre* o retoca los pesos de los joints `parpadoSup`/`parpadoInf`.
 - **Quiero empezar de cero**: en Avanzado, paso 3, *Borrar FaceRig de la escena*. Las mallas quedan como estaban.

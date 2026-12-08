@@ -25,11 +25,11 @@ Script Editor al instalar).
 
 | Paso | Qué hace |
 |---|---|
-| **1 · Preparar** | *Reconocer piezas* busca la cabeza, los ojos, los dientes y la lengua (por el nombre o por su forma y su sitio). *Revisar* comprueba historial, transformaciones, pivote, centrado, escala, orientación, simetría, densidad, n-gons, normales, agujeros, ojos (en espejo, sin atravesar los párpados, sin hueco hasta el párpado) y si la boca está entreabierta y tiene interior; lo que se puede arreglar tiene botón, y *Arreglar todo* los hace en orden. Pensado también para cabezas generadas (imagen → 3D): tapa agujeros, quita caras sobrantes, simetriza, coloca los ojos, cierra las cuencas y crea el interior de la boca. Plantilla realista o cartoon. |
+| **1 · Preparar** | *Reconocer piezas* busca la cabeza, los ojos, los dientes y la lengua (por el nombre o por su forma y su sitio). *Revisar* comprueba historial, transformaciones, pivote, centrado, escala, orientación, simetría, densidad, n-gons, normales, agujeros, ojos (en espejo, sin atravesar los párpados, sin hueco hasta el párpado) si los labios están unidos y si la boca está entreabierta y tiene interior; lo que se puede arreglar tiene botón, y *Arreglar todo* los hace en orden. Pensado también para cabezas generadas (imagen → 3D): tapa agujeros, quita caras sobrantes, simetriza, coloca los ojos, cierra las cuencas, separa los labios unidos (por el pliegue o por las guías) y crea el interior de la boca. Plantilla realista o cartoon. |
 | **2 · Guías** | Unas 30 guías colocadas solas a partir de la cabeza, los ojos, el borde de los labios y de los párpados. Se mueven las del lado izquierdo del personaje: las del derecho van en espejo, y las de la piel se deslizan pegadas a ella. Se pueden exportar e importar entre cabezas. |
-| **3 · Construir** | Joints, `skinCluster` con pesos iniciales por regiones, `blendShape` con las formas de partida (antes del skin, para que las formas viajen con la mandíbula; las de la boca no dejan la piel detrás de los dientes), controles en la cara pegados a la piel (`proximityPin`), con flechas que dicen hacia dónde se mueven, líneas gruesas que se dibujan siempre delante y un interruptor *Detalle* para ocultar los finos, labios pegajosos que se despegan de las comisuras al centro y conjuntos de selección por zona. Todo en `facerig_GRP`. *Volver a guías* lo quita guardando pesos y formas. |
+| **3 · Construir** | Joints, `skinCluster` con pesos iniciales medidos por la piel desde el borde de los labios y de los párpados (sin cortes por altura: valen para bocas curvas o inclinadas), `blendShape` con las formas de partida (antes del skin, para que las formas viajen con la mandíbula; las de la boca no dejan la piel detrás de los dientes), controles en la cara pegados a la piel (`proximityPin`), con flechas que dicen hacia dónde se mueven, líneas gruesas que se dibujan siempre delante y un interruptor *Detalle* para ocultar los finos, labios pegajosos que se despegan de las comisuras al centro y conjuntos de selección por zona. Al terminar se comprueba solo (boca abierta, ojos cerrados) y corrige pesos y párpados. Todo en `facerig_GRP`. *Volver a guías* lo quita guardando pesos y formas. |
 | **4 · Formas** | Lista por zonas con su estado (de partida, esculpida, en espejo, importada). *Esculpir* abre la forma en el modo de edición del blendShape con la cara en reposo; *Terminar* la cierra. Copiar al otro lado, simetrizar, restablecer, exportar e importar. |
-| **5 · Ajustar** | Pintar pesos con la influencia elegida, espejo de pesos, volver a los pesos iniciales y tamaño de los controles. *Reconstruir* rehace el rig con las guías nuevas y devuelve lo pintado y lo esculpido. |
+| **5 · Ajustar** | *Comprobar el rig* (boca y párpados, con lo que corrigió), pintar pesos con la influencia elegida, espejo de pesos, volver a los pesos iniciales y tamaño de los controles. *Reconstruir* rehace el rig con las guías nuevas y devuelve lo pintado y lo esculpido. |
 | **6 · Probar** | Panel de expresiones (una cara dibujada que sigue a los controles, con raíles y casillas, estela desde el reposo, marcas de clave, zonas y simetría), atributos de la boca, biblioteca de poses con miniaturas (alegría, sorpresa, tristeza, enfado, miedo, asco, risa, grito, terror, rabia, mueca, puchero, llanto, aburrimiento, concentración, vergüenza, las asimétricas guiño, picardía, duda y desprecio, y visemas) con porcentaje y por zona, *Mis poses*, clave por zona, espejar y copiar de un lado a otro, restablecer y animación de rango en la línea de tiempo. |
 
 **Modo FaceRig** reparte los visores de Maya según el paso (cámara frontal de la cara en Guías, cabeza neutra al lado
@@ -89,7 +89,7 @@ Los nodos auxiliares se llaman `frn_*`. Solo se usan nodos de Maya: el rig se ab
 ## Lo que necesita el modelo
 
 Polígonos limpios mirando a +Z con Y arriba, centrado en X = 0 y en centímetros; expresión neutra con los ojos
-abiertos; labios separados (sin vértices compartidos) con interior de boca; ojos como mallas aparte. Muy
+abiertos; labios separados con interior de boca (si están unidos, *Preparar* los separa); ojos como mallas aparte. Muy
 recomendable: topología simétrica y bucles alrededor de ojos y boca, entre 5.000 y 20.000 caras. Con la boca
 entreabierta se crea la forma *Cerrar labios* activada en reposo. Si falta algo de esto (simetría, interior de la
 boca, ojos bien encajados…), *Preparar* lo arregla. Más detalle en la [guía de uso](GUIA_DE_USO.md).
@@ -109,10 +109,13 @@ mayapy -u herramientas/preparar_cabeza.py escena.mb       # Revisar + Arreglar t
 mayapy -u herramientas/arreglar_uv.py escena.mb          # quita las «non-manifold UVs» (Unfold), guarda <escena>_uvok.mb
 mayapy -u herramientas/revisar_escena.py escena.mb        # informe de la escena y sus mallas en OBJ
 mayapy -u herramientas/exportar_poses.py escena_rig.mb    # la cara en cada pose, para mirarla fuera de Maya
+mayapy -u herramientas/exportar_cara.py escena.mb cara.json   # mallas, guías, pesos y poses de prueba en JSON
+mayapy -u herramientas/prueba_cabezas.py salida a.mb b.fbx …  # de Preparar al rig en varias cabezas, con medidas
 ```
 
 La lógica que no necesita Maya (guías, pesos, formas de partida, espejo, controles, poses, comprobaciones, arreglos
-de la malla en `reparar.py`) está en
+de la malla en `reparar.py`, zonas por la piel en `zonas.py`, separar labios en `labios.py`, autocomprobación en
+`autocomprobar.py`) está en
 módulos aparte de los que hablan con Maya (`*_maya.py`) y del panel (`panel.py`, `picker.py`), que solo habla con
 `api.Controlador`.
 
