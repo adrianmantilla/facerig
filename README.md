@@ -114,6 +114,10 @@ mayapy -u herramientas/revisar_escena.py escena.mb        # informe de la escena
 mayapy -u herramientas/exportar_poses.py escena_rig.mb    # la cara en cada pose, para mirarla fuera de Maya
 mayapy -u herramientas/exportar_cara.py escena.mb cara.json   # mallas, guías, pesos y poses de prueba en JSON
 mayapy -u herramientas/prueba_cabezas.py salida a.mb b.fbx …  # de Preparar al rig en varias cabezas, con medidas
+mayapy -u herramientas/medir_deformaciones.py salida.json a_facerig.mb … [--rapido] [--imagenes carpeta]
+                                                          # deformaciones raras del rig en cientos de poses, con nota
+mayapy -u herramientas/render_cara.py escena.mb carpeta [--guias] [--pose alegria] [--valores '{...}']
+       [--peso C_mandibula_jnt] [--alambre] [--encuadre boca] [--hoja]   # la cabeza en PNG, sin la interfaz
 ```
 
 La lógica que no necesita Maya (guías, pesos, formas de partida, espejo, controles, poses, comprobaciones, arreglos
