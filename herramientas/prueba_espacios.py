@@ -98,6 +98,43 @@ def main():
             interfaz_maya.ajustes()["modo"], p is not None, p.vistas.currentIndex() if p is not None else "-",
             interfaz_maya.grande() is not None)
 
+    def ventanas():
+        """Las ventanas sueltas que se ven (paneles flotantes de Maya y ventanas de Qt), con cuántos widgets llevan
+        dentro: una ventana vacía lleva muy pocos. Devuelve (texto, [ventanas vacías])."""
+        from maya import OpenMayaUI as omui
+        from facerig.qt import QtCore as _QtCore, QtWidgets, shiboken
+        Qt = _QtCore.Qt
+        principal = interfaz_maya.ventana_maya()
+        partes, vacias, vistas = [], [], set()
+        for control in cmds.lsUI(type="workspaceControl") or []:
+            try:
+                if not (cmds.workspaceControl(control, query=True, visible=True)
+                        and cmds.workspaceControl(control, query=True, floating=True)):
+                    continue
+            except RuntimeError:
+                continue
+            puntero = omui.MQtUtil.findControl(control)
+            hijos = -1
+            if puntero:
+                widget = shiboken.wrapInstance(int(puntero), QtWidgets.QWidget)
+                hijos = len(widget.findChildren(QtWidgets.QWidget))
+                vistas.add(widget.window())
+            partes.append("{}({})".format(control, hijos))
+            if hijos < 10:
+                vacias.append(control)
+        for w in QtWidgets.QApplication.topLevelWidgets():
+            if not w.isVisible() or w is principal or w in vistas:
+                continue
+            if w.windowType() in (Qt.ToolTip, Qt.Popup) or w.inherits("QMenu"):
+                continue
+            hijos = len(w.findChildren(QtWidgets.QWidget))
+            nombre = "[{} «{}» {} {}x{}]({})".format(type(w).__name__, w.windowTitle(), w.objectName(), w.width(),
+                                                    w.height(), hijos)
+            partes.append(nombre)
+            if hijos < 10:
+                vacias.append(nombre)
+        return ", ".join(partes) or "ninguna", vacias
+
     def panel_visible():
         return (interfaz_maya.panel() is not None and cmds.workspaceControl(interfaz_maya.CONTROL, exists=True)
                 and cmds.workspaceControl(interfaz_maya.CONTROL, query=True, visible=True))
@@ -189,6 +226,12 @@ def main():
 
         def despues():
             log("  después: " + resumen())
+            try:
+                texto_ventanas, vacias = ventanas()
+                log("  ventanas sueltas: " + texto_ventanas)
+                comprobar(not vacias, "paso {}: ninguna ventana suelta vacía {}".format(n + 1, vacias or ""))
+            except Exception:
+                log(traceback.format_exc())
             try:
                 ver()
             except Exception:
