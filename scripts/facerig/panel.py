@@ -348,10 +348,13 @@ class PanelFaceRig(QtWidgets.QWidget):
         (self._refrescar_preparar, self._refrescar_guias, self._refrescar_construir, self._refrescar_formas,
          self._refrescar_ajustar, self._refrescar_probar)[n]()
 
-    def cerrar(self):
+    def cerrar(self, salir=True):
+        """Para lo que se mueve en el panel y, con ``salir``, sale del espacio de FaceRig. Desde el cierre que hace
+        Maya (``closeCommand``) va sin ``salir``: Maya puede estar cambiando de espacio y no se le puede cambiar otro
+        a la vez; ``interfaz_maya`` sale luego."""
         for pk in (self.picker, self.picker_normal):
             pk.temporizador.stop()
-        if self.c.modo_activo():
+        if salir and self.c.modo_activo():
             self.hacer(self.c.salir_modo)
 
     # --- Normal: tres pasos ----------------------------------------------------------------------------

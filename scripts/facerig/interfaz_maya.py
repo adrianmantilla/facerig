@@ -23,7 +23,8 @@ COMANDOS = {
 }
 EVENTOS_ESCENA = ("SceneOpened", "NewSceneOpened")
 
-_estado = {"panel": None, "grande": None, "ajustes": None, "controlador": None, "trabajos": [], "pendiente": False}
+_estado = {"panel": None, "grande": None, "ajustes": None, "controlador": None, "trabajos": [], "pendiente": False,
+          "cambio": False}
 
 
 # --- objetos compartidos -----------------------------------------------------------------------------
@@ -58,12 +59,50 @@ def grande():
 
 # --- panel acoplable ---------------------------------------------------------------------------------
 
-def restaurar():
-    """Maya lo llama al crear (o recuperar) el panel: mete el panel dentro."""
+def _padre_actual():
     from maya import OpenMayaUI as omui
+    return shiboken.wrapInstance(int(omui.MQtUtil.getCurrentParent()), QtWidgets.QWidget)
+
+
+def _widget_de(control):
+    from maya import OpenMayaUI as omui
+    puntero = omui.MQtUtil.findControl(control)
+    return shiboken.wrapInstance(int(puntero), QtWidgets.QWidget) if puntero else None
+
+
+def _crear(control, llenar, lleno, etiqueta, ancho, alto, minimo, ui, cierre, sitio):
+    """Crea el panel de Maya ``control`` (suelto o, con ``sitio``, encajado) y se asegura de que queda lleno.
+
+    Antes borra lo que Maya recuerde de él: si una versión anterior dejó guardada una ventana vacía con ese nombre,
+    Maya crea el panel con aquel estado y no llama a ``ui``. Si aun así queda vacío, se llena a mano."""
+    if cmds.workspaceControl(control, exists=True):
+        cmds.deleteUI(control)
+    try:
+        if cmds.workspaceControlState(control, exists=True):
+            cmds.workspaceControlState(control, remove=True)
+    except (RuntimeError, TypeError, AttributeError):
+        pass
+    opciones = dict(label=etiqueta, retain=False, initialWidth=ancho, initialHeight=alto, minimumWidth=minimo,
+                    uiScript="import facerig.interfaz_maya as m\nm.{}()".format(ui),
+                    closeCommand="import facerig.interfaz_maya as m\nm.{}()".format(cierre))
+    opciones.update(sitio or {"floating": True})
+    try:
+        cmds.workspaceControl(control, loadImmediately=True, **opciones)
+    except TypeError:  # Maya sin loadImmediately
+        cmds.workspaceControl(control, **opciones)
+    if lleno():
+        return
+    cmds.workspaceControl(control, edit=True, restore=True, visible=True)
+    if not lleno():
+        widget = _widget_de(control)
+        if widget is not None and widget.layout() is not None:
+            llenar(widget)
+
+
+def restaurar(padre=None):
+    """Maya lo llama al crear (o recuperar) el panel: mete el panel dentro."""
     from facerig.panel import PanelFaceRig
-    puntero = omui.MQtUtil.getCurrentParent()
-    padre = shiboken.wrapInstance(int(puntero), QtWidgets.QWidget)
+    padre = padre or _padre_actual()
     p = panel()
     if p is None:
         p = PanelFaceRig(controlador(), padre_dialogos=ventana_maya(), abrir_grande=expresiones)
@@ -71,35 +110,33 @@ def restaurar():
     padre.layout().addWidget(p)
     if grande() is not None:
         p.usar_grande(grande())
+    _mirar_espacio_luego()
 
 
-def mostrar(entrar=True):
-    """Abre el panel de FaceRig. Con ``entrar``, pasa además al espacio de trabajo de FaceRig (el de Normal o
-    el de Avanzado, según los ajustes): así se abre desde el menú y el estante."""
-    if not (cmds.workspaceControl(CONTROL, exists=True) and panel() is not None):
-        if cmds.workspaceControl(CONTROL, exists=True):
-            cmds.deleteUI(CONTROL)
-        cmds.workspaceControl(CONTROL, label="FaceRig", retain=False, floating=True, initialWidth=400,
-                              initialHeight=860, minimumWidth=330,
-                              uiScript="import facerig.interfaz_maya as m\nm.restaurar()",
-                              closeCommand="import facerig.interfaz_maya as m\nm.al_cerrar()")
-    else:
-        cmds.workspaceControl(CONTROL, edit=True, restore=True, visible=True)
+def mostrar(entrar=True, sitio=None):
+    """Abre el panel de FaceRig (suelto o, con ``sitio``, encajado con esas opciones de ``workspaceControl``). Con ``entrar``, pasa además al espacio de trabajo de FaceRig (el de Normal o
+    el de Avanzado, según los ajustes): así se abre desde el menú y el estante.
+
+    Primero se monta el espacio (que ya abre el panel dentro) y luego se abre el panel si aún falta: abrirlo antes
+    haría que Maya lo cerrara al cambiar de espacio y hubiera que abrirlo otra vez."""
     if entrar and not cmds.about(batch=True):
         from facerig import espacio_maya
         if not espacio_maya.activo():
             _con_errores(controlador().entrar_modo)
+    if not (cmds.workspaceControl(CONTROL, exists=True) and _contiene(CONTROL, panel())):
+        _crear(CONTROL, restaurar, lambda: _contiene(CONTROL, panel()), "FaceRig", 400, 860, 330, "restaurar",
+               "al_cerrar", sitio)
+    else:
+        cmds.workspaceControl(CONTROL, edit=True, restore=True, visible=True)
     if panel() is not None:
         panel().refrescar()
     return panel()
 
 
-def restaurar_expresiones():
+def restaurar_expresiones(padre=None):
     """Maya lo llama al crear (o recuperar) el panel de expresiones grande: mete la cara dentro."""
-    from maya import OpenMayaUI as omui
     from facerig.panel import nuevo_grande
-    puntero = omui.MQtUtil.getCurrentParent()
-    padre = shiboken.wrapInstance(int(puntero), QtWidgets.QWidget)
+    padre = padre or _padre_actual()
     g = grande()
     if g is None:
         g = nuevo_grande(controlador())
@@ -107,20 +144,18 @@ def restaurar_expresiones():
     padre.layout().addWidget(g)
     if panel() is not None:
         panel().usar_grande(g)
+    _mirar_espacio_luego()
 
 
-def expresiones():
+def expresiones(sitio=None):
     """Abre el panel de expresiones grande: un panel de Maya que se puede encajar donde se quiera (arrastrándolo
-    por la pestaña) o dejar flotando. Devuelve la cara del panel."""
-    if cmds.workspaceControl(CONTROL_EXPRESIONES, exists=True):
+    por la pestaña) o dejar flotando; con ``sitio``, se crea ya encajado con esas opciones de ``workspaceControl``.
+    Devuelve la cara del panel."""
+    if cmds.workspaceControl(CONTROL_EXPRESIONES, exists=True) and _contiene(CONTROL_EXPRESIONES, grande()):
         cmds.workspaceControl(CONTROL_EXPRESIONES, edit=True, restore=True, visible=True)
-        if grande() is not None:
-            return grande()
-        cmds.deleteUI(CONTROL_EXPRESIONES)
-    cmds.workspaceControl(CONTROL_EXPRESIONES, label=t("panel_expresiones"), retain=False, floating=True,
-                          initialWidth=420, initialHeight=540, minimumWidth=220,
-                          uiScript="import facerig.interfaz_maya as m\nm.restaurar_expresiones()",
-                          closeCommand="import facerig.interfaz_maya as m\nm.al_cerrar_expresiones()")
+        return grande()
+    _crear(CONTROL_EXPRESIONES, restaurar_expresiones, lambda: _contiene(CONTROL_EXPRESIONES, grande()),
+           t("panel_expresiones"), 420, 540, 220, "restaurar_expresiones", "al_cerrar_expresiones", sitio)
     return grande()
 
 
@@ -129,6 +164,7 @@ def al_cerrar_expresiones():
     if g is not None:
         g.picker.temporizador.stop()
     _estado["grande"] = None
+    _mirar_espacio_luego()
 
 
 def alternar():
@@ -149,10 +185,78 @@ def restablecer_espacios():
 
 
 def al_cerrar():
+    """Maya lo llama al cerrar el panel: con su botón o porque se elige otro espacio de trabajo en el menú de Maya.
+    Aquí no se cambia de espacio ni se tocan los visores (Maya 2027 se cuelga si se le pide cambiar de espacio
+    mientras él está cambiando): se para el panel y se mira luego dónde se ha quedado Maya."""
     p = panel()
     if p is not None:
-        p.cerrar()
+        p.cerrar(salir=False)
     _estado["panel"] = None
+    _mirar_espacio_luego()
+
+
+def _mirar_espacio_luego():
+    """Pone FaceRig de acuerdo con el espacio de Maya cuando Maya termine lo que está haciendo (una sola vez aunque
+    se pida varias: al cambiar de espacio, Maya cierra y abre los dos paneles de FaceRig seguidos)."""
+    if cmds.about(batch=True) or _estado["cambio"]:
+        return
+    _estado["cambio"] = True
+    cmds.evalDeferred(_mirar_espacio, lowestPriority=True)
+
+
+def _mirar_espacio():
+    """Después de que Maya abra o cierre los paneles de FaceRig.
+
+    * Maya está en «FaceRig» o «FaceRig Avanzado» (elegido en su menú de espacios) con el panel abierto: FaceRig
+      pasa a ese modo (vista Normal o Avanzada, visores del paso) sin volver a montar el espacio.
+    * Se ha cerrado el panel dentro de un espacio de FaceRig: se sale y se vuelve al espacio de antes.
+    * Maya está en otro espacio (elegido en su menú): se sale del modo FaceRig sin cambiar de espacio.
+    """
+    _estado["cambio"] = False
+    from facerig import espacio_maya
+    quitar_vacios()
+    modo = espacio_maya.modo_del_espacio()
+    p = panel()
+    abierto = p is not None and cmds.workspaceControl(CONTROL, exists=True) and cmds.workspaceControl(
+        CONTROL, query=True, visible=True)
+    if modo is None or not abierto:
+        if espacio_maya.activo():
+            _con_errores(controlador().salir_modo)
+        if p is not None:
+            p.refrescar()
+        return
+    if espacio_maya.modo_actual() == modo and ajustes()["modo"] == modo:
+        return
+    _con_errores(controlador().entrar_modo, modo)
+    p.poner_modo(modo)
+
+
+def _contiene(control, widget):
+    """True si el panel de Maya ``control`` lleva dentro ``widget`` (el widget de Qt de un panel de Maya se llama
+    como el panel)."""
+    if widget is None:
+        return False
+    padre = widget.parentWidget()
+    while padre is not None:
+        if padre.objectName() == control:
+            return True
+        padre = padre.parentWidget()
+    return False
+
+
+def quitar_vacios():
+    """Quita los paneles de FaceRig que Maya ha abierto vacíos. Son los que quedaron guardados en un espacio de trabajo
+    del usuario con una versión anterior de FaceRig (a veces sin la orden que los llena): al volver a ese espacio,
+    Maya los abre otra vez como ventanas vacías. Devuelve los que ha quitado."""
+    quitados = []
+    for control, widget in ((CONTROL, panel()), (CONTROL_EXPRESIONES, grande())):
+        if cmds.workspaceControl(control, exists=True) and not _contiene(control, widget):
+            try:
+                cmds.deleteUI(control)
+                quitados.append(control)
+            except RuntimeError:
+                pass
+    return quitados
 
 
 def _refrescar():
@@ -289,6 +393,7 @@ def iniciar():
     for evento in ("Undo", "Redo"):
         trabajos.append(cmds.scriptJob(event=[evento, _refrescar_luego]))
     _estado["trabajos"] = trabajos
+    _mirar_espacio_luego()  # al arrancar Maya: paneles vacíos de otras versiones, o Maya ya en un espacio de FaceRig
 
 
 def detener():
