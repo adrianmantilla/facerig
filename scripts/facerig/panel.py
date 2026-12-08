@@ -1123,7 +1123,7 @@ class PanelFaceRig(QtWidgets.QWidget):
     def _pagina_probar(self, capa):
         s = self._seccion(capa, "sec_expresiones")
         zonas = QtWidgets.QWidget()
-        fila_zonas = QtWidgets.QHBoxLayout(zonas)
+        fila_zonas = QtWidgets.QGridLayout(zonas)   # en filas de cuatro, para que no ensanche el paso
         fila_zonas.setContentsMargins(0, 0, 0, 0)
         fila_zonas.setSpacing(3)
         self.grupo_zonas = QtWidgets.QButtonGroup(zonas)
@@ -1139,10 +1139,11 @@ class PanelFaceRig(QtWidgets.QWidget):
             b.clicked.connect(lambda *_, z=z: self.elegir_zona(z))
             self.grupo_zonas.addButton(b)
             self.botones_zona[z] = b
-            fila_zonas.addWidget(b)
-        fila_zonas.addStretch(1)
+            n = len(self.botones_zona) - 1
+            fila_zonas.addWidget(b, n // 4, n % 4)
         s.addWidget(zonas)
         self.picker = picker.PanelExpresiones(self.c)
+        self.picker.ancho_maximo = 460   # la consola crece con el ancho: así no pasa del alto de la pantalla
         s.addWidget(self.picker)
         leyenda = QtWidgets.QLabel('<span style="color:#ff5a5f">&#9670;</span> {} &nbsp;&nbsp; '
                                    '<span style="color:#ff5a5f">&#9671;</span> {} &nbsp;&nbsp; {}'.format(
@@ -1295,6 +1296,7 @@ class PanelFaceRig(QtWidgets.QWidget):
         grande.boton_simetria.setChecked(self.boton_simetria.isChecked())
         grande.check_clave.setChecked(self.check_clave.isChecked())
         grande.picker.poner_zona(self.picker.zona)
+        grande.picker.olvidar_rangos()
         for pk in (grande.picker,):
             pk.simetria = self.boton_simetria.isChecked()
             pk.clave_al_soltar = self.check_clave.isChecked()

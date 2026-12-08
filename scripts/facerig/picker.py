@@ -123,7 +123,8 @@ class PanelExpresiones(QtWidgets.QWidget):
         super(PanelExpresiones, self).__init__(parent)
         self.c = controlador
         self.setMinimumSize(200, 300)
-        pol = QtWidgets.QSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Preferred)
+        self.ancho_maximo = None   # ancho a partir del cual la consola deja de crecer (heightForWidth)
+        pol = QtWidgets.QSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred)
         pol.setHeightForWidth(True)
         self.setSizePolicy(pol)
         self.setMouseTracking(True)
@@ -150,6 +151,8 @@ class PanelExpresiones(QtWidgets.QWidget):
 
     def heightForWidth(self, ancho):
         """Alto que deja la consola a su tamaño con este ancho (las tarjetas no se estiran)."""
+        if self.ancho_maximo:
+            ancho = min(ancho, self.ancho_maximo)
         return max(self.minimumHeight(), int(ancho * ALTO / ANCHO))
 
     # --- datos ------------------------------------------------------------------------------------
@@ -424,6 +427,10 @@ class PanelExpresiones(QtWidgets.QWidget):
             texto = t(h.corto)
             ancho = medida.horizontalAdvance(texto) + 2
             sitio = QtCore.QRectF(caja.center().x() - ancho / 2, caja.bottom() + 1.5 * s, ancho, medida.height())
+            punto = self._punto(h)   # si su propio tirador está abajo del todo, el nombre baja con él
+            propio = QtCore.QRectF(punto.x() - 4.6 * s, punto.y() - 4.6 * s, 9.2 * s, 9.2 * s)
+            if sitio.intersects(propio):
+                sitio.moveTop(propio.bottom() + 0.5 * s)
             borde = tarjetas.get(h.zona)
             if borde is not None:
                 if sitio.left() < borde.left():
@@ -571,7 +578,6 @@ class PanelExpresiones(QtWidgets.QWidget):
     def paintEvent(self, evento):
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing, True)
-        p.fillRect(self.rect(), QtGui.QColor(FONDO))
         tiradores = self.tiradores()
         s, ox, oy = self._escala()
         p.save()
