@@ -115,7 +115,6 @@ class PanelGrande(QtWidgets.QWidget):
         capa.addWidget(_fila(self.boton_simetria, self.check_clave, 1))
         capa.addWidget(self.boton_clave)
         self.picker = picker.PanelExpresiones(controlador)
-        self.picker.setMinimumSize(220, 275)
         capa.addWidget(self.picker, 1)
         self.mensaje = estilo.etiqueta("", "tenue")
         capa.addWidget(self.mensaje)
@@ -397,8 +396,6 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.estado_animar = estilo.etiqueta("", "bien", ajuste=True)
         capa.addWidget(self.estado_animar)
         self.picker_normal = picker.PanelExpresiones(self.c)
-        self.picker_normal.setMinimumHeight(260)
-        self.picker_normal.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
         capa.addWidget(self.picker_normal)
         self.interruptor_simetria = estilo.Interruptor(t("simetria"))
         self.interruptor_simetria.setToolTip(t("simetria_ayuda"))
@@ -1146,7 +1143,6 @@ class PanelFaceRig(QtWidgets.QWidget):
         fila_zonas.addStretch(1)
         s.addWidget(zonas)
         self.picker = picker.PanelExpresiones(self.c)
-        self.picker.setMinimumHeight(300)
         s.addWidget(self.picker)
         leyenda = QtWidgets.QLabel('<span style="color:#ff5a5f">&#9670;</span> {} &nbsp;&nbsp; '
                                    '<span style="color:#ff5a5f">&#9671;</span> {} &nbsp;&nbsp; {}'.format(
