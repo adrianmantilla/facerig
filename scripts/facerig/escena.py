@@ -19,6 +19,7 @@ DEFECTO = {
     "construido": False,
     "formas": {},               # nombre -> partida | esculpida | espejo | importada
     "paso": 0,
+    "comprobacion": None,       # la última autocomprobación del rig: [[clave, estado, valores], ...]
 }
 
 

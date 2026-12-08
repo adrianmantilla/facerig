@@ -66,7 +66,8 @@ def caras_al_reves(caras, antes, despues):
 
 
 def labios(mapa, reposo, medio, D):
-    """(separación máxima de los labios en reposo, en D; pares de labios cruzados con la boca a medias)."""
+    """(separación máxima de los labios en reposo, de alto y en D; pares de labios cruzados con la boca a
+    medias)."""
     if not mapa.boca:
         return None, None
     arriba, abajo, _ = mapa.boca
@@ -77,7 +78,7 @@ def labios(mapa, reposo, medio, D):
         if abs(x) > 0.8 * cx:
             continue
         w = min(abajo, key=lambda u: abs(mapa.puntos[u][0] - x))
-        separados = max(separados, math.dist(reposo[v], reposo[w]) / D)
+        separados = max(separados, (reposo[v][1] - reposo[w][1]) / D)  # de alto: uno puede ir más adelante
         if medio[v][1] < medio[w][1] - 1e-4:
             cruzados += 1
     return separados, cruzados
@@ -180,7 +181,17 @@ def probar(cmds, ruta, salida):
     sep, cruzados = labios(mapa, reposo, medio, D)
     info["labios_separados_reposo"] = None if sep is None else round(100 * sep, 2)
     info["labios_cruzados_medio"] = cruzados
-    caras = malla_maya.leer(cabeza, con_uv=False).caras
+    if mapa.boca and cmds.objExists("C_boca_CTRL") and cmds.attributeQuery("pegajosos", node="C_boca_CTRL",
+                                                                              exists=True):
+        v = min(mapa.boca[0], key=lambda k: abs(mapa.puntos[k][0]))
+        w = min(mapa.boca[1], key=lambda k: abs(mapa.puntos[k][0]))
+        huecos = []
+        for pegados in (0.0, 1.0):
+            q = rig_maya.posar_y_leer(cabeza, {"C_boca_CTRL.pegajosos": pegados, "C_mandibula_CTRL.translateY": -0.2})
+            huecos.append(round(100 * (q[v][1] - q[w][1]) / D, 2))
+        info["hueco_centro_02_libres_pegados"] = huecos
+    m = malla_maya.leer(cabeza, con_uv=False)
+    caras = [c_ for f, c_ in enumerate(m.caras) if m.piel(f)]  # el saco de la boca se dobla a propósito
     info["caras_al_reves_abierta"] = caras_al_reves(caras, reposo, abierta)
     medio_boca = autocomprobar.medir_boca(reposo, medio, mapa, pos, med)
     info["baja_sup_medio"] = round(100 * medio_boca["baja_sup"], 2) if medio_boca else None
@@ -193,10 +204,11 @@ def probar(cmds, ruta, salida):
 
 
 def tabla(informes):
-    filas = [("", "baja sup %D", "sigue inf %", "parpados (grados)", "labios reposo %D", "cruzados", "caras al reves")]
+    filas = [("", "baja sup %D", "sigue inf %", "parpados (grados)", "labios reposo %D", "cruzados", "caras al reves",
+              "a 0,2 libres/pegados %D")]
     for i in informes:
         if "error" in i:
-            filas.append((i["nombre"], "ERROR", i["error"][:60], "", "", "", ""))
+            filas.append((i["nombre"], "ERROR", i["error"][:60], "", "", "", "", ""))
             continue
         for momento in ("antes", "despues"):
             m = i[momento]
@@ -204,7 +216,9 @@ def tabla(informes):
                           " ".join("{}={}".format(k, v) for k, v in sorted(m["parpados"].items())),
                           str(i["labios_separados_reposo"]) if momento == "despues" else "",
                           str(i["labios_cruzados_medio"]) if momento == "despues" else "",
-                          str(i["caras_al_reves_abierta"]) if momento == "despues" else ""))
+                          str(i["caras_al_reves_abierta"]) if momento == "despues" else "",
+                          "/".join(str(h) for h in i.get("hueco_centro_02_libres_pegados", []))
+                          if momento == "despues" else ""))
     anchos = [max(len(f[k]) for f in filas) for k in range(len(filas[0]))]
     return "\n".join("  ".join(f[k].ljust(anchos[k]) for k in range(len(f))) for f in filas)
 

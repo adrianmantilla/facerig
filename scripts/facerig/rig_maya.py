@@ -825,6 +825,28 @@ def _conectar_pegajosos(bs, ctrl="C_boca_CTRL"):
         cmds.connectAttr(fuerza + ".output", peso + ".input1")
         cmds.connectAttr(rv + ".outValue", peso + ".input2")
         cmds.connectAttr(peso + ".output", formas_maya.peso(formas.nombre_pegar(banda), bs))
+    _cerrar_labios_pegado(ctrl)
+
+
+def _cerrar_labios_pegado(ctrl):
+    """Con los labios pegajosos, «Cerrar labios» no se suelta al abrir mientras el centro siga pegado:
+    peso = suelta + (1 - suelta) · pegajosos · (lo que sigue pegado el centro). Si no, al abrir un poco
+    volvería el hueco del modelo y los labios se separarían aunque estén pegados."""
+    suelta, mdl, centro = "frn_cerrar_labios_suelta_rv", "frn_cerrar_labios_suelta_mdl", "frn_pegar1_despegue_rv"
+    if not all(cmds.objExists(n) for n in (suelta, mdl, centro)):
+        return
+    pegado = _nodo("multDoubleLinear", "cerrar_labios_pegado_mdl")
+    cmds.connectAttr(ctrl + ".pegajosos", pegado + ".input1")
+    cmds.connectAttr(centro + ".outValue", pegado + ".input2")
+    resto = _nodo("reverse", "cerrar_labios_suelta_rev")
+    cmds.connectAttr(suelta + ".outValue", resto + ".inputX")
+    extra = _nodo("multDoubleLinear", "cerrar_labios_pegado_extra_mdl")
+    cmds.connectAttr(resto + ".outputX", extra + ".input1")
+    cmds.connectAttr(pegado + ".output", extra + ".input2")
+    suma = _nodo("plusMinusAverage", "cerrar_labios_suelta_pma")
+    cmds.connectAttr(suelta + ".outValue", suma + ".input1D[0]")
+    cmds.connectAttr(extra + ".output", suma + ".input1D[1]")
+    cmds.connectAttr(suma + ".output1D", mdl + ".input2", force=True)
 
 
 def _conectar_forma(bs, forma_, conductores, suelta=None):
