@@ -1,0 +1,66 @@
+"""Datos de FaceRig guardados en la escena (nodo ``facerig_datos``), para retomar el trabajo al reabrir."""
+
+import json
+
+from maya import cmds
+
+from facerig import nombres
+
+DEFECTO = {
+    "version": 1,
+    "mallas": {"cabeza": "", "ojo_L": "", "ojo_R": "", "dientes_sup": "", "dientes_inf": "", "lengua": "",
+               "union": ""},
+    "plantilla": "realista",
+    "boca": "cerrada",          # cerrada | entreabierta
+    "hueco": 0.0,
+    "guias": {},
+    "modulos": ["mandibula", "ojos", "cejas", "boca", "mejillas", "piel", "labios_pegajosos"],
+    "n_labio": 5,
+    "construido": False,
+    "formas": {},               # nombre -> partida | esculpida | espejo | importada
+    "paso": 0,
+    "comprobacion": None,       # la última autocomprobación del rig: [[clave, estado, valores], ...]
+}
+
+
+def _nodo(crear=False):
+    if cmds.objExists(nombres.DATOS):
+        return nombres.DATOS
+    if not crear:
+        return None
+    nodo = cmds.createNode("network", name=nombres.DATOS)
+    cmds.addAttr(nodo, longName="datos", dataType="string")
+    return nodo
+
+
+def leer():
+    datos = json.loads(json.dumps(DEFECTO))
+    nodo = _nodo()
+    if nodo is None:
+        return datos
+    try:
+        guardado = json.loads(cmds.getAttr(nodo + ".datos") or "{}")
+    except ValueError:
+        guardado = {}
+    for clave, valor in guardado.items():
+        if clave == "mallas" and isinstance(valor, dict):
+            datos["mallas"].update(valor)
+        elif clave in datos:
+            datos[clave] = valor
+    return datos
+
+
+def escribir(datos):
+    nodo = _nodo(crear=True)
+    cmds.setAttr(nodo + ".datos", json.dumps(datos, ensure_ascii=False), type="string")
+
+
+def cambiar(**cambios):
+    datos = leer()
+    datos.update(cambios)
+    escribir(datos)
+    return datos
+
+
+def hay_proyecto():
+    return _nodo() is not None

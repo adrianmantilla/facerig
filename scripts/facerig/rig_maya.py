@@ -1,0 +1,964 @@
+"""Construir y desmontar el rig facial en Maya.
+
+Orden de deformación en la cabeza: blendShape (formas) y después skinCluster (joints).
+Todos los nodos auxiliares se llaman ``frn_*`` para poder borrarlos al desmontar.
+"""
+
+import json
+import math
+
+import maya.api.OpenMaya as om
+import maya.api.OpenMayaAnim as oma
+from maya import cmds
+
+from facerig import (autocomprobar as autocomprobar_, controles, escena, formas, formas_maya, guias_maya, malla_maya,
+                     nombres, pesos, plantillas, zonas)
+from facerig.errores import ErrorFaceRig
+
+PIEL = "facerig_piel_GRP"
+SEGUIR = {"cabeza": "facerig_sigue_cabeza_GRP", "mandibula": "facerig_sigue_mandibula_GRP",
+          "medio": "facerig_sigue_medio_GRP"}
+
+
+# --- utilidades ------------------------------------------------------------------------------------
+
+# Maya 2027 cambia multDoubleLinear y addDoubleLinear por multDL y addDL (avisa si se usan los viejos).
+_NUEVOS = {"multDoubleLinear": "multDL", "addDoubleLinear": "addDL"}
+_tipos = {}
+
+
+def _tipo(tipo):
+    if tipo not in _tipos:
+        nuevo = _NUEVOS.get(tipo)
+        _tipos[tipo] = nuevo if nuevo and nuevo in (cmds.allNodeTypes() or []) else tipo
+    return _tipos[tipo]
+
+
+def _crear(tipo, nombre):
+    return cmds.createNode(_tipo(tipo), name=nombre)
+
+
+def _nodo(tipo, nombre):
+    return _crear(tipo, "frn_" + nombre)
+
+
+def _joint(nombre, posicion, padre, radio):
+    j = cmds.createNode("joint", name=nombre, parent=padre)
+    cmds.xform(j, worldSpace=True, translation=posicion)
+    cmds.setAttr(j + ".radius", radio)
+    return j
+
+
+def _etiquetar(j):
+    """Lado y nombre del joint, para que el espejo de pesos empareje L con R."""
+    corto = j.split("|")[-1]
+    lado = {"L_": 1, "R_": 2}.get(corto[:2], 0)
+    cmds.setAttr(j + ".side", lado)
+    cmds.setAttr(j + ".type", 18)  # otro
+    base = corto[2:] if corto[:2] in ("L_", "R_", "C_") else corto
+    cmds.setAttr(j + ".otherType", base.replace("_jnt", ""), type="string")
+
+
+def _color(nodo, rgb):
+    for forma in cmds.listRelatives(nodo, shapes=True, fullPath=True) or []:
+        cmds.setAttr(forma + ".overrideEnabled", 1)
+        cmds.setAttr(forma + ".overrideRGBColors", 1)
+        cmds.setAttr(forma + ".overrideColorRGB", *rgb)
+
+
+def _una_curva(nombre, pts, grado, cerrada):
+    if cerrada:
+        c = cmds.circle(name=nombre, normal=(0, 0, 1), radius=1.0, sections=8, constructionHistory=False)[0]
+        forma = cmds.listRelatives(c, shapes=True, fullPath=True)[0]
+        for i, p in enumerate(pts):
+            cmds.xform("{}.cv[{}]".format(forma, i), objectSpace=True, translation=p)
+        return c
+    return cmds.curve(name=nombre, degree=grado, point=pts)
+
+
+def _curva(nombre, tipo, ancho, alto, flechas=(), grosor=None):
+    """El control con todas sus curvas (forma, marcas y flechas) como formas de un mismo transform."""
+    partes = controles.formas_control(tipo, ancho, alto, flechas)
+    c = _una_curva(nombre, *partes[0])
+    for pts, grado, cerrada in partes[1:]:
+        extra = _una_curva(nombre + "_tmp", pts, grado, cerrada)
+        forma = cmds.listRelatives(extra, shapes=True, fullPath=True)[0]
+        cmds.parent(forma, c, shape=True, relative=True)
+        cmds.delete(extra)
+    for i, forma in enumerate(cmds.listRelatives(c, shapes=True, fullPath=True) or []):
+        forma = cmds.rename(forma, "{}Shape{}".format(nombre, i + 1 if i else ""))
+        _dibujo(forma, grosor)
+    return c
+
+
+def _dibujo(forma, grosor):
+    """Línea más gruesa y siempre delante de la malla (si la versión de Maya lo tiene)."""
+    if grosor and cmds.attributeQuery("lineWidth", node=forma, exists=True):
+        cmds.setAttr(forma + ".lineWidth", grosor)
+    if cmds.attributeQuery("alwaysDrawOnTop", node=forma, exists=True):
+        cmds.setAttr(forma + ".alwaysDrawOnTop", 1)
+
+
+def _interruptor_detalle(detalles, cabeza="C_cabeza_CTRL", atributo="detalle", nombre_bonito="Detalle"):
+    """Atributo «detalle» (o «retoque») en el control de la cabeza: enseña u oculta esos controles finos."""
+    if not detalles or not cmds.objExists(cabeza):
+        return
+    if not cmds.attributeQuery(atributo, node=cabeza, exists=True):
+        cmds.addAttr(cabeza, longName=atributo, niceName=nombre_bonito, attributeType="bool", defaultValue=True)
+        cmds.setAttr(cabeza + "." + atributo, channelBox=True)
+    for c in detalles:
+        for forma in cmds.listRelatives(c, shapes=True, fullPath=True) or []:
+            cmds.connectAttr(cabeza + "." + atributo, forma + ".visibility", force=True)
+
+
+def _bloquear(nodo, canales):
+    for canal in canales:
+        cmds.setAttr("{}.{}".format(nodo, canal), lock=True, keyable=False, channelBox=False)
+
+
+def construido():
+    return cmds.objExists(nombres.GRUPO)
+
+
+# --- construcción ----------------------------------------------------------------------------------
+
+def construir(datos, tamano_controles=1.0, respaldo=None):
+    """Construye el rig con las guías actuales. ``datos`` es el proyecto de ``escena.leer()``."""
+    if construido():
+        raise ErrorFaceRig("error_ya_construido")
+    mallas = datos["mallas"]
+    cabeza = mallas.get("cabeza")
+    if not malla_maya.es_malla(cabeza):
+        raise ErrorFaceRig("error_sin_cabeza")
+    if not malla_maya.congelada(cabeza):
+        raise ErrorFaceRig("error_no_congelada", malla=cabeza)
+    modulos = list(datos["modulos"])
+    ojos_ok = all(malla_maya.es_malla(mallas.get(k)) for k in ("ojo_L", "ojo_R"))
+    if "ojos" in modulos and not ojos_ok:
+        modulos.remove("ojos")
+    con_lengua = "lengua" in modulos
+    con_orejas = "orejas" in modulos
+    pos = guias_maya.leer(con_lengua, con_orejas)
+    med = plantillas.medidas(pos)
+    med["hueco"] = datos.get("hueco", 0.0) if datos.get("boca") == "entreabierta" else 0.0
+    med["y_arriba"] = malla_maya.caja(cabeza)[1][1]
+    D = med["D"]
+    retoque = controles.puntos_retoque(pos, modulos) if "retoque" in modulos else []
+
+    cmds.undoInfo(openChunk=True, chunkName="facerig_construir")
+    try:
+        puntos = malla_maya.puntos(cabeza, om.MSpace.kObject)
+        normales = malla_maya.normales(cabeza)
+        grupo = cmds.createNode("transform", name=nombres.GRUPO)
+        rig = cmds.createNode("transform", name=nombres.GRUPO_RIG, parent=grupo)
+        ctrls = cmds.createNode("transform", name=nombres.GRUPO_CONTROLES, parent=grupo)
+
+        # joints
+        radio = 0.05 * D
+        jc = _joint(pesos.CABEZA, pos["C_cuello"], rig, radio)
+        piv = pos["L_mandibula"]
+        jm = None
+        if "mandibula" in modulos:
+            jm = _joint(pesos.MANDIBULA, (0.0, piv[1], piv[2]), jc, radio)
+            _joint("C_menton_jnt", pos["C_menton"], jm, radio * 0.6)
+        ojos_j = {}
+        if "ojos" in modulos:
+            for lado in nombres.LADOS:
+                e = pos[nombres.con_lado(lado, "ojo")]
+                ojos_j[lado] = _joint(nombres.joint(lado, "ojo"), e, jc, radio)
+                for cual in ("sup", "inf"):
+                    j = _joint(pesos.parpado(lado, cual), e, jc, radio * 0.7)
+                    _joint(j.replace("_jnt", "Fin_jnt"), pos[nombres.con_lado(lado, "parpado_" + cual)], j,
+                           radio * 0.4)
+        lengua_j = []
+        if con_lengua:
+            a, b = pos["C_lengua_raiz"], pos["C_lengua_punta"]
+            padre = jm or jc
+            for i in range(4):
+                t = i / 3.0
+                p = tuple(a[k] + (b[k] - a[k]) * t for k in range(3))
+                padre = _joint("C_lengua{:02d}_jnt".format(i + 1), p, padre, radio * 0.6)
+                lengua_j.append(padre)
+        orejas_j = {}
+        if con_orejas:
+            for lado in nombres.LADOS:
+                raiz, punta = pos[nombres.con_lado(lado, "oreja")], pos[nombres.con_lado(lado, "oreja_punta")]
+                medio = tuple((raiz[k] + punta[k]) / 2.0 for k in range(3))
+                j1 = _joint(pesos.oreja(lado, 1), raiz, jc, radio * 0.7)
+                j2 = _joint(pesos.oreja(lado, 2), medio, j1, radio * 0.6)
+                _joint(pesos.oreja(lado, 3), punta, j2, radio * 0.4)
+                orejas_j[lado] = (j1, j2)
+        retoque_j = {}
+        for lado, sitio, p_, _, con in retoque:
+            padre = {"cabeza": jc, "mandibula": jm or jc}.get(con)
+            if padre is None:  # comisura: a medias entre la cabeza y la mandíbula
+                padre = cmds.createNode("transform", name="frn_{}_retoque_{}_medio".format(lado, sitio), parent=rig)
+                cmds.parentConstraint([jc] + ([jm] if jm else []), padre, maintainOffset=True,
+                                      name="frn_{}_retoque_{}_pc".format(lado, sitio))
+            retoque_j[(lado, sitio)] = _joint(controles.joint_retoque(lado, sitio), p_, padre, radio * 0.35)
+        for j in cmds.listRelatives(rig, allDescendents=True, type="joint", fullPath=True) or []:
+            _etiquetar(j)
+        cmds.setAttr(rig + ".visibility", 0)
+
+        # zonas por la piel y pesos (las formas los usan: de qué labio es cada vértice, qué va con la mandíbula)
+        lados = zonas_cabeza(mallas, cabeza, puntos, pos, med)
+        tabla = pesos.calcular(puntos, pos, con_parpados=bool(ojos_j), con_mandibula=bool(jm),
+                               con_orejas=bool(orejas_j), retoque=retoque, lados=lados)
+        en_zonas = formas.Zonas(lados, tabla.get(pesos.MANDIBULA))
+
+        # formas (antes que el skin)
+        lista = formas.lista(modulos, cerrar_labios=med["hueco"] > 0)
+        bs = formas_maya.crear(cabeza)
+        estados = {}
+        dientes = dientes_para_formas(mallas, cabeza, D)
+        for nombre in lista:
+            indices, deltas = formas.generar(nombre, puntos, pos, normales, med, dientes, en_zonas)
+            if respaldo and nombre in respaldo.get("formas", {}):
+                indices, deltas = respaldo["formas"][nombre]["i"], [tuple(d) for d in respaldo["formas"][nombre]["d"]]
+                estados[nombre] = respaldo.get("estados", {}).get(nombre, "esculpida")
+            else:
+                estados[nombre] = "partida"
+            formas_maya.anadir(cabeza, nombre, indices, deltas, bs)
+        pegajosos = controles.con_labios_pegajosos(modulos)
+        if pegajosos:  # franjas de labios pegajosos (las mueve la mandíbula, no se esculpen)
+            for banda in range(1, formas.N_PEGAR + 1):
+                indices, deltas = formas.pegar_labios(puntos, pos, med, banda, zonas=en_zonas)
+                formas_maya.anadir(cabeza, formas.nombre_pegar(banda), indices, deltas, bs)
+
+        # skin de la cabeza
+        influencias = [pesos.CABEZA]
+        if jm:
+            influencias.append(pesos.MANDIBULA)
+        if ojos_j:
+            for lado in nombres.LADOS:
+                influencias.extend((pesos.parpado(lado, "sup"), pesos.parpado(lado, "inf")))
+        if orejas_j:
+            for lado in nombres.LADOS:
+                influencias.extend((pesos.oreja(lado, 1), pesos.oreja(lado, 2)))
+        influencias.extend(controles.joint_retoque(r[0], r[1]) for r in retoque)
+        skin = cmds.skinCluster(influencias, malla_maya.transform_de(cabeza), name=nombres.SKIN, toSelectedBones=True,
+                                maximumInfluences=4, normalizeWeights=1, bindMethod=0, obeyMaxInfluences=False)[0]
+        if respaldo and respaldo.get("pesos"):
+            for inf, valores in respaldo["pesos"].items():
+                if inf in tabla and len(valores) == len(puntos):
+                    tabla[inf] = valores
+            _normalizar(tabla, len(puntos))
+        poner_pesos(skin, cabeza, tabla)
+
+        # skin del resto de mallas
+        _skin_fijo(mallas.get("dientes_sup"), jc)
+        _skin_fijo(mallas.get("dientes_inf"), jm or jc)
+        for lado in nombres.LADOS:
+            if lado in ojos_j:
+                if "cartoon" in modulos:  # antes del skin del ojo
+                    _formas_pupila(lado, mallas.get("ojo_" + lado), pos[nombres.con_lado(lado, "ojo")])
+                _skin_fijo(mallas.get("ojo_" + lado), ojos_j[lado])
+        lengua_m = mallas.get("lengua")
+        if malla_maya.es_malla(lengua_m):
+            if lengua_j:
+                s = cmds.skinCluster(lengua_j, malla_maya.transform_de(lengua_m), toSelectedBones=True,
+                                     name="frn_lengua_skin", maximumInfluences=2)[0]
+                lp = malla_maya.puntos(lengua_m)
+                cad = pesos.pesos_cadena(lp, [cmds.xform(j, q=True, ws=True, t=True) for j in lengua_j])
+                poner_pesos(s, lengua_m, {j: cad[i] for i, j in enumerate(lengua_j)})
+            else:
+                _skin_fijo(lengua_m, jm or jc)
+
+        # controles
+        definidos = controles.definir(pos, med, modulos, cerrar_labios=med["hueco"] > 0)
+        pin = _pin_piel(cabeza, ctrls) if "piel" in modulos else None
+        creados = _crear_controles(definidos, ctrls, jc, jm, lengua_j, tamano_controles, pin)
+        cmds.parentConstraint("C_cabeza_CTRL", rig, maintainOffset=True, name="frn_rig_pc")
+        union = mallas.get("union")
+        if union and cmds.objExists(union):
+            cmds.parentConstraint(union, nombres.desfase("C_cabeza_CTRL"), maintainOffset=True, name="frn_union_pc")
+
+        # conexiones
+        if jm:
+            _conectar_mandibula(jm, D)
+        if ojos_j:
+            for lado in nombres.LADOS:
+                _conectar_ojo(lado, ojos_j[lado], jc, pos)
+        for i, j in enumerate(lengua_j):
+            cmds.connectAttr("C_lengua{:02d}_CTRL.rotate".format(i + 1), j + ".rotate")
+        for lado, (j1, j2) in orejas_j.items():
+            cmds.connectAttr(nombres.control(lado, "oreja") + ".rotate", j1 + ".rotate")
+            cmds.connectAttr(nombres.control(lado, "oreja_punta") + ".rotate", j2 + ".rotate")
+        for (lado, sitio), j in retoque_j.items():
+            _conectar_retoque(controles.nombre_retoque(lado, sitio), j, controles.UNIDAD_RETOQUE * D)
+        _espacio_mirada(ctrls)
+        if "cartoon" in modulos:
+            for lado in ojos_j:
+                _conectar_pupila_y_tamano(lado, ojos_j[lado])
+            _estirar(mallas, jc, pos, med)
+        suelta = formas.apertura_suelta(pos, med) if jm and cmds.objExists("C_mandibula_CTRL") else None
+        for forma_, lista_c in controles.conductores(lista).items():
+            _conectar_forma(bs, forma_, [c for c in lista_c if cmds.objExists(c[0])],
+                            suelta if forma_ == "cerrar_labios" else None)
+        if pegajosos:
+            _conectar_pegajosos(bs)
+
+        _crear_conjuntos(definidos)
+        guias_maya.mostrar(False)
+        estado = escena.leer()
+        estado.update({"construido": True, "formas": estados, "modulos": modulos})
+        escena.escribir(estado)
+    finally:
+        cmds.undoInfo(closeChunk=True)
+    cmds.select(clear=True)
+    return {"joints": len(cmds.listRelatives(rig, allDescendents=True, type="joint") or []),
+            "formas": len(lista), "controles": len(creados)}
+
+
+def _normalizar(tabla, n):
+    for i in range(n):
+        total = sum(v[i] for v in tabla.values())
+        if total > 1e-9:
+            for v in tabla.values():
+                v[i] /= total
+
+
+def poner_pesos(skin, malla, tabla):
+    """Escribe ``{influencia: [peso por vértice]}`` de golpe con MFnSkinCluster."""
+    sel = om.MSelectionList()
+    sel.add(skin)
+    fn = oma.MFnSkinCluster(sel.getDependNode(0))
+    d = malla_maya.dag(malla_maya.forma_de(malla))
+    n = om.MFnMesh(d).numVertices
+    comp = om.MFnSingleIndexedComponent()
+    obj = comp.create(om.MFn.kMeshVertComponent)
+    comp.addElements(list(range(n)))
+    nombres_inf = [p.partialPathName() for p in fn.influenceObjects()]
+    indices = om.MIntArray()
+    for p in fn.influenceObjects():
+        indices.append(fn.indexForInfluenceObject(p))
+    valores = om.MDoubleArray()
+    columnas = [tabla.get(nombre) for nombre in nombres_inf]
+    for i in range(n):
+        for col in columnas:
+            valores.append(col[i] if col is not None else 0.0)
+    fn.setWeights(d, obj, indices, valores, False)
+
+
+def leer_pesos(skin, malla):
+    sel = om.MSelectionList()
+    sel.add(skin)
+    fn = oma.MFnSkinCluster(sel.getDependNode(0))
+    d = malla_maya.dag(malla_maya.forma_de(malla))
+    n = om.MFnMesh(d).numVertices
+    comp = om.MFnSingleIndexedComponent()
+    obj = comp.create(om.MFn.kMeshVertComponent)
+    comp.addElements(list(range(n)))
+    valores, num = fn.getWeights(d, obj)
+    nombres_inf = [p.partialPathName() for p in fn.influenceObjects()]
+    return {nombre: [valores[i * num + k] for i in range(n)] for k, nombre in enumerate(nombres_inf)}
+
+
+def ojos_de(mallas):
+    """``{"L": (centro, radio), ...}`` de las mallas de los ojos que haya."""
+    ojos = {}
+    for clave in ("ojo_L", "ojo_R"):
+        m = mallas.get(clave)
+        if malla_maya.es_malla(m):
+            centro, radio = malla_maya.centro_y_radio(m)
+            ojos["L" if centro[0] >= 0 else "R"] = (centro, radio)
+    return ojos
+
+
+def zonas_cabeza(mallas, cabeza, puntos, pos, med):
+    """``zonas.Lados`` de la cabeza (con su mapa por la piel) sobre ``puntos`` (los de reposo, en el orden
+    de la malla). Si algo falla al medir, se queda con la línea de la boca sacada de las guías."""
+    try:
+        m = malla_maya.leer(cabeza, con_uv=False)
+        m.puntos = [tuple(p) for p in puntos]
+        mapa = zonas.Mapa(m, ojos_de(mallas))
+    except Exception:  # noqa: BLE001 - sin mapa, los pesos siguen siendo los de siempre
+        mapa = None
+    return zonas.Lados(puntos, pos, med, mapa)
+
+
+def mapa_cabeza(mallas, cabeza):
+    """``zonas.Mapa`` de la cabeza en reposo (la malla de antes de las formas y el skin, en el mundo): con el
+    rig puesto, los labios en reposo están juntos (cerrar_labios) y no se distinguiría cuál es el de arriba."""
+    m = malla_maya.leer(cabeza, con_uv=False)
+    m.puntos = [tuple(p) for p in malla_maya.puntos_base(cabeza, om.MSpace.kWorld)]
+    return zonas.Mapa(m, ojos_de(mallas))
+
+
+def _puntos_mundo(cabeza):
+    fn = om.MFnMesh(malla_maya.dag(malla_maya.forma_de(cabeza)))
+    return [(p.x, p.y, p.z) for p in fn.getPoints(om.MSpace.kWorld)]
+
+
+def posar_y_leer(cabeza, valores):
+    """Puntos de la cabeza (mundo) con esos valores en los controles; después los deja como estaban."""
+    antes = {}
+    try:
+        for attr, v in valores.items():
+            if cmds.objExists(attr) and cmds.getAttr(attr, settable=True):
+                antes[attr] = cmds.getAttr(attr)
+                cmds.setAttr(attr, v)
+        return _puntos_mundo(cabeza)
+    finally:
+        for attr, v in antes.items():
+            cmds.setAttr(attr, v)
+
+
+# nodos del párpado cuyo valor sale del recorrido (el ángulo entre las guías de los párpados)
+_DEL_RECORRIDO = ("angulo_md.input2X", "angulo_md.input2Y", "manual_mdl.input2", "inf_0_mdl.input2",
+                  "inf_1_mdl.input2", "apretar_3_mdl.input2", "apretar_4_mdl.input2")
+
+
+def recorrido_parpado(lado):
+    nodo = "frn_{}_parpado_angulo_md".format(lado)
+    return cmds.getAttr(nodo + ".input2X") if cmds.objExists(nodo) else None
+
+
+def cambiar_recorrido_parpado(lado, nuevo):
+    """Cambia el giro del párpado al cerrar (y lo que depende de él) a ``nuevo`` grados."""
+    viejo = recorrido_parpado(lado)
+    if not viejo:
+        return
+    k = nuevo / viejo
+    for attr in _DEL_RECORRIDO:
+        plug = "frn_{}_parpado_{}".format(lado, attr)
+        if cmds.objExists(plug.split(".")[0]):
+            cmds.setAttr(plug, cmds.getAttr(plug) * k)
+
+
+def autocomprobar(cabeza, mapa, pos, med, corregir=True, vueltas=3):
+    """Pone la cara en las poses de prueba (``autocomprobar.POSES``), mide y, con ``corregir``, corrige lo
+    que puede y vuelve a medir. Devuelve ``(medidas, corregido)`` (ver ``autocomprobar``)."""
+    corregido = {"a_cabeza": [], "a_mandibula": [], "parpados": {}}
+    medidas = None
+    for vuelta in range(vueltas + 1):
+        reposo = _puntos_mundo(cabeza)
+        poses = {nombre: posar_y_leer(cabeza, valores) for nombre, valores in autocomprobar_.POSES}
+        medidas = autocomprobar_.medir(reposo, poses, mapa, pos, med)
+        c = autocomprobar_.correcciones(medidas)
+        if not corregir or vuelta == vueltas or not autocomprobar_.hay_que_corregir(c):
+            break
+        if (c["a_cabeza"] or c["a_mandibula"]) and cmds.objExists(nombres.SKIN):
+            tabla = leer_pesos(nombres.SKIN, cabeza)
+            autocomprobar_.pasar_pesos(tabla, c["a_cabeza"], pesos.CABEZA, pesos.MANDIBULA)
+            autocomprobar_.pasar_pesos(tabla, c["a_mandibula"], pesos.MANDIBULA, pesos.CABEZA)
+            poner_pesos(nombres.SKIN, cabeza, tabla)
+        for lado, falta in c["parpados"].items():
+            viejo = recorrido_parpado(lado)
+            if viejo:
+                cambiar_recorrido_parpado(lado, max(viejo + falta, 5.0))
+        corregido["a_cabeza"].extend(c["a_cabeza"])
+        corregido["a_mandibula"].extend(c["a_mandibula"])
+        for lado, falta in c["parpados"].items():
+            corregido["parpados"][lado] = corregido["parpados"].get(lado, 0.0) + falta
+    return medidas, corregido
+
+
+def dientes_para_formas(mallas, cabeza, D):
+    """Los dientes vistos de frente (``formas.Dientes``) para que las formas de la boca no los atraviesen,
+    o None si no hay dientes. Usa los dientes en reposo aunque el rig esté en una pose."""
+    puntos = []
+    for clave in ("dientes_sup", "dientes_inf"):
+        if malla_maya.es_malla(mallas.get(clave)):
+            puntos.extend(malla_maya.puntos_base(mallas[clave], om.MSpace.kWorld))
+    if not puntos:
+        return None
+    return formas.Dientes(puntos, D, malla_maya.vertices_interiores(cabeza))
+
+
+def _skin_fijo(malla, joint):
+    if not malla or not malla_maya.es_malla(malla) or not joint:
+        return None
+    nombre = "frn_" + malla_maya.transform_de(malla).split("|")[-1] + "_skin"
+    return cmds.skinCluster(joint, malla_maya.transform_de(malla), toSelectedBones=True, name=nombre,
+                            maximumInfluences=1)[0]
+
+
+def _pin_piel(cabeza, grupo):
+    """proximityPin sobre la cabeza ya deformada, y el grupo donde cuelgan los controles pegados."""
+    pin = _nodo("proximityPin", "piel_pin")
+    original = malla_maya.forma_original(cabeza)
+    cmds.connectAttr(original + ".outMesh", pin + ".originalGeometry")
+    cmds.connectAttr(malla_maya.forma_de(cabeza) + ".worldMesh[0]", pin + ".deformedGeometry")
+    g = cmds.createNode("transform", name=PIEL, parent=grupo)
+    cmds.setAttr(g + ".inheritsTransform", 0)  # el pin ya da posiciones del mundo
+    return {"nodo": pin, "grupo": g, "n": 0, "malla": om.MFnMesh(malla_maya.dag(original))}
+
+
+def _pegar(nombre, posicion, pin):
+    """Grupo que sigue al punto de la piel más cercano a ``posicion``. Solo la posición del punto:
+    si siguiera el giro de la piel, los controles se torcerían y, como van algo separados de la
+    cara, se moverían más que ella. Devuelve el grupo y el desfase del control respecto al punto."""
+    i = pin["n"]
+    pin["n"] += 1
+    q, _ = pin["malla"].getClosestPoint(om.MPoint(*posicion), om.MSpace.kObject)  # cabeza congelada
+    g = cmds.createNode("transform", name=nombre + "_PIEL", parent=pin["grupo"])
+    m = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, q.x, q.y, q.z, 1.0]
+    cmds.setAttr("{}.inputMatrix[{}]".format(pin["nodo"], i), m, type="matrix")
+    solo = _nodo("pickMatrix", nombre + "_piel_pick")
+    for canal in ("useRotate", "useScale", "useShear"):
+        cmds.setAttr("{}.{}".format(solo, canal), 0)
+    cmds.connectAttr("{}.outputMatrix[{}]".format(pin["nodo"], i), solo + ".inputMatrix")
+    cmds.connectAttr(solo + ".outputMatrix", g + ".offsetParentMatrix")
+    return g, (posicion[0] - q.x, posicion[1] - q.y, posicion[2] - q.z)
+
+
+def _anular(c):
+    """Mete el control en un grupo que deshace su propio movimiento: así no se mueve dos veces
+    (por su canal y por la piel que mueve) y se queda donde va la piel."""
+    padre = cmds.listRelatives(c, parent=True)[0]
+    g = cmds.createNode("transform", name=c + "_ANULA", parent=padre)
+    cmds.parent(c, g, relative=True)
+    md = _nodo("multiplyDivide", c + "_anula_md")
+    cmds.setAttr(md + ".input2", -1.0, -1.0, -1.0, type="double3")
+    cmds.connectAttr(c + ".translate", md + ".input1")
+    cmds.connectAttr(md + ".output", g + ".translate")
+
+
+def _crear_controles(definidos, grupo, jc, jm, lengua_j, tamano, pin=None):
+    creados = []
+    seguir = {}
+
+    def contenedor(sigue):
+        if sigue is None:
+            return grupo
+        if sigue in seguir:
+            return seguir[sigue]
+        if sigue == "cabeza":
+            g = cmds.createNode("transform", name=SEGUIR["cabeza"], parent="C_cabeza_CTRL")
+        elif sigue == "mandibula":
+            g = cmds.createNode("transform", name=SEGUIR["mandibula"], parent=grupo)
+            cmds.parentConstraint(jm or jc, g, maintainOffset=True, name="frn_sigue_mandibula_pc")
+        elif sigue == "medio":
+            g = cmds.createNode("transform", name=SEGUIR["medio"], parent=grupo)
+            objetivos = [jc] + ([jm] if jm else [])
+            cmds.parentConstraint(objetivos, g, maintainOffset=True, name="frn_sigue_medio_pc")
+        elif sigue == "mirada":
+            g = "C_mirada_CTRL"
+        elif sigue == "lengua":
+            g = contenedor("mandibula")
+        else:
+            raise ValueError(sigue)
+        seguir[sigue] = g
+        return g
+
+    lengua_i = 0
+    for d in definidos:
+        nombre = d["nombre"]
+        u = d["unidad"]
+        posicion = d["posicion"]
+        pegado = pin is not None and controles.en_piel(d)
+        if pegado:
+            padre, desfase = _pegar(nombre, posicion, pin)
+        elif d.get("padre"):  # cadena (orejas): cuelga del control anterior
+            padre = d["padre"]
+        else:
+            padre = contenedor(d["sigue"])
+        if d["zona"] == "lengua":
+            posicion = cmds.xform(lengua_j[lengua_i], q=True, ws=True, t=True)
+            if lengua_i > 0:
+                padre = "C_lengua{:02d}_CTRL".format(lengua_i)
+            lengua_i += 1
+        ofs = cmds.createNode("transform", name=nombres.desfase(nombre), parent=padre)
+        if pegado:  # el grupo de la piel está en el punto de la piel; el control, algo separado
+            cmds.setAttr(ofs + ".translate", desfase[0], desfase[1], desfase[2], type="double3")
+            cmds.setAttr(ofs + ".scale", u, u, u, type="double3")
+        else:
+            cmds.xform(ofs, worldSpace=True, translation=posicion)
+            cmds.xform(ofs, worldSpace=True, scale=(u, u, u))
+        ancho, alto = d["tamano"]
+        grosor = controles.GROSOR["detalle" if d.get("detalle") else "principal"]
+        c = _curva(nombre, d["tipo"], ancho * tamano / u, alto * tamano / u, d.get("flechas", ()), grosor)
+        c = cmds.parent(c, ofs, relative=True)[0]
+        _color(c, controles.COLORES[d["lado"]])
+        canales = d["canales"]
+        libres = (d["zona"] in ("cabeza", "lengua", "orejas") and not canales) or nombre.endswith("mirada_CTRL")
+        if not libres:
+            _bloquear(c, ["rotate" + e for e in "XYZ" if "rotate" + e not in canales])
+            _bloquear(c, ["translate" + e for e in "XYZ" if "translate" + e not in canales])
+            for canal, (mn, mx) in canales.items():
+                eje = canal[-1].lower()
+                letra = "r" if canal.startswith("rotate") else "t"
+                cmds.transformLimits(c, **{letra + eje: (mn, mx), "e" + letra + eje: (True, True)})
+        elif d["zona"] in ("lengua", "orejas"):
+            _bloquear(c, ["translate" + e for e in "XYZ"])
+        elif nombre.endswith("mirada_CTRL"):
+            _bloquear(c, ["rotate" + e for e in "XYZ"])
+        _bloquear(c, ["scale" + e for e in "XYZ"] + ["visibility"])
+        if pegado:
+            _anular(c)
+        for (a, mn, mx, defecto) in d["atributos"]:
+            cmds.addAttr(c, longName=a, attributeType="double", minValue=mn, maxValue=mx, defaultValue=defecto,
+                         keyable=True)
+        creados.append(c)
+    _interruptor_detalle([c for c, d in zip(creados, definidos) if d.get("detalle") and not d.get("retoque")])
+    _interruptor_detalle([c for c, d in zip(creados, definidos) if d.get("retoque")], atributo="retoque",
+                         nombre_bonito="Retoque")
+    return creados
+
+
+def _conectar_mandibula(jm, D):
+    md = _nodo("multiplyDivide", "mandibula_md")
+    cmds.connectAttr("C_mandibula_CTRL.translate", md + ".input1")
+    # tx -> lateral (rotateY), ty -> abrir (rotateX: positivo baja el mentón), tz -> adelante
+    cmds.setAttr(md + ".input2", controles.ANGULO_LATERAL, -controles.ANGULO_MANDIBULA,
+                 controles.ADELANTE_MANDIBULA * D, type="double3")
+    cmds.connectAttr(md + ".outputY", jm + ".rotateX")
+    cmds.connectAttr(md + ".outputX", jm + ".rotateY")
+    # al abrir (ty negativo) la mandíbula se adelanta un poco: el mentón baja en vez de irse al cuello
+    avance = _nodo("multDoubleLinear", "mandibula_avance_mdl")
+    cmds.connectAttr("C_mandibula_CTRL.translateY", avance + ".input1")
+    cmds.setAttr(avance + ".input2", -controles.AVANCE_APERTURA * D)
+    reposo = cmds.getAttr(jm + ".translateZ")
+    suma = _nodo("addDoubleLinear", "mandibula_adelante_adl")
+    cmds.setAttr(suma + ".input1", reposo)
+    cmds.connectAttr(md + ".outputZ", suma + ".input2")
+    total = _nodo("addDoubleLinear", "mandibula_total_adl")
+    cmds.connectAttr(suma + ".output", total + ".input1")
+    cmds.connectAttr(avance + ".output", total + ".input2")
+    cmds.connectAttr(total + ".output", jm + ".translateZ")
+
+
+def _angulo(p, centro):
+    return math.degrees(math.atan2(p[1] - centro[1], p[2] - centro[2]))
+
+
+def _conectar_ojo(lado, jo, jc, pos):
+    ctrl = nombres.control(lado, "parpado")
+    cmds.aimConstraint(nombres.control(lado, "mirada"), jo, aimVector=(0, 0, 1), upVector=(0, 1, 0),
+                       worldUpType="objectrotation", worldUpVector=(0, 1, 0), worldUpObject=jc,
+                       name="frn_{}_ojo_aim".format(lado))
+    e = pos[nombres.con_lado(lado, "ojo")]
+    a_sup = _angulo(pos[nombres.con_lado(lado, "parpado_sup")], e)
+    a_inf = _angulo(pos[nombres.con_lado(lado, "parpado_inf")], e)
+    recorrido = max(a_sup - a_inf, 5.0)
+    p = "frn_{}_parpado_".format(lado)
+    rev = cmds.createNode("reverse", name=p + "rev")
+    cmds.connectAttr(ctrl + ".altura_cierre", rev + ".inputX")
+    md1 = cmds.createNode("multiplyDivide", name=p + "cierre_md")
+    cmds.connectAttr(ctrl + ".parpadeo", md1 + ".input1X")
+    cmds.connectAttr(rev + ".outputX", md1 + ".input2X")
+    cmds.connectAttr(ctrl + ".parpadeo", md1 + ".input1Y")
+    cmds.connectAttr(ctrl + ".altura_cierre", md1 + ".input2Y")
+    md2 = cmds.createNode("multiplyDivide", name=p + "angulo_md")
+    cmds.connectAttr(md1 + ".outputX", md2 + ".input1X")
+    cmds.connectAttr(md1 + ".outputY", md2 + ".input1Y")
+    cmds.setAttr(md2 + ".input2X", recorrido)
+    cmds.setAttr(md2 + ".input2Y", -recorrido)
+    sigue = cmds.createNode("multiplyDivide", name=p + "sigue_md")
+    cmds.connectAttr(jo + ".rotateX", sigue + ".input1X")
+    cmds.connectAttr(ctrl + ".seguimiento", sigue + ".input2X")
+    cmds.connectAttr(jo + ".rotateX", sigue + ".input1Y")
+    cmds.connectAttr(ctrl + ".seguimiento", sigue + ".input2Y")
+    medio = _crear("multDoubleLinear", p + "sigue_inf_mdl")
+    cmds.connectAttr(sigue + ".outputY", medio + ".input1")
+    cmds.setAttr(medio + ".input2", 0.5)
+    manual = _crear("multDoubleLinear", p + "manual_mdl")
+    cmds.connectAttr(ctrl + ".translateY", manual + ".input1")
+    cmds.setAttr(manual + ".input2", -0.25 * recorrido)
+    sup = cmds.createNode("plusMinusAverage", name=p + "sup_pma")
+    cmds.connectAttr(md2 + ".outputX", sup + ".input1D[0]")
+    cmds.connectAttr(sigue + ".outputX", sup + ".input1D[1]")
+    cmds.connectAttr(manual + ".output", sup + ".input1D[2]")
+    cmds.connectAttr(sup + ".output1D", pesos.parpado(lado, "sup") + ".rotateX")
+    inf = cmds.createNode("plusMinusAverage", name=p + "inf_pma")
+    cmds.connectAttr(md2 + ".outputY", inf + ".input1D[0]")
+    cmds.connectAttr(medio + ".output", inf + ".input1D[1]")
+    # el párpado de abajo: su control (subir = entrecerrar) y la mejilla, que lo empuja al sonreír
+    for k, (control, factor) in enumerate(((nombres.control(lado, "parpado_inf"), -0.3),
+                                           (nombres.control(lado, "mejilla"), -0.12))):
+        if cmds.objExists(control):
+            m = _crear("multDoubleLinear", p + "inf_{}_mdl".format(k))
+            cmds.connectAttr(control + ".translateY", m + ".input1")
+            cmds.setAttr(m + ".input2", factor * recorrido)
+            cmds.connectAttr(m + ".output", "{}.input1D[{}]".format(inf, k + 2))
+    # apretar el ojo: los dos párpados se cierran a medias (con el parpadeo ya cerrado no suma más)
+    if cmds.attributeQuery("apretar", node=ctrl, exists=True):
+        abierto = cmds.createNode("reverse", name=p + "abierto_rev")
+        cmds.connectAttr(ctrl + ".parpadeo", abierto + ".inputX")
+        apretar = _crear("multDoubleLinear", p + "apretar_mdl")
+        cmds.connectAttr(ctrl + ".apretar", apretar + ".input1")
+        cmds.connectAttr(abierto + ".outputX", apretar + ".input2")
+        for nodo, indice, factor in ((sup, 3, 0.4), (inf, 4, -0.35)):
+            m = _crear("multDoubleLinear", p + "apretar_{}_mdl".format(indice))
+            cmds.connectAttr(apretar + ".output", m + ".input1")
+            cmds.setAttr(m + ".input2", factor * recorrido)
+            cmds.connectAttr(m + ".output", "{}.input1D[{}]".format(nodo, indice))
+    cmds.connectAttr(inf + ".output1D", pesos.parpado(lado, "inf") + ".rotateX")
+
+
+def _conectar_retoque(ctrl, joint, unidad):
+    """El joint de retoque se mueve lo que su control (en unidades del control) desde su sitio."""
+    if not cmds.objExists(ctrl):
+        return
+    base = cmds.getAttr(joint + ".translate")[0]
+    corto = ctrl.replace("_CTRL", "")
+    md = _nodo("multiplyDivide", corto + "_md")
+    cmds.connectAttr(ctrl + ".translate", md + ".input1")
+    cmds.setAttr(md + ".input2", unidad, unidad, unidad, type="double3")
+    suma = _nodo("plusMinusAverage", corto + "_pma")
+    cmds.setAttr(suma + ".input3D[0]", base[0], base[1], base[2], type="double3")
+    cmds.connectAttr(md + ".output", suma + ".input3D[1]")
+    cmds.connectAttr(suma + ".output3D", joint + ".translate")
+
+
+def _espacio_mirada(grupo, ctrl="C_mirada_CTRL"):
+    """«Sigue a la cabeza» de la mirada: a 1 va con la cabeza; a 0 se queda fija en el mundo (los ojos
+    siguen mirando al mismo sitio aunque la cabeza gire)."""
+    if not cmds.objExists(ctrl) or not cmds.attributeQuery("sigue_cabeza", node=ctrl, exists=True):
+        return
+    ofs = nombres.desfase(ctrl)
+    cabeza = cmds.listRelatives(ofs, parent=True, fullPath=True)[0]
+    espacio = cmds.createNode("transform", name="C_mirada_ESPACIO", parent=grupo)
+    mundo = cmds.createNode("transform", name="C_mirada_MUNDO", parent=grupo)
+    pc = cmds.parentConstraint(cabeza, mundo, espacio, maintainOffset=True, name="frn_mirada_espacio_pc")[0]
+    pesos_pc = cmds.parentConstraint(pc, query=True, weightAliasList=True)
+    cmds.connectAttr(ctrl + ".sigue_cabeza", "{}.{}".format(pc, pesos_pc[0]))
+    rev = _nodo("reverse", "mirada_espacio_rev")
+    cmds.connectAttr(ctrl + ".sigue_cabeza", rev + ".inputX")
+    cmds.connectAttr(rev + ".outputX", "{}.{}".format(pc, pesos_pc[1]))
+    cmds.parent(ofs, espacio)
+
+
+def _formas_pupila(lado, ojo, centro_mundo):
+    """Pupila más grande y más pequeña en la malla del ojo (blendShape propio, antes de su skin).
+    Se calcula en el espacio del objeto, alrededor del centro del ojo (la guía, donde gira): el ojo mira
+    a +Z. No vale el centro de la caja: la córnea abultada lo adelanta y la pupila saldría torcida."""
+    if not ojo or not malla_maya.es_malla(ojo):
+        return None
+    transform = malla_maya.transform_de(ojo)
+    bs = cmds.blendShape(transform, name="frn_{}_ojo_formas".format(lado), frontOfChain=True)[0]
+    puntos = malla_maya.puntos(ojo, om.MSpace.kObject)
+    inversa = om.MMatrix(cmds.xform(transform, query=True, worldSpace=True, matrix=True)).inverse()
+    c = om.MPoint(*centro_mundo) * inversa
+    centro = (c.x, c.y, c.z)
+    for nombre, cantidad in (("pupila_grande", 0.6), ("pupila_pequena", -0.45)):
+        indices, deltas = formas.pupila(puntos, centro, cantidad)
+        formas_maya.anadir(ojo, nombre, indices, deltas, bs)
+    return bs
+
+
+def _conectar_pupila_y_tamano(lado, jo):
+    """«pupila» (-1..1) y «tamano_ojo» del control de la mirada de ese lado (plantilla cartoon)."""
+    ctrl = nombres.control(lado, "mirada")
+    if not cmds.objExists(ctrl):
+        return
+    bs = "frn_{}_ojo_formas".format(lado)
+    if cmds.attributeQuery("pupila", node=ctrl, exists=True) and cmds.objExists(bs):
+        cl = _nodo("clamp", "{}_pupila_clamp".format(lado))
+        cmds.setAttr(cl + ".maxR", 1.0)
+        cmds.setAttr(cl + ".maxG", 1.0)
+        cmds.connectAttr(ctrl + ".pupila", cl + ".inputR")
+        neg = _nodo("multDoubleLinear", "{}_pupila_neg_mdl".format(lado))
+        cmds.connectAttr(ctrl + ".pupila", neg + ".input1")
+        cmds.setAttr(neg + ".input2", -1.0)
+        cmds.connectAttr(neg + ".output", cl + ".inputG")
+        cmds.connectAttr(cl + ".outputR", formas_maya.peso("pupila_grande", bs))
+        cmds.connectAttr(cl + ".outputG", formas_maya.peso("pupila_pequena", bs))
+    if cmds.attributeQuery("tamano_ojo", node=ctrl, exists=True):
+        # el ojo y los dos párpados crecen alrededor del centro del ojo (la piel de alrededor les sigue)
+        for j in (jo, pesos.parpado(lado, "sup"), pesos.parpado(lado, "inf")):
+            for e in "XYZ":
+                cmds.connectAttr(ctrl + ".tamano_ojo", "{}.scale{}".format(j, e))
+
+
+def _estirar(mallas, jc, pos, med, ctrl="C_estirar_CTRL"):
+    """Estirar y aplastar la cabeza entera (cara, ojos, dientes y lengua) con un squash después del skin."""
+    if not cmds.objExists(ctrl):
+        return None
+    piezas = [malla_maya.transform_de(mallas.get(k)) for k in ("cabeza", "ojo_L", "ojo_R", "dientes_sup",
+                                                              "dientes_inf", "lengua")
+              if mallas.get(k) and malla_maya.es_malla(mallas.get(k))]
+    deformador, mango = cmds.nonLinear(piezas, type="squash", name="frn_estirar")
+    D = med["D"]
+    base = pos["C_menton"][1] - 0.25 * D
+    alto = max(med["y_arriba"] - base, D)
+    cmds.xform(mango, worldSpace=True, translation=(0.0, base, pos["L_ojo"][2] - 0.6 * D))
+    cmds.xform(mango, worldSpace=True, scale=(alto, alto, alto))
+    cmds.setAttr(deformador + ".lowBound", 0.0)
+    cmds.setAttr(deformador + ".highBound", 1.0)
+    cmds.parent(mango, jc)
+    md = _nodo("multDoubleLinear", "estirar_mdl")
+    cmds.connectAttr(ctrl + ".translateY", md + ".input1")
+    cmds.setAttr(md + ".input2", 0.5)
+    cmds.connectAttr(md + ".output", deformador + ".factor")
+    return deformador
+
+
+def _conectar_pegajosos(bs, ctrl="C_boca_CTRL"):
+    """Peso de cada franja = pegajosos · apertura / APERTURA_PEGAR · (1 - despegue de la franja).
+
+    Las comisuras se despegan antes (con «despegar» · 0,3) y el centro el último (con «despegar»).
+    """
+    neg = _nodo("multDoubleLinear", "pegar_apertura_mdl")
+    cmds.connectAttr("C_mandibula_CTRL.translateY", neg + ".input1")
+    cmds.setAttr(neg + ".input2", -1.0)
+    cl = _nodo("clamp", "pegar_apertura_clamp")
+    cmds.setAttr(cl + ".maxR", 10.0)
+    cmds.connectAttr(neg + ".output", cl + ".inputR")
+    apertura = cl + ".outputR"
+    ratio = _nodo("multDoubleLinear", "pegar_ratio_mdl")
+    cmds.connectAttr(apertura, ratio + ".input1")
+    cmds.setAttr(ratio + ".input2", 1.0 / formas.APERTURA_PEGAR)
+    fuerza = _nodo("multDoubleLinear", "pegar_fuerza_mdl")
+    cmds.connectAttr(ratio + ".output", fuerza + ".input1")
+    cmds.connectAttr(ctrl + ".pegajosos", fuerza + ".input2")
+    n = formas.N_PEGAR
+    for banda in range(1, n + 1):
+        k = 1.0 - 0.7 * (banda - 1) / float(max(n - 1, 1))
+        p = "pegar{}_".format(banda)
+        hasta = _nodo("multDoubleLinear", p + "hasta_mdl")
+        cmds.connectAttr(ctrl + ".despegar", hasta + ".input1")
+        cmds.setAttr(hasta + ".input2", k)
+        desde = _nodo("multDoubleLinear", p + "desde_mdl")
+        cmds.connectAttr(ctrl + ".despegar", desde + ".input1")
+        cmds.setAttr(desde + ".input2", 0.6 * k)
+        rv = _nodo("remapValue", p + "despegue_rv")
+        cmds.connectAttr(apertura, rv + ".inputValue")
+        cmds.connectAttr(desde + ".output", rv + ".inputMin")
+        cmds.connectAttr(hasta + ".output", rv + ".inputMax")
+        cmds.setAttr(rv + ".outputMin", 1.0)
+        cmds.setAttr(rv + ".outputMax", 0.0)
+        for j in (0, 1):
+            cmds.setAttr("{}.value[{}].value_Interp".format(rv, j), 2)  # suave
+        peso = _nodo("multDoubleLinear", p + "peso_mdl")
+        cmds.connectAttr(fuerza + ".output", peso + ".input1")
+        cmds.connectAttr(rv + ".outValue", peso + ".input2")
+        cmds.connectAttr(peso + ".output", formas_maya.peso(formas.nombre_pegar(banda), bs))
+    _cerrar_labios_pegado(ctrl)
+
+
+def _cerrar_labios_pegado(ctrl):
+    """Con los labios pegajosos, «Cerrar labios» no se suelta al abrir mientras el centro siga pegado:
+    peso = suelta + (1 - suelta) · pegajosos · (lo que sigue pegado el centro). Si no, al abrir un poco
+    volvería el hueco del modelo y los labios se separarían aunque estén pegados."""
+    suelta, mdl, centro = "frn_cerrar_labios_suelta_rv", "frn_cerrar_labios_suelta_mdl", "frn_pegar1_despegue_rv"
+    if not all(cmds.objExists(n) for n in (suelta, mdl, centro)):
+        return
+    pegado = _nodo("multDoubleLinear", "cerrar_labios_pegado_mdl")
+    cmds.connectAttr(ctrl + ".pegajosos", pegado + ".input1")
+    cmds.connectAttr(centro + ".outValue", pegado + ".input2")
+    resto = _nodo("reverse", "cerrar_labios_suelta_rev")
+    cmds.connectAttr(suelta + ".outValue", resto + ".inputX")
+    extra = _nodo("multDoubleLinear", "cerrar_labios_pegado_extra_mdl")
+    cmds.connectAttr(resto + ".outputX", extra + ".input1")
+    cmds.connectAttr(pegado + ".output", extra + ".input2")
+    suma = _nodo("plusMinusAverage", "cerrar_labios_suelta_pma")
+    cmds.connectAttr(suelta + ".outValue", suma + ".input1D[0]")
+    cmds.connectAttr(extra + ".output", suma + ".input1D[1]")
+    cmds.connectAttr(suma + ".output1D", mdl + ".input2", force=True)
+
+
+def _conectar_forma(bs, forma_, conductores, suelta=None):
+    """Peso de la forma = suma de sus conductores (0 a 1). Con ``suelta`` (apertura de la mandíbula, en
+    unidades del control), la forma se apaga al abrir la boca hasta esa apertura: así «Cerrar labios» junta
+    los labios en reposo y los deja como están modelados con la boca abierta."""
+    if not conductores:
+        return
+    pma = _nodo("plusMinusAverage", forma_ + "_suma")
+    for k, (ctrl, canal, factor) in enumerate(conductores):
+        mdl = _nodo("multDoubleLinear", "{}_{}_mdl".format(forma_, k))
+        cmds.connectAttr("{}.{}".format(ctrl, canal), mdl + ".input1")
+        cmds.setAttr(mdl + ".input2", factor)
+        cmds.connectAttr(mdl + ".output", "{}.input1D[{}]".format(pma, k))
+    cl = _nodo("clamp", forma_ + "_clamp")
+    cmds.setAttr(cl + ".maxR", 1.0)
+    cmds.connectAttr(pma + ".output1D", cl + ".inputR")
+    if not suelta:
+        cmds.connectAttr(cl + ".outputR", formas_maya.peso(forma_, bs))
+        return
+    neg = _nodo("multDoubleLinear", forma_ + "_apertura_mdl")
+    cmds.connectAttr("C_mandibula_CTRL.translateY", neg + ".input1")
+    cmds.setAttr(neg + ".input2", -1.0)
+    rv = _nodo("remapValue", forma_ + "_suelta_rv")
+    cmds.connectAttr(neg + ".output", rv + ".inputValue")
+    cmds.setAttr(rv + ".inputMin", 0.0)
+    cmds.setAttr(rv + ".inputMax", float(suelta))
+    cmds.setAttr(rv + ".outputMin", 1.0)
+    cmds.setAttr(rv + ".outputMax", 0.0)
+    for j in (0, 1):
+        cmds.setAttr("{}.value[{}].value_Interp".format(rv, j), 2)  # suave
+    mdl = _nodo("multDoubleLinear", forma_ + "_suelta_mdl")
+    cmds.connectAttr(cl + ".outputR", mdl + ".input1")
+    cmds.connectAttr(rv + ".outValue", mdl + ".input2")
+    cmds.connectAttr(mdl + ".output", formas_maya.peso(forma_, bs))
+
+
+def _crear_conjuntos(definidos):
+    todos = []
+    for zona in controles.ZONAS:
+        miembros = [d["nombre"] for d in definidos if d["zona"] == zona and cmds.objExists(d["nombre"])]
+        if miembros:
+            cmds.sets(miembros, name=nombres.conjunto(zona))
+            todos.extend(miembros)
+    if todos:
+        cmds.sets(todos, name=nombres.conjunto("todos"))
+
+
+# --- desmontar y reconstruir -----------------------------------------------------------------------
+
+def respaldo_actual(datos):
+    """Pesos pintados y formas esculpidas, para volver a ponerlos tras reconstruir."""
+    salida = {"pesos": None, "formas": {}, "estados": dict(datos.get("formas", {}))}
+    cabeza = datos["mallas"].get("cabeza")
+    if cmds.objExists(nombres.SKIN) and malla_maya.es_malla(cabeza):
+        salida["pesos"] = leer_pesos(nombres.SKIN, cabeza)
+    if formas_maya.existe():
+        for n, (i, d) in formas_maya.leer_todas().items():
+            if salida["estados"].get(n, "partida") != "partida":
+                salida["formas"][n] = {"i": list(i), "d": [list(x) for x in d]}
+    return salida
+
+
+def guardar_respaldo(respaldo):
+    """Lo guarda en el nodo de datos de la escena (sobrevive a cerrar y abrir)."""
+    escena.cambiar()  # crea el nodo si falta
+    nodo = nombres.DATOS
+    if not cmds.attributeQuery("respaldo", node=nodo, exists=True):
+        cmds.addAttr(nodo, longName="respaldo", dataType="string")
+    cmds.setAttr(nodo + ".respaldo", json.dumps(respaldo), type="string")
+
+
+def leer_respaldo():
+    nodo = nombres.DATOS
+    if not cmds.objExists(nodo) or not cmds.attributeQuery("respaldo", node=nodo, exists=True):
+        return None
+    try:
+        return json.loads(cmds.getAttr(nodo + ".respaldo") or "null")
+    except ValueError:
+        return None
+
+
+def desmontar(conservar=True):
+    """Quita el rig y deja las mallas como estaban. Con ``conservar`` guarda pesos y formas."""
+    datos = escena.leer()
+    respaldo = respaldo_actual(datos) if conservar and construido() else None
+    cmds.undoInfo(openChunk=True, chunkName="facerig_desmontar")
+    try:
+        formas_maya.terminar()
+        for clave in ("cabeza", "dientes_sup", "dientes_inf", "ojo_L", "ojo_R", "lengua"):
+            m = datos["mallas"].get(clave)
+            if not m or not malla_maya.es_malla(m):
+                continue
+            forma = malla_maya.forma_de(m)
+            for tipo in ("skinCluster", "blendShape"):
+                for nodo in cmds.ls(cmds.listHistory(forma, pruneDagObjects=True) or [], type=tipo):
+                    if nodo.startswith("frn_") or nodo in (nombres.SKIN, nombres.BLENDSHAPE):
+                        cmds.delete(nodo)
+        for nodo in [nombres.GRUPO] + cmds.ls("facerig_*_SET") + cmds.ls("frn_*"):
+            if cmds.objExists(nodo):
+                cmds.delete(nodo)
+        guias_maya.mostrar(True)
+        datos["construido"] = False
+        escena.escribir(datos)
+        if respaldo is not None:
+            guardar_respaldo(respaldo)
+    finally:
+        cmds.undoInfo(closeChunk=True)
+    return respaldo
+
+
+def reconstruir(tamano_controles=1.0):
+    """Desmonta conservando pesos y formas, y vuelve a construir con las guías actuales."""
+    respaldo = desmontar(conservar=True)
+    return construir(escena.leer(), tamano_controles, respaldo=respaldo)

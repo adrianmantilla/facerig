@@ -1,0 +1,527 @@
+"""Lectura y arreglos de mallas en Maya (OpenMaya 2.0)."""
+
+import re
+
+import maya.api.OpenMaya as om
+from maya import cmds
+
+from facerig import comprobaciones, espejo, nombres, reparar
+from facerig.errores import ErrorFaceRig
+
+
+def dag(nombre):
+    sel = om.MSelectionList()
+    try:
+        sel.add(nombre)
+    except RuntimeError:
+        raise ErrorFaceRig("error_no_existe", nombre=nombre)
+    return sel.getDagPath(0)
+
+
+def forma_de(nombre):
+    """La malla (shape) de un transform o de la propia malla; None si no es una malla."""
+    if not nombre or not cmds.objExists(nombre):
+        return None
+    if cmds.nodeType(nombre) == "mesh":
+        return nombre
+    hijos = cmds.listRelatives(nombre, shapes=True, noIntermediate=True, fullPath=True, type="mesh") or []
+    return hijos[0] if hijos else None
+
+
+def es_malla(nombre):
+    return forma_de(nombre) is not None
+
+
+def transform_de(nombre):
+    if cmds.nodeType(nombre) == "mesh":
+        return cmds.listRelatives(nombre, parent=True, fullPath=True)[0]
+    return nombre
+
+
+def puntos(nombre, espacio=om.MSpace.kWorld):
+    pts = om.MFnMesh(dag(forma_de(nombre))).getPoints(espacio)
+    return [(p.x, p.y, p.z) for p in pts]
+
+
+def _historia(nombre, tipo):
+    """Nodos de ``tipo`` en el historial de la malla, sin entrar en otras mallas (objetivos de un blendShape,
+    joints...)."""
+    forma = forma_de(nombre)
+    return cmds.ls(cmds.listHistory(forma, pruneDagObjects=True) or [], type=tipo) if forma else []
+
+
+def historial_de_modelado(nombre):
+    """Nodos de modelado (cortes, proyecciones de UV, uniones...) en el historial de la malla."""
+    return _historia(nombre, "polyBase")
+
+
+def deformadores(nombre):
+    return _historia(nombre, "geometryFilter")
+
+
+def forma_original(nombre):
+    """La malla sin deformar (la «Orig» que alimenta a los deformadores), o la propia malla si no tiene.
+
+    Con historial de modelado, la malla intermedia es la de antes de modelar (otra topología, otras UV),
+    no la de un rig: entonces es la propia malla."""
+    t = transform_de(nombre)
+    if historial_de_modelado(nombre):
+        return forma_de(nombre)
+    for s in cmds.listRelatives(t, shapes=True, fullPath=True, type="mesh") or []:
+        if not cmds.getAttr(s + ".intermediateObject"):
+            continue
+        if cmds.listConnections(s + ".inMesh", source=True, destination=False):
+            continue
+        if cmds.listConnections(s + ".worldMesh", source=False, destination=True) or \
+                cmds.listConnections(s + ".outMesh", source=False, destination=True):
+            return s
+    return forma_de(nombre)
+
+
+def puntos_base(nombre, espacio=om.MSpace.kObject):
+    """Puntos de la malla en reposo, aunque el rig esté en una pose."""
+    pts = om.MFnMesh(dag(forma_original(nombre))).getPoints(espacio)
+    return [(p.x, p.y, p.z) for p in pts]
+
+
+def normales(nombre):
+    fn = om.MFnMesh(dag(forma_de(nombre)))
+    return [(n.x, n.y, n.z) for n in fn.getVertexNormals(False, om.MSpace.kWorld)]
+
+
+def caja(nombre):
+    bb = cmds.exactWorldBoundingBox(nombre)
+    return (bb[0], bb[1], bb[2]), (bb[3], bb[4], bb[5])
+
+
+def centro_y_radio(nombre):
+    (x0, y0, z0), (x1, y1, z1) = caja(nombre)
+    return ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (z0 + z1) / 2.0), max(x1 - x0, y1 - y0, z1 - z0) / 2.0
+
+
+def contar_caras(nombre):
+    it = om.MItMeshPolygon(dag(forma_de(nombre)))
+    total = tris = ngons = 0
+    while not it.isDone():
+        n = it.polygonVertexCount()
+        total += 1
+        if n == 3:
+            tris += 1
+        elif n > 4:
+            ngons += 1
+        it.next()
+    return total, tris, ngons
+
+
+def bucles_borde(nombre):
+    """Bucles de aristas abiertas de la piel (sin lo que FaceRig añade por dentro), cada uno como
+    lista ordenada de puntos del mundo. Dos bucles que se tocan en un vértice salen separados."""
+    m = leer(nombre, espacio=om.MSpace.kWorld, con_uv=False)
+    return [[m.puntos[v] for v in c] for c in reparar.ciclos_borde(m, m.piel)]
+
+
+def _caras_del_conjunto(conjunto, forma):
+    if not cmds.objExists(conjunto):
+        return []
+    corta = forma.split("|")[-1]
+    padre = cmds.listRelatives(forma, parent=True)[0]
+    salida = []
+    for c in cmds.ls(cmds.sets(conjunto, query=True) or [], flatten=True):
+        nodo, _, comp = c.rpartition(".")
+        if nodo.split("|")[-1] not in (corta, padre):
+            continue
+        r = re.match(r"f\[(\d+)\]$", comp)
+        if r:
+            salida.append(int(r.group(1)))
+    return salida
+
+
+def leer(nombre, espacio=om.MSpace.kObject, con_uv=True):
+    """La malla como ``reparar.Malla``: puntos, caras, UV del juego actual, material de cada cara y
+    las caras que FaceRig añadió por dentro (por los conjuntos ``nombres.INTERIOR``)."""
+    forma = forma_de(nombre)
+    fn = om.MFnMesh(dag(forma))
+    pts = fn.getPoints(espacio)
+    cuentas, ids = fn.getVertices()
+    cuentas, ids = list(cuentas), list(ids)
+    caras, k = [], 0
+    for n in cuentas:
+        caras.append(list(ids[k:k + n]))
+        k += n
+    uvs = caras_uv = None
+    if con_uv:
+        juego = fn.currentUVSetName()
+        if juego and fn.numUVs(juego):
+            us, vs = fn.getUVs(juego)
+            uvs = list(zip(us, vs))
+            cuentas_uv, ids_uv = fn.getAssignedUVs(juego)
+            cuentas_uv, ids_uv = list(cuentas_uv), list(ids_uv)
+            caras_uv, k = [], 0
+            for n in cuentas_uv:
+                caras_uv.append(list(ids_uv[k:k + n]) if n else None)
+                k += n
+    materiales = [None] * len(caras)
+    try:
+        grupos, indices = fn.getConnectedShaders(0)
+        nombres_sg = [om.MFnDependencyNode(grupos[i]).name() for i in range(len(grupos))]
+        materiales = [nombres_sg[i] if 0 <= i < len(nombres_sg) else None for i in list(indices)]
+    except RuntimeError:
+        pass
+    etiquetas = [None] * len(caras)
+    for etiqueta, conjunto in nombres.INTERIOR.items():
+        for i in _caras_del_conjunto(conjunto, forma):
+            if i < len(etiquetas):
+                etiquetas[i] = etiqueta
+    return reparar.Malla([(p.x, p.y, p.z) for p in pts], caras, uvs, caras_uv, materiales, etiquetas)
+
+
+def _rangos(indices):
+    """[3, 4, 5, 9] -> ["3:5", "9"] (para nombrar componentes sin una lista enorme)."""
+    salida = []
+    indices = sorted(indices)
+    i = 0
+    while i < len(indices):
+        j = i
+        while j + 1 < len(indices) and indices[j + 1] == indices[j] + 1:
+            j += 1
+        salida.append("{}:{}".format(indices[i], indices[j]) if j > i else str(indices[i]))
+        i = j + 1
+    return salida
+
+
+def caras_componentes(nombre, indices):
+    t = transform_de(nombre)
+    return ["{}.f[{}]".format(t, r) for r in _rangos(indices)]
+
+
+def material_boca():
+    """Grupo de sombreado del interior de la boca (lo crea la primera vez): rojo oscuro, mate."""
+    sg = nombres.MATERIAL_BOCA + "SG"
+    if cmds.objExists(sg):
+        return sg
+    color = (0.32, 0.07, 0.08)
+    try:
+        mat = cmds.shadingNode("openPBRSurface", asShader=True, name=nombres.MATERIAL_BOCA)
+        cmds.setAttr(mat + ".baseColor", *color, type="double3")
+        cmds.setAttr(mat + ".specularRoughness", 0.55)
+    except RuntimeError:
+        mat = cmds.shadingNode("lambert", asShader=True, name=nombres.MATERIAL_BOCA)
+        cmds.setAttr(mat + ".color", *color, type="double3")
+    sg = cmds.sets(renderable=True, noSurfaceShader=True, empty=True, name=sg)
+    cmds.connectAttr(mat + ".outColor", sg + ".surfaceShader", force=True)
+    return sg
+
+
+def respaldo(nombre):
+    """Guarda una copia oculta de la malla en ``nombres.ORIGINALES`` (solo la primera vez)."""
+    t = transform_de(nombre)
+    corto = t.split("|")[-1]
+    copia = corto + "_original"
+    if cmds.objExists(copia):
+        return copia
+    if not cmds.objExists(nombres.ORIGINALES):
+        cmds.group(empty=True, world=True, name=nombres.ORIGINALES)
+        cmds.setAttr(nombres.ORIGINALES + ".visibility", 0)
+    copia = cmds.duplicate(t, name=copia)[0]
+    cmds.parent(copia, nombres.ORIGINALES)
+    return copia
+
+
+def escribir(nombre, m):
+    """Sustituye la geometría de la malla por ``m`` (mismo nodo, mismos materiales) y deja las normales
+    suaves y sin bloquear. No se puede deshacer con Ctrl+Z: antes guarda una copia (``respaldo``)."""
+    respaldo(nombre)
+    t = transform_de(nombre)
+    if tiene_historial(t):
+        cmds.delete(t, constructionHistory=True)
+    # las normales bloqueadas y las aristas duras se guardan por cara y vértice: con otra topología
+    # dejarían datos que no casan (y al final se suavizan igual)
+    suavizar_normales(t)
+    forma = forma_de(t)
+    juego = _juego_uv_valido(t) if m.con_uv else None
+    fn = om.MFnMesh(dag(forma))
+    puntos = om.MPointArray([om.MPoint(*p) for p in m.puntos])
+    cuentas = [len(c) for c in m.caras]
+    ids = [v for c in m.caras for v in c]
+    try:
+        fn.createInPlace(puntos, cuentas, ids)
+    except (AttributeError, RuntimeError):
+        # sin createInPlace, o si Maya no la acepta: forma nueva en el mismo transform y fuera la vieja
+        nueva = om.MFnMesh().create(puntos, cuentas, ids, parent=dag(t).node())
+        nombre_forma = forma.split("|")[-1]
+        cmds.delete(forma)
+        forma = cmds.rename(om.MFnDagNode(nueva).fullPathName(), nombre_forma)
+        fn = om.MFnMesh(dag(forma))
+    if m.con_uv:
+        reparar.separar_uv(m)  # cada UV de un solo vértice y un solo abanico (si no, Unfold no va)
+        juego = _preparar_juego_uv(fn, juego)
+        fn.setUVs([u for u, _ in m.uvs], [v for _, v in m.uvs], juego)
+        cuentas_uv = [len(c) if c else 0 for c in m.caras_uv]
+        fn.assignUVs(cuentas_uv, [u for c in m.caras_uv if c for u in c], juego)
+    fn.updateSurface()
+    # materiales: cada cara a su grupo; las del interior de la boca, al suyo
+    por_grupo = {}
+    for i, mat in enumerate(m.materiales):
+        if mat == reparar.MATERIAL_BOCA:
+            mat = material_boca()
+        if mat and cmds.objExists(mat):
+            por_grupo.setdefault(mat, []).append(i)
+    for sg, caras in por_grupo.items():
+        if len(caras) == len(m.caras):
+            cmds.sets(t, edit=True, forceElement=sg)
+        else:
+            cmds.sets(caras_componentes(t, caras), edit=True, forceElement=sg)
+    # caras de dentro
+    for etiqueta, conjunto in nombres.INTERIOR.items():
+        if cmds.objExists(conjunto):
+            cmds.delete(conjunto)
+        caras = [i for i, e in enumerate(m.etiquetas) if e == etiqueta]
+        if caras:
+            cmds.sets(caras_componentes(t, caras), name=conjunto)
+    suavizar_normales(t)
+
+
+def _nombre_valido(nombre):
+    limpio = re.sub(r"[^A-Za-z0-9_]", "_", nombre or "")
+    return limpio if re.match(r"[A-Za-z_]", limpio) else "uv_" + limpio
+
+
+def _juego_uv_valido(t):
+    """El juego de UV actual, con un nombre que Maya acepta (los FBX de algunas webs traen guiones)."""
+    juego = om.MFnMesh(dag(forma_de(t))).currentUVSetName()
+    valido = _nombre_valido(juego)
+    if juego and valido != juego:
+        try:
+            cmds.polyUVSet(t, rename=True, uvSet=juego, newUVSet=valido)
+            if tiene_historial(t):
+                cmds.delete(t, constructionHistory=True)
+            juego = valido
+        except RuntimeError:
+            pass
+    return juego
+
+
+def _preparar_juego_uv(fn, juego):
+    """Tras cambiar la topología: deja un solo juego de UV, vacío y actual, y devuelve su nombre."""
+    for otro in list(fn.getUVSetNames()):
+        if otro != juego:  # sus UV ya no casan con las caras nuevas
+            try:
+                fn.deleteUVSet(otro)
+            except RuntimeError:
+                pass
+    try:
+        fn.clearUVs(juego)
+        return juego
+    except (RuntimeError, ValueError):
+        pass
+    nuevo = "map1" if juego != "map1" else "map1_facerig"
+    if nuevo not in list(fn.getUVSetNames()):
+        nuevo = fn.createUVSet(nuevo)
+    fn.setCurrentUVSetName(nuevo)
+    try:
+        fn.deleteUVSet(juego)
+    except (RuntimeError, ValueError):
+        pass
+    fn.clearUVs(nuevo)
+    return nuevo
+
+
+def soltar_animacion(nombre):
+    """Quita las claves de traslación, giro, escala y visibilidad de una pieza (las mallas importadas a veces
+    traen curvas fijas que impiden congelar). Si queda otra conexión (una restricción...), avisa."""
+    t = transform_de(nombre)
+    canales = [a + e for a in ("translate", "rotate", "scale") for e in "XYZ"] + ["visibility"]
+    for canal in canales:
+        for fuente in cmds.listConnections(t + "." + canal, source=True, destination=False, plugs=False) or []:
+            if cmds.nodeType(fuente).startswith("animCurve"):
+                cmds.delete(fuente)
+    for canal in canales[:-1] + ["translate", "rotate", "scale"]:
+        if cmds.listConnections(t + "." + canal, source=True, destination=False):
+            raise ErrorFaceRig("error_pieza_conectada", nombre=t.split("|")[-1])
+        if cmds.getAttr(t + "." + canal, lock=True):
+            cmds.setAttr(t + "." + canal, lock=False)
+
+
+def suavizar_normales(nombre):
+    t = transform_de(nombre)
+    cmds.polyNormalPerVertex(t, unFreezeNormal=True)
+    cmds.polySoftEdge(t, angle=180, constructionHistory=False)
+    cmds.delete(t, constructionHistory=True)
+
+
+def estado_normales(nombre):
+    """(normales bloqueadas, aristas duras)."""
+    d = dag(forma_de(nombre))
+    fn = om.MFnMesh(d)
+    try:
+        bloqueadas = sum(1 for i in range(len(fn.getNormals())) if fn.isNormalLocked(i))
+    except RuntimeError:
+        bloqueadas = 0
+    duras = 0
+    it = om.MItMeshEdge(d)
+    while not it.isDone():
+        if not it.isSmooth and not it.onBoundary():  # las del borde abierto cuentan siempre como duras
+            duras += 1
+        it.next()
+    return bloqueadas, duras
+
+
+def tiene_historial(nombre):
+    forma = forma_de(nombre)
+    entradas = cmds.listConnections(forma + ".inMesh", source=True, destination=False) or []
+    return bool(entradas)
+
+
+def congelada(nombre):
+    t = transform_de(nombre)
+    tr = cmds.getAttr(t + ".translate")[0]
+    ro = cmds.getAttr(t + ".rotate")[0]
+    es = cmds.getAttr(t + ".scale")[0]
+    return all(abs(v) < 1e-5 for v in tr + ro) and all(abs(v - 1.0) < 1e-5 for v in es)
+
+
+def pivote_en_origen(nombre):
+    t = transform_de(nombre)
+    piv = cmds.xform(t, query=True, worldSpace=True, rotatePivot=True)
+    return all(abs(v) < 1e-4 for v in piv)
+
+
+def arreglar(nombre, que):
+    t = transform_de(nombre)
+    if que == "historial":
+        cmds.delete(t, constructionHistory=True)
+    elif que == "congelar":
+        soltar_animacion(t)
+        cmds.makeIdentity(t, apply=True, translate=True, rotate=True, scale=True, normal=0)
+    elif que == "pivote":
+        cmds.xform(t, worldSpace=True, pivots=(0, 0, 0))
+    else:
+        raise ValueError(que)
+
+
+def puntos_piel(m):
+    """Los vértices de las caras de la piel de una ``reparar.Malla`` (sin lo añadido por dentro)."""
+    usados = {v for i, c in enumerate(m.caras) if m.piel(i) for v in c}
+    return [m.puntos[v] for v in sorted(usados)]
+
+
+def datos(cabeza, ojos=None):
+    """Lo que necesita ``comprobaciones.revisar`` (y los rasgos para colocar guías)."""
+    if not es_malla(cabeza):
+        return {"es_malla": False}
+    ojos = ojos or {}
+    total, tris, ngons = contar_caras(cabeza)
+    pts = puntos(cabeza)
+    _, simetria = espejo.mapa(pts)
+    c = caja(cabeza)
+    m = leer(cabeza, espacio=om.MSpace.kWorld)
+    bordes, ciclos, indices = reparar.reconocer(m, ojos)
+    bloqueadas, duras = estado_normales(cabeza)
+    salida = {"es_malla": True, "caras": total, "tris": tris, "ngons": ngons, "historial": tiene_historial(cabeza),
+              "congelada": congelada(cabeza), "pivote_origen": pivote_en_origen(cabeza), "caja": c,
+              "simetria": simetria, "bordes": bordes, "ojos": ojos, "vertices": len(pts),
+              "normales_bloqueadas": bloqueadas, "aristas_duras": duras,
+              "no_manifold": len(reparar.no_manifold(m))
+              + len(set(reparar.vertices_pajarita(m, m.piel)) | set(reparar.vertices_pellizco(m))
+                    | set(reparar.vertices_solapa(m))),
+              "boca_interior": reparar.BOCA in m.etiquetas, "uv_no_manifold": reparar.uv_no_manifold(m)}
+    if ojos:
+        piel = puntos_piel(m)
+        salida["ojos_holgura"] = {lado: reparar.holgura_ojo(piel, cc, r) for lado, (cc, r) in ojos.items()}
+        salida["ojos_tapados"] = {lado: len(reparar.tapa_ojo(m, cc, r)) for lado, (cc, r) in ojos.items()}
+        if len(ojos) == 2:
+            (cl, rl), (cr, rr) = ojos["L"], ojos["R"]
+            r = (rl + rr) / 2.0
+            salida["ojos_espejo"] = max(abs(cl[0] + cr[0]), abs(cl[1] - cr[1]), abs(cl[2] - cr[2]),
+                                        abs(rl - rr)) / max(r, 1e-6)
+        cuencas = {}
+        for lado, (cc, r) in ojos.items():
+            if lado in indices:
+                hueco = reparar.hueco_parpado(m, ciclos[indices[lado]], cc, r)
+                con = any(e == reparar.CUENCA and m.puntos[m.caras[i][0]][0] * cc[0] > 0
+                          for i, e in enumerate(m.etiquetas))
+                cuencas[lado] = (hueco, con)
+        salida["cuencas"] = cuencas
+    return salida
+
+
+def caras_interiores(nombre):
+    """Índices de las caras que FaceRig añadió por dentro (interior de la boca, cuencas)."""
+    forma = forma_de(nombre)
+    salida = set()
+    for conjunto in nombres.INTERIOR.values():
+        salida.update(_caras_del_conjunto(conjunto, forma))
+    return salida
+
+
+def vertices_interiores(nombre):
+    """Vértices que solo están en caras de dentro (interior de la boca, cuencas): no son piel."""
+    interiores = caras_interiores(nombre)
+    if not interiores:
+        return set()
+    fn = om.MFnMesh(dag(forma_de(nombre)))
+    cuentas, lista = fn.getVertices()
+    dentro, piel, k = set(), set(), 0
+    for i, n in enumerate(cuentas):
+        (dentro if i in interiores else piel).update(lista[k:k + n])
+        k += n
+    return dentro - piel
+
+
+def rayo_frontal(cabeza, x, y, z_min=None):
+    """Primer punto de la piel al mirar desde delante (+Z hacia -Z) en (x, y). None si no hay.
+
+    No cuenta lo que hay por dentro (el interior de la boca, las cuencas)."""
+    fn = om.MFnMesh(dag(forma_de(cabeza)))
+    (_, _, _), (_, _, z1) = caja(cabeza)
+    origen = om.MFloatPoint(x, y, z1 + 10.0)
+    dentro = caras_interiores(cabeza)
+    hits = fn.allIntersections(origen, om.MFloatVector(0, 0, -1), om.MSpace.kWorld, 1e6, False, sortHits=True)
+    if not hits:
+        return None
+    for p, cara in zip(hits[0], hits[2]):
+        if cara in dentro:
+            continue
+        if z_min is not None and p.z < z_min:
+            return None
+        return (p.x, p.y, p.z)
+    return None
+
+
+def punto_mas_cercano(cabeza, p):
+    fn = om.MFnMesh(dag(forma_de(cabeza)))
+    q, _ = fn.getClosestPoint(om.MPoint(*p), om.MSpace.kWorld)
+    return (q.x, q.y, q.z)
+
+
+def punta_nariz(cabeza, y_min, y_max):
+    """El vértice más adelantado cerca del eje entre dos alturas (para la punta de la nariz)."""
+    (x0, _, _), (x1, _, _) = caja(cabeza)
+    banda = 0.04 * (x1 - x0)
+    mejor = None
+    for p in puntos(cabeza):
+        if abs(p[0]) < banda and y_min < p[1] < y_max and (mejor is None or p[2] > mejor[2]):
+            mejor = p
+    return mejor
+
+
+def escribir_uv(nombre, m):
+    """Escribe solo las UV de ``m`` (la misma malla, con las UV cambiadas) en el juego de UV actual. Con el
+    rig hecho van a la malla en reposo, y los deformadores las pasan tal cual."""
+    t = transform_de(nombre)
+    forma = forma_original(nombre)
+    if forma == forma_de(nombre) and tiene_historial(t):
+        if deformadores(t):  # historial de modelado debajo del rig: borrarlo se llevaría el rig
+            raise ErrorFaceRig("error_uv_historial", malla=t.split("|")[-1])
+        cmds.delete(t, constructionHistory=True)  # si no, lo que hay antes en el historial las pisaría
+        forma = forma_de(nombre)
+    fn = om.MFnMesh(dag(forma))
+    juego = fn.currentUVSetName()
+    fn.setUVs([u for u, _ in m.uvs], [v for _, v in m.uvs], juego)
+    fn.assignUVs([len(c) if c else 0 for c in m.caras_uv], [u for c in m.caras_uv if c for u in c], juego)
+    fn.updateSurface()
+
+
+def escribir_puntos(nombre, pts, espacio=om.MSpace.kWorld):
+    fn = om.MFnMesh(dag(forma_de(nombre)))
+    fn.setPoints(om.MPointArray([om.MPoint(*p) for p in pts]), espacio)

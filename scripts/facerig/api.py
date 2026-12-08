@@ -1,0 +1,683 @@
+"""Controlador de FaceRig: lo que pide el panel, hecho en Maya.
+
+El panel solo habla con esta clase (en las pruebas sin Maya se usa una falsa con los mismos
+métodos). Los fallos que el usuario puede arreglar salen como ``ErrorFaceRig`` con una clave
+de texto; el panel los muestra traducidos.
+"""
+
+import json
+import os
+
+from maya import cmds, mel
+
+from facerig import (animacion_maya, autocomprobar, comprobaciones, controles, deteccion, escena, espacio_maya,
+                     formas, formas_maya, guias_maya, malla_maya, nombres, pesos, plantillas, poses, reparar_maya,
+                     rig_maya)
+from facerig.errores import ErrorFaceRig
+
+PASOS = ("preparar", "guias", "construir", "formas", "ajustar", "probar")
+
+
+class Controlador(object):
+    def __init__(self, ajustes):
+        self.ajustes = ajustes
+        self.biblioteca = poses.Biblioteca(ajustes.ruta_poses)
+        self._deslizador = None
+        self._vistas = {}  # forma -> conexión que la movía (mientras se ve o se esculpe)
+
+    # --- estado ------------------------------------------------------------------------------------
+
+    def datos(self):
+        return escena.leer()
+
+    def paso(self):
+        return int(self.datos().get("paso", 0))
+
+    def poner_paso(self, n):
+        escena.cambiar(paso=int(n))
+        if espacio_maya.activo():
+            self.visores_paso(n)
+
+    def construido(self):
+        return rig_maya.construido()
+
+    def hay_guias(self):
+        return guias_maya.existen()
+
+    def _cabeza(self):
+        cabeza = self.datos()["mallas"].get("cabeza")
+        if not malla_maya.es_malla(cabeza):
+            raise ErrorFaceRig("error_sin_cabeza")
+        return cabeza
+
+    # --- 1 · preparar ------------------------------------------------------------------------------
+
+    def mallas(self):
+        return dict(self.datos()["mallas"])
+
+    def asignar(self, clave, nombre=None):
+        """Pone la malla seleccionada (o ``nombre``) como ``clave`` (cabeza, ojo_L...)."""
+        if nombre is None:
+            sel = cmds.ls(selection=True, long=False, objectsOnly=True) or []
+            if not sel:
+                raise ErrorFaceRig("error_seleccion")
+            nombre = sel[0]
+        if clave != "union" and not malla_maya.es_malla(nombre):
+            raise ErrorFaceRig("error_no_malla", nombre=nombre)
+        if clave != "union":
+            nombre = malla_maya.transform_de(nombre).split("|")[-1]
+        datos = self.datos()
+        datos["mallas"][clave] = nombre
+        if clave == "lengua" and "lengua" not in datos["modulos"]:
+            datos["modulos"].append("lengua")
+        escena.escribir(datos)
+        return nombre
+
+    def quitar(self, clave):
+        datos = self.datos()
+        datos["mallas"][clave] = ""
+        if clave == "lengua" and "lengua" in datos["modulos"]:
+            datos["modulos"].remove("lengua")
+        escena.escribir(datos)
+
+    def detectar(self):
+        """Reconoce las piezas entre lo seleccionado (o entre todas las mallas de la escena)."""
+        candidatas = cmds.ls(selection=True, long=True) or []
+        transformes = []
+        for n in candidatas:
+            hijos = cmds.listRelatives(n, allDescendents=True, fullPath=True, type="mesh") or []
+            if cmds.nodeType(n) == "mesh":
+                hijos.append(n)
+            for h in hijos:
+                if not cmds.getAttr(h + ".intermediateObject"):
+                    transformes.append(cmds.listRelatives(h, parent=True, fullPath=True)[0])
+        if not transformes:
+            for h in cmds.ls(type="mesh", long=True, noIntermediate=True) or []:
+                t = cmds.listRelatives(h, parent=True, fullPath=True)[0]
+                if cmds.ls(t, visible=True) and not t.startswith("|" + nombres.GRUPO) \
+                        and not t.startswith("|" + espacio_maya.REFERENCIA):
+                    transformes.append(t)
+        info = {}
+        for t in set(transformes):
+            info[t] = (malla_maya.caja(t), cmds.polyEvaluate(t, vertex=True))
+        piezas = deteccion.clasificar(info)
+        datos = self.datos()
+        for pieza, t in piezas.items():
+            datos["mallas"][pieza] = t.split("|")[-1]
+        if piezas.get("lengua") and "lengua" not in datos["modulos"]:
+            datos["modulos"].append("lengua")
+        escena.escribir(datos)
+        return {k: v.split("|")[-1] for k, v in piezas.items()}
+
+    def cambiar(self, **cambios):
+        return escena.cambiar(**cambios)
+
+    def _ojos(self, mallas):
+        ojos = {}
+        for clave in ("ojo_L", "ojo_R"):
+            m = mallas.get(clave)
+            if malla_maya.es_malla(m):
+                centro, radio = malla_maya.centro_y_radio(m)
+                ojos["L" if centro[0] >= 0 else "R"] = (centro, radio)
+        return ojos
+
+    def revisar(self):
+        """Comprobaciones de la cabeza. Si la boca está entreabierta, lo apunta (con su hueco)."""
+        datos = self.datos()
+        cabeza = datos["mallas"].get("cabeza")
+        if not malla_maya.es_malla(cabeza):
+            return [comprobaciones.Resultado("chk_malla", comprobaciones.ERROR, {}, None)]
+        info = malla_maya.datos(cabeza, self._ojos(datos["mallas"]))
+        boca = (info.get("bordes") or {}).get("boca")
+        if boca:
+            datos.update({"boca": "entreabierta", "hueco": boca["hueco"]})
+        else:
+            datos.update({"boca": "cerrada", "hueco": 0.0})
+        escena.escribir(datos)
+        return comprobaciones.revisar(info)
+
+    def _mallas_ojos(self, mallas):
+        salida = {}
+        for clave in ("ojo_L", "ojo_R"):
+            m = mallas.get(clave)
+            if malla_maya.es_malla(m):
+                salida["L" if malla_maya.centro_y_radio(m)[0][0] >= 0 else "R"] = m
+        return salida
+
+    def arreglar(self, que):
+        """Hace uno de los arreglos que propone ``revisar`` (``Resultado.arreglo``)."""
+        cabeza = self._cabeza()
+        mallas = self.mallas()
+        otras = [m for k, m in mallas.items() if k not in ("cabeza", "union") and malla_maya.es_malla(m)]
+        # con el rig hecho, el historial de la cabeza son sus deformadores: ningún arreglo los toca (salvo
+        # las UV, que van a la malla en reposo)
+        if que == "uv":
+            reparar_maya.uv(cabeza)
+            return
+        # abrir los ojos, separar los labios y el interior de la boca no mueven la cara: valen con las guías puestas
+        if self.construido() or (que not in ("historial", "congelar", "pivote", "normales", "abrir_ojos", "labios",
+                                             "boca") and guias_maya.existen()):
+            raise ErrorFaceRig("error_arreglar_con_rig")
+        if que in ("historial", "congelar", "pivote"):
+            for m in [cabeza] + (otras if que == "congelar" else []):  # ojos y dientes también, congelados
+                malla_maya.arreglar(m, que)
+            return
+        if que != "normales":  # copia oculta de cómo estaban las piezas (solo la primera vez)
+            for m in [cabeza] + otras:
+                malla_maya.respaldo(m)
+        if que == "escala":
+            reparar_maya.escala([cabeza] + otras)
+        elif que == "normales":  # con guías puestas, sin cambiar la malla (solo las normales)
+            reparar_maya.normales(cabeza, desplegar=not guias_maya.existen())
+        elif que == "agujeros":
+            reparar_maya.agujeros(cabeza, self._ojos(mallas))
+        elif que == "simetria":
+            reparar_maya.simetria(cabeza)
+        elif que == "abrir_ojos":  # quita piel, no mueve la cara: vale con las guías puestas
+            reparar_maya.abrir_ojos(cabeza, self._ojos(mallas))
+        elif que == "ojos":  # si la piel aún los tapa, primero se abren (con los ojos movidos ya no se vería)
+            reparar_maya.abrir_ojos(cabeza, self._ojos(mallas))
+            reparar_maya.ojos(cabeza, self._mallas_ojos(mallas))
+        elif que == "labios":  # por las guías de la boca si ya están; si no, por el pliegue que se ve
+            reparar_maya.labios(cabeza, guias_maya.leer(False) if guias_maya.existen() else None,
+                                self._ojos(mallas))
+        elif que == "boca":
+            interiores = [mallas.get(k) for k in ("dientes_sup", "dientes_inf", "lengua")]
+            reparar_maya.boca(cabeza, [m for m in interiores if malla_maya.es_malla(m)], self._ojos(mallas))
+        else:
+            raise ValueError(que)
+        # la malla cambia por OpenMaya y eso no se deshace: que Ctrl+Z no deje la escena a medias
+        # (la copia de antes queda oculta en originales_facerig_GRP)
+        cmds.flushUndo()
+
+    def arreglar_todo(self):
+        """Todos los arreglos que propone ``revisar``, en orden. Devuelve los que ha hecho."""
+        hechos = []
+        sin_labios = None
+        for que in comprobaciones.ORDEN_ARREGLOS:
+            if que == "boca" and sin_labios is not None:  # sin separar los labios no hay por dónde entrar
+                continue
+            if que in comprobaciones.pendientes(self.revisar()):
+                try:
+                    self.arreglar(que)
+                except ErrorFaceRig as error:
+                    if error.clave != "error_sin_labios":
+                        raise
+                    sin_labios = error  # sigue con lo demás y lo dice al final
+                    continue
+                hechos.append(que)
+                # al reflejar la mitad pueden quedar agujeritos nuevos (en el centro, en los párpados)
+                if que == "simetria" and "agujeros" in comprobaciones.pendientes(self.revisar()):
+                    self.arreglar("agujeros")
+        if sin_labios is not None:
+            raise sin_labios
+        return hechos
+
+    # --- 2 · guías ---------------------------------------------------------------------------------
+
+    def colocar_guias(self, plantilla=None):
+        datos = self.datos()
+        if plantilla:
+            datos["plantilla"] = plantilla
+        cabeza = self._cabeza()
+        if self.construido():
+            raise ErrorFaceRig("error_ya_construido")
+        if plantilla:  # la plantilla cartoon trae estirar la cabeza, pupilas y tamaño de ojos
+            modulos = [m for m in datos["modulos"] if m != "cartoon"]
+            datos["modulos"] = modulos + (["cartoon"] if plantilla == "cartoon" else [])
+        pos, _ = guias_maya.estimar(datos["mallas"], datos["plantilla"])
+        guias_maya.crear(pos, cabeza, espejo=self.ajustes["espejo_guias"], pegar=self.ajustes["pegar_guias"])
+        guias_maya.mostrar_zona("orejas", "orejas" in datos["modulos"])
+        datos["guias"] = {k: list(v) for k, v in pos.items()}
+        escena.escribir(datos)
+        self._encuadrar_guias()
+        return len(pos)
+
+    def _encuadrar_guias(self):
+        if espacio_maya.activo():
+            espacio_maya.encuadrar(self.datos()["mallas"].get("cabeza"))
+
+    def espejo_guias(self, activo):
+        self.ajustes["espejo_guias"] = bool(activo)
+        if guias_maya.existen():
+            guias_maya.activar_espejo(activo)
+
+    def pegar_guias(self, activo):
+        self.ajustes["pegar_guias"] = bool(activo)
+        if guias_maya.existen():
+            guias_maya.pegar_a_piel(self._cabeza(), activo)
+
+    def guias_por_zona(self):
+        return plantillas.por_zona(con_orejas="orejas" in self.datos()["modulos"])
+
+    def seleccionar_guia(self, clave):
+        g = guias_maya.nodo(clave)
+        if cmds.objExists(g):
+            cmds.select(g, replace=True)
+
+    def guardar_guias_en_escena(self):
+        pos = guias_maya.leer(con_orejas=all(cmds.objExists(guias_maya.nodo(k)) for k in plantillas.todas()))
+        escena.cambiar(guias={k: list(v) for k, v in pos.items()})
+        return pos
+
+    def exportar_guias(self, ruta):
+        pos = guias_maya.leer(con_orejas=all(cmds.objExists(guias_maya.nodo(k)) for k in plantillas.todas()))
+        datos = {"facerig_guias": 1, "plantilla": self.datos()["plantilla"],
+                 "caja": [list(c) for c in malla_maya.caja(self._cabeza())],
+                 "guias": {k: [round(c, 5) for c in v] for k, v in pos.items()}}
+        with open(ruta, "w", encoding="utf-8") as f:
+            json.dump(datos, f, ensure_ascii=False, indent=1)
+        return len(pos)
+
+    def importar_guias(self, ruta):
+        """Carga guías guardadas de otra cabeza: se ajustan a la caja de esta y se pegan a la piel."""
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                datos = json.load(f)
+            guias = datos["guias"]
+            (a0, a1) = datos.get("caja") or (None, None)
+        except (OSError, ValueError, KeyError, TypeError):
+            raise ErrorFaceRig("error_archivo", ruta=ruta)
+        cabeza = self._cabeza()
+        b0, b1 = malla_maya.caja(cabeza)
+        pos = {}
+        for clave, p in guias.items():
+            if a0 is None:
+                pos[clave] = tuple(p)
+                continue
+            q = []
+            for k in range(3):
+                ancho_a = (a1[k] - a0[k]) or 1.0
+                q.append(b0[k] + (p[k] - a0[k]) / ancho_a * (b1[k] - b0[k]))
+            pos[clave] = tuple(q)
+        if any(clave not in pos for clave in plantillas.todas()):  # archivo antiguo o sin lengua
+            estimadas, _ = guias_maya.estimar(self.datos()["mallas"], self.datos()["plantilla"])
+            for clave, p in estimadas.items():
+                pos.setdefault(clave, p)
+        guias_maya.crear(pos, cabeza, espejo=self.ajustes["espejo_guias"], pegar=self.ajustes["pegar_guias"])
+        self.guardar_guias_en_escena()
+        return len(pos)
+
+    # --- 3 · construir -----------------------------------------------------------------------------
+
+    def modulos(self):
+        return list(self.datos()["modulos"])
+
+    def poner_modulos(self, modulos):
+        escena.cambiar(modulos=list(modulos))
+        if guias_maya.existen():
+            if "orejas" in modulos:
+                self._completar_guias()
+            guias_maya.mostrar_zona("orejas", "orejas" in modulos)
+
+    def _completar_guias(self):
+        """Escenas de antes: crea las guías que falten (las de las orejas) donde se calcula que van."""
+        if all(cmds.objExists(guias_maya.nodo(k)) for k in plantillas.todas()):
+            return
+        estimadas, _ = guias_maya.estimar(self.datos()["mallas"], self.datos()["plantilla"])
+        guias_maya.completar(estimadas, espejo=self.ajustes["espejo_guias"])
+
+    def construir(self):
+        if not guias_maya.existen():
+            raise ErrorFaceRig("error_sin_guias")
+        if "orejas" in self.datos()["modulos"]:
+            self._completar_guias()
+        self.guardar_guias_en_escena()
+        respaldo = rig_maya.leer_respaldo()
+        hecho = rig_maya.construir(self.datos(), self.ajustes["tamano_controles"], respaldo=respaldo)
+        self._comprobar_al_construir()
+        return hecho
+
+    def _comprobar_al_construir(self):
+        """Autocomprobación justo después de construir (corrige lo que puede). Si falla, el rig se queda."""
+        try:
+            self.comprobar_rig(corregir=True)
+        except Exception:  # noqa: BLE001 - la comprobación no puede romper lo ya construido
+            escena.cambiar(comprobacion=None)
+
+    def comprobar_rig(self, corregir=True):
+        """Pone la cara en las poses de prueba (boca abierta, ojos cerrados), corrige lo que puede (con
+        ``corregir``) y devuelve los resultados, como ``revisar``. También quedan guardados en la escena."""
+        if not self.construido():
+            raise ErrorFaceRig("error_sin_rig")
+        datos = self.datos()
+        cabeza = self._cabeza()
+        self.restablecer()
+        pos = guias_maya.leer(False)
+        med = plantillas.medidas(pos)
+        mapa = rig_maya.mapa_cabeza(datos["mallas"], cabeza)
+        medidas, corregido = rig_maya.autocomprobar(cabeza, mapa, pos, med, corregir)
+        res = autocomprobar.resultados(medidas, corregido)
+        escena.cambiar(comprobacion=[[r.clave, r.estado, r.valores] for r in res])
+        return res
+
+    def comprobacion(self):
+        """Los resultados de la última autocomprobación guardados en la escena (o [])."""
+        return [comprobaciones.Resultado(c, e, v, None) for c, e, v in (self.datos().get("comprobacion") or [])]
+
+    def volver_a_guias(self):
+        self._soltar_vistas()
+        if self.construido():
+            rig_maya.desmontar(conservar=True)
+
+    def reconstruir(self):
+        self._soltar_vistas()
+        if guias_maya.existen():
+            self.guardar_guias_en_escena()
+        return rig_maya.reconstruir(self.ajustes["tamano_controles"])
+
+    def borrar_todo(self):
+        """Quita el rig, las guías y los datos de FaceRig de la escena (las mallas quedan como estaban)."""
+        self._soltar_vistas()
+        if self.construido():
+            rig_maya.desmontar(conservar=False)
+        guias_maya.borrar()
+        espacio_maya.borrar_referencia()
+        if cmds.objExists(nombres.DATOS):
+            cmds.delete(nombres.DATOS)
+
+    # --- 4 · formas --------------------------------------------------------------------------------
+
+    def formas(self):
+        """``[(nombre, zona, estado)]`` de las formas del rig, en el orden de la lista fija."""
+        if not formas_maya.existe():
+            return []
+        estados = self.datos().get("formas", {})
+        presentes = formas_maya.alias()
+        salida = []
+        for nombre in formas.lista(cerrar_labios=True):
+            if nombre in presentes:
+                estado = estados.get(nombre, "partida")
+                if nombre in self._vistas:
+                    estado = "edicion" if formas_maya.en_edicion() == nombre else estado
+                salida.append((nombre, formas.zona_de(nombre), estado))
+        return salida
+
+    def _marcar(self, nombre, estado):
+        datos = self.datos()
+        datos.setdefault("formas", {})[nombre] = estado
+        escena.escribir(datos)
+
+    def ver_forma(self, nombre, activo=True):
+        """Pone la forma al 100 % (sin el control que la mueve) o la devuelve a su control."""
+        destino = formas_maya.peso(nombre)
+        if activo:
+            if nombre not in self._vistas:
+                fuente = cmds.listConnections(destino, source=True, destination=False, plugs=True) or []
+                self._vistas[nombre] = fuente[0] if fuente else None
+                if fuente:
+                    cmds.disconnectAttr(fuente[0], destino)
+            cmds.setAttr(destino, 1.0)
+        else:
+            if nombre in self._vistas:
+                fuente = self._vistas.pop(nombre)
+                if fuente and cmds.objExists(fuente.split(".")[0]):
+                    cmds.connectAttr(fuente, destino, force=True)
+                else:
+                    cmds.setAttr(destino, 0.0)
+
+    def _soltar_vistas(self):
+        if formas_maya.existe():
+            formas_maya.terminar()
+            for nombre in list(self._vistas):
+                try:
+                    self.ver_forma(nombre, False)
+                except RuntimeError:
+                    self._vistas.pop(nombre, None)
+        self._vistas.clear()
+
+    def esculpir(self, nombre):
+        """Abre la forma para esculpirla con las herramientas de Maya (la cara en reposo)."""
+        self._soltar_vistas()
+        animacion_maya.restablecer()
+        self.ver_forma(nombre, True)
+        formas_maya.esculpir(nombre)
+        cmds.select(self._cabeza(), replace=True)
+        if espacio_maya.activo():
+            espacio_maya.referencia_neutra(self._cabeza())
+
+    def terminar(self):
+        """Cierra la edición: la forma vuelve a su control y queda como esculpida."""
+        nombre = formas_maya.en_edicion()
+        formas_maya.terminar()
+        if nombre:
+            self._marcar(nombre, "esculpida")
+        self._soltar_vistas()
+        return nombre
+
+    def en_edicion(self):
+        return formas_maya.en_edicion()
+
+    def espejar_forma(self, nombre):
+        destino = formas_maya.espejar(nombre, self._cabeza())
+        self._marcar(destino, "espejo")
+        return destino
+
+    def simetrizar_forma(self, nombre, desde="L"):
+        formas_maya.simetrizar(nombre, self._cabeza(), desde)
+        self._marcar(nombre, "esculpida")
+
+    def restablecer_forma(self, nombre):
+        """Vuelve a la forma de partida que genera el plugin."""
+        datos = self.datos()
+        cabeza = self._cabeza()
+        pos = guias_maya.leer("lengua" in datos["modulos"])
+        med = plantillas.medidas(pos)
+        med["hueco"] = datos.get("hueco", 0.0) if datos.get("boca") == "entreabierta" else 0.0
+        puntos = malla_maya.puntos_base(cabeza)
+        dientes = rig_maya.dientes_para_formas(datos["mallas"], cabeza, med["D"])
+        lados = rig_maya.zonas_cabeza(datos["mallas"], cabeza, puntos, pos, med)
+        mandibula = None
+        if cmds.objExists(nombres.SKIN):  # con los pesos que tenga ahora (pueden estar pintados)
+            mandibula = rig_maya.leer_pesos(nombres.SKIN, cabeza).get(pesos.MANDIBULA)
+        indices, deltas = formas.generar(nombre, puntos, pos, None, med, dientes, formas.Zonas(lados, mandibula))
+        formas_maya.escribir(nombre, indices, deltas)
+        self._marcar(nombre, "partida")
+
+    def exportar_formas(self, ruta):
+        return formas_maya.exportar(ruta, len(malla_maya.puntos_base(self._cabeza())))
+
+    def importar_formas(self, ruta):
+        cargadas = formas_maya.importar(ruta, len(malla_maya.puntos_base(self._cabeza())))
+        datos = self.datos()
+        for n in cargadas:
+            datos.setdefault("formas", {})[n] = "importada"
+        escena.escribir(datos)
+        return cargadas
+
+    # --- 5 · ajustar -------------------------------------------------------------------------------
+
+    def influencias(self):
+        if not cmds.objExists(nombres.SKIN):
+            return []
+        return cmds.skinCluster(nombres.SKIN, query=True, influence=True) or []
+
+    def pintar_pesos(self, influencia=None):
+        if not cmds.objExists(nombres.SKIN):
+            raise ErrorFaceRig("error_sin_rig")
+        cmds.select(self._cabeza(), replace=True)
+        mel.eval("ArtPaintSkinWeightsTool")
+        if influencia:
+            try:
+                mel.eval('artSkinSelectInfluence("artAttrSkinPaintCtx", "{}")'.format(influencia))
+            except RuntimeError:
+                pass
+
+    def espejar_pesos(self, desde="L"):
+        if not cmds.objExists(nombres.SKIN):
+            raise ErrorFaceRig("error_sin_rig")
+        cmds.copySkinWeights(sourceSkin=nombres.SKIN, destinationSkin=nombres.SKIN, mirrorMode="YZ",
+                             mirrorInverse=(desde == "R"), surfaceAssociation="closestPoint",
+                             influenceAssociation=["label", "closestJoint"], normalize=True)
+
+    def restablecer_pesos(self):
+        """Vuelve a los pesos iniciales por regiones."""
+        if not cmds.objExists(nombres.SKIN):
+            raise ErrorFaceRig("error_sin_rig")
+        datos = self.datos()
+        cabeza = self._cabeza()
+        infl = set(self.influencias())
+        con_orejas = pesos.oreja("L", 1) in infl
+        pos = guias_maya.leer("lengua" in datos["modulos"], con_orejas)
+        retoque = [r for r in controles.puntos_retoque(pos) if controles.joint_retoque(r[0], r[1]) in infl]
+        puntos = malla_maya.puntos_base(cabeza)
+        lados = rig_maya.zonas_cabeza(datos["mallas"], cabeza, puntos, pos, plantillas.medidas(pos))
+        tabla = pesos.calcular(puntos, pos,
+                               con_parpados=pesos.parpado("L", "sup") in infl, con_mandibula=pesos.MANDIBULA in infl,
+                               con_orejas=con_orejas, retoque=retoque, lados=lados)
+        rig_maya.poner_pesos(nombres.SKIN, cabeza, tabla)
+
+    def tamano_controles(self, valor):
+        """Cambia el tamaño de las curvas de los controles (no mueve nada)."""
+        anterior = float(self.ajustes["tamano_controles"]) or 1.0
+        valor = max(0.1, float(valor))
+        factor = valor / anterior
+        for c in animacion_maya.controles_rig():
+            for forma in cmds.listRelatives(c, shapes=True, fullPath=True, type="nurbsCurve") or []:
+                # En una curva cerrada (periódica) los últimos CVs son los primeros otra vez: se leen
+                # todos antes de mover ninguno para que cada punto se escale una sola vez.
+                n = cmds.getAttr(forma + ".spans") + cmds.getAttr(forma + ".degree")
+                cvs = ["{}.cv[{}]".format(forma, i) for i in range(n)]
+                antes = [cmds.xform(cv, query=True, objectSpace=True, translation=True) for cv in cvs]
+                for cv, p in zip(cvs, antes):
+                    cmds.xform(cv, objectSpace=True, translation=[v * factor for v in p])
+        self.ajustes["tamano_controles"] = valor
+
+    # --- 6 · probar --------------------------------------------------------------------------------
+
+    def poses(self):
+        return self.biblioteca.nombres()
+
+    def es_propia(self, nombre):
+        return self.biblioteca.es_propia(nombre)
+
+    def aplicar_pose(self, nombre, porcentaje=1.0, zonas=None, clave=False):
+        return animacion_maya.aplicar_pose(self.biblioteca.pose(nombre), porcentaje, zonas, clave)
+
+    def empezar_pose(self, nombre, zonas=None):
+        self._deslizador = animacion_maya.Deslizador(self.biblioteca.pose(nombre), zonas)
+
+    def mover_pose(self, porcentaje):
+        if self._deslizador is not None:
+            self._deslizador.mover(porcentaje)
+
+    def terminar_pose(self, clave=False):
+        if self._deslizador is not None:
+            self._deslizador.terminar(clave)
+            self._deslizador = None
+
+    def guardar_pose(self, nombre):
+        valores = animacion_maya.pose_actual()
+        if not valores:
+            raise ErrorFaceRig("error_pose_vacia")
+        self.biblioteca.anadir(nombre, valores)
+        return len(valores)
+
+    def borrar_pose(self, nombre):
+        self.biblioteca.borrar(nombre)
+
+    def espejar_pose(self, clave=False):
+        animacion_maya.espejar_pose(clave)
+
+    def copiar_lado(self, desde="L", clave=False):
+        animacion_maya.copiar_lado(desde, clave)
+
+    def restablecer(self, zonas=None, clave=False):
+        animacion_maya.restablecer(zonas, clave)
+
+    def poner_clave(self, zonas=None):
+        return animacion_maya.poner_clave(zonas)
+
+    def seleccionar(self, zonas=None, anadir=False):
+        return animacion_maya.seleccionar(zonas, anadir)
+
+    def seleccionar_control(self, nombre, anadir=False):
+        if cmds.objExists(nombre):
+            cmds.select(nombre, add=anadir, replace=not anadir)
+
+    def animacion_rango(self):
+        return animacion_maya.animacion_rango()
+
+    def quitar_animacion(self):
+        animacion_maya.quitar_animacion()
+
+    def valor(self, control, canal):
+        clave = "{}.{}".format(control, canal)
+        return cmds.getAttr(clave) if cmds.objExists(control) else 0.0
+
+    def poner_valor(self, control, canal, valor, clave=False):
+        if cmds.objExists(control):
+            animacion_maya.poner({"{}.{}".format(control, canal): valor}, clave)
+
+    def existe_control(self, control, canal=None):
+        if not cmds.objExists(control):
+            return False
+        return canal is None or cmds.attributeQuery(canal, node=control, exists=True)
+
+    def reposo(self, control, canal):
+        return animacion_maya.defecto("{}.{}".format(control, canal))
+
+    def estado_claves(self, pares):
+        """``{control: "clave" | "animado"}`` de los ``(control, canal)`` dados que tienen animación:
+        «clave» si alguno de sus canales tiene clave en el fotograma actual."""
+        ahora = cmds.currentTime(query=True)
+        salida = {}
+        for control, canal in pares:
+            atributo = "{}.{}".format(control, canal)
+            if salida.get(control) == "clave" or not cmds.objExists(atributo):
+                continue
+            if not cmds.keyframe(atributo, query=True, keyframeCount=True):
+                continue
+            aqui = cmds.keyframe(atributo, query=True, time=(ahora, ahora), keyframeCount=True)
+            salida[control] = "clave" if aqui else "animado"
+        return salida
+
+    def rango(self, control, canal):
+        """Límites de un canal: los del control, los del atributo o, en la mirada, unos razonables."""
+        if not cmds.objExists(control):
+            return (-1.0, 1.0)
+        if canal.startswith("translate"):
+            eje = canal[-1].lower()
+            activo = cmds.transformLimits(control, query=True, **{"et" + eje: True})
+            if activo and all(activo):
+                return tuple(cmds.transformLimits(control, query=True, **{"t" + eje: True}))
+            ojo = "L_mirada_CTRL_OFS"
+            r = abs(cmds.getAttr(ojo + ".translateX")) * 1.5 if cmds.objExists(ojo) else 1.0
+            return (-max(r, 0.1), max(r, 0.1))
+        if canal.startswith("rotate"):
+            eje = canal[-1].lower()
+            activo = cmds.transformLimits(control, query=True, **{"er" + eje: True})
+            if activo and all(activo):
+                return tuple(cmds.transformLimits(control, query=True, **{"r" + eje: True}))
+            return (-180.0, 180.0)
+        try:
+            mn = cmds.attributeQuery(canal, node=control, minimum=True)[0]
+            mx = cmds.attributeQuery(canal, node=control, maximum=True)[0]
+            return (mn, mx)
+        except (RuntimeError, IndexError, TypeError):
+            return (0.0, 1.0)
+
+    # --- espacios de trabajo FaceRig y FaceRig Avanzado ------------------------------------------------
+
+    def modo_activo(self):
+        """¿Se está dentro de un espacio de trabajo de FaceRig?"""
+        return espacio_maya.activo()
+
+    def entrar_modo(self, modo=None):
+        """Entra en el espacio de trabajo de ``modo`` (sencillo | avanzado; por defecto, el de los ajustes)
+        o cambia de uno a otro, y pone los visores del paso."""
+        espacio_maya.entrar(modo or self.ajustes["modo"])
+        self.visores_paso(self.paso())
+
+    def salir_modo(self):
+        espacio_maya.salir()
+
+    def visores_paso(self, n):
+        mallas = self.datos()["mallas"]
+        espacio_maya.paso(PASOS[int(n)], mallas.get("cabeza"))
+
+
+def carpeta_por_defecto(ajustes):
+    carpeta = ajustes.datos
+    os.makedirs(carpeta, exist_ok=True)
+    return carpeta
