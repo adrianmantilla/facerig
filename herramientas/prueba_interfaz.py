@@ -1,4 +1,4 @@
-"""Prueba del panel y del Modo FaceRig con la interfaz de Maya (herramienta de desarrollo).
+"""Prueba del panel y de los espacios FaceRig / FaceRig Avanzado con la interfaz de Maya (herramienta de desarrollo).
 
 Abre Maya con preferencias limpias y este script como orden de arranque (Mac):
 
@@ -8,7 +8,7 @@ Abre Maya con preferencias limpias y este script como orden de arranque (Mac):
         -command 'python("import runpy; runpy.run_path(\\"<carpeta>/herramientas/prueba_interfaz.py\\")")'
 
 No carga el plugin con el Plug-in Manager (así no sale el aviso de seguridad): importa el
-código y crea el menú. Recorre los seis pasos en el panel con el Modo FaceRig puesto,
+código y crea el menú. Recorre Normal (dos clics) y los seis pasos de Avanzado en sus espacios,
 comprueba la disposición de los visores de cada paso y que al salir vuelve la de antes,
 guarda capturas del panel y del visor en FACERIG_SALIDA, escribe «registro.txt» con
 «RESULTADO: OK» o la lista de fallos y cierra Maya.
@@ -30,6 +30,12 @@ fallos = []
 def log(texto):
     lineas.append(texto)
     print(texto)
+    try:  # el registro se escribe sobre la marcha: si Maya se cuelga, queda hasta dónde llegó
+        os.makedirs(SALIDA, exist_ok=True)
+        with open(os.path.join(SALIDA, "registro.txt"), "a" if len(lineas) > 1 else "w", encoding="utf-8") as f:
+            f.write(texto + "\n")
+    except OSError:
+        pass
 
 
 def comprobar(condicion, texto):
@@ -97,11 +103,52 @@ def main():
         antes = espacio_maya._guardar()
         log("  visores antes: {} {}".format(antes["config"], antes["paneles"]))
 
+        anterior = espacio_maya.espacio_actual()
+        log("  espacio antes: {}".format(anterior))
+        interfaz_maya.ajustes()["modo"] = "sencillo"
         p = interfaz_maya.mostrar()
         eventos()
-        comprobar(p is not None and p.isVisible(), "el panel se abre acoplable")
+        comprobar(p is not None and p.isVisible(), "el panel se abre")
         c = interfaz_maya.controlador()
-        c.ajustes["modo"] = "sencillo"
+        comprobar(espacio_maya.activo() and espacio_maya.espacio_actual() == "FaceRig",
+                  "entra en el espacio «FaceRig» ({})".format(espacio_maya.espacio_actual()))
+        log("  espacios de Maya: {}".format(espacio_maya._espacios()))
+        comprobar(any("FaceRig" in e for e in espacio_maya._espacios()), "«FaceRig» queda en los espacios de Maya")
+        comprobar(not cmds.workspaceControl(interfaz_maya.CONTROL, query=True, floating=True),
+                  "el panel va encajado en la ventana de Maya")
+        captura(p, "0_normal_cabeza")
+        captura(interfaz_maya.ventana_maya(), "0_espacio_normal")
+
+        # Normal: dos clics de la malla al rig
+        cmds.select(clear=True)
+        p._pregunta = lambda *a, **k: True
+        p.boton_preparar.click()
+        eventos()
+        comprobar(c.hay_guias() and p.paginas_normal.currentIndex() == 1,
+                  "Normal · «Preparar cabeza» reconoce, arregla y coloca guías ({})".format(p.mensaje.text()))
+        ahora = espacio_maya._guardar()
+        comprobar(ahora["config"] == "vertical2", "Normal · Guías pone frente y perspectiva")
+        captura(p, "0_normal_guias")
+        captura(interfaz_maya.ventana_maya(), "0_espacio_normal_guias")
+        p.boton_construir_normal.click()
+        eventos()
+        comprobar(c.construido() and p.paginas_normal.currentIndex() == 2,
+                  "Normal · «Construir rig» construye y comprueba ({})".format(p.mensaje.text()))
+        captura(p, "0_normal_animar")
+        captura(interfaz_maya.ventana_maya(), "0_espacio_normal_animar")
+        p._elegir_normal(1)
+        eventos()
+        comprobar(not c.construido() and p.paginas_normal.currentIndex() == 1,
+                  "Normal · volver a las guías desmonta el rig")
+
+        # Avanzado: el otro espacio
+        p.poner_modo("avanzado")
+        eventos()
+        comprobar(espacio_maya.espacio_actual() == "FaceRig Avanzado",
+                  "Avanzado pasa al espacio «FaceRig Avanzado» ({})".format(espacio_maya.espacio_actual()))
+        comprobar(cmds.workspaceControl(interfaz_maya.CONTROL_EXPRESIONES, exists=True),
+                  "Avanzado trae el panel de expresiones")
+        captura(interfaz_maya.ventana_maya(), "0_espacio_avanzado")
 
         # 1 · preparar
         p.ir_a(0)
@@ -111,10 +158,6 @@ def main():
         eventos()
         comprobar(p.campos_malla["cabeza"].text() != "", "reconoce la cabeza ({})".format(p.campos_malla["cabeza"].text()))
         captura(p, "1_preparar")
-
-        p.boton_modo.setChecked(True)
-        eventos()
-        comprobar(espacio_maya.activo(), "entra en Modo FaceRig")
 
         # 2 · guías
         p.ir_a(1)
@@ -285,12 +328,21 @@ def main():
         foto_visor("7_retoque", nombres.CAMARA_CARA)
         c.restablecer()
 
-        # salir
-        p.boton_modo.setChecked(False)
+        # volver a entrar en Normal: el espacio ya guardado se elige sin montarlo otra vez
+        p.poner_modo("sencillo")
         eventos()
+        comprobar(espacio_maya.espacio_actual() == "FaceRig", "Normal vuelve al espacio «FaceRig» guardado")
+        p.poner_modo("avanzado")
+        eventos()
+
+        # salir
+        p._alternar_espacio()
+        eventos()
+        comprobar(espacio_maya.espacio_actual() == anterior,
+                  "vuelve al espacio de antes ({})".format(espacio_maya.espacio_actual()))
         despues = espacio_maya._guardar()
         log("  visores después: {} {}".format(despues["config"], despues["paneles"]))
-        comprobar(not espacio_maya.activo(), "sale del Modo FaceRig")
+        comprobar(not espacio_maya.activo(), "sale del espacio de FaceRig")
         comprobar(despues["config"] == antes["config"] and despues["paneles"] == antes["paneles"],
                   "vuelven los visores de antes")
         comprobar(despues["camaras"] == antes["camaras"], "y sus cámaras")
@@ -298,6 +350,17 @@ def main():
 
         interfaz_maya.anadir_a_estanteria()
         comprobar(True, "añadir al estante")
+
+        # como haría el usuario: elegir «FaceRig Avanzado» en el menú de espacios de Maya, desde el suyo
+        log("  espacios de Maya: {}".format(espacio_maya._espacios()))
+        if "FaceRig Avanzado" in espacio_maya._espacios():
+            log("  (eligiendo «FaceRig Avanzado» desde el menú de Maya...)")
+            cmds.workspaceLayoutManager(setCurrent="FaceRig Avanzado")
+            eventos()
+            comprobar(interfaz_maya.panel() is not None, "elegir «FaceRig Avanzado» en Maya abre el panel")
+            cmds.workspaceLayoutManager(setCurrent=anterior)
+            eventos()
+            comprobar(espacio_maya.espacio_actual() == anterior, "y se vuelve al de antes sin colgarse")
         interfaz_maya.detener()
         comprobar(not cmds.menu(interfaz_maya.MENU, exists=True), "detener quita el menú")
     except Exception:

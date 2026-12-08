@@ -32,10 +32,14 @@ Script Editor al instalar).
 | **5 · Ajustar** | *Comprobar el rig* (boca y párpados, con lo que corrigió), pintar pesos con la influencia elegida, espejo de pesos, volver a los pesos iniciales y tamaño de los controles. *Reconstruir* rehace el rig con las guías nuevas y devuelve lo pintado y lo esculpido. |
 | **6 · Probar** | Panel de expresiones (una cara dibujada que sigue a los controles, con raíles y casillas, estela desde el reposo, marcas de clave, zonas y simetría), atributos de la boca, biblioteca de poses con miniaturas (alegría, sorpresa, tristeza, enfado, miedo, asco, risa, grito, terror, rabia, mueca, puchero, llanto, aburrimiento, concentración, vergüenza, las asimétricas guiño, picardía, duda y desprecio, y visemas) con porcentaje y por zona, *Mis poses*, clave por zona, espejar y copiar de un lado a otro, restablecer y animación de rango en la línea de tiempo. |
 
-**Modo FaceRig** reparte los visores de Maya según el paso (cámara frontal de la cara en Guías, cabeza neutra al lado
-en Formas, línea de tiempo en Probar) y al salir devuelve tu disposición. En modo **Sencillo** cambia solo al cambiar
-de paso; en **Avanzado** con el botón *Visores del paso*, y aparecen las opciones de más (unión al cuerpo, archivos de
-guías y formas, copiar derecha → izquierda, borrar FaceRig de la escena).
+**Dos espacios de trabajo de Maya**: *FaceRig* (modo **Normal**) y *FaceRig Avanzado*. Normal son tres pasos
+(Cabeza, Guías, Animar) y dos clics de la malla al rig: *Preparar cabeza* (piezas, revisión, arreglos seguros y guías)
+y *Construir rig* (construye y comprueba). Avanzado son los seis pasos de arriba en pestañas, con todo a la vista, y el
+panel de expresiones y el Channel Box a la derecha. En los dos, los visores se colocan según el paso (cámara frontal
+de la cara en Guías, cabeza neutra al lado en Formas, línea de tiempo al animar) y *Salir* devuelve tu espacio y tus
+visores.
+
+Estilo propio, oscuro y táctil (superficies en relieve, acento cobre), distinto del de MantiTools.
 
 ## Capturas
 
@@ -96,8 +100,7 @@ boca, ojos bien encajados…), *Preparar* lo arregla. Más detalle en la [guía 
 
 ## Ajustes
 
-En `<preferencias de Maya>/facerig/ajustes.json`: modo sencillo o avanzado, plantilla, si el Modo FaceRig cambia los
-visores solo, espejo y pegado de guías, tamaño de los controles y carpeta de datos (*Mis poses*, guías y formas
+En `<preferencias de Maya>/facerig/ajustes.json`: modo (Normal o Avanzado), plantilla, espejo y pegado de guías, tamaño de los controles y carpeta de datos (*Mis poses*, guías y formas
 exportadas).
 
 ## Para desarrollar

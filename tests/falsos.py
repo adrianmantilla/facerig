@@ -126,6 +126,7 @@ class ControladorFalso(object):
             raise ErrorFaceRig("error_ya_construido")
         self._rig = True
         self._estados = {n: "partida" for n in formas.lista(self._datos["modulos"])}
+        self.comprobar_rig()  # como en Maya: se comprueba solo al construir
         return {"joints": 12, "formas": len(self._estados), "controles": 30}
 
     def comprobar_rig(self, corregir=True):
@@ -284,12 +285,13 @@ class ControladorFalso(object):
     def rango(self, control, canal):
         return (0.0, 1.0) if canal == "parpadeo" else (-1.0, 1.0)
 
-    # Modo FaceRig
+    # espacios de trabajo FaceRig / FaceRig Avanzado
     def modo_activo(self):
-        return self._modo
+        return bool(self._modo)
 
-    def entrar_modo(self):
-        self._modo = True
+    def entrar_modo(self, modo=None):
+        self._modo = modo or self.ajustes["modo"]
+        self._apuntar("espacio", self._modo)
 
     def salir_modo(self):
         self._modo = False

@@ -4,9 +4,8 @@ import json
 import os
 
 DEFECTOS = {
-    "modo": "sencillo",          # sencillo | avanzado
+    "modo": "sencillo",          # sencillo (espacio «FaceRig») | avanzado (espacio «FaceRig Avanzado»)
     "plantilla": "realista",     # realista | cartoon
-    "espacio_auto": True,        # cambiar los visores de Maya al cambiar de paso (Modo FaceRig)
     "espejo_guias": True,
     "pegar_guias": True,
     "tamano_controles": 1.0,

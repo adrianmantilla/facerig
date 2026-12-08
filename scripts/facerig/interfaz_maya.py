@@ -73,18 +73,24 @@ def restaurar():
         p.usar_grande(grande())
 
 
-def mostrar():
-    if cmds.workspaceControl(CONTROL, exists=True):
-        cmds.workspaceControl(CONTROL, edit=True, restore=True, visible=True)
-        if panel() is None:
+def mostrar(entrar=True):
+    """Abre el panel de FaceRig. Con ``entrar``, pasa además al espacio de trabajo de FaceRig (el de Normal o
+    el de Avanzado, según los ajustes): así se abre desde el menú y el estante."""
+    if not (cmds.workspaceControl(CONTROL, exists=True) and panel() is not None):
+        if cmds.workspaceControl(CONTROL, exists=True):
             cmds.deleteUI(CONTROL)
-        else:
-            panel().refrescar()
-            return panel()
-    cmds.workspaceControl(CONTROL, label="FaceRig", retain=False, floating=True, initialWidth=430,
-                          initialHeight=860, minimumWidth=330,
-                          uiScript="import facerig.interfaz_maya as m\nm.restaurar()",
-                          closeCommand="import facerig.interfaz_maya as m\nm.al_cerrar()")
+        cmds.workspaceControl(CONTROL, label="FaceRig", retain=False, floating=True, initialWidth=400,
+                              initialHeight=860, minimumWidth=330,
+                              uiScript="import facerig.interfaz_maya as m\nm.restaurar()",
+                              closeCommand="import facerig.interfaz_maya as m\nm.al_cerrar()")
+    else:
+        cmds.workspaceControl(CONTROL, edit=True, restore=True, visible=True)
+    if entrar and not cmds.about(batch=True):
+        from facerig import espacio_maya
+        if not espacio_maya.activo():
+            _con_errores(controlador().entrar_modo)
+    if panel() is not None:
+        panel().refrescar()
     return panel()
 
 
@@ -126,10 +132,20 @@ def al_cerrar_expresiones():
 
 
 def alternar():
-    if cmds.workspaceControl(CONTROL, exists=True) and cmds.workspaceControl(CONTROL, query=True, visible=True):
-        cmds.workspaceControl(CONTROL, edit=True, visible=False)
+    """El botón del estante: entra en el espacio de FaceRig o, si ya se está dentro, sale."""
+    from facerig import espacio_maya
+    if espacio_maya.activo():
+        _con_errores(controlador().salir_modo)
+        if cmds.workspaceControl(CONTROL, exists=True):
+            cmds.workspaceControl(CONTROL, edit=True, visible=False)
     else:
         mostrar()
+
+
+def restablecer_espacios():
+    from facerig import espacio_maya
+    espacio_maya.restablecer_espacios()
+    _avisar(t("espacios_restablecidos"))
 
 
 def al_cerrar():
@@ -251,6 +267,7 @@ def _crear_menu():
     cmds.menuItem(label=t("menu_espejar"), command=lambda *_: espejar_pose())
     cmds.menuItem(divider=True)
     cmds.menuItem(label=t("menu_estanteria"), command=lambda *_: anadir_a_estanteria())
+    cmds.menuItem(label=t("menu_restablecer_espacios"), command=lambda *_: restablecer_espacios())
     cmds.menuItem(label=t("menu_guia"), command=lambda *_: abrir_guia())
     cmds.menuItem(divider=True)
     cmds.menuItem(label=t("menu_acerca", version=facerig.__version__), enable=False)

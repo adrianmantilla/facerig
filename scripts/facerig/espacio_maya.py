@@ -1,17 +1,31 @@
-"""Modo FaceRig: reparte los visores de Maya según el paso y al salir deja los del usuario.
+"""Espacios de trabajo de FaceRig: «FaceRig» (Normal) y «FaceRig Avanzado».
 
-No hay visor propio: se usan los paneles de Maya. Al entrar se guarda la disposición del
-panel principal (configuración, qué panel hay en cada hueco y la cámara de cada visor) y al
-salir se devuelve tal cual. Nada de esto toca el rig: si algo falla, solo se avisa.
+Son espacios de trabajo de Maya de verdad (salen en su menú de espacios): se montan sobre el espacio
+clásico de Maya (panel de FaceRig a la izquierda del visor; en Avanzado, además, el panel de expresiones
+y el Channel Box a la derecha) y se guardan con ``workspaceLayoutManager``.
+
+Dentro del espacio, los visores cambian según el paso (``paso``). Al entrar se guarda el espacio
+del usuario y la disposición de sus visores; al salir se devuelve todo tal cual. Nada de esto toca
+el rig: si algo falla, solo se avisa.
 """
 
 import json
+import os
 
 from maya import cmds, mel
 
 from facerig import nombres
 
 OPCION = "facerig_espacio_guardado"
+OPCION_ANTERIOR = "facerig_espacio_anterior"
+ESPACIOS = {"sencillo": "FaceRig", "avanzado": "FaceRig Avanzado"}
+BASE = "Maya Classic"
+# Paneles de Maya que se ven (True) o se esconden (False) en cada espacio
+PANELES_MAYA = {
+    "sencillo": {"ChannelBoxLayerEditor": False, "AttributeEditor": False, "ToolSettings": False,
+                 "Outliner": False},
+    "avanzado": {"ChannelBoxLayerEditor": True, "AttributeEditor": False, "ToolSettings": False},
+}
 CAMARA_NEUTRA = "facerig_neutra_cam"
 REFERENCIA = "facerig_neutra_REF"
 LINEA_TIEMPO = "TimeSlider"
@@ -26,7 +40,7 @@ DISPOSICION = {
     "probar": ("single", ("persp",)),
 }
 
-_estado = {"guardado": None}
+_estado = {"guardado": None, "modo": None}
 
 
 def _principal():
@@ -57,12 +71,118 @@ def _guardar():
     return {"config": config, "paneles": paneles, "camaras": camaras, "linea": linea}
 
 
-def entrar():
-    if activo():
+def entrar(modo="sencillo"):
+    """Entra en el espacio de FaceRig de ``modo`` (sencillo | avanzado), o cambia de uno a otro."""
+    if not activo():
+        guardado = _guardar()
+        _estado["guardado"] = guardado
+        cmds.optionVar(stringValue=(OPCION, json.dumps(guardado)))
+        anterior = espacio_actual()
+        if anterior and anterior not in ESPACIOS.values():
+            cmds.optionVar(stringValue=(OPCION_ANTERIOR, anterior))
+    _estado["modo"] = modo
+    try:
+        _poner_espacio(modo)
+    except RuntimeError as error:
+        cmds.warning("FaceRig: no se pudo montar el espacio de trabajo ({})".format(error))
+
+
+def modo_actual():
+    """El espacio de FaceRig en el que se está (sencillo | avanzado), o None."""
+    return _estado["modo"] if activo() else None
+
+
+def espacio_actual():
+    try:
+        return cmds.workspaceLayoutManager(query=True, current=True)
+    except (RuntimeError, TypeError):
+        return None
+
+
+def _espacios():
+    """Los espacios que tiene Maya. ``listLayouts`` va sin ``query`` (con ``query`` devuelve una lista vacía)."""
+    try:
+        return [os.path.splitext(e)[0] for e in (cmds.workspaceLayoutManager(listLayouts=True) or [])]
+    except (RuntimeError, TypeError):
+        return []
+
+
+def _poner_espacio(modo):
+    """Monta el espacio de ``modo`` y lo guarda con su nombre (así sale en el menú de espacios de Maya).
+
+    Nunca se vuelve a elegir con ``setCurrent`` un espacio guardado de FaceRig: si sus paneles ya están abiertos,
+    Maya 2027 se cuelga al recolocarlos. Se parte siempre del espacio clásico de Maya (que no los tiene) y, para
+    pasar de Normal a Avanzado, solo se abren, cierran y encajan paneles."""
+    from facerig import interfaz_maya
+    nombre = ESPACIOS[modo]
+    if espacio_actual() == nombre:
         return
-    guardado = _guardar()
-    _estado["guardado"] = guardado
-    cmds.optionVar(stringValue=(OPCION, json.dumps(guardado)))
+    if espacio_actual() not in ESPACIOS.values() and espacio_actual() != BASE:
+        _elegir(BASE)
+    for control, ver in PANELES_MAYA[modo].items():
+        if cmds.workspaceControl(control, exists=True):
+            cmds.workspaceControl(control, edit=True, visible=ver)
+    interfaz_maya.mostrar(entrar=False)
+    if cmds.workspaceControl(interfaz_maya.CONTROL, query=True, floating=True):
+        _acoplar(interfaz_maya.CONTROL, (("ToolBox", "right"),), "left", 400)
+    if modo == "avanzado":
+        interfaz_maya.expresiones()
+        if cmds.workspaceControl(interfaz_maya.CONTROL_EXPRESIONES, query=True, floating=True):
+            _acoplar(interfaz_maya.CONTROL_EXPRESIONES, (("ChannelBoxLayerEditor", "left"),), "right", 380)
+    elif cmds.workspaceControl(interfaz_maya.CONTROL_EXPRESIONES, exists=True):
+        cmds.workspaceControl(interfaz_maya.CONTROL_EXPRESIONES, edit=True, close=True)
+    try:
+        cmds.workspaceLayoutManager(saveAs=nombre)
+    except (RuntimeError, TypeError) as error:
+        cmds.warning("FaceRig: no se pudo guardar el espacio «{}» ({})".format(nombre, error))
+
+
+def _elegir(nombre):
+    """Pasa al espacio ``nombre`` solo si Maya lo tiene: con un nombre que no existe, Maya 2027 se cuelga en vez de
+    dar un error."""
+    if not nombre or nombre not in _espacios():
+        return False
+    try:
+        cmds.workspaceLayoutManager(setCurrent=nombre)
+    except (RuntimeError, TypeError):
+        return False
+    return espacio_actual() == nombre
+
+
+def _acoplar(control, junto_a, lado, ancho):
+    """Encaja ``control`` al lado de otro panel de Maya (o del borde de la ventana) y le da su ancho."""
+    if not cmds.workspaceControl(control, exists=True):
+        return
+    hecho = False
+    for otro, donde in junto_a:
+        if cmds.workspaceControl(otro, exists=True) and cmds.workspaceControl(otro, query=True, visible=True):
+            try:
+                cmds.workspaceControl(control, edit=True, dockToControl=(otro, donde))
+                hecho = True
+                break
+            except RuntimeError:
+                pass
+    if not hecho:
+        try:
+            cmds.workspaceControl(control, edit=True, dockToMainWindow=(lado, False))
+        except RuntimeError:
+            pass
+    try:
+        cmds.workspaceControl(control, edit=True, resizeWidth=ancho)
+    except (RuntimeError, TypeError):
+        pass
+
+
+def restablecer_espacios():
+    """Borra los espacios guardados de FaceRig: la próxima vez se vuelven a montar desde cero."""
+    actual = espacio_actual()
+    for nombre in ESPACIOS.values():
+        if nombre == actual:
+            continue
+        try:
+            cmds.workspaceLayoutManager(delete=nombre)
+        except (RuntimeError, TypeError):
+            pass
 
 
 def salir():
@@ -73,6 +193,12 @@ def salir():
         except (ValueError, TypeError):
             guardado = None
     _estado["guardado"] = None
+    _estado["modo"] = None
+    anterior = cmds.optionVar(query=OPCION_ANTERIOR) if cmds.optionVar(exists=OPCION_ANTERIOR) else None
+    if espacio_actual() in ESPACIOS.values():
+        if not (_elegir(anterior) or _elegir(BASE)):
+            cmds.warning("FaceRig: no se pudo volver a tu espacio de trabajo ({})".format(anterior))
+    cmds.optionVar(remove=OPCION_ANTERIOR)
     if guardado:
         try:
             _poner(guardado["config"], guardado["paneles"])

@@ -1,10 +1,23 @@
 # Guía de uso de FaceRig
 
-FaceRig lleva de la malla de una cabeza a una cara animable en seis pasos. Abre **FaceRig › Panel FaceRig**: arriba
-están los pasos, debajo una línea de ayuda y abajo los botones *Anterior* y *Siguiente*. El panel recuerda en la
-escena en qué paso ibas.
+FaceRig lleva de la malla de una cabeza a una cara animable. Abre **FaceRig › Panel FaceRig** (o el botón del
+estante): Maya pasa al espacio de trabajo de FaceRig, con el panel a la izquierda del visor y los visores colocados
+para cada paso. **Salir**, arriba en el panel, te devuelve a tu espacio de trabajo y a tus visores. El rig no cambia.
 
-Pulsa **Entrar en Modo FaceRig** para que Maya coloque los visores de cada paso. Al salir vuelve tu disposición.
+FaceRig tiene dos modos, que se eligen arriba del panel. Los dos trabajan sobre el mismo rig y se puede cambiar
+cuando se quiera:
+
+* **Normal** (espacio *FaceRig*): tres pasos, **Cabeza**, **Guías** y **Animar**, con un botón principal en cada uno.
+  *Preparar cabeza* reconoce las piezas, revisa la malla, hace los arreglos seguros y coloca las guías; *Construir
+  rig* separa los labios si hace falta, construye y comprueba el rig. De la malla a animar: dos clics, más mover las
+  guías que no encajen. Para volver a las guías desde Animar, pulsa el paso *Guías* (las formas esculpidas se guardan).
+* **Avanzado** (espacio *FaceRig Avanzado*, con el panel de expresiones y el Channel Box a la derecha): los seis
+  pasos de abajo en pestañas, en cualquier orden y con todas las herramientas a la vista.
+
+Si mueves los paneles, Maya guarda el espacio así. **FaceRig › Restablecer espacios de trabajo de FaceRig** los
+vuelve a montar como venían.
+
+Lo que sigue explica los seis pasos de Avanzado.
 
 ## Antes de empezar: el modelo
 
@@ -154,7 +167,7 @@ vuelve a construir.
 Cada forma nace aproximada para que el rig funcione desde el principio. Para mejorarla:
 
 1. Elígela en la lista y pulsa **Esculpir**. La cara se pone en reposo y la forma al 100 %.
-2. Escúlpela con las herramientas de Maya (Sculpt, Grab, Smooth…). En Modo FaceRig tienes al lado la cabeza neutra
+2. Escúlpela con las herramientas de Maya (Sculpt, Grab, Smooth…). En el espacio de FaceRig tienes al lado la cabeza neutra
    para comparar.
 3. Pulsa **Terminar**. La forma vuelve a su control y queda como *esculpida*.
 4. Si es de un lado (sonrisa · izq.), **Copiar al otro lado** la pasa al derecho. Si es central (fruncir), puedes
