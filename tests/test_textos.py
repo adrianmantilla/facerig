@@ -52,6 +52,8 @@ def claves_usadas():
     usadas |= {texto for _, texto in ATRIBUTOS_BOCA} | {texto + "_ayuda" for _, texto in ATRIBUTOS_BOCA}
     usadas |= {texto for _, _, texto, _, _ in ATRIBUTOS_OJOS} | {texto + "_ayuda" for _, _, texto, _, _ in ATRIBUTOS_OJOS}
     usadas |= {"zona_" + z for z in ZONAS_PANEL if z}
+    from facerig import autocomprobar
+    usadas |= set(autocomprobar.TEXTOS)
     return {u for u in usadas if not u.endswith("_")}
 
 

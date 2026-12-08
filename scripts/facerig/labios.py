@@ -8,7 +8,10 @@ salvo las comisuras, se duplica para el labio de abajo) y se separan un poco los
 el interior de la boca a ese borde y los cierra en reposo con «Cerrar labios», así que la cara se ve igual.
 
 La línea sale de las guías (centro entre las de los labios, curva hasta las comisuras); por el centro se
-afina con el punto más hondo entre los dos labios si la malla lo marca.
+afina con el punto más hondo entre los dos labios si la malla lo marca. Sin guías, se busca en la cara vista de
+frente el pliegue horizontal más largo que pasa por el centro, entre los ojos y el cuello (``buscar_linea``):
+la línea entre los labios es el pliegue más largo de la parte de abajo de la cara (el de debajo de la nariz y
+el de encima de la barbilla son más cortos). Si la malla no lo marca, hay que poner las guías.
 """
 
 import heapq
@@ -37,6 +40,90 @@ class Linea(object):
     def y(self, x):
         u = min(abs(x) / self.media, 1.0)
         return self.y_centro + (self.y_comisura - self.y_centro) * u * u
+
+
+def relieve(m, x0, x1, y0, y1, paso, valida=None):
+    """La cara vista de frente: ``{(i, j): z}`` de lo más adelantado de la piel en una rejilla de ``paso``
+    desde (x0, y0) hasta (x1, y1)."""
+    valida = valida or m.piel
+    P = m.puntos
+    nx, ny = int((x1 - x0) / paso) + 1, int((y1 - y0) / paso) + 1
+    z = {}
+    for f, c in enumerate(m.caras):
+        if not valida(f):
+            continue
+        for k in range(1, len(c) - 1):
+            (ax, ay, az), (bx, by, bz), (cx, cy, cz) = P[c[0]], P[c[k]], P[c[k + 1]]
+            i0 = max(int(math.ceil((min(ax, bx, cx) - x0) / paso)), 0)
+            i1 = min(int(math.floor((max(ax, bx, cx) - x0) / paso)), nx - 1)
+            j0 = max(int(math.ceil((min(ay, by, cy) - y0) / paso)), 0)
+            j1 = min(int(math.floor((max(ay, by, cy) - y0) / paso)), ny - 1)
+            if i1 < i0 or j1 < j0:
+                continue
+            det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+            if abs(det) < 1e-12:
+                continue
+            for j in range(j0, j1 + 1):
+                y = y0 + j * paso
+                for i in range(i0, i1 + 1):
+                    x = x0 + i * paso
+                    l1 = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / det
+                    l2 = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / det
+                    l3 = 1.0 - l1 - l2
+                    if l1 < -1e-9 or l2 < -1e-9 or l3 < -1e-9:
+                        continue
+                    zz = l1 * az + l2 * bz + l3 * cz
+                    if zz > z.get((i, j), -1e30):
+                        z[(i, j)] = zz
+    return z, nx, ny
+
+
+def buscar_linea(m, ojos):
+    """Sin guías: la línea entre los labios como el pliegue horizontal más largo de la parte de abajo de la
+    cara que pasa por el centro. ``ojos``: ``{"L": (centro, radio), "R": ...}``. None si no lo hay claro."""
+    if "L" not in ojos or "R" not in ojos:
+        return None
+    (_, y_suelo, _), _ = m.caja()
+    (cl, rl), (cr, rr) = ojos["L"], ojos["R"]
+    d = abs(cl[0] - cr[0])
+    if d <= 0.0:
+        return None
+    y_ojo = (cl[1] + cr[1]) / 2.0
+    paso = 0.03 * d
+    x0, y0, y1 = -0.6 * d, y_suelo + 0.1 * (y_ojo - y_suelo), y_ojo - 0.6 * (rl + rr)
+    z, nx, ny = relieve(m, x0, -x0, y0, y1, paso)
+    umbral, tope = 0.004 * d, 0.03 * d
+
+    def pliegue(i, j):  # cuánto se hunde (i, j) respecto a lo de arriba y lo de abajo; None en un corte
+        a, b, c = z.get((i, j + 1)), z.get((i, j - 1)), z.get((i, j))
+        if a is None or b is None or c is None or abs(a - b) > 4.0 * paso:
+            return None
+        return (a + b) / 2.0 - c
+
+    medio = nx // 2
+    mejor = None
+    for j in range(1, ny - 1):
+        hondo = [(pliegue(i, j) or -1.0) > umbral for i in range(nx)]
+        inicio = next((i for i in sorted(range(nx), key=lambda i: abs(i - medio)) if abs(i - medio) <= 3 and hondo[i]),
+                      None)
+        if inicio is None:
+            continue
+        a = b = inicio
+        while a > 0 and hondo[a - 1]:
+            a -= 1
+        while b < nx - 1 and hondo[b + 1]:
+            b += 1
+        largo = (b - a + 1) * paso
+        fuerza = sum(min(pliegue(i, j), tope) for i in range(a, b + 1))
+        if mejor is None or (largo, fuerza) > mejor[:2]:
+            mejor = (largo, fuerza, j, a, b)
+    if mejor is None or mejor[0] < 0.4 * d:
+        return None
+    largo, _, j, a, b = mejor
+    y = y0 + j * paso
+    media = max(abs(x0 + a * paso), abs(x0 + b * paso))
+    z_c = z.get((medio, j), 0.0)
+    return Linea(y, media, y, z_c)
 
 
 def _vecinos(m, valida):
@@ -292,11 +379,20 @@ def _abrir(m, arriba, abajo, linea, D, abrir):
             m.puntos[v] = (p[0], p[1] + dy, p[2])
 
 
-def separar_labios(m, pos, D):
-    """Todo junto: línea de las guías, afinada; camino; corte. Devuelve cuántos vértices se cortaron (0 si
-    no se pudo)."""
+def separar_labios(m, pos=None, ojos=None):
+    """Todo junto: la línea (de las guías ``pos`` o, sin ellas, buscada con ``ojos``), afinada; camino;
+    corte. Devuelve cuántos vértices se cortaron (0 si no se pudo)."""
+    if pos is not None:
+        linea = Linea.de_guias(pos)
+        D = max(pos["L_ojo"][1] - linea.y_centro, 1e-3)
+    else:
+        linea = buscar_linea(m, ojos or {})
+        if linea is None:
+            return 0
+        y_ojo = sum(c[1] for c, _ in ojos.values()) / len(ojos)
+        D = max(y_ojo - linea.y_centro, 1e-3)
     delante = frente(m, D)
-    linea = afinar(m, Linea.de_guias(pos), D, delante)
+    linea = afinar(m, linea, D, delante)
     ruta = camino(m, linea, D, delante)
     if not ruta:
         return 0

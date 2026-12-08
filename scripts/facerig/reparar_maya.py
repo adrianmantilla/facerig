@@ -6,7 +6,7 @@ mueven las piezas. Antes de cambiar una malla se guarda una copia oculta en ``no
 
 from maya import cmds
 
-from facerig import labios as labios_, malla_maya, plantillas, reparar
+from facerig import labios as labios_, malla_maya, reparar
 from facerig.errores import ErrorFaceRig
 
 # altura a la que «Arreglar» deja una cabeza de escala rara (cm)
@@ -106,16 +106,16 @@ def ojos(cabeza, mallas_ojos):
     return nuevos
 
 
-def labios(cabeza, pos, ojos=None):
-    """Separa los labios unidos por la línea de la boca (de las guías ``pos``: las de los labios y las
-    comisuras). Devuelve cuántos vértices cortó; 0 si la boca ya tenía su borde."""
+def labios(cabeza, pos=None, ojos=None):
+    """Separa los labios unidos por la línea de la boca: la de las guías ``pos`` (las de los labios y las
+    comisuras) o, sin guías, la que se ve en la malla. Devuelve cuántos vértices cortó; 0 si la boca ya
+    tenía su borde."""
     t = _base(cabeza)
     m = malla_maya.leer(t)
     _, _, indices = reparar.reconocer(m, ojos)
     if "boca" in indices:
         return 0
-    D = plantillas.medidas(pos)["D"]
-    hecho = labios_.separar_labios(m, pos, D)
+    hecho = labios_.separar_labios(m, pos, ojos)
     if not hecho:
         raise ErrorFaceRig("error_sin_labios")
     malla_maya.escribir(t, m)

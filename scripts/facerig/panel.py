@@ -445,13 +445,8 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.hacer(self.c.quitar, clave)
         self._refrescar_preparar()
 
-    def _revisar(self):
-        resultados = self.hacer(self.c.revisar)
-        if resultados is None:
-            return
-        _limpiar(self.capa_resultados)
-        if len(comprobaciones.pendientes(resultados)) > 1:
-            self.capa_resultados.addWidget(_boton(t("arreglar_todo"), self._arreglar_todo, "primario"))
+    def _poner_resultados(self, destino, resultados, arreglar=None):
+        """Una fila por resultado (punto de color y texto); con ``arreglar``, su botón «Arreglar»."""
         for r in resultados:
             fila = QtWidgets.QWidget()
             capa = QtWidgets.QHBoxLayout(fila)
@@ -459,9 +454,18 @@ class PanelFaceRig(QtWidgets.QWidget):
             capa.setSpacing(6)
             capa.addWidget(estilo.punto(COLOR_ESTADO[r.estado], 9), 0, Qt.AlignTop)
             capa.addWidget(estilo.etiqueta(t("{}_{}".format(r.clave, r.estado), **r.valores), None, ajuste=True), 1)
-            if r.arreglo and r.estado != "bien":
-                capa.addWidget(_boton(t("arreglar"), lambda q=r.arreglo: self._arreglar(q), papel="icono"))
-            self.capa_resultados.addWidget(fila)
+            if arreglar and r.arreglo and r.estado != "bien":
+                capa.addWidget(_boton(t("arreglar"), lambda q=r.arreglo: arreglar(q), papel="icono"))
+            destino.addWidget(fila)
+
+    def _revisar(self):
+        resultados = self.hacer(self.c.revisar)
+        if resultados is None:
+            return
+        _limpiar(self.capa_resultados)
+        if len(comprobaciones.pendientes(resultados)) > 1:
+            self.capa_resultados.addWidget(_boton(t("arreglar_todo"), self._arreglar_todo, "primario"))
+        self._poner_resultados(self.capa_resultados, resultados, self._arreglar)
         malos = [r for r in resultados if r.estado == "error"]
         if malos:
             self.avisar(t("revisar_bloquea"), "aviso")
@@ -753,6 +757,13 @@ class PanelFaceRig(QtWidgets.QWidget):
     # --- 5 · ajustar ---------------------------------------------------------------------------------
 
     def _pagina_ajustar(self, capa):
+        s = self._seccion(capa, "sec_comprobar_rig")
+        s.addWidget(estilo.etiqueta(t("comprobar_rig_ayuda"), "tenue", ajuste=True))
+        s.addWidget(_boton(t("comprobar_rig"), self._comprobar_rig, "primario"))
+        self.capa_comprobacion = QtWidgets.QVBoxLayout()
+        self.capa_comprobacion.setSpacing(4)
+        s.addLayout(self.capa_comprobacion)
+
         s = self._seccion(capa, "sec_pesos")
         s.addWidget(estilo.etiqueta(t("pesos_ayuda"), "tenue", ajuste=True))
         self.combo_influencia = QtWidgets.QComboBox()
@@ -779,7 +790,23 @@ class PanelFaceRig(QtWidgets.QWidget):
         s.addWidget(_fila(_boton(t("volver_a_guias"), self._volver_desde_ajustar),
                           _boton(t("reconstruir"), self._reconstruir)))
 
+    def _comprobar_rig(self):
+        resultados = self.hacer(self.c.comprobar_rig)
+        if resultados is None:
+            return
+        self._mostrar_comprobacion(resultados)
+        if any(r.estado != "bien" for r in resultados):
+            self.avisar(t("comprobar_rig_avisos"), "aviso")
+        else:
+            self.avisar(t("comprobar_rig_ok"))
+        self._refrescar_ajustar()
+
+    def _mostrar_comprobacion(self, resultados):
+        _limpiar(self.capa_comprobacion)
+        self._poner_resultados(self.capa_comprobacion, resultados)
+
     def _refrescar_ajustar(self):
+        self._mostrar_comprobacion(self.hacer(self.c.comprobacion) or [])
         actual = self.combo_influencia.currentData()
         self.combo_influencia.clear()
         for inf in self.hacer(self.c.influencias) or []:

@@ -11,7 +11,8 @@ import maya.api.OpenMaya as om
 import maya.api.OpenMayaAnim as oma
 from maya import cmds
 
-from facerig import controles, escena, formas, formas_maya, guias_maya, malla_maya, nombres, pesos, plantillas, zonas
+from facerig import (autocomprobar as autocomprobar_, controles, escena, formas, formas_maya, guias_maya, malla_maya,
+                     nombres, pesos, plantillas, zonas)
 from facerig.errores import ErrorFaceRig
 
 PIEL = "facerig_piel_GRP"
@@ -374,6 +375,75 @@ def zonas_cabeza(mallas, cabeza, puntos, pos, med):
     except Exception:  # noqa: BLE001 - sin mapa, los pesos siguen siendo los de siempre
         mapa = None
     return zonas.Lados(puntos, pos, med, mapa)
+
+
+def _puntos_mundo(cabeza):
+    fn = om.MFnMesh(malla_maya.dag(malla_maya.forma_de(cabeza)))
+    return [(p.x, p.y, p.z) for p in fn.getPoints(om.MSpace.kWorld)]
+
+
+def posar_y_leer(cabeza, valores):
+    """Puntos de la cabeza (mundo) con esos valores en los controles; después los deja como estaban."""
+    antes = {}
+    try:
+        for attr, v in valores.items():
+            if cmds.objExists(attr) and cmds.getAttr(attr, settable=True):
+                antes[attr] = cmds.getAttr(attr)
+                cmds.setAttr(attr, v)
+        return _puntos_mundo(cabeza)
+    finally:
+        for attr, v in antes.items():
+            cmds.setAttr(attr, v)
+
+
+# nodos del párpado cuyo valor sale del recorrido (el ángulo entre las guías de los párpados)
+_DEL_RECORRIDO = ("angulo_md.input2X", "angulo_md.input2Y", "manual_mdl.input2", "inf_0_mdl.input2",
+                  "inf_1_mdl.input2", "apretar_3_mdl.input2", "apretar_4_mdl.input2")
+
+
+def recorrido_parpado(lado):
+    nodo = "frn_{}_parpado_angulo_md".format(lado)
+    return cmds.getAttr(nodo + ".input2X") if cmds.objExists(nodo) else None
+
+
+def cambiar_recorrido_parpado(lado, nuevo):
+    """Cambia el giro del párpado al cerrar (y lo que depende de él) a ``nuevo`` grados."""
+    viejo = recorrido_parpado(lado)
+    if not viejo:
+        return
+    k = nuevo / viejo
+    for attr in _DEL_RECORRIDO:
+        plug = "frn_{}_parpado_{}".format(lado, attr)
+        if cmds.objExists(plug.split(".")[0]):
+            cmds.setAttr(plug, cmds.getAttr(plug) * k)
+
+
+def autocomprobar(cabeza, mapa, pos, med, corregir=True, vueltas=3):
+    """Pone la cara en las poses de prueba (``autocomprobar.POSES``), mide y, con ``corregir``, corrige lo
+    que puede y vuelve a medir. Devuelve ``(medidas, corregido)`` (ver ``autocomprobar``)."""
+    corregido = {"a_cabeza": [], "a_mandibula": [], "parpados": {}}
+    medidas = None
+    for vuelta in range(vueltas + 1):
+        reposo = _puntos_mundo(cabeza)
+        poses = {nombre: posar_y_leer(cabeza, valores) for nombre, valores in autocomprobar_.POSES}
+        medidas = autocomprobar_.medir(reposo, poses, mapa, pos, med)
+        c = autocomprobar_.correcciones(medidas)
+        if not corregir or vuelta == vueltas or not autocomprobar_.hay_que_corregir(c):
+            break
+        if (c["a_cabeza"] or c["a_mandibula"]) and cmds.objExists(nombres.SKIN):
+            tabla = leer_pesos(nombres.SKIN, cabeza)
+            autocomprobar_.pasar_pesos(tabla, c["a_cabeza"], pesos.CABEZA, pesos.MANDIBULA)
+            autocomprobar_.pasar_pesos(tabla, c["a_mandibula"], pesos.MANDIBULA, pesos.CABEZA)
+            poner_pesos(nombres.SKIN, cabeza, tabla)
+        for lado, falta in c["parpados"].items():
+            viejo = recorrido_parpado(lado)
+            if viejo:
+                cambiar_recorrido_parpado(lado, max(viejo + falta, 5.0))
+        corregido["a_cabeza"].extend(c["a_cabeza"])
+        corregido["a_mandibula"].extend(c["a_mandibula"])
+        for lado, falta in c["parpados"].items():
+            corregido["parpados"][lado] = corregido["parpados"].get(lado, 0.0) + falta
+    return medidas, corregido
 
 
 def dientes_para_formas(mallas, cabeza, D):

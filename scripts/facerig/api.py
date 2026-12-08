@@ -10,8 +10,9 @@ import os
 
 from maya import cmds, mel
 
-from facerig import (animacion_maya, comprobaciones, controles, deteccion, escena, espacio_maya, formas,
-                     formas_maya, guias_maya, malla_maya, nombres, pesos, plantillas, poses, reparar_maya, rig_maya)
+from facerig import (animacion_maya, autocomprobar, comprobaciones, controles, deteccion, escena, espacio_maya,
+                     formas, formas_maya, guias_maya, malla_maya, nombres, pesos, plantillas, poses, reparar_maya,
+                     rig_maya, zonas)
 from facerig.errores import ErrorFaceRig
 
 PASOS = ("preparar", "guias", "construir", "formas", "ajustar", "probar")
@@ -174,12 +175,9 @@ class Controlador(object):
             reparar_maya.simetria(cabeza)
         elif que == "ojos":
             reparar_maya.ojos(cabeza, self._mallas_ojos(mallas))
-        elif que == "labios":  # por las guías de la boca si ya están; si no, por las que pondría FaceRig
-            if guias_maya.existen():
-                pos = guias_maya.leer(False)
-            else:
-                pos = guias_maya.estimar(mallas, self.datos().get("plantilla") or "realista")[0]
-            reparar_maya.labios(cabeza, pos, self._ojos(mallas))
+        elif que == "labios":  # por las guías de la boca si ya están; si no, por el pliegue que se ve
+            reparar_maya.labios(cabeza, guias_maya.leer(False) if guias_maya.existen() else None,
+                                self._ojos(mallas))
         elif que == "boca":
             interiores = [mallas.get(k) for k in ("dientes_sup", "dientes_inf", "lengua")]
             reparar_maya.boca(cabeza, [m for m in interiores if malla_maya.es_malla(m)], self._ojos(mallas))
@@ -309,7 +307,38 @@ class Controlador(object):
             self._completar_guias()
         self.guardar_guias_en_escena()
         respaldo = rig_maya.leer_respaldo()
-        return rig_maya.construir(self.datos(), self.ajustes["tamano_controles"], respaldo=respaldo)
+        hecho = rig_maya.construir(self.datos(), self.ajustes["tamano_controles"], respaldo=respaldo)
+        self._comprobar_al_construir()
+        return hecho
+
+    def _comprobar_al_construir(self):
+        """Autocomprobación justo después de construir (corrige lo que puede). Si falla, el rig se queda."""
+        try:
+            self.comprobar_rig(corregir=True)
+        except Exception:  # noqa: BLE001 - la comprobación no puede romper lo ya construido
+            escena.cambiar(comprobacion=None)
+
+    def comprobar_rig(self, corregir=True):
+        """Pone la cara en las poses de prueba (boca abierta, ojos cerrados), corrige lo que puede (con
+        ``corregir``) y devuelve los resultados, como ``revisar``. También quedan guardados en la escena."""
+        if not self.construido():
+            raise ErrorFaceRig("error_sin_rig")
+        datos = self.datos()
+        cabeza = self._cabeza()
+        self.restablecer()
+        pos = guias_maya.leer(False)
+        med = plantillas.medidas(pos)
+        m = malla_maya.leer(cabeza, con_uv=False)
+        m.puntos = [tuple(p) for p in malla_maya.puntos(cabeza)]
+        mapa = zonas.Mapa(m, rig_maya.ojos_de(datos["mallas"]))
+        medidas, corregido = rig_maya.autocomprobar(cabeza, mapa, pos, med, corregir)
+        res = autocomprobar.resultados(medidas, corregido)
+        escena.cambiar(comprobacion=[[r.clave, r.estado, r.valores] for r in res])
+        return res
+
+    def comprobacion(self):
+        """Los resultados de la última autocomprobación guardados en la escena (o [])."""
+        return [comprobaciones.Resultado(c, e, v, None) for c, e, v in (self.datos().get("comprobacion") or [])]
 
     def volver_a_guias(self):
         self._soltar_vistas()

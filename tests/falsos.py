@@ -128,6 +128,18 @@ class ControladorFalso(object):
         self._estados = {n: "partida" for n in formas.lista(self._datos["modulos"])}
         return {"joints": 12, "formas": len(self._estados), "controles": 30}
 
+    def comprobar_rig(self, corregir=True):
+        if not self._rig:
+            raise ErrorFaceRig("error_sin_rig")
+        self._apuntar("comprobar_rig", corregir)
+        self._comprobacion = [comprobaciones.Resultado("rig_boca_corregida", "bien", {"baja": 0.0, "sigue": 97, "n": 4}, None),
+                              comprobaciones.Resultado("rig_parpado", "bien", {"lado": "L", "grados": 0.8}, None),
+                              comprobaciones.Resultado("rig_parpado", "aviso", {"lado": "R", "grados": 7.5}, None)]
+        return list(self._comprobacion)
+
+    def comprobacion(self):
+        return list(getattr(self, "_comprobacion", []))
+
     def volver_a_guias(self):
         self._rig = False
 
