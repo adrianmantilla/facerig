@@ -106,7 +106,8 @@ def main():
         c = interfaz_maya.controlador()
         comprobar(espacio_maya.activo() and espacio_maya.espacio_actual() == "FaceRig",
                   "entra en el espacio «FaceRig» ({})".format(espacio_maya.espacio_actual()))
-        comprobar("FaceRig" in espacio_maya._espacios(), "«FaceRig» queda en los espacios de Maya")
+        log("  espacios de Maya: {}".format(espacio_maya._espacios()))
+        comprobar(any("FaceRig" in e for e in espacio_maya._espacios()), "«FaceRig» queda en los espacios de Maya")
         comprobar(not cmds.workspaceControl(interfaz_maya.CONTROL, query=True, floating=True),
                   "el panel va encajado en la ventana de Maya")
         captura(p, "0_normal_cabeza")
@@ -320,6 +321,13 @@ def main():
             cmds.setAttr(ctrl + ".translateY", valor)
         foto_visor("7_retoque", nombres.CAMARA_CARA)
         c.restablecer()
+
+        # volver a entrar en Normal: el espacio ya guardado se elige sin montarlo otra vez
+        p.poner_modo("sencillo")
+        eventos()
+        comprobar(espacio_maya.espacio_actual() == "FaceRig", "Normal vuelve al espacio «FaceRig» guardado")
+        p.poner_modo("avanzado")
+        eventos()
 
         # salir
         p._alternar_espacio()

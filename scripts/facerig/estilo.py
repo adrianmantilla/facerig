@@ -343,6 +343,18 @@ def pintar_hundida(p, rect, radio=9, color=HUNDIDA):
     p.drawPath(camino)
 
 
+def fuente_mayor(fuente, factor, negrita=False):
+    """La fuente ``factor`` veces más grande. En Maya la fuente puede venir en píxeles (pointSizeF = -1):
+    entonces se agranda en píxeles; si no, el texto saldría con 1 punto (invisible)."""
+    f = QtGui.QFont(fuente)
+    if f.pointSizeF() > 0:
+        f.setPointSizeF(f.pointSizeF() * factor)
+    elif f.pixelSize() > 0:
+        f.setPixelSize(int(round(f.pixelSize() * factor)))
+    f.setBold(negrita or f.bold())
+    return f
+
+
 class Tarjeta(QtWidgets.QWidget):
     """Tarjeta elevada con sombra pintada. Lo de dentro va en ``self.capa``."""
 
@@ -378,10 +390,7 @@ class BotonPrincipal(QtWidgets.QPushButton):
     def __init__(self, texto, parent=None):
         super(BotonPrincipal, self).__init__(texto, parent)
         self.setCursor(Qt.PointingHandCursor)
-        fuente = self.font()
-        fuente.setBold(True)
-        fuente.setPointSizeF(max(fuente.pointSizeF(), 1.0) * 1.12)
-        self.setFont(fuente)
+        self.setFont(fuente_mayor(self.font(), 1.12, negrita=True))
         self.setMinimumHeight(48 + 2 * self.BRILLO - 8)
         self._encima = False
 

@@ -110,15 +110,14 @@ def _poner_espacio(modo):
     nombre = ESPACIOS[modo]
     if espacio_actual() == nombre:
         return
-    if nombre in _espacios():
-        cmds.workspaceLayoutManager(setCurrent=nombre)
+    if _elegir(nombre):  # ya guardado de otra vez
         interfaz_maya.mostrar(entrar=False)
         if modo == "avanzado":
             interfaz_maya.expresiones()
         return
     # primera vez: se monta sobre el espacio clásico de Maya y se guarda con su nombre
-    if BASE in _espacios() and espacio_actual() != BASE:
-        cmds.workspaceLayoutManager(setCurrent=BASE)
+    if espacio_actual() != BASE:
+        _elegir(BASE)
     for control, ver in PANELES_MAYA[modo].items():
         if cmds.workspaceControl(control, exists=True):
             cmds.workspaceControl(control, edit=True, visible=ver)
@@ -131,6 +130,18 @@ def _poner_espacio(modo):
         cmds.workspaceLayoutManager(saveAs=nombre)
     except (RuntimeError, TypeError) as error:
         cmds.warning("FaceRig: no se pudo guardar el espacio «{}» ({})".format(nombre, error))
+
+
+def _elegir(nombre):
+    """Pasa al espacio ``nombre`` si Maya lo tiene. La lista de espacios de Maya no siempre trae los nombres tal
+    cual (según la versión, salen los de archivo), así que se intenta y se mira si ha cambiado."""
+    if not nombre:
+        return False
+    try:
+        cmds.workspaceLayoutManager(setCurrent=nombre)
+    except (RuntimeError, TypeError):
+        return False
+    return espacio_actual() == nombre
 
 
 def _acoplar(control, junto_a, lado, ancho):
@@ -161,7 +172,7 @@ def restablecer_espacios():
     """Borra los espacios guardados de FaceRig: la próxima vez se vuelven a montar desde cero."""
     actual = espacio_actual()
     for nombre in ESPACIOS.values():
-        if nombre not in _espacios() or nombre == actual:
+        if nombre == actual:
             continue
         try:
             cmds.workspaceLayoutManager(delete=nombre)
@@ -180,12 +191,8 @@ def salir():
     _estado["modo"] = None
     anterior = cmds.optionVar(query=OPCION_ANTERIOR) if cmds.optionVar(exists=OPCION_ANTERIOR) else None
     if espacio_actual() in ESPACIOS.values():
-        destino = anterior if anterior in _espacios() else (BASE if BASE in _espacios() else None)
-        if destino:
-            try:
-                cmds.workspaceLayoutManager(setCurrent=destino)
-            except RuntimeError as error:
-                cmds.warning("FaceRig: no se pudo volver a tu espacio de trabajo ({})".format(error))
+        if not (_elegir(anterior) or _elegir(BASE)):
+            cmds.warning("FaceRig: no se pudo volver a tu espacio de trabajo ({})".format(anterior))
     cmds.optionVar(remove=OPCION_ANTERIOR)
     if guardado:
         try:

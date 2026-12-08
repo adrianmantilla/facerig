@@ -556,9 +556,14 @@ class PanelExpresiones(QtWidgets.QWidget):
         p.scale(s, s)
         self._cara(p)
         p.restore()
-        if not tiradores:
-            p.setPen(QtGui.QColor("#9c9c9c"))
-            p.drawText(self.rect(), Qt.AlignCenter | Qt.TextWordWrap, t("picker_vacio"))
+        if not tiradores:  # el aviso, en una franja oscura abajo para que no se monte sobre la cara
+            franja = QtCore.QRectF(self.rect()).adjusted(8, 0, -8, -8)
+            franja.setTop(franja.bottom() - 2.6 * self.fontMetrics().height())
+            p.setPen(Qt.NoPen)
+            p.setBrush(QtGui.QColor(20, 20, 22, 225))
+            p.drawRoundedRect(franja, 8, 8)
+            p.setPen(QtGui.QColor("#b8babf"))
+            p.drawText(franja.adjusted(8, 0, -8, 0), Qt.AlignCenter | Qt.TextWordWrap, t("picker_vacio"))
             p.end()
             return
         # primero los apagados (fuera de la zona), luego los activos; el que está bajo el ratón, el último
