@@ -88,6 +88,8 @@ def main():
     log("orden del menú: " + ORDEN_MENU)
     eventos = [e for e in (cmds.scriptJob(listEvents=True) or []) if "orkspace" in e or "ayout" in e]
     log("eventos de scriptJob con «workspace» o «layout»: {}".format(eventos))
+    for evento in eventos:  # ¿avisa alguno al cambiar de espacio de trabajo?
+        cmds.scriptJob(event=[evento, lambda e=evento: log("    · evento " + e)])
 
     def menu(nombre):
         """Lo que hace el menú de espacios de Maya al elegir ``nombre``."""

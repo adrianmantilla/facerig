@@ -59,12 +59,50 @@ def grande():
 
 # --- panel acoplable ---------------------------------------------------------------------------------
 
-def restaurar():
-    """Maya lo llama al crear (o recuperar) el panel: mete el panel dentro."""
+def _padre_actual():
     from maya import OpenMayaUI as omui
+    return shiboken.wrapInstance(int(omui.MQtUtil.getCurrentParent()), QtWidgets.QWidget)
+
+
+def _widget_de(control):
+    from maya import OpenMayaUI as omui
+    puntero = omui.MQtUtil.findControl(control)
+    return shiboken.wrapInstance(int(puntero), QtWidgets.QWidget) if puntero else None
+
+
+def _crear(control, llenar, lleno, etiqueta, ancho, alto, minimo, ui, cierre, sitio):
+    """Crea el panel de Maya ``control`` (suelto o, con ``sitio``, encajado) y se asegura de que queda lleno.
+
+    Antes borra lo que Maya recuerde de él: si una versión anterior dejó guardada una ventana vacía con ese nombre,
+    Maya crea el panel con aquel estado y no llama a ``ui``. Si aun así queda vacío, se llena a mano."""
+    if cmds.workspaceControl(control, exists=True):
+        cmds.deleteUI(control)
+    try:
+        if cmds.workspaceControlState(control, exists=True):
+            cmds.workspaceControlState(control, remove=True)
+    except (RuntimeError, TypeError, AttributeError):
+        pass
+    opciones = dict(label=etiqueta, retain=False, initialWidth=ancho, initialHeight=alto, minimumWidth=minimo,
+                    uiScript="import facerig.interfaz_maya as m\nm.{}()".format(ui),
+                    closeCommand="import facerig.interfaz_maya as m\nm.{}()".format(cierre))
+    opciones.update(sitio or {"floating": True})
+    try:
+        cmds.workspaceControl(control, loadImmediately=True, **opciones)
+    except TypeError:  # Maya sin loadImmediately
+        cmds.workspaceControl(control, **opciones)
+    if lleno():
+        return
+    cmds.workspaceControl(control, edit=True, restore=True, visible=True)
+    if not lleno():
+        widget = _widget_de(control)
+        if widget is not None and widget.layout() is not None:
+            llenar(widget)
+
+
+def restaurar(padre=None):
+    """Maya lo llama al crear (o recuperar) el panel: mete el panel dentro."""
     from facerig.panel import PanelFaceRig
-    puntero = omui.MQtUtil.getCurrentParent()
-    padre = shiboken.wrapInstance(int(puntero), QtWidgets.QWidget)
+    padre = padre or _padre_actual()
     p = panel()
     if p is None:
         p = PanelFaceRig(controlador(), padre_dialogos=ventana_maya(), abrir_grande=expresiones)
@@ -85,14 +123,9 @@ def mostrar(entrar=True, sitio=None):
         from facerig import espacio_maya
         if not espacio_maya.activo():
             _con_errores(controlador().entrar_modo)
-    if not (cmds.workspaceControl(CONTROL, exists=True) and panel() is not None):
-        if cmds.workspaceControl(CONTROL, exists=True):
-            cmds.deleteUI(CONTROL)
-        cmds.workspaceControl(CONTROL, label="FaceRig", retain=False, initialWidth=400,
-                              initialHeight=860, minimumWidth=330,
-                              uiScript="import facerig.interfaz_maya as m\nm.restaurar()",
-                              closeCommand="import facerig.interfaz_maya as m\nm.al_cerrar()",
-                              **(sitio or {"floating": True}))
+    if not (cmds.workspaceControl(CONTROL, exists=True) and _contiene(CONTROL, panel())):
+        _crear(CONTROL, restaurar, lambda: _contiene(CONTROL, panel()), "FaceRig", 400, 860, 330, "restaurar",
+               "al_cerrar", sitio)
     else:
         cmds.workspaceControl(CONTROL, edit=True, restore=True, visible=True)
     if panel() is not None:
@@ -100,12 +133,10 @@ def mostrar(entrar=True, sitio=None):
     return panel()
 
 
-def restaurar_expresiones():
+def restaurar_expresiones(padre=None):
     """Maya lo llama al crear (o recuperar) el panel de expresiones grande: mete la cara dentro."""
-    from maya import OpenMayaUI as omui
     from facerig.panel import nuevo_grande
-    puntero = omui.MQtUtil.getCurrentParent()
-    padre = shiboken.wrapInstance(int(puntero), QtWidgets.QWidget)
+    padre = padre or _padre_actual()
     g = grande()
     if g is None:
         g = nuevo_grande(controlador())
@@ -120,16 +151,11 @@ def expresiones(sitio=None):
     """Abre el panel de expresiones grande: un panel de Maya que se puede encajar donde se quiera (arrastrándolo
     por la pestaña) o dejar flotando; con ``sitio``, se crea ya encajado con esas opciones de ``workspaceControl``.
     Devuelve la cara del panel."""
-    if cmds.workspaceControl(CONTROL_EXPRESIONES, exists=True):
+    if cmds.workspaceControl(CONTROL_EXPRESIONES, exists=True) and _contiene(CONTROL_EXPRESIONES, grande()):
         cmds.workspaceControl(CONTROL_EXPRESIONES, edit=True, restore=True, visible=True)
-        if grande() is not None:
-            return grande()
-        cmds.deleteUI(CONTROL_EXPRESIONES)
-    cmds.workspaceControl(CONTROL_EXPRESIONES, label=t("panel_expresiones"), retain=False,
-                          initialWidth=420, initialHeight=540, minimumWidth=220,
-                          uiScript="import facerig.interfaz_maya as m\nm.restaurar_expresiones()",
-                          closeCommand="import facerig.interfaz_maya as m\nm.al_cerrar_expresiones()",
-                          **(sitio or {"floating": True}))
+        return grande()
+    _crear(CONTROL_EXPRESIONES, restaurar_expresiones, lambda: _contiene(CONTROL_EXPRESIONES, grande()),
+           t("panel_expresiones"), 420, 540, 220, "restaurar_expresiones", "al_cerrar_expresiones", sitio)
     return grande()
 
 
