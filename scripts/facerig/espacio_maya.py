@@ -10,6 +10,7 @@ el rig: si algo falla, solo se avisa.
 """
 
 import json
+import os
 
 from maya import cmds, mel
 
@@ -99,8 +100,9 @@ def espacio_actual():
 
 
 def _espacios():
+    """Los espacios que tiene Maya. ``listLayouts`` va sin ``query`` (con ``query`` devuelve una lista vacía)."""
     try:
-        return cmds.workspaceLayoutManager(query=True, listLayouts=True) or []
+        return [os.path.splitext(e)[0] for e in (cmds.workspaceLayoutManager(listLayouts=True) or [])]
     except (RuntimeError, TypeError):
         return []
 
@@ -133,9 +135,9 @@ def _poner_espacio(modo):
 
 
 def _elegir(nombre):
-    """Pasa al espacio ``nombre`` si Maya lo tiene. La lista de espacios de Maya no siempre trae los nombres tal
-    cual (según la versión, salen los de archivo), así que se intenta y se mira si ha cambiado."""
-    if not nombre:
+    """Pasa al espacio ``nombre`` solo si Maya lo tiene: con un nombre que no existe, Maya 2027 se cuelga en vez de
+    dar un error."""
+    if not nombre or nombre not in _espacios():
         return False
     try:
         cmds.workspaceLayoutManager(setCurrent=nombre)

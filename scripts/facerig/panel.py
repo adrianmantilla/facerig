@@ -186,7 +186,7 @@ class PanelFaceRig(QtWidgets.QWidget):
 
         pie = QtWidgets.QWidget()
         pie_capa = QtWidgets.QVBoxLayout(pie)
-        pie_capa.setContentsMargins(14, 2, 14, 10)
+        pie_capa.setContentsMargins(14, 8, 14, 10)
         self.mensaje = estilo.etiqueta("", None, ajuste=True)
         self.mensaje.setTextInteractionFlags(Qt.TextSelectableByMouse)
         pie_capa.addWidget(self.mensaje)
