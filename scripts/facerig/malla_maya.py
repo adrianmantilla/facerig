@@ -90,7 +90,9 @@ def normales(nombre):
 
 
 def caja(nombre):
-    bb = cmds.exactWorldBoundingBox(nombre)
+    """Caja en el mundo de la malla que se ve: sin otras formas que cuelguen del mismo nodo (una forma
+    intermedia que queda al congelar o al unir mallas puede ser mucho mayor que la pieza)."""
+    bb = cmds.exactWorldBoundingBox(forma_de(nombre) or nombre)
     return (bb[0], bb[1], bb[2]), (bb[3], bb[4], bb[5])
 
 
@@ -386,11 +388,65 @@ def pivote_en_origen(nombre):
     return all(abs(v) < 1e-4 for v in piv)
 
 
+def _identidad(t):
+    tr = cmds.getAttr(t + ".translate")[0]
+    ro = cmds.getAttr(t + ".rotate")[0]
+    es = cmds.getAttr(t + ".scale")[0]
+    return all(abs(v) < 1e-5 for v in tr + ro) and all(abs(v - 1.0) < 1e-5 for v in es)
+
+
+def padres(nombre):
+    """Los grupos por encima de la malla, del más cercano al más alto."""
+    salida = []
+    actual = cmds.listRelatives(transform_de(nombre), parent=True, fullPath=True)
+    while actual:
+        salida.append(actual[0])
+        actual = cmds.listRelatives(actual[0], parent=True, fullPath=True)
+    return salida
+
+
+def sin_congelar(nombre):
+    """La malla y los grupos por encima que no están congelados (nombres cortos)."""
+    t = transform_de(nombre)
+    return [n.split("|")[-1] for n in [t] + padres(t) if not _identidad(n)]
+
+
+def formas_sobrantes(nombre):
+    """Otras formas (shapes) colgadas del nodo de la malla que no alimentan nada: las intermedias que quedan
+    al congelar o al unir mallas y las mallas de más. Las intermedias de un deformador (la forma de
+    partida de un skin o un blendShape) no son sobrantes."""
+    t = transform_de(nombre)
+    buena = forma_de(t)
+    salida = []
+    for forma in cmds.listRelatives(t, shapes=True, fullPath=True) or []:
+        if forma == buena:
+            continue
+        if cmds.getAttr(forma + ".intermediateObject"):
+            destinos = [n for n in cmds.listConnections(forma, source=False, destination=True) or []
+                        if cmds.nodeType(n) != "shadingEngine"]
+            if destinos:
+                continue
+        salida.append(forma)
+    return salida
+
+
+def quitar_formas_sobrantes(nombre):
+    formas = formas_sobrantes(nombre)
+    if formas:
+        cmds.delete(formas)
+    return len(formas)
+
+
 def arreglar(nombre, que):
     t = transform_de(nombre)
     if que == "historial":
         cmds.delete(t, constructionHistory=True)
     elif que == "congelar":
+        # primero los grupos de encima (congelar un grupo congela también lo que lleva dentro)
+        for padre in reversed(padres(t)):
+            if not _identidad(padre):
+                soltar_animacion(padre)
+                cmds.makeIdentity(padre, apply=True, translate=True, rotate=True, scale=True, normal=0)
         soltar_animacion(t)
         cmds.makeIdentity(t, apply=True, translate=True, rotate=True, scale=True, normal=0)
     elif que == "pivote":
@@ -425,6 +481,8 @@ def datos(cabeza, ojos=None):
               + len(set(reparar.vertices_pajarita(m, m.piel)) | set(reparar.vertices_pellizco(m))
                     | set(reparar.vertices_solapa(m))),
               "boca_interior": reparar.BOCA in m.etiquetas, "uv_no_manifold": reparar.uv_no_manifold(m)}
+    if bordes.get("boca"):
+        salida["comisura_hundida"] = comisura_hundida(cabeza, bordes["boca"])
     if ojos:
         piel = puntos_piel(m)
         salida["ojos_holgura"] = {lado: reparar.holgura_ojo(piel, cc, r) for lado, (cc, r) in ojos.items()}
@@ -486,6 +544,38 @@ def rayo_frontal(cabeza, x, y, z_min=None):
             return None
         return (p.x, p.y, p.z)
     return None
+
+
+def comisura_hundida(cabeza, boca):
+    """Cuánto queda la comisura (el extremo del borde de la boca) por detrás de la piel que se ve de frente en
+    ese sitio, en anchos de boca. None si de frente no se ve piel ahí."""
+    izq = boca["izq"] if boca["izq"][0] >= boca["der"][0] else boca["der"]
+    ancho = max(abs(boca["izq"][0] - boca["der"][0]), 1e-6)
+    p = rayo_frontal(cabeza, izq[0], izq[1])
+    if p is None:
+        return None
+    return max(p[2] - izq[2], 0.0) / ancho
+
+
+def restos(asignadas, excluir_grupos=()):
+    """Mallas de la escena que no son piezas pero se parecen a una: se llaman como una pieza (ojo, cabeza...) o
+    tienen sus mismos vértices (copias). Pueden confundir al reconocer piezas o ser restos de otra versión."""
+    from facerig import deteccion
+    asignadas = [transform_de(m) for m in asignadas if es_malla(m)]
+    largos = {cmds.ls(m, long=True)[0] for m in asignadas}
+    vertices = {cmds.polyEvaluate(m, vertex=True) for m in asignadas}
+    palabras = [p for grupo in deteccion._NOMBRES.values() for p in grupo]
+    salida = []
+    for forma in cmds.ls(type="mesh", long=True, noIntermediate=True) or []:
+        t = cmds.listRelatives(forma, parent=True, fullPath=True)[0]
+        if t in largos or any(t.startswith("|" + g + "|") for g in excluir_grupos):
+            continue
+        corto = t.split("|")[-1]
+        nombre = deteccion._palabras(corto)
+        if deteccion._empieza(nombre, palabras) or cmds.polyEvaluate(t, vertex=True) in vertices:
+            if corto not in salida:
+                salida.append(corto)
+    return sorted(salida)
 
 
 def punto_mas_cercano(cabeza, p):

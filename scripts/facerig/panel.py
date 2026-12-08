@@ -172,6 +172,51 @@ def nuevo_grande(controlador, parent=None):
     return PanelGrande(controlador, parent)
 
 
+class DialogoAuditoria(QtWidgets.QDialog):
+    """La auditoría del modelo, en su propia ventana: todo lo que FaceRig mira de la cabeza y sus piezas, con
+    su «Arreglar», «Arreglar todo» y «Volver a revisar». Usa el panel para llamar al controlador."""
+
+    def __init__(self, panel, parent=None):
+        super(DialogoAuditoria, self).__init__(parent)
+        self.panel = panel
+        self.setWindowTitle(t("auditoria"))
+        estilo.aplicar(self, OBJETO + "Auditoria")
+        self.resize(460, 560)
+        capa = QtWidgets.QVBoxLayout(self)
+        capa.setContentsMargins(14, 12, 14, 12)
+        capa.setSpacing(8)
+        capa.addWidget(estilo.etiqueta(t("auditoria"), "grande"))
+        capa.addWidget(estilo.etiqueta(t("auditoria_texto"), "tenue", ajuste=True))
+        self.boton_todo = _boton(t("arreglar_todo"), self.panel._arreglar_todo, "primario")
+        capa.addWidget(self.boton_todo)
+        area = QtWidgets.QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QtWidgets.QFrame.NoFrame)
+        interior = QtWidgets.QWidget()
+        self.capa_resultados = QtWidgets.QVBoxLayout(interior)
+        self.capa_resultados.setSpacing(6)
+        self.capa_resultados.addStretch(1)
+        area.setWidget(interior)
+        capa.addWidget(area, 1)
+        self.mensaje = estilo.etiqueta("", None, ajuste=True)
+        capa.addWidget(self.mensaje)
+        capa.addWidget(_fila(_boton(t("volver_a_revisar"), self.panel._revisar),
+                             _boton(t("cerrar"), self.close)))
+
+    def poner(self, resultados):
+        _limpiar(self.capa_resultados)
+        # primero lo que hay que mirar: errores, avisos y al final lo que está bien
+        orden = {"error": 0, "aviso": 1, "bien": 2}
+        resultados = sorted(resultados, key=lambda r: orden.get(r.estado, 3))
+        self.boton_todo.setVisible(len(comprobaciones.pendientes(resultados)) > 1)
+        self.panel._poner_resultados(self.capa_resultados, resultados, self.panel._arreglar)
+        self.capa_resultados.addStretch(1)
+
+    def avisar(self, texto, papel="bien"):
+        estilo.rol(self.mensaje, papel)
+        self.mensaje.setText(texto)
+
+
 class PanelFaceRig(QtWidgets.QWidget):
     """El panel de FaceRig. Tiene dos caras sobre el mismo rig:
 
@@ -213,8 +258,8 @@ class PanelFaceRig(QtWidgets.QWidget):
         pie_capa.addWidget(self.mensaje)
         capa.addWidget(pie)
 
-        # «Clave al soltar» viene encendido: lo normal al animar es dejar la clave donde se suelta
-        self.check_clave.setChecked(True)
+        # «Clave al soltar» viene apagado: las claves se ponen cuando se pide (botón «Poner clave»)
+        self.check_clave.setChecked(False)
         self.selector_modo.cambiado.connect(self.poner_modo)
         self.selector_modo.poner(self._modo())
         self.vistas.setCurrentIndex(1 if self._modo() == "avanzado" else 0)
@@ -269,6 +314,9 @@ class PanelFaceRig(QtWidgets.QWidget):
     def avisar(self, texto, papel="bien"):
         estilo.rol(self.mensaje, papel)
         self.mensaje.setText(texto)
+        dialogo = getattr(self, "dialogo_auditoria", None)
+        if sigue_vivo(dialogo) and dialogo.isVisible():
+            dialogo.avisar(texto, papel)
 
     def hacer(self, funcion, *args, **kwargs):
         """Llama al controlador y enseña el error (traducido) si lo hay. Devuelve el resultado o None."""
@@ -394,6 +442,7 @@ class PanelFaceRig(QtWidgets.QWidget):
         capa.addWidget(self.selector_plantilla)
         marco, self.capa_estado_cabeza = estilo.hundida(12, 6)
         capa.addWidget(marco)
+        capa.addWidget(_boton(t("auditar"), self.auditar, ayuda=t("auditar_ayuda")))
         capa.addStretch(1)
         self.boton_preparar = estilo.BotonPrincipal(t("n_preparar"))
         self.boton_preparar.clicked.connect(self.preparar_normal)
@@ -538,6 +587,10 @@ class PanelFaceRig(QtWidgets.QWidget):
             if self.fallo:
                 sin_labios = self.mensaje.text()  # se separan luego con las guías (antes de construir)
             resultados = self.hacer(self.c.revisar) or []
+            if hechos and "reiniciar" in hechos:  # datos viejos: las piezas se han vuelto a reconocer
+                mallas = (self.hacer(self.c.datos) or {}).get("mallas", {})
+                filas[0] = ("bien", t("n_estado_piezas", piezas=", ".join(t("pieza_" + k) for k in PIEZAS
+                                                                          if mallas.get(k))))
             if hechos:
                 filas.append(("bien", t("n_estado_arreglos", lista=", ".join(t("arreglo_" + h) for h in hechos))))
         malos = [r for r in resultados if r.estado == "error" and r.arreglo != "labios"]
@@ -717,10 +770,9 @@ class PanelFaceRig(QtWidgets.QWidget):
         s.addLayout(formulario)
 
         s = self._seccion(capa, "sec_comprobar")
-        s.addWidget(_boton(t("revisar"), self._revisar, "primario"))
-        self.capa_resultados = QtWidgets.QVBoxLayout()
-        self.capa_resultados.setSpacing(4)
-        s.addLayout(self.capa_resultados)
+        s.addWidget(_boton(t("auditar"), self.auditar, "primario", t("auditar_ayuda")))
+        self.resumen_auditoria = estilo.etiqueta(t("auditoria_sin_hacer"), "tenue", ajuste=True)
+        s.addWidget(self.resumen_auditoria)
 
     def _refrescar_preparar(self):
         datos = self.hacer(self.c.datos) or {}
@@ -767,16 +819,29 @@ class PanelFaceRig(QtWidgets.QWidget):
                 capa.addWidget(_boton(t("arreglar"), lambda q=r.arreglo: arreglar(q), papel="icono"))
             destino.addWidget(fila)
 
+    def auditar(self):
+        """Abre (o trae delante) la ventana de la auditoría del modelo y revisa."""
+        dialogo = getattr(self, "dialogo_auditoria", None)
+        if not sigue_vivo(dialogo):
+            dialogo = DialogoAuditoria(self, self.padre_dialogos)
+            self.dialogo_auditoria = dialogo
+        dialogo.show()
+        dialogo.raise_()
+        self._revisar()
+        return dialogo
+
     def _revisar(self):
         resultados = self.hacer(self.c.revisar)
         if resultados is None:
             return
-        _limpiar(self.capa_resultados)
-        if len(comprobaciones.pendientes(resultados)) > 1:
-            self.capa_resultados.addWidget(_boton(t("arreglar_todo"), self._arreglar_todo, "primario"))
-        self._poner_resultados(self.capa_resultados, resultados, self._arreglar)
-        malos = [r for r in resultados if r.estado == "error"]
-        if malos:
+        dialogo = getattr(self, "dialogo_auditoria", None)
+        if sigue_vivo(dialogo):
+            dialogo.poner(resultados)
+        errores = len([r for r in resultados if r.estado == "error"])
+        avisos = len([r for r in resultados if r.estado == "aviso"])
+        self.resumen_auditoria.setText(t("auditoria_resumen", errores=errores, avisos=avisos))
+        estilo.rol(self.resumen_auditoria, "aviso" if errores or avisos else "bien")
+        if errores:
             self.avisar(t("revisar_bloquea"), "aviso")
         else:
             self.avisar(t("revisar_ok"))

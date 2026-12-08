@@ -121,13 +121,49 @@ class Controlador(object):
                 ojos["L" if centro[0] >= 0 else "R"] = (centro, radio)
         return ojos
 
+    def _datos_viejos(self, datos):
+        """Lo que FaceRig guardó en la escena y ya no cuadra: piezas que no existen y guías fuera de la cabeza."""
+        faltan = [k for k, m in datos["mallas"].items() if m and not malla_maya.es_malla(m)]
+        fuera = 0
+        cabeza = datos["mallas"].get("cabeza")
+        # con guías en la escena, las que valen son esas: las guardadas se vuelven a escribir al construir
+        if datos.get("guias") and malla_maya.es_malla(cabeza) and not guias_maya.existen():
+            (x0, y0, z0), (x1, y1, z1) = malla_maya.caja(cabeza)
+            h = 0.25 * max(x1 - x0, y1 - y0, z1 - z0)
+            for p in datos["guias"].values():
+                if not (x0 - h <= p[0] <= x1 + h and y0 - h <= p[1] <= y1 + h and z0 - h <= p[2] <= z1 + h):
+                    fuera += 1
+        return {"faltan": faltan, "guias_fuera": fuera}
+
+    def _auditoria(self, mallas):
+        """Lo que mira la auditoría del modelo en todas las piezas, no solo en la cabeza."""
+        piezas = {k: m for k, m in mallas.items() if k != "union" and malla_maya.es_malla(m)}
+        sobrantes = {}
+        sin_congelar = []
+        for m in piezas.values():
+            n = len(malla_maya.formas_sobrantes(m))
+            if n:
+                sobrantes[malla_maya.transform_de(m).split("|")[-1]] = n
+            for nodo in malla_maya.sin_congelar(m):
+                if nodo not in sin_congelar:
+                    sin_congelar.append(nodo)
+        excluir = (nombres.GRUPO, nombres.ORIGINALES, nombres.GRUPO_REFERENCIA, espacio_maya.REFERENCIA)
+        return {"formas_sobrantes": sobrantes, "sin_congelar": sin_congelar,
+                "piezas": {k: malla_maya.caja(m) for k, m in piezas.items() if k != "cabeza"},
+                "restos": malla_maya.restos(list(piezas.values()), excluir)}
+
     def revisar(self):
-        """Comprobaciones de la cabeza. Si la boca está entreabierta, lo apunta (con su hueco)."""
+        """Comprobaciones de la cabeza y auditoría del modelo (todas sus piezas). Si la boca está entreabierta,
+        lo apunta (con su hueco)."""
         datos = self.datos()
         cabeza = datos["mallas"].get("cabeza")
+        viejos = self._datos_viejos(datos)
         if not malla_maya.es_malla(cabeza):
-            return [comprobaciones.Resultado("chk_malla", comprobaciones.ERROR, {}, None)]
+            return comprobaciones.revisar({"es_malla": False, "datos_viejos": viejos})
         info = malla_maya.datos(cabeza, self._ojos(datos["mallas"]))
+        info["datos_viejos"] = viejos
+        if not self.construido():  # con el rig hecho, las piezas llevan sus deformadores y sus grupos
+            info.update(self._auditoria(datos["mallas"]))
         boca = (info.get("bordes") or {}).get("boca")
         if boca:
             datos.update({"boca": "entreabierta", "hueco": boca["hueco"]})
@@ -146,6 +182,20 @@ class Controlador(object):
 
     def arreglar(self, que):
         """Hace uno de los arreglos que propone ``revisar`` (``Resultado.arreglo``)."""
+        if que == "reiniciar":
+            # se olvidan las piezas que ya no existen y las guías guardadas sin guías en la escena, y se vuelven
+            # a reconocer las piezas; las guías que haya en la escena, los módulos y las formas se quedan
+            if self.construido():
+                raise ErrorFaceRig("error_arreglar_con_rig")
+            datos = self.datos()
+            for clave in self._datos_viejos(datos)["faltan"]:
+                datos["mallas"][clave] = ""
+            if not guias_maya.existen():
+                datos["guias"] = {}
+            escena.escribir(datos)
+            cmds.select(clear=True)
+            self.detectar()
+            return
         cabeza = self._cabeza()
         mallas = self.mallas()
         otras = [m for k, m in mallas.items() if k not in ("cabeza", "union") and malla_maya.es_malla(m)]
@@ -155,9 +205,13 @@ class Controlador(object):
             reparar_maya.uv(cabeza)
             return
         # abrir los ojos, separar los labios y el interior de la boca no mueven la cara: valen con las guías puestas
-        if self.construido() or (que not in ("historial", "congelar", "pivote", "normales", "abrir_ojos", "labios",
-                                             "boca") and guias_maya.existen()):
+        if self.construido() or (que not in ("formas", "historial", "congelar", "pivote", "normales", "abrir_ojos",
+                                             "labios", "boca") and guias_maya.existen()):
             raise ErrorFaceRig("error_arreglar_con_rig")
+        if que == "formas":  # no cambia la malla que se ve: vale con las guías puestas
+            for m in [cabeza] + otras:
+                malla_maya.quitar_formas_sobrantes(m)
+            return
         if que in ("historial", "congelar", "pivote"):
             for m in [cabeza] + (otras if que == "congelar" else []):  # ojos y dientes también, congelados
                 malla_maya.arreglar(m, que)

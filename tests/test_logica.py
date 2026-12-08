@@ -958,6 +958,45 @@ class Reparar(unittest.TestCase):
             self.assertAlmostEqual(d, self.r.RADIO_CUENCA * rl)
         self.assertEqual(self.r.no_manifold(m), [])
 
+    def test_auditoria_del_modelo(self):
+        """Lo que salió en la cabeza del chico realista: formas ocultas que agrandan el ojo, piezas sin congelar,
+        cuencas cerradas, boca hundida, datos viejos y restos."""
+        caja = sintetica.caja()
+        (x0, _, _), (x1, _, _) = caja
+        ancho = x1 - x0
+        ojos = sintetica.rasgos()["ojos"]
+        (cl, rl) = ojos["L"]
+        caja_ojo = (tuple(c - rl for c in cl), tuple(c + rl for c in cl))
+        datos = {"es_malla": True, "caras": 8000, "ngons": 0, "historial": False, "congelada": True,
+                 "pivote_origen": True, "caja": caja, "simetria": 1.0, "ojos": ojos,
+                 "bordes": {"boca": {"hueco": 0.3}, "parpados": {"L": {}, "R": {}}}, "boca_interior": True,
+                 "formas_sobrantes": {}, "sin_congelar": [], "piezas": {"ojo_L": caja_ojo},
+                 "comisura_hundida": 0.05, "restos": [], "datos_viejos": {"faltan": [], "guias_fuera": 0}}
+        self.assertTrue(all(r.estado == "bien" for r in comprobaciones.revisar(datos)))
+        # un ojo tan grande como la cabeza (la forma intermedia de antes de congelar) bloquea
+        datos["piezas"] = {"ojo_L": ((-10.0, 0.0, -5.0), (10.0, 60.0, 15.0))}
+        res = {r.clave: r for r in comprobaciones.revisar(datos)}
+        self.assertEqual(res["chk_medidas"].estado, "error")
+        self.assertTrue(comprobaciones.bloquea(list(res.values())))
+        # el ojo izquierdo en el lado derecho, también
+        datos["piezas"] = {"ojo_L": (tuple((-c if i == 0 else c) - rl for i, c in enumerate(cl)),
+                                     tuple((-c if i == 0 else c) + rl for i, c in enumerate(cl)))}
+        self.assertEqual({r.clave: r for r in comprobaciones.revisar(datos)}["chk_medidas"].estado, "error")
+        self.assertLess(rl, comprobaciones.MAX_RADIO_OJO * ancho)
+        datos.update({"piezas": {"ojo_L": caja_ojo}, "formas_sobrantes": {"OJO": 1}, "sin_congelar": ["group1"],
+                      "bordes": {"boca": {"hueco": 0.3}, "parpados": {}}, "comisura_hundida": 0.35,
+                      "restos": ["OJO_copia"], "datos_viejos": {"faltan": ["cabeza"], "guias_fuera": 30}})
+        res = {r.clave: r for r in comprobaciones.revisar(datos)}
+        for clave, arreglo in (("chk_formas", "formas"), ("chk_piezas_congeladas", "congelar"),
+                               ("chk_parpados", None), ("chk_comisura", None), ("chk_restos", None),
+                               ("chk_datos_viejos", "reiniciar")):
+            self.assertEqual((res[clave].estado, res[clave].arreglo), ("aviso", arreglo), clave)
+        self.assertEqual(res["chk_parpados"].valores, {"lados": "L, R"})
+        self.assertEqual(comprobaciones.pendientes(list(res.values())), ["reiniciar", "formas", "congelar"])
+        # sin cabeza, los datos viejos se dicen igual (para poder empezar de cero)
+        res = comprobaciones.revisar({"es_malla": False, "datos_viejos": {"faltan": ["cabeza"], "guias_fuera": 0}})
+        self.assertEqual([r.clave for r in res], ["chk_malla", "chk_datos_viejos"])
+
     def test_pendientes_en_orden(self):
         R = comprobaciones.Resultado
         res = [R("chk_boca_interior", "aviso", {}, "boca"), R("chk_historial", "aviso", {}, "historial"),
