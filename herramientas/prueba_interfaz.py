@@ -61,6 +61,24 @@ def main():
         except Exception as error:
             log("  (sin captura {}: {})".format(nombre, error))
 
+    def sin_barra_horizontal(panel, que):
+        """Comprueba que ningún desplazable visible del panel necesita barra horizontal; si la necesita,
+        anota los widgets que más ancho piden (para saber cuál ensancha el paso)."""
+        barras = [a for a in panel.findChildren(QtWidgets.QScrollArea)
+                  if a.isVisible() and a.horizontalScrollBar().maximum() > 0]
+        comprobar(not barras, "{}: cabe de ancho, sin barra horizontal".format(que))
+        for area in barras:
+            log("    visible {} px, contenido pide {} px".format(area.viewport().width(),
+                                                               area.widget().minimumSizeHint().width()))
+            anchos = []
+            for w in area.widget().findChildren(QtWidgets.QWidget):
+                if w.isVisible():
+                    texto = w.text() if hasattr(w, "text") and callable(w.text) else ""
+                    anchos.append((w.minimumSizeHint().width(), w.minimumWidth(), type(w).__name__, w.objectName(),
+                                   str(texto)[:30]))
+            for fila in sorted(anchos, reverse=True)[:12]:
+                log("      pide {} (mín. {}) {} {} {}".format(*fila))
+
     def foto_visor(nombre, camara=None, ancho=900, alto=900):
         """Captura del visor con playblast (el grab de Qt no ve el visor)."""
         try:
@@ -229,6 +247,7 @@ def main():
         eventos()
         comprobar(p.picker._claves.get("L_comisura_CTRL") == "clave", "el panel marca la clave de la comisura")
         captura(p, "6_probar")
+        sin_barra_horizontal(p, "Probar")
         p.picker._encima = None
         p.boton_simetria.setChecked(False)
         cmds.cutKey("L_comisura_CTRL", attribute="translateY", clear=True)

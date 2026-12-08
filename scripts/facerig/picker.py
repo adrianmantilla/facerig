@@ -11,7 +11,7 @@ el reposo; lo que va en uno, un deslizador. Cada uno lleva su nombre corto debaj
 se dibuja una estela desde el reposo y su casilla se tiñe; la tarjeta de la zona elegida se enciende en
 cobre. Un rombo rojo marca los controles con clave en este fotograma (relleno) o animados (hueco).
 
-Se dibuja en un espacio de 240 × 364 que se escala al panel.
+Se dibuja en un espacio de 240 × 379 que se escala al panel.
 """
 
 from collections import namedtuple
@@ -30,15 +30,15 @@ Tirador = namedtuple("Tirador", "control tipo x y ancho alto canal_x canal_y inv
                                 "corto")
 Tirador.__new__.__defaults__ = (None, None, None, 1.0, None)
 
-ANCHO, ALTO = 240.0, 364.0
+ANCHO, ALTO = 240.0, 379.0
 TX, TY, TZ = "translateX", "translateY", "translateZ"
 RZ = "rotateZ"
 
 # tarjetas de la consola: (zona que la enciende, texto del título, y, alto)
-# (cada una deja arriba una franja de 14 para su título: ningún tirador entra en ella)
-TARJETAS = (("cejas", "zona_cejas", 14, 78), ("ojos", "zona_ojos", 100, 58),
-            ("mejillas", "con_nariz_mejillas", 166, 58), ("boca", "zona_boca", 232, 62),
-            ("mandibula", "zona_mandibula", 302, 58))
+# (cada una deja arriba una franja de 17 para su título: ningún tirador entra en ella)
+TARJETAS = (("cejas", "zona_cejas", 14, 81), ("ojos", "zona_ojos", 103, 61),
+            ("mejillas", "con_nariz_mejillas", 172, 61), ("boca", "zona_boca", 241, 65),
+            ("mandibula", "zona_mandibula", 314, 61))
 COLUMNAS = (("con_lado_R", 42), ("con_centro", 120), ("con_lado_L", 198))
 
 
@@ -53,55 +53,55 @@ def _par(base, tipo, x, y, ancho, alto, canal_x, canal_y, zona, invertir_r=False
 
 TIRADORES = (
     # cejas
-    _par("ceja_CTRL", "2d", 97, 42, 30, 24, TX, TY, "cejas", nombre="tir_ceja", eje_x="eje_lado", eje_y="eje_subir",
+    _par("ceja_CTRL", "2d", 97, 45, 30, 24, TX, TY, "cejas", nombre="tir_ceja", eje_x="eje_lado", eje_y="eje_subir",
          corto="con_ceja")
-    + _par("ceja_CTRL", "h", 97, 72, 30, 6, RZ, None, "cejas", nombre="tir_ceja_inclinar", eje_x="eje_inclinar",
+    + _par("ceja_CTRL", "h", 97, 75, 30, 6, RZ, None, "cejas", nombre="tir_ceja_inclinar", eje_x="eje_inclinar",
            corto="con_inclinar")
-    + _par("ceja_int_CTRL", "v", 44, 42, 8, 24, None, TY, "cejas", nombre="tir_ceja_int", eje_y="eje_subir",
+    + _par("ceja_int_CTRL", "v", 44, 45, 8, 24, None, TY, "cejas", nombre="tir_ceja_int", eje_y="eje_subir",
            corto="con_int")
-    + _par("ceja_med_CTRL", "v", 58, 42, 8, 24, None, TY, "cejas", nombre="tir_ceja_med", eje_y="eje_subir",
+    + _par("ceja_med_CTRL", "v", 58, 45, 8, 24, None, TY, "cejas", nombre="tir_ceja_med", eje_y="eje_subir",
            corto="con_med")
-    + _par("ceja_ext_CTRL", "v", 72, 42, 8, 24, None, TY, "cejas", nombre="tir_ceja_ext", eje_y="eje_subir",
+    + _par("ceja_ext_CTRL", "v", 72, 45, 8, 24, None, TY, "cejas", nombre="tir_ceja_ext", eje_y="eje_subir",
            corto="con_ext")
     # ojos
-    + _par("parpado_inf_CTRL", "v", 52, 128, 8, 24, None, TY, "ojos", nombre="tir_parpado_inf", eje_y="eje_subir",
+    + _par("parpado_inf_CTRL", "v", 52, 134, 8, 24, None, TY, "ojos", nombre="tir_parpado_inf", eje_y="eje_subir",
            corto="con_inf")
-    + _par("parpado_CTRL", "v", 70, 128, 8, 24, None, TY, "ojos", nombre="tir_parpado", eje_y="eje_abrir",
+    + _par("parpado_CTRL", "v", 70, 134, 8, 24, None, TY, "ojos", nombre="tir_parpado", eje_y="eje_abrir",
            corto="con_abrir")
-    + _par("parpado_CTRL", "v", 88, 128, 8, 24, None, "parpadeo", "ojos", nombre="tir_parpadeo", eje_y="eje_cerrar",
+    + _par("parpado_CTRL", "v", 88, 134, 8, 24, None, "parpadeo", "ojos", nombre="tir_parpadeo", eje_y="eje_cerrar",
            corto="con_parpadeo")
     # nariz y mejillas
-    + _par("aleta_CTRL", "h", 54, 194, 22, 6, TX, None, "mejillas", nombre="tir_aleta", eje_x="eje_abrir",
+    + _par("aleta_CTRL", "h", 54, 203, 22, 6, TX, None, "mejillas", nombre="tir_aleta", eje_x="eje_abrir",
            corto="con_aleta")
-    + _par("mejilla_CTRL", "2d", 88, 194, 30, 24, TZ, TY, "mejillas", invertir_r=True, nombre="tir_mejilla",
+    + _par("mejilla_CTRL", "2d", 88, 203, 30, 24, TZ, TY, "mejillas", invertir_r=True, nombre="tir_mejilla",
            eje_x="eje_hinchar", eje_y="eje_subir", corto="con_mejilla")
     # boca (la casilla de la comisura, la primera de sus dos)
-    + _par("labio_inf_CTRL", "v", 46, 262, 8, 26, None, TY, "boca", nombre="tir_labio_inf", eje_y="eje_subir",
+    + _par("labio_inf_CTRL", "v", 46, 274, 8, 26, None, TY, "boca", nombre="tir_labio_inf", eje_y="eje_subir",
            corto="con_inf")
-    + _par("labio_sup_CTRL", "v", 59, 262, 8, 26, None, TY, "boca", nombre="tir_labio_sup", eje_y="eje_subir",
+    + _par("labio_sup_CTRL", "v", 59, 274, 8, 26, None, TY, "boca", nombre="tir_labio_sup", eje_y="eje_subir",
            corto="con_sup")
-    + _par("comisura_CTRL", "2d", 96, 262, 30, 26, TX, TY, "boca", nombre="tir_comisura", eje_x="eje_estirar",
+    + _par("comisura_CTRL", "2d", 96, 274, 30, 26, TX, TY, "boca", nombre="tir_comisura", eje_x="eje_estirar",
            eje_y="eje_sonrisa", corto="con_comisura")
-    + _par("comisura_CTRL", "v", 72, 262, 8, 26, None, TZ, "boca", nombre="tir_comisura_z", eje_y="eje_adelante",
+    + _par("comisura_CTRL", "v", 72, 274, 8, 26, None, TZ, "boca", nombre="tir_comisura_z", eje_y="eje_adelante",
            corto="con_z")
     # mandíbula
-    + _par("cuello_CTRL", "v", 82, 330, 8, 24, None, TY, "mandibula", nombre="tir_cuello", eje_y="eje_tensar",
+    + _par("cuello_CTRL", "v", 82, 345, 8, 24, None, TY, "mandibula", nombre="tir_cuello", eje_y="eje_tensar",
            signo_y=-1.0, corto="con_cuello")
-    + [Tirador("C_estirar_CTRL", "v", ANCHO / 2, 42, 8, 24, None, TY, False, "cabeza", "tir_estirar", None,
+    + [Tirador("C_estirar_CTRL", "v", ANCHO / 2, 45, 8, 24, None, TY, False, "cabeza", "tir_estirar", None,
                "eje_estirar", 1.0, "con_estirar"),
-       Tirador("C_mirada_CTRL", "2d", ANCHO / 2, 128, 46, 24, TX, TY, False, "ojos", "tir_mirada", "eje_lado",
+       Tirador("C_mirada_CTRL", "2d", ANCHO / 2, 134, 46, 24, TX, TY, False, "ojos", "tir_mirada", "eje_lado",
                "eje_arriba", 1.0, "con_mirada"),
-       Tirador("C_nariz_CTRL", "2d", ANCHO / 2, 194, 36, 24, TX, TY, False, "mejillas", "tir_nariz", "eje_lado",
+       Tirador("C_nariz_CTRL", "2d", ANCHO / 2, 203, 36, 24, TX, TY, False, "mejillas", "tir_nariz", "eje_lado",
                "eje_arrugar", 1.0, "con_nariz"),
-       Tirador("C_labio_sup_CTRL", "v", 96, 262, 8, 26, None, TY, False, "boca", "tir_labio_sup", None, "eje_subir",
+       Tirador("C_labio_sup_CTRL", "v", 96, 274, 8, 26, None, TY, False, "boca", "tir_labio_sup", None, "eje_subir",
                1.0, "con_sup"),
-       Tirador("C_labio_inf_CTRL", "v", 110, 262, 8, 26, None, TY, False, "boca", "tir_labio_inf", None, "eje_subir",
+       Tirador("C_labio_inf_CTRL", "v", 110, 274, 8, 26, None, TY, False, "boca", "tir_labio_inf", None, "eje_subir",
                1.0, "con_inf"),
-       Tirador("C_boca_entera_CTRL", "2d", 136, 262, 28, 26, TX, TY, False, "boca", "tir_boca_entera", "eje_lado",
+       Tirador("C_boca_entera_CTRL", "2d", 136, 274, 28, 26, TX, TY, False, "boca", "tir_boca_entera", "eje_lado",
                "eje_subir", 1.0, "con_boca"),
-       Tirador("C_mandibula_CTRL", "2d", 112, 330, 50, 24, TX, TY, False, "mandibula", "tir_mandibula", "eje_lado",
+       Tirador("C_mandibula_CTRL", "2d", 112, 345, 50, 24, TX, TY, False, "mandibula", "tir_mandibula", "eje_lado",
                "eje_abrir", -1.0, "con_mandibula"),
-       Tirador("C_menton_CTRL", "v", 150, 330, 8, 24, None, TY, False, "mandibula", "tir_menton", None, "eje_subir",
+       Tirador("C_menton_CTRL", "v", 150, 345, 8, 24, None, TY, False, "mandibula", "tir_menton", None, "eje_subir",
                1.0, "con_menton")]
 )
 
@@ -229,7 +229,7 @@ class PanelExpresiones(QtWidgets.QWidget):
     def _escala(self):
         s = min(self.width() / ANCHO, self.height() / ALTO)
         ox = (self.width() - ANCHO * s) / 2.0
-        oy = (self.height() - ALTO * s) / 2.0
+        oy = min((self.height() - ALTO * s) / 2.0, 4.0)   # arriba del todo si sobra alto
         return s, ox, oy
 
     def _caja(self, h):
