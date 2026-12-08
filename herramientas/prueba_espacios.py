@@ -86,6 +86,8 @@ def main():
     partida = espacio_maya.base() or "Maya Classic"
     log("Maya {} · espacios: {} · de partida: {}".format(cmds.about(version=True), espacios, partida))
     log("orden del menú: " + ORDEN_MENU)
+    eventos = [e for e in (cmds.scriptJob(listEvents=True) or []) if "orkspace" in e or "ayout" in e]
+    log("eventos de scriptJob con «workspace» o «layout»: {}".format(eventos))
 
     def menu(nombre):
         """Lo que hace el menú de espacios de Maya al elegir ``nombre``."""
@@ -179,7 +181,39 @@ def main():
             comprobar(not espacio_maya.activo(), texto + ": fuera del modo FaceRig")
             comprobar(not panel_visible(), texto + ": panel cerrado")
             comprobar(not cmds.objExists(nombres.CAMARA_CARA), texto + ": sin la cámara frontal de FaceRig")
+            abiertos = [c for c in (interfaz_maya.CONTROL, interfaz_maya.CONTROL_EXPRESIONES)
+                        if cmds.workspaceControl(c, exists=True) and cmds.workspaceControl(c, query=True, visible=True)]
+            comprobar(not abiertos, "{}: ningún panel de FaceRig en este espacio {}".format(texto, abiertos or ""))
         return ver
+
+    def huerfanos():
+        """Lo que deja Maya al abrir un espacio del usuario guardado con una versión anterior de FaceRig: los dos
+        paneles de FaceRig sueltos y sin la orden que los llena. FaceRig los quita cuando Maya termina."""
+        for control in (interfaz_maya.CONTROL, interfaz_maya.CONTROL_EXPRESIONES):
+            if not cmds.workspaceControl(control, exists=True):
+                cmds.workspaceControl(control, label=control, floating=True, initialWidth=300, initialHeight=300)
+        texto_ventanas, vacias = ventanas()
+        log("  con los huérfanos: " + texto_ventanas)
+        comprobar(len(vacias) >= 2, "la prueba ve las dos ventanas vacías ({})".format(vacias))
+        interfaz_maya._mirar_espacio_luego()
+
+    def ver_sin_huerfanos():
+        for control in (interfaz_maya.CONTROL, interfaz_maya.CONTROL_EXPRESIONES):
+            comprobar(not cmds.workspaceControl(control, exists=True), "huérfanos: quitado " + control)
+        comprobar(not espacio_maya.activo() and espacio_maya.espacio_actual() == partida,
+                  "huérfanos: sigue fuera de FaceRig en «{}»".format(espacio_maya.espacio_actual()))
+
+    def espacios_con_facerig():
+        """Espacios del usuario (no de FaceRig) que Maya ha guardado con paneles de FaceRig dentro."""
+        carpeta = os.path.join(cmds.internalVar(userPrefDir=True), "workspaces")
+        sucios = []
+        for archivo in sorted(os.listdir(carpeta)) if os.path.isdir(carpeta) else []:
+            if archivo.startswith("FaceRig") or not archivo.endswith(".json"):
+                continue
+            with open(os.path.join(carpeta, archivo), encoding="utf-8", errors="replace") as f:
+                if "FaceRig" in f.read():
+                    sucios.append(archivo)
+        return carpeta, sucios
 
     def cerrar_panel():
         cmds.workspaceControl(interfaz_maya.CONTROL, edit=True, close=True)
@@ -208,6 +242,10 @@ def main():
                                                          interfaz_maya.panel().poner_modo("sencillo")),
          ver_normal("estante y Normal")),
         ("botón del estante (salir)", lambda: interfaz_maya.alternar(), ver_fuera("estante (salir)", partida)),
+        ("ventanas vacías de otra versión en «{}»".format(partida), huerfanos, ver_sin_huerfanos),
+        ("botón del estante (entrar) tras los huérfanos", lambda: interfaz_maya.alternar(),
+         ver_normal("estante tras huérfanos")),
+        ("botón del estante (salir)", lambda: interfaz_maya.alternar(), ver_fuera("estante (salir) 2", partida)),
     ]
 
     def hacer(n):
@@ -225,6 +263,10 @@ def main():
             fallos.append("excepción en el paso {}".format(n + 1))
 
         def despues():
+            # tras lo que Maya y FaceRig hayan dejado para cuando estén libres (evalDeferred)
+            cmds.evalDeferred(comprobar_paso, lowestPriority=True)
+
+        def comprobar_paso():
             log("  después: " + resumen())
             try:
                 texto_ventanas, vacias = ventanas()
@@ -244,6 +286,13 @@ def main():
     def terminar():
         log("")
         log("Maya sigue vivo al final.")
+        try:
+            carpeta, sucios = espacios_con_facerig()
+            log("espacios guardados en {}: {}".format(carpeta, sorted(os.listdir(carpeta))
+                                                     if os.path.isdir(carpeta) else "ninguno"))
+            comprobar(not sucios, "ningún espacio del usuario guardado con paneles de FaceRig {}".format(sucios or ""))
+        except Exception:
+            log(traceback.format_exc())
         try:
             interfaz_maya.detener()
         except Exception:

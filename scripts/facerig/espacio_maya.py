@@ -130,7 +130,11 @@ def _poner_espacio(modo):
     Maya (que no tiene sus paneles) y, para pasar de Normal a Avanzado, solo se abren, cierran y encajan paneles.
     Elegirlos en el menú de Maya sí vale: ``interfaz_maya._mirar_espacio`` pone FaceRig de acuerdo después.
     Lo que cuelga Maya 2027 es pedirle un cambio de espacio mientras está haciendo otro (desde el cierre de un
-    panel, por ejemplo)."""
+    panel, por ejemplo).
+
+    Antes de abrir ningún panel se guarda ya el espacio con el nombre de FaceRig, que pasa a ser el actual: así los
+    paneles de FaceRig se quedan en su espacio y Maya no los guarda en el del usuario (si no, al volver a ese espacio
+    Maya los abre otra vez, vacíos). Los paneles se crean ya encajados, sin ventana suelta."""
     from facerig import interfaz_maya
     nombre = ESPACIOS[modo]
     if espacio_actual() == nombre:
@@ -138,22 +142,37 @@ def _poner_espacio(modo):
     actual, partida = espacio_actual(), base()
     if partida and actual not in ESPACIOS.values() and actual != partida:
         _elegir(partida)
+    _guardar_como(nombre)
     for control, ver in PANELES_MAYA[modo].items():
         if cmds.workspaceControl(control, exists=True):
             cmds.workspaceControl(control, edit=True, visible=ver)
-    interfaz_maya.mostrar(entrar=False)
+    junto_panel, junto_expresiones = (("ToolBox", "right"),), (("ChannelBoxLayerEditor", "left"),)
+    interfaz_maya.mostrar(entrar=False, sitio=sitio(junto_panel, "left"))
     if cmds.workspaceControl(interfaz_maya.CONTROL, query=True, floating=True):
-        _acoplar(interfaz_maya.CONTROL, (("ToolBox", "right"),), "left", 400)
+        _acoplar(interfaz_maya.CONTROL, junto_panel, "left", 400)
     if modo == "avanzado":
-        interfaz_maya.expresiones()
+        interfaz_maya.expresiones(sitio=sitio(junto_expresiones, "right"))
         if cmds.workspaceControl(interfaz_maya.CONTROL_EXPRESIONES, query=True, floating=True):
-            _acoplar(interfaz_maya.CONTROL_EXPRESIONES, (("ChannelBoxLayerEditor", "left"),), "right", 380)
+            _acoplar(interfaz_maya.CONTROL_EXPRESIONES, junto_expresiones, "right", 380)
     elif cmds.workspaceControl(interfaz_maya.CONTROL_EXPRESIONES, exists=True):
         cmds.workspaceControl(interfaz_maya.CONTROL_EXPRESIONES, edit=True, close=True)
+    _guardar_como(nombre)
+
+
+def _guardar_como(nombre):
     try:
         cmds.workspaceLayoutManager(saveAs=nombre)
     except (RuntimeError, TypeError) as error:
         cmds.warning("FaceRig: no se pudo guardar el espacio «{}» ({})".format(nombre, error))
+
+
+def sitio(junto_a, lado):
+    """Opciones de ``workspaceControl`` para crear un panel ya encajado: junto al primer panel de ``junto_a``
+    (``(panel, lado)``) que se vea, o en el borde ``lado`` de la ventana de Maya."""
+    for otro, donde in junto_a:
+        if cmds.workspaceControl(otro, exists=True) and cmds.workspaceControl(otro, query=True, visible=True):
+            return {"dockToControl": (otro, donde)}
+    return {"dockToMainWindow": (lado, False)}
 
 
 def _elegir(nombre):
