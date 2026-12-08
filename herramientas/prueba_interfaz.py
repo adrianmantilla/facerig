@@ -60,6 +60,8 @@ def main():
             widget.grab().save(os.path.join(SALIDA, nombre + ".png"))
         except Exception as error:
             log("  (sin captura {}: {})".format(nombre, error))
+        if hasattr(widget, "picker") and hasattr(widget, "ir_a"):   # el panel: que ningún paso pida barra
+            sin_barra_horizontal(widget, nombre)
 
     def sin_barra_horizontal(panel, que):
         """Comprueba que ningún desplazable visible del panel necesita barra horizontal; si la necesita,
@@ -247,7 +249,6 @@ def main():
         eventos()
         comprobar(p.picker._claves.get("L_comisura_CTRL") == "clave", "el panel marca la clave de la comisura")
         captura(p, "6_probar")
-        sin_barra_horizontal(p, "Probar")
         p.picker._encima = None
         p.boton_simetria.setChecked(False)
         cmds.cutKey("L_comisura_CTRL", attribute="translateY", clear=True)
