@@ -377,6 +377,14 @@ def zonas_cabeza(mallas, cabeza, puntos, pos, med):
     return zonas.Lados(puntos, pos, med, mapa)
 
 
+def mapa_cabeza(mallas, cabeza):
+    """``zonas.Mapa`` de la cabeza en reposo (la malla de antes de las formas y el skin, en el mundo): con el
+    rig puesto, los labios en reposo están juntos (cerrar_labios) y no se distinguiría cuál es el de arriba."""
+    m = malla_maya.leer(cabeza, con_uv=False)
+    m.puntos = [tuple(p) for p in malla_maya.puntos_base(cabeza, om.MSpace.kWorld)]
+    return zonas.Mapa(m, ojos_de(mallas))
+
+
 def _puntos_mundo(cabeza):
     fn = om.MFnMesh(malla_maya.dag(malla_maya.forma_de(cabeza)))
     return [(p.x, p.y, p.z) for p in fn.getPoints(om.MSpace.kWorld)]

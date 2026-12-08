@@ -12,7 +12,7 @@ from maya import cmds, mel
 
 from facerig import (animacion_maya, autocomprobar, comprobaciones, controles, deteccion, escena, espacio_maya,
                      formas, formas_maya, guias_maya, malla_maya, nombres, pesos, plantillas, poses, reparar_maya,
-                     rig_maya, zonas)
+                     rig_maya)
 from facerig.errores import ErrorFaceRig
 
 PASOS = ("preparar", "guias", "construir", "formas", "ajustar", "probar")
@@ -190,10 +190,21 @@ class Controlador(object):
     def arreglar_todo(self):
         """Todos los arreglos que propone ``revisar``, en orden. Devuelve los que ha hecho."""
         hechos = []
+        sin_labios = None
         for que in comprobaciones.ORDEN_ARREGLOS:
+            if que == "boca" and sin_labios is not None:  # sin separar los labios no hay por dónde entrar
+                continue
             if que in comprobaciones.pendientes(self.revisar()):
-                self.arreglar(que)
+                try:
+                    self.arreglar(que)
+                except ErrorFaceRig as error:
+                    if error.clave != "error_sin_labios":
+                        raise
+                    sin_labios = error  # sigue con lo demás y lo dice al final
+                    continue
                 hechos.append(que)
+        if sin_labios is not None:
+            raise sin_labios
         return hechos
 
     # --- 2 · guías ---------------------------------------------------------------------------------
@@ -328,9 +339,7 @@ class Controlador(object):
         self.restablecer()
         pos = guias_maya.leer(False)
         med = plantillas.medidas(pos)
-        m = malla_maya.leer(cabeza, con_uv=False)
-        m.puntos = [tuple(p) for p in malla_maya.puntos(cabeza)]
-        mapa = zonas.Mapa(m, rig_maya.ojos_de(datos["mallas"]))
+        mapa = rig_maya.mapa_cabeza(datos["mallas"], cabeza)
         medidas, corregido = rig_maya.autocomprobar(cabeza, mapa, pos, med, corregir)
         res = autocomprobar.resultados(medidas, corregido)
         escena.cambiar(comprobacion=[[r.clave, r.estado, r.valores] for r in res])

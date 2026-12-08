@@ -480,7 +480,10 @@ class PanelFaceRig(QtWidgets.QWidget):
 
     def _arreglar_todo(self):
         hechos = self.hacer(self.c.arreglar_todo)
-        if self.fallo:
+        if self.fallo:  # lo que sí se arregló cambia la lista; el aviso del fallo se queda a la vista
+            texto = self.mensaje.text()
+            self._revisar()
+            self.avisar(texto, "aviso")
             return
         self._revisar()
         self.avisar(t("arreglado_todo", lista=", ".join(t("arreglo_" + h) for h in hechos or [])))

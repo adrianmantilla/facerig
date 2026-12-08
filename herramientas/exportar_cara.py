@@ -26,17 +26,25 @@ sys.path.insert(0, os.path.join(RAIZ, "scripts"))
 def main():
     import maya.standalone
     maya.standalone.initialize(name="python")
-    import maya.api.OpenMaya as om
     from maya import cmds
     escena, salida = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
     cmds.loadPlugin(os.path.join(RAIZ, "plug-ins", "facerig_plugin.py"))
     cmds.file(escena, open=True, force=True)
+    exportar(salida)
+    os._exit(0)
+
+
+def exportar(salida, controlador=None):
+    """Escribe el JSON de la escena abierta (ver arriba). Deja los controles como estaban de fábrica."""
+    import maya.api.OpenMaya as om
+    from maya import cmds
 
     from facerig import guias_maya, malla_maya, nombres, rig_maya
     from facerig.ajustes import Ajustes
     from facerig.api import Controlador
 
-    c = Controlador(Ajustes(os.path.join(tempfile.mkdtemp(), "prefs")))
+    c = controlador or Controlador(Ajustes(os.path.join(tempfile.mkdtemp(), "prefs")))
+    escena = cmds.file(query=True, sceneName=True)
     datos = c.datos()
     if not datos["mallas"].get("cabeza") or not malla_maya.es_malla(datos["mallas"]["cabeza"]):
         print("Piezas:", c.detectar())
@@ -77,7 +85,7 @@ def main():
         json.dump(out, f)
     print("Guardado:", salida, {k: len(v["puntos"]) for k, v in out["mallas"].items()},
           "guías", len(out["guias"]), "pesos", bool(skin))
-    os._exit(0)
+    return salida
 
 
 POSES = (
