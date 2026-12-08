@@ -495,9 +495,9 @@ def pegar_labios(puntos, pos, med, banda, n=N_PEGAR, zonas=None):
             franja = 1.0
         if franja <= 0.0:
             continue
-        if mapa is not None:
+        if mapa is not None:  # por la piel la distancia es mayor que de alto (el labio se enrolla hacia dentro)
             d = mapa.borde_boca(i)
-            cerca = 0.0 if d is None else 1.0 - _suave(0.0, 0.3 * D, d)
+            cerca = 0.0 if d is None else 1.0 - _suave(0.1 * D, 0.45 * D, d)
         else:
             cerca = 1.0 - _suave(0.0, 0.3 * D, abs(y - y_boca) - medio_hueco)
         f = franja * cerca * (1.0 - _suave(0.9, 1.15, u))

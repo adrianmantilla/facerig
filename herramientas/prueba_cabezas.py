@@ -84,6 +84,32 @@ def labios(mapa, reposo, medio, D):
     return separados, cruzados
 
 
+def ojos_(c, mapa, pos):
+    """Lo que hace falta para entender un párpado que no cierra: ojo, guías, ángulos y arcos del borde."""
+    from facerig import rig_maya
+    salida = {}
+    for lado, (centro, radio) in sorted(c._ojos(c.mallas()).items()):
+        e = pos[lado + "_ojo"]
+
+        def ang(p):
+            return round(math.degrees(math.atan2(p[1] - e[1], p[2] - e[2])), 1)
+
+        o = {"malla": [[round(v, 2) for v in centro], round(radio, 2)], "guia_ojo": [round(v, 2) for v in e],
+             "sup": [round(v, 2) for v in pos[lado + "_parpado_sup"]], "inf": [round(v, 2) for v in pos[lado + "_parpado_inf"]],
+             "a_sup": ang(pos[lado + "_parpado_sup"]), "a_inf": ang(pos[lado + "_parpado_inf"]),
+             "recorrido": rig_maya.recorrido_parpado(lado)}
+        if lado in mapa.ojos:
+            arriba, abajo, esquinas = mapa.ojos[lado]
+            for nombre, arco in (("arco_sup", arriba), ("arco_inf", abajo)):
+                angs = sorted(ang(mapa.puntos[v]) for v in arco)
+                zs = [mapa.puntos[v][2] for v in arco]
+                o[nombre] = {"n": len(arco), "angulo": [angs[0], angs[len(angs) // 2], angs[-1]],
+                             "z": [round(min(zs), 2), round(max(zs), 2)]}
+            o["esquinas"] = [[round(v, 2) for v in mapa.puntos[k]] for k in esquinas]
+        salida[lado] = o
+    return salida
+
+
 def _resumen(medidas):
     boca = medidas.get("boca") or {}
     return {"baja_sup": round(100 * boca["baja_sup"], 2) if boca else None,
@@ -146,8 +172,10 @@ def probar(cmds, ruta, salida):
     cabeza = c.mallas()["cabeza"]
     info["arreglos"], info["saltados"] = hechos, saltados
     info["vertices"] = cmds.polyEvaluate(cabeza, vertex=True)
-    quedan = comprobaciones.pendientes(c.revisar())
+    revision = c.revisar()
+    quedan = comprobaciones.pendientes(revision)
     info["quedan"] = quedan
+    info["avisos"] = [[r.clave, r.estado, r.valores] for r in revision if r.estado != comprobaciones.BIEN]
     print("  quedan:", quedan or "nada")
 
     base = os.path.join(salida, nombre)
@@ -174,6 +202,8 @@ def probar(cmds, ruta, salida):
     info["despues"] = _resumen(final)
     info["resultados"] = [r.clave + ":" + r.estado for r in resultados]
 
+    info["ojos"] = ojos_(c, mapa, pos)
+
     # 4 · Medidas propias
     reposo = rig_maya.posar_y_leer(cabeza, {})
     medio = rig_maya.posar_y_leer(cabeza, {"C_mandibula_CTRL.translateY": -0.5})
@@ -193,6 +223,12 @@ def probar(cmds, ruta, salida):
     m = malla_maya.leer(cabeza, con_uv=False)
     caras = [c_ for f, c_ in enumerate(m.caras) if m.piel(f)]  # el saco de la boca se dobla a propósito
     info["caras_al_reves_abierta"] = caras_al_reves(caras, reposo, abierta)
+    donde = []  # distancia al borde de los labios (en D) de las caras que se dan la vuelta
+    for c_ in caras:
+        if caras_al_reves([c_], reposo, abierta):
+            d = mapa.borde_boca(c_[0]) if mapa.boca else None
+            donde.append(None if d is None or d == float("inf") else round(d / D, 2))
+    info["caras_al_reves_borde_D"] = sorted(donde, key=lambda v: (v is None, v))[:30]
     medio_boca = autocomprobar.medir_boca(reposo, medio, mapa, pos, med)
     info["baja_sup_medio"] = round(100 * medio_boca["baja_sup"], 2) if medio_boca else None
 
