@@ -193,16 +193,18 @@ En Avanzado, **Exportar formas** guarda todas en un archivo para cargarlas en ot
 
 ## 6 · Probar y animar
 
-- **Panel de expresiones**: una cara dibujada con un tirador sobre cada rasgo. Arrastra un punto para mover su
+- **Panel de expresiones**: una consola de mezclas con un tirador por control. Cada zona (cejas, ojos, nariz y
+  mejillas, boca, mandíbula) es una tarjeta, de arriba abajo como en la cara, con tres columnas: el lado R a la
+  izquierda, el centro y el lado L a la derecha (como en la cámara frontal). Arrastra un punto para mover su
   control; clic para seleccionarlo en Maya (Mayús añade); doble clic para devolverlo al reposo.
-  - Lo que solo sube y baja es un raíl; lo que va en dos ejes, una casilla con una cruz en el reposo. Al moverlo
+  - Lo que va en un eje es un deslizador; lo que va en dos, una casilla hundida con una cruz en el reposo. Cada uno
+    lleva su nombre corto debajo. Al moverlo
     sale una estela desde el reposo y la casilla se tiñe, así se ve de un vistazo qué está tocado.
   - Al pasar el ratón sale el nombre del control y sus valores.
   - Un rombo rojo relleno marca los controles con clave en este fotograma; uno hueco, los animados.
-  - La cara dibujada sigue a los controles: cejas, párpados (también el de abajo), mirada, aletas, comisuras, labios
-    por tramos, boca entera y mandíbula. El raíl de encima de la cabeza (cartoon) la estira; los del cuello, debajo
-    de la cara, lo tensan.
-  - Los botones de arriba (*Cejas*, *Ojos*, *Boca*…) dejan tocar solo esa zona y la ponen también en Poses y Animar.
+  - En *Cejas*, el deslizador del centro (cartoon) estira la cabeza; en *Mandíbula*, los de los lados tensan el cuello.
+  - Los botones de arriba (*Cejas*, *Ojos*, *Boca*…) dejan tocar solo esa zona (su tarjeta se enciende en cobre y el
+    resto se apaga) y la ponen también en Poses y Animar.
   - **Simetría**: al mover un lado, el otro se mueve igual. *Poner clave al soltar* anima mientras arrastras.
     *Panel grande* lo abre en un panel de Maya aparte: sale flotando y, arrastrándolo por su pestaña, se encaja
     donde quieras (junto al visor, debajo del panel FaceRig, como pestaña…). Maya lo guarda con tu espacio de trabajo.

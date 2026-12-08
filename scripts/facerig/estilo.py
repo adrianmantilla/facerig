@@ -194,10 +194,11 @@ def formulario(padre=None):
 
     En macOS Qt deja los campos a su tamaño mínimo (FieldsStayAtSizeHint): las etiquetas
     con ajuste de línea se quedan estrechas y el texto se monta sobre la fila siguiente.
+    Si el panel es estrecho, la etiqueta pasa encima de su campo (WrapLongRows) en lugar de pedir barra.
     """
     f = QtWidgets.QFormLayout(padre) if padre is not None else QtWidgets.QFormLayout()
     f.setFieldGrowthPolicy(QtWidgets.QFormLayout.AllNonFixedFieldsGrow)
-    f.setRowWrapPolicy(QtWidgets.QFormLayout.DontWrapRows)
+    f.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)
     f.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
     f.setFormAlignment(Qt.AlignLeft | Qt.AlignTop)
     return f
