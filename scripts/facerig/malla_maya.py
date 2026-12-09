@@ -563,14 +563,19 @@ def restos(asignadas, excluir_grupos=()):
     from facerig import deteccion
     asignadas = [transform_de(m) for m in asignadas if es_malla(m)]
     largos = {cmds.ls(m, long=True)[0] for m in asignadas}
+    copias = {m.split("|")[-1] + "_original" for m in asignadas}
     vertices = {cmds.polyEvaluate(m, vertex=True) for m in asignadas}
     palabras = [p for grupo in deteccion._NOMBRES.values() for p in grupo]
     salida = []
     for forma in cmds.ls(type="mesh", long=True, noIntermediate=True) or []:
         t = cmds.listRelatives(forma, parent=True, fullPath=True)[0]
-        if t in largos or any(t.startswith("|" + g + "|") for g in excluir_grupos):
+        grupos = t.split("|")[1:-1]
+        # los grupos de FaceRig y los de copias de respaldo (originales_facerig_GRP, originales_GRP...)
+        if t in largos or any(g in excluir_grupos or "original" in g.lower() for g in grupos):
             continue
         corto = t.split("|")[-1]
+        if corto in copias:  # la copia de respaldo que guarda FaceRig antes de arreglar una pieza
+            continue
         nombre = deteccion._palabras(corto)
         if deteccion._empieza(nombre, palabras) or cmds.polyEvaluate(t, vertex=True) in vertices:
             if corto not in salida:
