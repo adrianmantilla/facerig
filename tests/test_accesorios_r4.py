@@ -411,7 +411,8 @@ class Formas(unittest.TestCase):
             anterior = v
 
     def test_con_la_matriz(self):
-        # el accesorio girado 90° en Z respecto a la cabeza: lo que sube en la cabeza va hacia -X en él
+        # el accesorio girado 90° en Z respecto a la cabeza: lo que sube en la cabeza va hacia +X en él (su X es la Y
+        # del mundo)
         matriz = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]  # filas de Maya: d·M
         f = accesorios.formas_accesorio([((0, 0, 0), (1.0, 0.0, 0.0))], [0.0], self.FORMAS, 0.3, 0.8, matriz)
         dx, dy, dz = f["cejas_arriba"][1][0]
@@ -421,6 +422,32 @@ class Formas(unittest.TestCase):
     def test_minimo(self):
         f = accesorios.formas_accesorio([((1, 1, 1), (1.0, 0.0, 0.0))], [0.79], self.FORMAS, 0.3, 0.8, minimo=0.01)
         self.assertEqual(f, {})
+
+    def test_minimo_en_el_espacio_de_la_cabeza(self):
+        # un accesorio escalado ×32 (el pelo de N3): lo que la cabeza mueve 0,02 son 0,000625 en él, y cuenta
+        matriz = [[1.0 / 32, 0.0, 0.0], [0.0, 1.0 / 32, 0.0], [0.0, 0.0, 1.0 / 32]]
+        formas = {"sonrisa_L": ([0], [(0.02, 0.0, 0.0)])}
+        f = accesorios.formas_accesorio([((0, 0, 0), (1.0, 0.0, 0.0))], [0.0], formas, 0.3, 0.8, matriz, 0.01)
+        self.assertAlmostEqual(f["sonrisa_L"][1][0][0], 0.02 / 32)
+
+    def test_con_los_vecinos(self):
+        # un mechón de caras finas junto a un pliegue de la piel: el 0 la toca; el 1 y el 2, juntos y a 0,2 de ella,
+        # tienen sus puntos más cercanos a los dos lados del pliegue (la piel 0 baja, la 1 sube); el 4, lejos
+        formas = {"pliegue": ([0, 1], [(0.0, -0.1, 0.0), (0.0, 0.1, 0.0)])}
+        cercanos = [((0, 0, 0), (1.0, 0.0, 0.0)), ((0, 0, 0), (1.0, 0.0, 0.0)), ((1, 1, 1), (1.0, 0.0, 0.0)),
+                    ((1, 1, 1), (1.0, 0.0, 0.0)), ((1, 1, 1), (1.0, 0.0, 0.0))]
+        distancias = [0.0, 0.2, 0.2, 0.25, 1.0]
+        caras = [[0, 1, 2], [1, 3, 2], [2, 3, 4]]
+        solo = dict(zip(*accesorios.formas_accesorio(cercanos, distancias, formas, 0.3, 0.8)["pliegue"]))
+        self.assertEqual([solo[v][1] for v in range(4)], [-0.1, -0.1, 0.1, 0.1])  # el 1 y el 2 se separan 0,2
+        juntos = dict(zip(*accesorios.formas_accesorio(cercanos, distancias, formas, 0.3, 0.8, caras=caras,
+                                                         exacto=0.01)["pliegue"]))
+        self.assertEqual(juntos[0], (0.0, -0.1, 0.0))  # la raíz, exacta
+        y = [juntos.get(v, (0.0, 0.0, 0.0))[1] for v in range(5)]
+        self.assertAlmostEqual(y[1], 0.0)  # cada uno, con la media de los suyos: juntos
+        self.assertAlmostEqual(y[2], 0.0)
+        self.assertAlmostEqual(y[3], 0.025)
+        self.assertNotIn(4, juntos)  # lo que no sigue a la piel sigue sin moverse
 
 
 # --- lo que toca la piel aunque se salga de su caja ------------------------------------------------------------

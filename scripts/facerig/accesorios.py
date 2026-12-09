@@ -42,6 +42,10 @@ FORMAS_CERCA = 0.03         # un vértice a menos de esto de la piel sigue enter
 FORMAS_LEJOS = 0.08         # ... y a más de esto, nada (suave en medio; como deteccion.SUELTO_ACCESORIO)
 FORMAS_MINIMO = 1e-5        # lo que una forma mueve menos que esto no cuenta (los blendShapes, con la precisión de
                             # los puntos)
+FORMAS_EXACTO = 0.01        # lo que está a menos de esto de la piel (su raíz) sigue exacto a sus formas; lo demás, con
+FORMAS_PASADAS = 1          # sus vecinos (tantas pasadas): cerca de un pliegue de la piel, dos vértices juntos de un
+                            # mechón tienen sus puntos de la piel lejos uno del otro y una cara fina se daría la vuelta
+                            # (N3, el pelo de la sien con tamano_ojo 0,5: 2 caras)
 TOCA_PIEL = 0.01            # lo que se acerca a la piel a menos de esto la toca (como deteccion.RAIZ_ACCESORIO)
 GRANDE = 3.0                # lo que toca la piel y se sale de su caja sigue a la cabeza si no mide más de tantas veces
                             # lo que mide ella (el sombrero de ala ancha de prueba, 2,2 anchos)...
@@ -160,14 +164,17 @@ def acercamiento(d, cerca, lejos):
     return t * t * (3.0 - 2.0 * t)
 
 
-def formas_accesorio(cercanos, distancias, formas_cabeza, cerca, lejos, matriz=None, minimo=0.0):
+def formas_accesorio(cercanos, distancias, formas_cabeza, cerca, lejos, matriz=None, minimo=0.0, caras=None,
+                     exacto=0.0):
     """Las formas de la cabeza llevadas a un accesorio blando: ``{forma: (indices, deltas)}``. Cada vértice del
     accesorio se mueve como el punto de la piel más cercano en reposo (``cercanos``: los tres vértices de la cabeza de
     su triángulo y sus baricéntricas, como en ``deteccion.pesos_accesorio``), por lo que sigue a la piel según su
-    distancia a ella (``distancias``; ``acercamiento`` con ``cerca`` y ``lejos``). ``formas_cabeza`` es ``{forma:
-    (indices, deltas)}`` de la cabeza; ``matriz`` (3×3, por filas), si se da, lleva cada delta ``d`` del espacio de la
-    cabeza al del accesorio como en Maya, con el delta a la izquierda (``d·matriz``). Solo salen las formas que mueven
-    algún vértice del accesorio más de ``minimo``, y en cada una, esos vértices."""
+    distancia a ella (``distancias``; ``acercamiento`` con ``cerca`` y ``lejos``). Con ``caras`` (las del accesorio),
+    lo que está a más de ``exacto`` de la piel se mueve con sus vecinos (``_con_los_vecinos``); su raíz, exacto.
+    ``formas_cabeza`` es ``{forma: (indices, deltas)}`` de la cabeza; ``matriz`` (3×3, por filas), si se da, lleva
+    cada delta ``d`` del espacio de la cabeza al del accesorio como en Maya, con el delta a la izquierda
+    (``d·matriz``). Solo salen las formas que mueven algún vértice del accesorio más de ``minimo`` (en el espacio de la
+    cabeza), y en cada una, esos vértices."""
     puntos_piel = {}  # vértice de la cabeza -> vértices del accesorio que lo usan
     de_vertice = []
     for v, ((vertices, baricentricas), d) in enumerate(zip(cercanos, distancias)):
@@ -181,6 +188,7 @@ def formas_accesorio(cercanos, distancias, formas_cabeza, cerca, lejos, matriz=N
         de_vertice.append((tuple(vertices), b, f))
         for i in vertices:
             puntos_piel.setdefault(i, []).append(v)
+    vecinos = _vecinos(caras, len(de_vertice)) if caras else None
     salida = {}
     minimo2 = minimo * minimo
     for nombre in sorted(formas_cabeza):
@@ -188,7 +196,7 @@ def formas_accesorio(cercanos, distancias, formas_cabeza, cerca, lejos, matriz=N
         delta = {i: dl for i, dl in zip(indices, deltas) if i in puntos_piel}
         if not delta:
             continue
-        idx, dts = [], []
+        mueve = {}
         for v in sorted({v for i in delta for v in puntos_piel[i]}):
             vertices, b, f = de_vertice[v]
             x = y = z = 0.0
@@ -198,17 +206,64 @@ def formas_accesorio(cercanos, distancias, formas_cabeza, cerca, lejos, matriz=N
                     x += w * dl[0]
                     y += w * dl[1]
                     z += w * dl[2]
-            x, y, z = f * x, f * y, f * z
+            mueve[v] = (f * x, f * y, f * z)
+        if vecinos:
+            mueve = _con_los_vecinos(mueve, vecinos, [x is not None for x in de_vertice], distancias, exacto,
+                                     FORMAS_PASADAS)
+        idx, dts = [], []
+        for v in sorted(mueve):
+            x, y, z = mueve[v]
+            if x * x + y * y + z * z <= minimo2:
+                continue
             if matriz is not None:
                 x, y, z = (x * matriz[0][0] + y * matriz[1][0] + z * matriz[2][0],
                            x * matriz[0][1] + y * matriz[1][1] + z * matriz[2][1],
                            x * matriz[0][2] + y * matriz[1][2] + z * matriz[2][2])
-            if x * x + y * y + z * z > minimo2:
-                idx.append(v)
-                dts.append((x, y, z))
+            idx.append(v)
+            dts.append((x, y, z))
         if idx:
             salida[nombre] = (idx, dts)
     return salida
+
+
+def _vecinos(caras, n):
+    """Los vecinos de cada uno de los ``n`` vértices de una malla de ``caras`` (por sus aristas)."""
+    salida = [set() for _ in range(n)]
+    for cara in caras:
+        for a, b in zip(cara, list(cara[1:]) + [cara[0]]):
+            if a != b and a < n and b < n:
+                salida[a].add(b)
+                salida[b].add(a)
+    return salida
+
+
+def _con_los_vecinos(mueve, vecinos, siguen, distancias, exacto, pasadas):
+    """``mueve`` ({vértice: delta}) con cada vértice que sigue a la piel (``siguen``) a más de ``exacto`` de ella como
+    la media del suyo y los de sus vecinos (0 los que no se mueven), ``pasadas`` veces; los de la raíz, como estaban.
+    Dos vértices juntos se mueven casi igual aunque sus puntos de la piel más cercanos estén lejos (a los dos lados de
+    un pliegue) y una cara fina no se da la vuelta."""
+    for _ in range(pasadas):
+        candidatos = set(mueve)
+        for v in mueve:
+            candidatos.update(u for u in vecinos[v] if siguen[u])
+        nuevo = {}
+        for v in sorted(candidatos):
+            if distancias[v] <= exacto:
+                if v in mueve:
+                    nuevo[v] = mueve[v]
+                continue
+            x = y = z = 0.0
+            grupo = [v] + sorted(vecinos[v])
+            for u in grupo:
+                dl = mueve.get(u)
+                if dl is not None:
+                    x += dl[0]
+                    y += dl[1]
+                    z += dl[2]
+            n = float(len(grupo))
+            nuevo[v] = (x / n, y / n, z / n)
+        mueve = nuevo
+    return mueve
 
 
 def grande(cabeza, caja, puntos):

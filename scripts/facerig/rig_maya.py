@@ -1012,6 +1012,13 @@ def _matriz_formas(cabeza, t):
     return filas
 
 
+def _escala_mundo(n):
+    """Lo que mide en el mundo una unidad del espacio de la malla ``n`` (1 en una malla congelada, como la cabeza
+    después de Preparar)."""
+    m = om.MMatrix(cmds.xform(malla_maya.transform_de(n), query=True, worldSpace=True, matrix=True))
+    return abs(m.det3x3()) ** (1.0 / 3.0) or 1.0
+
+
 def formas_accesorios(cabeza, unidos=None, medidos=None):
     """Las formas de la cabeza llevadas a los accesorios blandos (``accesorios.formas_accesorio``): cada uno, con su
     blendShape (``FORMAS_ACCESORIO``, delante de su skin) con las formas que lo mueven y sus pesos conectados a los de
@@ -1028,6 +1035,7 @@ def formas_accesorios(cabeza, unidos=None, medidos=None):
     formas_cabeza = {n: d for n, d in formas_maya.leer_todas().items() if d[0]}
     alturas = [p[1] for p in malla_maya.puntos_base(cabeza, om.MSpace.kWorld)]
     alto = max(alturas) - min(alturas)
+    minimo = reglas_accesorios.FORMAS_MINIMO * alto / _escala_mundo(cabeza)  # en el espacio de la cabeza
     con_formas = []
     for t in lista:
         for viejo in _formas_propias(t):
@@ -1036,12 +1044,13 @@ def formas_accesorios(cabeza, unidos=None, medidos=None):
         if not puntos:
             continue
         cercanos, distancias = _medir(t, cabeza, puntos, medidos)
-        if _rigido(t, puntos, distancias, alto, _caras(t), medidos):
+        caras = _caras(t)
+        if _rigido(t, puntos, distancias, alto, caras, medidos):
             continue
         salen = reglas_accesorios.formas_accesorio(cercanos, distancias, formas_cabeza,
                                                    reglas_accesorios.FORMAS_CERCA * alto,
                                                    reglas_accesorios.FORMAS_LEJOS * alto, _matriz_formas(cabeza, t),
-                                                   reglas_accesorios.FORMAS_MINIMO * alto)
+                                                   minimo, caras, reglas_accesorios.FORMAS_EXACTO * alto)
         if not salen:
             continue
         corto = t.split("|")[-1].split(":")[-1]
