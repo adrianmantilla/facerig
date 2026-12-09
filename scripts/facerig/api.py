@@ -412,6 +412,7 @@ class Controlador(object):
     def construir(self):
         if not guias_maya.existen():
             raise ErrorFaceRig("error_sin_guias")
+        self._nombres_al_dia()
         if "orejas" in self.datos()["modulos"]:
             self._completar_guias()
         self.guardar_guias_en_escena()

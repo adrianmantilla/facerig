@@ -88,7 +88,8 @@ def nombre_actual(nombre, ids=None):
 
 def resolver(datos):
     """Pone al día en ``datos`` (sin escribir en la escena) los nombres de las piezas y de sus partes, por si se han
-    cambiado de nombre o de grupo, o su nombre corto ya no es único. ``datos["ids"]`` queda con los nombres nuevos."""
+    cambiado de nombre o de grupo, o su nombre corto ya no es único. ``datos["ids"]`` queda con los nombres nuevos y
+    el UUID y la ruta de hoy de cada uno (también los de una escena de antes, que no los tenía)."""
     ids = datos.get("ids") or {}
     nuevos = {}
 
@@ -97,9 +98,11 @@ def resolver(datos):
             return nombre
         ref = ids.get(nombre)
         actual = nombre_actual(nombre, ref)
-        if ref:
-            largos = cmds.ls(actual, long=True) or []
-            nuevos[actual] = [ref[0], largos[0]] if len(largos) == 1 else list(ref)
+        largos = cmds.ls(actual, long=True) or []
+        if len(largos) == 1:
+            nuevos[actual] = [(cmds.ls(largos[0], uuid=True) or [""])[0], largos[0]]
+        elif ref:
+            nuevos[actual] = list(ref)
         return actual
 
     for clave in deteccion.PIEZAS:  # la unión al cuerpo no es una malla: se queda como está
