@@ -2,7 +2,7 @@
 dientes y una sola lista de caras de piel, la plantilla de las escenas de antes, las formas que FaceRig rehace solo
 (ni se exportan ni se importan), las que salen de los pesos (se rehacen como al construir), restablecer una forma
 con las guías y las normales de construir, volver a guías y reconstruir con las guías de construir (comprobando el
-rig) y los avisos de «Reconocer piezas»."""
+rig), auditar con el rig hecho sin cambiar la boca con la que se hizo y los avisos de «Reconocer piezas»."""
 
 import json
 import os
@@ -324,6 +324,39 @@ class Reconstruir(unittest.TestCase):
         _, llamadas = self._reconstruir(False)
         self.assertEqual([x[0] for x in llamadas], ["guardar_guias", "construir", "comprobar_rig"])
         self.assertEqual(llamadas[1][2], {"respaldo": "respaldo"})
+
+
+class RevisarConElRig(unittest.TestCase):
+    """«Auditar» con el rig hecho mira la cara deformada, con los labios juntos en reposo (cerrar_labios): la boca y
+    el hueco con los que se hizo el rig no cambian (si no, «Reconstruir» lo haría sin cerrar_labios, y restablecer
+    una forma no daría la de construir)."""
+
+    def _revisar(self, construido, guardado):
+        escritos = []
+        info = {"es_malla": True, "bordes": {"boca": {"hueco": 0.0}}}  # los labios se tocan en la cara deformada
+        carpeta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        c = api.Controlador(Ajustes(carpeta))
+        with mock.patch.object(api.Controlador, "datos", lambda self: json.loads(json.dumps(guardado))), \
+                mock.patch.object(api.Controlador, "construido", lambda self: construido), \
+                mock.patch.object(api.Controlador, "_datos_viejos", lambda self, d: {}), \
+                mock.patch.object(api.Controlador, "_ojos", lambda self, m: {}), \
+                mock.patch.object(api.Controlador, "_auditoria", lambda self, m: {}), \
+                mock.patch.object(api.malla_maya, "es_malla", lambda m: True), \
+                mock.patch.object(api.malla_maya, "y_dientes", lambda *a, **k: None), \
+                mock.patch.object(api.malla_maya, "datos", lambda *a, **k: dict(info)), \
+                mock.patch.object(api.reparar_maya, "interior", lambda *a, **k: {}), \
+                mock.patch.object(api.comprobaciones, "revisar", lambda i: []), \
+                mock.patch.object(api.escena, "escribir", escritos.append):
+            c.revisar()
+        return escritos[-1]
+
+    def test_con_el_rig_se_queda_el_hueco_de_construir(self):
+        guardado = {"mallas": {"cabeza": "cabeza"}, "boca": "entreabierta", "hueco": 1.2}
+        datos = self._revisar(True, guardado)
+        self.assertEqual((datos["boca"], datos["hueco"]), ("entreabierta", 1.2))
+        datos = self._revisar(False, guardado)  # sin el rig, la malla es la de verdad
+        self.assertEqual((datos["boca"], datos["hueco"]), ("entreabierta", 0.0))
 
 
 class RestablecerForma(unittest.TestCase):

@@ -191,7 +191,7 @@ class Controlador(object):
 
     def revisar(self):
         """Comprobaciones de la cabeza y auditoría del modelo (todas sus piezas). Si la boca está entreabierta,
-        lo apunta (con su hueco)."""
+        lo apunta (con su hueco); con el rig hecho se quedan la boca y el hueco con los que se hizo."""
         datos = self.datos()
         cabeza = datos["mallas"].get("cabeza")
         viejos = self._datos_viejos(datos)
@@ -199,17 +199,18 @@ class Controlador(object):
             return comprobaciones.revisar({"es_malla": False, "datos_viejos": viejos})
         ojos = self._ojos(datos["mallas"])
         y_dientes = malla_maya.y_dientes(datos["mallas"], ojos)
-        if not self.construido():  # el saco de la boca y las cuencas, aunque hayan perdido su conjunto
+        construido = self.construido()
+        if not construido:  # el saco de la boca y las cuencas, aunque hayan perdido su conjunto
             datos["interior"] = reparar_maya.interior(cabeza, ojos, y_dientes, datos.get("interior"))
         info = malla_maya.datos(cabeza, ojos, y_dientes)
         info["datos_viejos"] = viejos
-        if not self.construido():  # con el rig hecho, las piezas llevan sus deformadores y sus grupos
+        if not construido:  # con el rig hecho, las piezas llevan sus deformadores y sus grupos
             info.update(self._auditoria(datos["mallas"]))
-        boca = (info.get("bordes") or {}).get("boca")
-        if boca:
-            datos.update({"boca": "entreabierta", "hueco": boca["hueco"]})
-        else:
-            datos.update({"boca": "cerrada", "hueco": 0.0})
+        # con el rig hecho, la cara que se mira es la deformada, con los labios juntos en reposo (cerrar_labios): su
+        # hueco no es el de la malla, y el rig (reconstruir, restablecer cerrar_labios) sigue con el que se hizo
+        if not construido:
+            boca = (info.get("bordes") or {}).get("boca")
+            datos.update({"boca": "entreabierta" if boca else "cerrada", "hueco": boca["hueco"] if boca else 0.0})
         escena.escribir(datos)
         return comprobaciones.revisar(info)
 
