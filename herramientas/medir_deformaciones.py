@@ -13,7 +13,11 @@ desde el reposo (después lo deja todo como estaba):
   que no tiene límites, va hasta donde llega el deslizador del panel (``Controlador.rango``, ±1,5 veces la
   separación del ojo), y los giros libres de las orejas, ±30°;
 * combinaciones exigentes (``COMBINACIONES``): boca abierta con sonrisa, con las comisuras estiradas, con labios
-  pegajosos, de lado y girada; parpadeo con entrecerrar; cejas arriba y ojos muy abiertos; risa; fruncir...
+  pegajosos, de lado y girada; parpadeo con entrecerrar, con las cejas abajo o con una ceja arriba; cejas arriba y
+  ojos muy abiertos; risa; fruncir...;
+* las del módulo cartoon (``COMBINACIONES_CARTOON``, solo si el rig tiene todos sus controles): el ojo pequeño
+  (``tamano_ojo`` 0,5) o grande (1,8) con el ojo cerrado o con la pupila, y «estirar» (``C_estirar_CTRL``) con el ojo
+  cerrado o las cejas arriba. Los canales solos (tamaño del ojo, pupila, estirar) ya salen como canales.
 
 Con ``--rapido``, solo la biblioteca, la boca abierta y el parpadeo.
 
@@ -32,8 +36,13 @@ a propósito) y comparando con el reposo del rig. D es la distancia vertical ojo
   (``PICO``).
 * penetraciones (lo que ya estaba así en reposo no cuenta):
   (a) ojo: piel de alrededor del ojo (a menos de 2 radios del centro y no muy por detrás) que se mete en el globo.
-  Se mide con un rayo desde el centro del ojo (su joint) hasta la piel: la superficie de fuera del ojo, con la
-  córnea; cuenta si entra más de 1 % del radio del ojo (``TOL_OJO``);
+  Se mide con un rayo desde el centro del ojo hasta la piel: la superficie de fuera del ojo, con la córnea; cuenta
+  si entra más de 1 % del radio del ojo (``TOL_OJO``). El centro del ojo en cada pose es adonde lleva la deformación
+  del ojo su centro de reposo (el joint): el ajuste afín de la malla del ojo de reposo a la pose
+  (``deformacion_ojo``; el squash de «estirar» deforma el ojo pero no mueve su joint). Lo que ya se metía en reposo
+  se descuenta en proporción a lo largo del rayo (``hondura_ojo_nueva``): si el ojo y la piel se estiran juntos,
+  no cuenta. (Hasta la versión 2 se medía desde el joint y se descontaba en largo: con «estirar» salían
+  penetraciones de 0,7 a 0,95 D que no existen.) Solo cuenta la piel a menos del radio máximo del ojo;
   (b) dientes: piel que en reposo estaba delante de los dientes (un rayo desde el vértice hacia +Z, hacia donde
   mira la cara, no los corta) y en la pose queda detrás o dentro: lo más lejano que corta el rayo, si pasa de
   0,5 % de D (``TOL_DIENTES``);
@@ -41,6 +50,56 @@ a propósito) y comparando con el reposo del rig. D es la distancia vertical ojo
   0,5 % de D (``TOL_LABIOS``).
 * área: cambio del área de la cara (todas las regiones menos «resto» e «interior») y de cada región, en %.
 * desplazamiento: lo más que se mueve cada región, en D (para ver poses que casi no mueven nada o que explotan).
+* párpado despegado (``parpado_despegado``, por ojo): lo que el borde de los párpados (los dos bordes de
+  ``zonas.Mapa.ojos`` que en reposo tienen el ojo detrás, sin lo que queda a menos de 15 % del ancho del ojo de una
+  esquina, ``ESQUINA_OJO``; el borde de cada párpado tiene que pasar a menos de 0,25 radios del ojo de su guía,
+  ``GUIA_PARPADO``: si no, se toma el del otro ojo en espejo y, si la malla no es simétrica, ese ojo no se mide,
+  ``bordes_parpados``, y la información de la escena lo dice en ``parpados.<lado>.borde_de``) se aleja del centro
+  del ojo más que en reposo, medido en el espacio del ojo en reposo
+  (``despegado_parpado``: se deshace la parte lineal de la deformación del ojo, así que no cuenta que el ojo gire
+  —ni que la córnea se vaya de debajo del párpado al mirar a un lado—, se escale con sus párpados o se estire con
+  «estirar»; las formas de la pupila no la tuercen: ``deformacion_ojo``), en D. Deslizar por encima del ojo (girar alrededor de su centro) no despega; levantarse hacia fuera
+  (las cejas que tiran del párpado y se ve la cuenca) sí. Solo donde el ojo está abierto (``ojo_abierto``: entre ese
+  vértice y el del otro párpado más cercano en X hay más de 3°, ``OJO_ABIERTO``, alrededor del centro del ojo,
+  visto de lado): con el ojo cerrado no se ve. Se dan el máximo, la media del borde, cuántos pasan de 0,5 % de D
+  (``TOL_DESPEGADO``), cuántos están cerrados y los peores.
+* rendija entre los labios (``rendija_labios``), solo en las poses con la boca cerrada: las que no abren la boca a
+  propósito (``boca_cerrada``: la mandíbula no baja más de 0,05 y ningún canal de ``ABREN_BOCA`` la abre: subir el
+  labio de arriba o bajar el de abajo, sus retoques, los morritos hacia delante, las visemas A, E, O, F, los labios
+  pegajosos o «cerrar_labios» a menos de 1; fruncir, M, apretar los labios, mover la boca entera, las comisuras o la
+  mandíbula de lado, adelante o hacia arriba la dejan cerrada). Es la medida que usa también el grupo «boca»:
+  - parejas: cada vértice del borde del labio de arriba (``zonas.Mapa.boca``) a menos de 0,85 de media boca del
+    centro en X (sin las comisuras), con su pareja en el borde de abajo (``zonas.Mapa.pareja_labio``, la que usa
+    el rig para los labios pegajosos), en orden por X;
+  - apertura de cada pareja (``apertura_labios``): ``(P_arriba - P_abajo) · n`` en X, Y (lo que se ve de frente), con
+    ``n`` la perpendicular hacia arriba a la línea de los labios en la pose (la tangente media de los dos bordes en
+    esa pareja). Así no abre la boca que un labio se deslice sobre el otro (la mandíbula de lado o adelante, la boca
+    entera de lado) ni que la boca gire entera;
+  - rendija = apertura en la pose - max(apertura en reposo, 0) (``rendija``); se da el máximo (``max_D``, en D) y
+    dónde (``x_D``), el largo del borde de arriba que se abre más de 0,5 % de D (``largo_D``, ``TOL_RENDIJA``),
+    cuántas parejas (``n``), lo que se aprietan o se cruzan (``aprieta_D``) y, para comparar, lo más que crece la
+    distancia en 3D entre las parejas (``separacion_max_D``, que también cuenta deslizarse);
+  - dientes a la vista: en una rejilla de 240 × 120 puntos de frente sobre la boca (de comisura a comisura más
+    0,05 D, y 0,2 D por encima y por debajo de la boca), dónde lo primero que se ve desde delante (hacia -Z) es un
+    diente y no la cabeza (también la boca por dentro), menos donde ya se veían en reposo (``dientes_delante``,
+    ``z_rejilla``): el área (``dientes_area_D2``, en D²), el ancho (``dientes_ancho_D``), los puntos
+    (``dientes_px``) y si se ven (``dientes_visibles``).
+* accesorios (``accesorios``, por accesorio unido a la cabeza: ``rig_maya._accesorios_unidos``; pelo, pestañas,
+  cejas, barba...): unas 500 muestras de sus vértices (``muestras_accesorio``: los 300 más cerca de la piel y 200
+  repartidos). Cada una se ancla en reposo al punto de la piel más cercano (``anclas_piel``: su triángulo y sus
+  baricéntricas, que en la pose van con la piel). La deriva es lo que se mueve la muestra respecto a su ancla, en
+  los ejes del triángulo del ancla (``relativa_ancla``: a lo largo, a lo ancho y por la normal), de reposo a la pose,
+  en D, en la raíz del accesorio: las muestras que en reposo están a menos de 0,02 D de la piel (``ACCESORIO_RAIZ``;
+  si no hay ninguna, las más pegadas). Es ~0 si el accesorio va con la piel (el pelo rígido cuando gira la cabeza)
+  y crece si la piel se mueve debajo y el accesorio no la sigue (resbala, se separa o se mete). Si el accesorio no
+  tiene por qué seguir a la piel de debajo (el flequillo apoyado en la frente, con las cejas arriba), la deriva es lo
+  que la piel resbala por debajo, y solo es un defecto si la piel lo cruza (``cruzan``). Se dan el máximo
+  (``deriva_D``), lo más que se separa (``separa_D``) y que se acerca (``acerca_D``) por la normal, cuántas pasan de
+  0,5 % de D (``TOL_ACCESORIO``), cuántas de las que en reposo están a menos de 0,1 D de la piel
+  (``ACCESORIO_PEGADO``) y por fuera quedan por dentro más de 0,5 % de D (``cruzan``: con la distancia al punto de la
+  piel más cercano en la pose) y cuántas caras del accesorio se dan la vuelta (``vueltas``: su normal gira más de
+  90° respecto al reposo). No van en la nota. Con un FaceRig de antes de los accesorios (sin
+  ``rig_maya._accesorios_unidos``), la información de la escena lleva ``"accesorios": None``: no se miden.
 
 Regiones de cada vértice (por la piel, con las guías y los bordes de ``zonas.Mapa``): cada región parte de unos
 vértices semilla y llega, andando por la piel, hasta su alcance (``ALCANCE``); cada vértice va a la región a la
@@ -67,17 +126,33 @@ cuántas pasan de 10 (``GRADIENTE``), las islas (un vértice con más de 0,5 y t
 revés), los vértices con más de 4 influencias y los que no suman 1.
 
 Nota de cada pose (0 = perfecta; ``nota``; el área de la cara es la de todas las regiones menos «resto» e
-«interior»): 10 por cada 1 % del área de la cara con caras dadas la vuelta, 5 por
-cada 1 % con dobleces, 2 por cada 1 % con picos, 1 por cada 1 % con aristas muy estiradas o encogidas, y por cada
-penetración (ojo, dientes, labios) 1 por cada 1 % de D de lo más hondo (hasta 10 cada una). La nota de la escena
-es la media de todas sus poses; también se da la peor y la media de las 10 peores.
+«interior»): ``nota = nota_v2 + párpado + rendija``, con
+
+* ``nota_v2`` (la de la versión 2, con la penetración en el ojo medida como arriba): 10 por cada 1 % del área de la
+  cara con caras dadas la vuelta, 5 por cada 1 % con dobleces, 2 por cada 1 % con picos, 1 por cada 1 % con aristas
+  muy estiradas o encogidas, y por cada penetración (ojo, dientes, labios) 1 por cada 1 % de D de lo más hondo (hasta
+  10 cada una);
+* párpado: 1 por cada 1 % de D que el párpado más despegado (de los dos ojos) pasa de 0,25 % de D, lo que no se ve
+  (``PESO_DESPEGADO``, ``DESPEGADO_INVISIBLE``), hasta 10: como una penetración;
+* rendija, con la boca cerrada: 2 por cada 1 % de D que la rendija más abierta pasa de 0,25 % de D
+  (``PESO_RENDIJA``, ``RENDIJA_INVISIBLE``; una rendija de 1 % de D ya enseña los dientes), hasta 10, más 1 por cada
+  0,001 D² de dientes a la vista de frente (``PESO_DIENTES_VISTOS``), hasta 5.
+
+Los accesorios no cuentan en la nota. La nota de la escena es la media de todas sus poses; también se da la peor y
+la media de las 10 peores (y lo mismo con ``nota_v2``).
+
+Compatibilidad (``medida_version`` 3 en la información de cada escena): los campos de antes siguen y se calculan
+igual, menos ``penetracion.ojo_L``/``ojo_R`` (el centro y el descuento del reposo, arriba) y ``nota``, que suma los
+términos nuevos; ``nota_v2`` es la de antes. Los campos nuevos de cada pose son ``nota_v2``,
+``parpado_despegado``, ``rendija_labios`` y ``accesorios``; las poses nuevas, las combinaciones de párpados con cejas
+y las del módulo cartoon. ``comparar_medidas.py`` compara ``nota_v2`` con la ``nota`` de un archivo de antes.
 
 Escribe ``salida.json`` (por escena: resumen con las peores poses por cada medida, la nota, las medidas de cada
 pose, los puntos calientes con su vértice, posición en reposo, región y pose, y los pesos) y una tabla en
 castellano. Con ``--imagenes carpeta`` y ``herramientas/render_cara.py`` (``dibujar``), dibuja las 6 peores poses
 con el estiramiento o los picos en color, encuadradas en la región peor.
 
-Las funciones de medida no necesitan Maya (``tests/test_medir.py``).
+Las funciones de medida no necesitan Maya (``tests/test_medir.py``, ``tests/test_medida_r3.py``).
 """
 
 import heapq
@@ -89,6 +164,7 @@ import sys
 import tempfile
 import time
 import traceback
+import types
 
 import numpy as np
 
@@ -97,9 +173,14 @@ try:
 except AttributeError:
     pass
 
-RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# FaceRig: el de FACERIG_CLON si se da (para medir con las herramientas de un clon y el código de otro)
+RAIZ = os.path.abspath(os.environ.get("FACERIG_CLON") or os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if os.path.join(RAIZ, "scripts") not in sys.path:
     sys.path.insert(0, os.path.join(RAIZ, "scripts"))
+
+# versión de las medidas: 3 = ronda 3 (ojo deformado, párpado despegado, rendija entre los labios, accesorios, nota
+# con nota_v2 aparte); los archivos de antes no la tienen
+VERSION = 3
 
 # umbrales
 LARGA, CORTA = 1.6, 0.55     # estiramiento de una arista (largo en la pose / en reposo)
@@ -110,11 +191,30 @@ PICO = 0.35                  # picos: en largos de arista
 TOL_OJO = 0.01               # penetración en el ojo: en radios del ojo
 TOL_DIENTES = 0.005          # penetración en los dientes: en D
 TOL_LABIOS = 0.005           # labio de abajo por encima del de arriba: en D
+TOL_DESPEGADO = 0.005        # párpado despegado del ojo: en D
+TOL_RENDIJA = 0.005          # rendija entre los labios con la boca cerrada: en D
+TOL_ACCESORIO = 0.005        # accesorio que se separa de la piel o la cruza: en D
+ACCESORIO_PEGADO = 0.1       # accesorio: si cruza la piel, lo que en reposo está a menos de esto de ella (en D)
+ACCESORIO_RAIZ = 0.02        # accesorio: la deriva, en lo que en reposo está a menos de esto de la piel (en D)
+OJO_ABIERTO = 3.0            # párpado despegado: solo donde los párpados se separan más de esto (grados)
+ESQUINA_OJO = 0.15           # párpado despegado: sin lo que queda tan cerca de una esquina (de 0 a 1 a lo ancho)
+GUIA_PARPADO = 0.25          # párpado despegado: el borde de cada párpado pasa así de cerca de su guía (radios del ojo)
+ESPEJO_PARPADO = 0.005       # ... si no, el del otro ojo en espejo, si cada vértice tiene uno así de cerca (en D)
+AFIN_OJO = 0.01              # ajuste del ojo: si algún punto se sale así de lo afín (en tamaños del ojo)...
+EXACTO_OJO = 0.001           # ... y la parte de atrás lo sigue así de bien, vale el de atrás (la pupila no la mueve)
+DETRAS_OJO = 60.0            # ... la parte de atrás: a más de esto (grados) de la mirada en reposo (+Z)
 GRADIENTE = 10.0             # pesos: salto por arista / largo, en 1/D
 GIRO_OREJA = 30.0            # grados para los giros libres de las orejas
 DETRAS = 0.05                # interior: lo que en reposo queda así de detrás de los dientes (en D)
 ENVOLVENTE = 0.1             # ... de los dientes que tiene a menos de esto en X, Y (en D)
 N_PEORES = 10
+# nota (ver el principio): lo que suman el párpado despegado y la rendija entre los labios con la boca cerrada, por lo
+# que pasan de lo que no se ve (``*_INVISIBLE``, en D), y los dientes a la vista de frente (por su área, en D²)
+PESO_DESPEGADO = 100.0       # 1 por cada 1 % de D, hasta 10
+DESPEGADO_INVISIBLE = 0.0025
+PESO_RENDIJA = 200.0         # 2 por cada 1 % de D, hasta 10
+RENDIJA_INVISIBLE = 0.0025
+PESO_DIENTES_VISTOS = 1000.0  # 1 por cada 0,001 D² de dientes a la vista, hasta 5
 
 REGIONES = ("boca", "ojo_L", "ojo_R", "ceja_L", "ceja_R", "mejilla_L", "mejilla_R", "nariz", "menton_cuello",
             "frente", "interior", "resto")
@@ -163,6 +263,22 @@ COMBINACIONES = (
                                    "L_cuello_CTRL.translateY": -1.0}),
     ("mirada_arriba+parpadeo_0.5", {"C_mirada_CTRL.translateY": "arriba", "L_parpado_CTRL.parpadeo": 0.5}),
     ("mirada_abajo+seguimiento_1", {"C_mirada_CTRL.translateY": "abajo", "L_parpado_CTRL.seguimiento": 1.0}),
+    # los párpados cerrados con las cejas que tiran de ellos: las dos abajo, o una arriba (la R: lo de «L_» se copia
+    # en el otro lado y lo de «R_», no)
+    ("parpadeo+cejas_abajo", {"L_parpado_CTRL.parpadeo": 1.0, "L_ceja_CTRL.translateY": -1.0}),
+    ("parpadeo+ceja_arriba", {"L_parpado_CTRL.parpadeo": 1.0, "R_ceja_CTRL.translateY": 1.0}),
+)
+# las del módulo cartoon: solo si el rig tiene todos sus controles (sin él, quedarían repetidas las de arriba): el ojo
+# pequeño o grande, también cerrado, con la pupila, y estirar con el ojo cerrado o las cejas arriba. Los canales
+# solos (tamaño del ojo, pupila, estirar) ya van en los canales.
+COMBINACIONES_CARTOON = (
+    ("tamano_ojo_0.5+parpadeo", {"L_mirada_CTRL.tamano_ojo": 0.5, "L_parpado_CTRL.parpadeo": 1.0}),
+    ("tamano_ojo_1.8+parpadeo", {"L_mirada_CTRL.tamano_ojo": 1.8, "L_parpado_CTRL.parpadeo": 1.0}),
+    ("tamano_ojo_1.8+pupila_1", {"L_mirada_CTRL.tamano_ojo": 1.8, "L_mirada_CTRL.pupila": 1.0}),
+    ("tamano_ojo_0.5+pupila_-1", {"L_mirada_CTRL.tamano_ojo": 0.5, "L_mirada_CTRL.pupila": -1.0}),
+    ("estirar+parpadeo", {"C_estirar_CTRL.translateY": 1.0, "L_parpado_CTRL.parpadeo": 1.0}),
+    ("encoger+parpadeo", {"C_estirar_CTRL.translateY": -1.0, "L_parpado_CTRL.parpadeo": 1.0}),
+    ("estirar+cejas_arriba", {"C_estirar_CTRL.translateY": 1.0, "L_ceja_CTRL.translateY": 1.0}),
 )
 RAPIDAS = (("abrir", {"C_mandibula_CTRL.translateY": -1.0}), ("parpadeo", {"L_parpado_CTRL.parpadeo": 1.0}))
 
@@ -526,6 +642,519 @@ def cruce_labios(P, sup, inf):
     return np.where(fuera, 0.0, y_inf - P[sup, 1])
 
 
+# --- ojos deformados y párpados ------------------------------------------------------------------------
+
+def _afin(V0, V1, c0):
+    """``(centro, M, resto)``: el ajuste afín por mínimos cuadrados de ``V0`` a ``V1`` (adónde lleva ``c0``, su parte
+    lineal y lo que le falta a cada punto); None con menos de 4 puntos o todos en un plano."""
+    if len(V0) < 4:
+        return None
+    m0, m1 = V0.mean(0), V1.mean(0)
+    X = V0 - m0
+    sv = np.linalg.svd(X, compute_uv=False)
+    if sv[-1] <= 1e-9 * max(sv[0], 1e-300):
+        return None
+    A = np.linalg.lstsq(X, V1 - m1, rcond=None)[0]
+    return m1 + (c0 - m0) @ A, A.T, np.linalg.norm(X @ A + m1 - V1, axis=1)
+
+
+def deformacion_ojo(V0, V1, c0, n_max=3000):
+    """``(centro, M)``: el ajuste afín (por mínimos cuadrados) que lleva los puntos del ojo en reposo ``V0`` a los de la
+    pose ``V1`` (``p1 ≈ M · p0 + t``): adónde lleva el centro de reposo ``c0`` y su parte lineal ``M`` (3×3). Es exacto
+    si el ojo entero se mueve, gira (alrededor de su joint: da el joint), se escala (el tamaño del ojo) o se estira (el
+    squash de «estirar», casi afín en lo que ocupa un ojo). Con menos de 4 puntos, o todos en un plano, mueve ``c0`` lo
+    que se mueve su centro y ``M`` es la identidad.
+
+    Una forma del propio ojo por delante (la pupila, que se agranda o se encoge sin mover los párpados) no es afín y
+    torcería el ajuste (el párpado saldría despegado sin moverse): si algún punto se sale de lo afín más de ``AFIN_OJO``
+    del tamaño del ojo, pero la parte de atrás (a más de ``DETRAS_OJO`` grados de la mirada en reposo, +Z) sigue un
+    ajuste casi exacto (``EXACTO_OJO``), vale el de la parte de atrás. El squash de «estirar» no es exacto tampoco
+    atrás: con él vale el de todo el ojo."""
+    V0 = np.asarray(V0, dtype=float).reshape(-1, 3)
+    V1 = np.asarray(V1, dtype=float).reshape(-1, 3)
+    c0 = np.asarray(c0, dtype=float)
+    if len(V0) > n_max:
+        k = np.linspace(0, len(V0) - 1, n_max).astype(np.int64)
+        V0, V1 = V0[k], V1[k]
+    if not len(V0):
+        return c0.copy(), np.eye(3)
+    todo = _afin(V0, V1, c0)
+    if todo is None:
+        return c0 + (V1.mean(0) - V0.mean(0)), np.eye(3)
+    tam = math.sqrt(float(((V0 - V0.mean(0)) ** 2).sum(1).mean()))
+    if todo[2].max() > AFIN_OJO * tam:
+        v = V0 - c0[None, :]
+        atras = v[:, 2] < math.cos(math.radians(DETRAS_OJO)) * np.linalg.norm(v, axis=1)
+        detras = _afin(V0[atras], V1[atras], c0)
+        if detras is not None and detras[2].max() <= EXACTO_OJO * tam:
+            return detras[0], detras[1]
+    return todo[0], todo[1]
+
+
+def centro_afin(V0, V1, c0, n_max=3000):
+    """Adónde lleva la deformación del ojo su centro de reposo ``c0`` (``deformacion_ojo``)."""
+    return deformacion_ojo(V0, V1, c0, n_max)[0]
+
+
+def corte_ojo(P, idx, centro, V, T):
+    """``(rho, lejos)`` de los vértices ``idx`` de ``P``: su distancia al centro del ojo y la de la superficie de fuera
+    del ojo (puntos ``V``, triángulos ``T``) en su dirección: lo más lejano que corta el rayo desde el centro (con la
+    córnea; si el ojo tiene capas por dentro, no cuentan). ``lejos`` es NaN si el rayo no corta el ojo."""
+    idx = np.asarray(idx, dtype=np.int64)
+    centro = np.asarray(centro, dtype=float)
+    v = P[idx] - centro[None, :]
+    rho = np.linalg.norm(v, axis=1)
+    lejos = np.full(len(idx), np.nan)
+    ok = rho > 1e-12
+    if ok.any():
+        lejos[ok] = rayos_desde(centro, v[ok] / rho[ok, None], V, T)
+    return rho, lejos
+
+
+def fraccion_ojo(P, idx, centro, V, T, radio_max=np.inf):
+    """Lo que se mete cada vértice ``idx`` en el ojo en proporción a la superficie en su dirección:
+    ``(lejos - rho) / lejos`` (``corte_ojo``; positivo = dentro, negativo = fuera). 0 si está más lejos que
+    ``radio_max`` del centro o el rayo no corta el ojo. Una proporción a lo largo de un rayo no cambia si el ojo y la
+    piel se estiran juntos (afín): es lo que se compara con el reposo."""
+    salida = np.zeros(len(idx))
+    idx = np.asarray(idx, dtype=np.int64)
+    cerca = np.nonzero(np.linalg.norm(P[idx] - np.asarray(centro, dtype=float)[None, :], axis=1) < radio_max)[0]
+    if not len(cerca):
+        return salida
+    rho, lejos = corte_ojo(P, idx[cerca], centro, V, T)
+    ok = np.isfinite(lejos) & (lejos > 1e-12)
+    salida[cerca[ok]] = (lejos[ok] - rho[ok]) / lejos[ok]
+    return salida
+
+
+def hondura_ojo_nueva(P, candidatos, centro, V, T, radio_max, frac_reposo):
+    """Lo que se mete cada vértice ``candidatos`` de la piel en el ojo en la pose (centro y puntos del ojo deformado)
+    más allá de lo que ya se metía en reposo: ``lejos - rho - max(frac_reposo, 0) · lejos`` (``corte_ojo``;
+    ``frac_reposo``: ``fraccion_ojo`` en reposo). En proporción, lo de reposo sigue igual si el ojo y la piel se
+    estiran juntos; si solo se mueven o giran, es lo de siempre (la hondura menos la de reposo). Positivo = se mete
+    más que en reposo; 0 donde no puede estar dentro (más lejos que ``radio_max``) o el rayo no corta el ojo."""
+    salida = np.zeros(len(candidatos))
+    if not len(candidatos):
+        return salida
+    candidatos = np.asarray(candidatos, dtype=np.int64)
+    cerca = np.nonzero(np.linalg.norm(P[candidatos] - np.asarray(centro, dtype=float)[None, :], axis=1)
+                       < radio_max)[0]
+    if not len(cerca):
+        return salida
+    rho, lejos = corte_ojo(P, candidatos[cerca], centro, V, T)
+    ok = np.isfinite(lejos)
+    base = np.maximum(np.asarray(frac_reposo, dtype=float)[cerca], 0.0)
+    salida[cerca[ok]] = lejos[ok] - rho[ok] - base[ok] * lejos[ok]
+    return salida
+
+
+def ojo_abierto(P, borde, n_arriba, centro, minimo=3.0):
+    """Máscara de los vértices ``borde`` (los ``n_arriba`` primeros, del párpado de arriba; los demás, del de abajo)
+    junto a los que el ojo está abierto en la pose: entre ese vértice y el del otro párpado más cercano en X hay más
+    de ``minimo`` grados alrededor del centro del ojo, visto de lado (como ``autocomprobar.medir_parpado``). Con los
+    párpados juntos o cruzados (el ojo cerrado ahí) lo que se separe del ojo no se ve."""
+    borde = np.asarray(borde, dtype=np.int64)
+    salida = np.ones(len(borde), dtype=bool)
+    arriba, abajo = borde[:n_arriba], borde[n_arriba:]
+    if not len(arriba) or not len(abajo):
+        return salida
+    c = np.asarray(centro, dtype=float)
+    angulo = np.degrees(np.arctan2(P[borde, 1] - c[1], P[borde, 2] - c[2]))
+    a_sup, a_inf = angulo[:n_arriba], angulo[n_arriba:]
+    cerca = np.abs(P[arriba, 0][:, None] - P[abajo, 0][None, :]).argmin(1)
+    salida[:n_arriba] = a_sup - a_inf[cerca] > minimo
+    cerca = np.abs(P[abajo, 0][:, None] - P[arriba, 0][None, :]).argmin(1)
+    salida[n_arriba:] = a_sup[cerca] - a_inf > minimo
+    return salida
+
+
+def lejos_de_las_esquinas(P, borde, esquinas, margen):
+    """Máscara de los vértices ``borde`` del ojo que quedan a más de ``margen`` (de 0 a 1 a lo ancho del ojo, por la
+    x de ``P`` entre sus dos ``esquinas``) de las dos esquinas. Junto a las esquinas los párpados se juntan y lo que se
+    ve entre ellos (el lagrimal) no es el ojo."""
+    borde = np.asarray(borde, dtype=np.int64)
+    esquinas = list(esquinas or [])
+    if len(esquinas) < 2:
+        return np.ones(len(borde), dtype=bool)
+    xa, xb = P[esquinas[0]][0], P[esquinas[1]][0]
+    if abs(xb - xa) < 1e-12:
+        return np.ones(len(borde), dtype=bool)
+    u = (P[borde, 0] - xa) / (xb - xa)
+    return (u > margen) & (u < 1.0 - margen)
+
+
+def lejos_de_la_guia(P, borde, guia):
+    """Lo que le falta al borde de un párpado (vértices ``borde`` de ``P``) para pasar por su guía (la posición de
+    ``<lado>_parpado_sup`` o ``_inf``): la distancia de la guía a su vértice más cercano. 0 sin guía o sin borde (no
+    se puede comprobar)."""
+    borde = np.asarray(borde, dtype=np.int64)
+    if guia is None or not len(borde):
+        return 0.0
+    return float(np.linalg.norm(P[borde] - np.asarray(guia, dtype=float)[None, :], axis=1).min())
+
+
+def en_espejo(P, indices, tol):
+    """Los vértices de ``P`` en espejo (``x → -x``) de ``indices``, en el mismo orden, o None si a alguno no le queda
+    ninguno a menos de ``tol`` (la malla no es simétrica ahí)."""
+    indices = np.asarray(indices, dtype=np.int64)
+    salida = np.zeros(len(indices), dtype=np.int64)
+    for k, q in enumerate(P[indices] * np.array([-1.0, 1.0, 1.0])):
+        d = np.linalg.norm(P - q[None, :], axis=1)
+        salida[k] = int(np.argmin(d))
+        if d[salida[k]] > tol:
+            return None
+    return salida
+
+
+def bordes_parpados(P, ojos_mapa, guias, radios, tol_espejo):
+    """``{lado: (arriba, abajo, esquinas, de_donde)}``: el borde de los párpados de cada ojo para el párpado despegado.
+    ``ojos_mapa``: ``{lado: (arriba, abajo, esquinas)}`` (``zonas.Mapa.ojos``); ``guias``: las posiciones de las guías
+    (``<lado>_parpado_sup`` / ``_inf``); ``radios``: el radio de cada ojo; ``P``: los puntos del mapa.
+
+    El borde de un párpado vale si pasa a menos de ``GUIA_PARPADO`` radios del ojo de su guía (``lejos_de_la_guia``):
+    el mapa a veces da un pliegue o la cara de dentro del párpado en vez del filo, y entonces el párpado nunca llega al
+    de abajo al cerrar y lo que se despega es otra cosa. Si los dos párpados valen, ``de_donde`` es «mapa»; si no, el
+    del otro ojo en espejo (``en_espejo``, con ``tol_espejo``), si allí vale y en espejo pasa por las guías de este ojo
+    («espejo»); si tampoco, «lejos de la guía», sin vértices: ese ojo no se mide."""
+    def lejos(lado, cual, borde):
+        return lejos_de_la_guia(P, borde, guias.get(lado + "_parpado_" + cual)) / max(radios.get(lado) or 0.0, 1e-12)
+
+    def valen(lado, arriba, abajo):
+        return lejos(lado, "sup", arriba) <= GUIA_PARPADO and lejos(lado, "inf", abajo) <= GUIA_PARPADO
+
+    salida = {}
+    for lado, (arriba, abajo, esquinas) in sorted(ojos_mapa.items()):
+        if valen(lado, arriba, abajo):
+            salida[lado] = (list(arriba), list(abajo), list(esquinas or []), "mapa")
+    for lado, (arriba, abajo, esquinas) in sorted(ojos_mapa.items()):
+        if lado in salida:
+            continue
+        otro = salida.get("R" if lado == "L" else "L")
+        espejo = [en_espejo(P, parte, tol_espejo) for parte in otro[:3]] if otro and otro[3] == "mapa" else [None]
+        if all(e is not None for e in espejo) and valen(lado, espejo[0], espejo[1]):
+            salida[lado] = tuple(e.tolist() for e in espejo) + ("espejo",)
+        else:
+            salida[lado] = ([], [], list(esquinas or []), "lejos de la guía")
+    return salida
+
+
+def despegado_parpado(P, borde, centro, M, base_reposo):
+    """Lo que se separa del ojo cada vértice ``borde`` (del borde de los párpados) en la pose más que en reposo, en el
+    espacio del ojo en reposo: ``e - base_reposo`` con ``e = |M⁻¹ · (P - centro)|`` (``centro`` y ``M``, la parte
+    lineal de la deformación del ojo: ``deformacion_ojo``), pasado al mundo (por ``|P - centro| / e``).
+    ``base_reposo``: su distancia al centro del ojo en reposo (o la de la superficie del ojo en su dirección, si en
+    reposo estaba dentro). Positivo: el párpado se aleja del ojo y se abre un hueco hacia la cuenca; negativo: se
+    acerca o se mete (eso lo mide la penetración). No cuenta que el párpado deslice por encima del ojo (que gire
+    alrededor de su centro), ni que el ojo gire, se escale con el párpado o se estire con «estirar» (ni que la córnea
+    se vaya de debajo del párpado al mirar a un lado)."""
+    borde = np.asarray(borde, dtype=np.int64)
+    if not len(borde):
+        return np.zeros(0)
+    v = P[borde] - np.asarray(centro, dtype=float)[None, :]
+    rho = np.linalg.norm(v, axis=1)
+    try:
+        e = np.linalg.norm(np.linalg.solve(np.asarray(M, dtype=float), v.T).T, axis=1)
+    except np.linalg.LinAlgError:
+        e = rho
+    escala = np.where(e > 1e-12, rho / np.maximum(e, 1e-300), 1.0)
+    return (e - np.asarray(base_reposo, dtype=float)) * escala
+
+
+# --- labios con la boca cerrada ------------------------------------------------------------------------
+
+# Lo que abre la boca a propósito: con algo de esto no se mide la rendija entre los labios. (control.canal, signo,
+# reposo, margen): abre si signo · (valor - reposo) > margen. La mandíbula, si baja más de 0,05; «cerrar_labios»,
+# si no está entero.
+ABREN_BOCA = (
+    ("C_mandibula_CTRL.translateY", -1.0, 0.0, 0.05),
+    ("C_labio_sup_CTRL.translateY", 1.0, 0.0, 1e-6), ("C_labio_inf_CTRL.translateY", -1.0, 0.0, 1e-6),
+    ("C_labio_sup_CTRL.translateZ", 1.0, 0.0, 1e-6), ("C_labio_inf_CTRL.translateZ", 1.0, 0.0, 1e-6),
+    ("L_labio_sup_CTRL.translateY", 1.0, 0.0, 1e-6), ("R_labio_sup_CTRL.translateY", 1.0, 0.0, 1e-6),
+    ("L_labio_inf_CTRL.translateY", -1.0, 0.0, 1e-6), ("R_labio_inf_CTRL.translateY", -1.0, 0.0, 1e-6),
+    ("C_boca_CTRL.vis_A", 1.0, 0.0, 1e-6), ("C_boca_CTRL.vis_E", 1.0, 0.0, 1e-6),
+    ("C_boca_CTRL.vis_O", 1.0, 0.0, 1e-6), ("C_boca_CTRL.vis_F", 1.0, 0.0, 1e-6),
+    ("C_boca_CTRL.pegajosos", 1.0, 0.0, 1e-6), ("C_boca_CTRL.cerrar_labios", -1.0, 1.0, 1e-6),
+    ("C_retoque_labio_sup_CTRL.translateY", 1.0, 0.0, 1e-6), ("L_retoque_labio_sup_CTRL.translateY", 1.0, 0.0, 1e-6),
+    ("R_retoque_labio_sup_CTRL.translateY", 1.0, 0.0, 1e-6), ("C_retoque_labio_inf_CTRL.translateY", -1.0, 0.0, 1e-6),
+    ("L_retoque_labio_inf_CTRL.translateY", -1.0, 0.0, 1e-6), ("R_retoque_labio_inf_CTRL.translateY", -1.0, 0.0, 1e-6),
+)
+
+
+def boca_cerrada(valores):
+    """¿Una pose (``{"control.canal": valor}``; lo que no está, en reposo) deja la boca cerrada? Sí salvo que la
+    mandíbula baje más de 0,05 o algún canal o atributo de ``ABREN_BOCA`` abra los labios (fruncir, «M», apretar
+    los labios o la mandíbula cerrando más la dejan cerrada)."""
+    for clave, signo, reposo, margen in ABREN_BOCA:
+        v = valores.get(clave)
+        if v is not None and signo * (float(v) - reposo) > margen:
+            return False
+    return True
+
+
+def apertura_labios(P, sup, inf):
+    """Lo abierta que está la boca en cada pareja de los labios (``sup[k]`` del borde del labio de arriba, ``inf[k]`` su
+    pareja en el de abajo, en orden por x): ``(P[sup] - P[inf]) · n`` en X, Y (lo que se ve de frente), con ``n`` la
+    perpendicular a la línea de los labios en la pose (la del borde de arriba y la del de abajo en esa pareja, hacia
+    arriba). Positivo: el de arriba por encima del de abajo; negativo: cruzados. Lo que un labio se desliza sobre el
+    otro (la mandíbula de lado o adelante) no abre la boca."""
+    sup, inf = np.asarray(sup, dtype=np.int64), np.asarray(inf, dtype=np.int64)
+    if not len(sup):
+        return np.zeros(0)
+    if len(sup) < 2:
+        return P[sup, 1] - P[inf, 1]
+    t = np.gradient(P[sup, :2], axis=0) + np.gradient(P[inf, :2], axis=0)
+    n = np.stack([-t[:, 1], t[:, 0]], axis=1)
+    largo = np.linalg.norm(n, axis=1)
+    n = np.where(largo[:, None] > 1e-12, n / np.maximum(largo, 1e-300)[:, None], np.array([0.0, 1.0]))
+    n = np.where(n[:, 1:2] < 0.0, -n, n)
+    return ((P[sup, :2] - P[inf, :2]) * n).sum(1)
+
+
+def rendija(P, sup, inf, abierta_reposo):
+    """La rendija entre los labios en la pose: lo que se abre cada pareja (``apertura_labios``) más allá de lo abierta
+    que estaba en reposo (``abierta_reposo``; si en reposo se cruzaban, desde 0: abrirse hasta tocarse no es rendija).
+    Positivo: se abre una rendija; negativo: se aprietan o se cruzan."""
+    if not len(sup):
+        return np.zeros(0)
+    return apertura_labios(P, sup, inf) - np.maximum(np.asarray(abierta_reposo, dtype=float), 0.0)
+
+
+def largo_abierto(g, tramo, umbral):
+    """Largo del borde que se abre más de ``umbral``: la suma de los tramos (``tramo[k]``, entre las parejas ``k`` y
+    ``k + 1`` en orden por x) con la media de sus dos parejas (``g``, ``rendija``) por encima."""
+    g = np.asarray(g, dtype=float)
+    if len(g) < 2:
+        return 0.0
+    medio = (g[1:] + g[:-1]) / 2.0
+    return float(np.asarray(tramo, dtype=float)[medio > umbral].sum())
+
+
+def z_delante(P, T, q, bloque=256):
+    """Z de lo más adelantado (lo que se ve de frente, desde +Z) de los triángulos ``T`` de los puntos ``P`` en cada
+    punto ``q`` (x, y); -inf donde no hay nada."""
+    q = np.asarray(q, dtype=float)
+    salida = np.full(len(q), -np.inf)
+    if not len(T) or not len(q):
+        return salida
+    a, b, c = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+    xmin = np.minimum(np.minimum(a[:, 0], b[:, 0]), c[:, 0])
+    xmax = np.maximum(np.maximum(a[:, 0], b[:, 0]), c[:, 0])
+    ymin = np.minimum(np.minimum(a[:, 1], b[:, 1]), c[:, 1])
+    ymax = np.maximum(np.maximum(a[:, 1], b[:, 1]), c[:, 1])
+    e0, e1 = b - a, c - a
+    den = e0[:, 0] * e1[:, 1] - e1[:, 0] * e0[:, 1]
+    plano = np.abs(den) > 1e-18
+    den = np.where(plano, den, 1.0)
+    orden = np.lexsort((q[:, 0], q[:, 1]))
+    for k in range(0, len(q), bloque):
+        idx = orden[k:k + bloque]
+        qq = q[idx]
+        util = np.nonzero(plano & (xmax >= qq[:, 0].min()) & (xmin <= qq[:, 0].max()) & (ymax >= qq[:, 1].min())
+                          & (ymin <= qq[:, 1].max()))[0]
+        if not len(util):
+            continue
+        dx = qq[:, None, 0] - a[None, util, 0]
+        dy = qq[:, None, 1] - a[None, util, 1]
+        s = (dx * e1[None, util, 1] - e1[None, util, 0] * dy) / den[None, util]
+        t = (e0[None, util, 0] * dy - dx * e0[None, util, 1]) / den[None, util]
+        dentro = (s >= -1e-9) & (t >= -1e-9) & (s + t <= 1.0 + 1e-9)
+        z = a[None, util, 2] + s * e0[None, util, 2] + t * e1[None, util, 2]
+        salida[idx] = np.where(dentro, z, -np.inf).max(1)
+    return salida
+
+
+def z_rejilla(P, T, rejilla):
+    """Como ``z_delante`` en los centros de una rejilla regular (``rejilla``: ``(x0, x1, nx, y0, y1, ny)``, los puntos
+    de ``np.meshgrid(linspace(x0, x1, nx), linspace(y0, y1, ny))`` en fila): cada triángulo se mira solo en las celdas
+    de su caja. Devuelve un vector de ``nx · ny`` (fila a fila, como ``ravel``)."""
+    x0, x1, nx, y0, y1, ny = rejilla
+    salida = np.full(nx * ny, -np.inf)
+    if not len(T):
+        return salida
+    dx, dy = (x1 - x0) / max(nx - 1, 1), (y1 - y0) / max(ny - 1, 1)
+    a, b, c = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+    i0 = np.ceil((np.minimum(np.minimum(a[:, 0], b[:, 0]), c[:, 0]) - x0) / dx - 1e-9).astype(np.int64)
+    i1 = np.floor((np.maximum(np.maximum(a[:, 0], b[:, 0]), c[:, 0]) - x0) / dx + 1e-9).astype(np.int64)
+    j0 = np.ceil((np.minimum(np.minimum(a[:, 1], b[:, 1]), c[:, 1]) - y0) / dy - 1e-9).astype(np.int64)
+    j1 = np.floor((np.maximum(np.maximum(a[:, 1], b[:, 1]), c[:, 1]) - y0) / dy + 1e-9).astype(np.int64)
+    i0, i1 = np.maximum(i0, 0), np.minimum(i1, nx - 1)
+    j0, j1 = np.maximum(j0, 0), np.minimum(j1, ny - 1)
+    ancho, alto = i1 - i0 + 1, j1 - j0 + 1
+    e0, e1 = b - a, c - a
+    den = e0[:, 0] * e1[:, 1] - e1[:, 0] * e0[:, 1]
+    util = np.nonzero((ancho > 0) & (alto > 0) & (np.abs(den) > 1e-18))[0]
+    if not len(util):
+        return salida
+    cuantas = ancho[util] * alto[util]
+    tri = np.repeat(util, cuantas)
+    local = np.arange(int(cuantas.sum())) - np.repeat(np.cumsum(cuantas) - cuantas, cuantas)
+    ci = i0[tri] + local % ancho[tri]
+    cj = j0[tri] + local // ancho[tri]
+    qx, qy = x0 + ci * dx - a[tri, 0], y0 + cj * dy - a[tri, 1]
+    s = (qx * e1[tri, 1] - e1[tri, 0] * qy) / den[tri]
+    t = (e0[tri, 0] * qy - qx * e0[tri, 1]) / den[tri]
+    dentro = (s >= -1e-9) & (t >= -1e-9) & (s + t <= 1.0 + 1e-9)
+    z = a[tri, 2] + s * e0[tri, 2] + t * e1[tri, 2]
+    np.maximum.at(salida, (cj * nx + ci)[dentro], z[dentro])
+    return salida
+
+
+def dientes_delante(P, T_cab, dientes, T_dientes, q):
+    """Máscara de los puntos ``q`` (x, y; o una rejilla, ``z_rejilla``) donde lo primero que se ve de frente es un
+    diente (triángulos ``T_dientes`` de ``dientes``) y no la cabeza (triángulos ``T_cab`` de ``P``, también la boca por
+    dentro)."""
+    z = z_rejilla if isinstance(q, tuple) else z_delante
+    zc = z(P, T_cab, q)
+    zd = z(dientes, T_dientes, q)
+    return np.isfinite(zd) & (zd > zc)
+
+
+# --- accesorios -------------------------------------------------------------------------------------------
+
+def punto_mas_cercano(p, a, b, c):
+    """El punto del triángulo (``a``, ``b``, ``c``) más cercano a ``p``, para N puntos y N triángulos a la vez (N×3;
+    Ericson, «Real-Time Collision Detection», 5.1.5)."""
+    p, a, b, c = (np.asarray(x, dtype=float) for x in (p, a, b, c))
+
+    def punto(x, y):
+        return (x * y).sum(1)
+
+    def div(x, y):
+        return x / np.where(np.abs(y) > 1e-300, y, 1.0)
+
+    ab, ac, ap = b - a, c - a, p - a
+    d1, d2 = punto(ab, ap), punto(ac, ap)
+    bp = p - b
+    d3, d4 = punto(ab, bp), punto(ac, bp)
+    cp = p - c
+    d5, d6 = punto(ab, cp), punto(ac, cp)
+    va = d3 * d6 - d5 * d4
+    vb = d5 * d2 - d1 * d6
+    vc = d1 * d4 - d3 * d2
+    total = va + vb + vc
+    v, w = div(vb, total), div(vc, total)
+    q = a + ab * v[:, None] + ac * w[:, None]                     # dentro del triángulo
+    zona = (va <= 0) & (d4 - d3 >= 0) & (d5 - d6 >= 0)            # arista bc
+    t = div(d4 - d3, (d4 - d3) + (d5 - d6))
+    q[zona] = (b + (c - b) * t[:, None])[zona]
+    zona = (vb <= 0) & (d2 >= 0) & (d6 <= 0)                      # arista ac
+    t = div(d2, d2 - d6)
+    q[zona] = (a + ac * t[:, None])[zona]
+    zona = (d6 >= 0) & (d5 <= d6)                                 # vértice c
+    q[zona] = c[zona]
+    zona = (vc <= 0) & (d1 >= 0) & (d3 <= 0)                      # arista ab
+    t = div(d1, d1 - d3)
+    q[zona] = (a + ab * t[:, None])[zona]
+    zona = (d3 >= 0) & (d4 <= d3)                                 # vértice b
+    q[zona] = b[zona]
+    zona = (d1 <= 0) & (d2 <= 0)                                  # vértice a
+    q[zona] = a[zona]
+    return q
+
+
+def triangulos_cercanos(puntos, P, T, k=32, bloque=256):
+    """Los ``k`` triángulos (``T`` de ``P``) con el centro más cerca de cada punto: matriz puntos × k de índices de
+    ``T`` (menos si no hay tantos)."""
+    puntos = np.asarray(puntos, dtype=float)
+    centros = P[T].mean(1)
+    k = min(k, len(T))
+    salida = np.zeros((len(puntos), k), dtype=np.int64)
+    for i in range(0, len(puntos), bloque):
+        d2 = ((puntos[i:i + bloque, None, :] - centros[None, :, :]) ** 2).sum(-1)
+        salida[i:i + bloque] = np.argpartition(d2, k - 1, axis=1)[:, :k] if k < len(T) else np.argsort(d2, axis=1)
+    return salida
+
+
+def anclas_piel(puntos, P, T, cercanos):
+    """El punto de la piel más cercano a cada punto (``puntos[i]``), buscando en sus triángulos ``cercanos[i]``
+    (``triangulos_cercanos``) de ``T`` (puntos ``P``): ``(triangulo, baricentricas, distancia con signo)``, con
+    ``triangulo`` la fila de ``T`` y ``baricentricas`` (N×3) el punto dentro de él (sirven para llevar ese mismo punto
+    de la piel a otra pose: ``punto_anclado``). La distancia es positiva por fuera, hacia donde mira la normal del
+    triángulo."""
+    puntos = np.asarray(puntos, dtype=float)
+    n, k = cercanos.shape
+    if not n or not k:
+        return np.zeros(n, dtype=np.int64), np.zeros((n, 3)), np.zeros(n)
+    tri = T[cercanos.reshape(-1)]
+    a, b, c = P[tri[:, 0]], P[tri[:, 1]], P[tri[:, 2]]
+    pp = np.repeat(puntos, k, axis=0)
+    q = punto_mas_cercano(pp, a, b, c)
+    d = np.linalg.norm(pp - q, axis=1).reshape(n, k)
+    mejor = d.argmin(1)
+    fila = np.arange(n) * k + mejor
+    a, b, c, q = a[fila], b[fila], c[fila], q[fila]
+    normal = np.cross(b - a, c - a)
+    signo = np.where(((puntos - q) * normal).sum(1) < 0.0, -1.0, 1.0)
+    v0, v1, v2 = b - a, c - a, q - a
+    d00, d01, d11 = (v0 * v0).sum(1), (v0 * v1).sum(1), (v1 * v1).sum(1)
+    d20, d21 = (v2 * v0).sum(1), (v2 * v1).sum(1)
+    den = d00 * d11 - d01 * d01
+    bien = np.abs(den) > 1e-300
+    den = np.where(bien, den, 1.0)
+    bv = np.where(bien, (d11 * d20 - d01 * d21) / den, 1.0 / 3.0)
+    bw = np.where(bien, (d00 * d21 - d01 * d20) / den, 1.0 / 3.0)
+    bar = np.stack([1.0 - bv - bw, bv, bw], axis=1)
+    return cercanos[np.arange(n), mejor], bar, signo * d[np.arange(n), mejor]
+
+
+def punto_anclado(P, T, triangulo, baricentricas):
+    """Los puntos de la piel (``T`` de ``P``) que dicen ``triangulo`` y ``baricentricas`` (``anclas_piel``)."""
+    tri = T[np.asarray(triangulo, dtype=np.int64)]
+    return (P[tri] * np.asarray(baricentricas, dtype=float)[:, :, None]).sum(1)
+
+
+def relativa_ancla(puntos, P, T, triangulo, baricentricas):
+    """Dónde está cada punto respecto a su ancla en la piel (``punto_anclado``: el punto de la piel que en reposo era
+    el más cercano, llevado con la piel), en los ejes de su triángulo (``(a lo largo de su primera arista, a lo ancho,
+    por su normal)``): N×3. Si el punto va con la piel (gira, se mueve y se estira con ella), no cambia de reposo a la
+    pose; si la piel resbala por debajo, se separa o se mete, sí. La tercera es la distancia con signo (por fuera,
+    hacia donde mira la normal)."""
+    puntos = np.asarray(puntos, dtype=float)
+    tri = T[np.asarray(triangulo, dtype=np.int64)]
+    a, b, c = P[tri[:, 0]], P[tri[:, 1]], P[tri[:, 2]]
+    q = punto_anclado(P, T, triangulo, baricentricas)
+    e1, normal = b - a, np.cross(b - a, c - a)
+    l1, ln = np.linalg.norm(e1, axis=1), np.linalg.norm(normal, axis=1)
+    bien = (l1 > 1e-300) & (ln > 1e-300)
+    e1 = np.where(bien[:, None], e1 / np.where(bien, l1, 1.0)[:, None], np.array([1.0, 0.0, 0.0]))
+    n = np.where(bien[:, None], normal / np.where(bien, ln, 1.0)[:, None], np.array([0.0, 0.0, 1.0]))
+    e2 = np.cross(n, e1)
+    r = puntos - q
+    return np.stack([(r * e1).sum(1), (r * e2).sum(1), (r * n).sum(1)], axis=1)
+
+
+def distancia_piel(puntos, P, T, cercanos):
+    """Distancia con signo de cada punto (``puntos[i]``) a la piel (triángulos ``T`` de los puntos ``P``), buscando en
+    sus triángulos ``cercanos[i]`` (``triangulos_cercanos`` en reposo; la piel y el accesorio se mueven juntos, así que
+    siguen siendo los suyos). Positiva por fuera, hacia donde mira la normal del triángulo más cercano."""
+    return anclas_piel(puntos, P, T, cercanos)[2]
+
+
+def muestras_accesorio(A, P, en_piel, D, raices=300, resto=200, bloque=512):
+    """Los vértices de un accesorio (puntos ``A``) que se miden en cada pose: los ``raices`` más cerca de la piel (los
+    vértices ``en_piel`` de ``P``; las raíces del pelo o de las pestañas) y ``resto`` repartidos entre los demás (las
+    puntas). Si son pocos, todos."""
+    A = np.asarray(A, dtype=float)
+    if len(A) <= raices + resto:
+        return np.arange(len(A), dtype=np.int64)
+    paso = max(len(A) // 6000, 1)
+    mirar = np.arange(0, len(A), paso)
+    piel = P[np.asarray(en_piel, dtype=bool)]
+    caja = ((piel >= A.min(0) - 0.3 * D) & (piel <= A.max(0) + 0.3 * D)).all(1)
+    piel = piel[caja] if caja.any() else piel
+    cerca = np.empty(len(mirar))
+    for i in range(0, len(mirar), bloque):
+        q = A[mirar[i:i + bloque]]
+        cerca[i:i + bloque] = np.sqrt(((q[:, None, :] - piel[None, :, :]) ** 2).sum(-1).min(1))
+    orden = mirar[np.argsort(cerca, kind="stable")]
+    elegidos = orden[:raices]
+    demas = np.setdiff1d(np.arange(len(A)), elegidos)
+    if len(demas):
+        elegidos = np.concatenate([elegidos, demas[np.linspace(0, len(demas) - 1, min(resto, len(demas))).astype(
+            np.int64)]])
+    return np.unique(elegidos)
+
+
 # --- pesos (sin Maya) ------------------------------------------------------------------------------
 
 def gradientes_pesos(W, R, aristas, D):
@@ -734,9 +1363,15 @@ class Escena(object):
         self.Av0 = areas_vertices(self.A0, self.topo)
         self.ref = largo_medio(self.R, self.topo)
         self.prep_picos = preparar_picos(self.R, self.topo, self.ref)
-        self.ojos = {}           # lado -> {"candidatos", "T", "radio", "hondura_reposo"}
+        self.ojos = {}           # lado -> {"candidatos", "T", "radio", "hondura_reposo", "frac_reposo"}
         self.dientes = None      # {"candidatos", "T", "hondura_reposo"}
         self.labios = None       # (sup, inf, cruce en reposo)
+        self.parpados = {}       # lado -> {"borde", "n_arriba", "base_reposo"} (necesita el ojo en ``ojos``)
+        self.bordes_parpado = {}  # lado -> de dónde sale el borde de sus párpados (``bordes_parpados``)
+        self.rendija = None      # {"sup", "inf", "d0", "tramo", "x"} y, con dientes, la rejilla de frente
+        self.accesorios = []     # [{"nombre", "muestras", "cercanos", "ancla", "bar", "s0", "cerca", "raiz", ...}]
+        self.T_piel = None       # triángulos de la piel (para los accesorios)
+        self.accesorios_medidos = True  # False: el FaceRig de la escena no une accesorios (no se miden)
         self._mascaras()
 
     def poner_regiones(self, region_v):
@@ -765,6 +1400,7 @@ class Escena(object):
         otra.ref = largo_medio(otra.R, self.topo)
         otra.prep_picos = preparar_picos(otra.R, self.topo, otra.ref)
         otra.ojos, otra.dientes, otra.labios = {}, None, None
+        otra.parpados, otra.rendija, otra.accesorios = {}, None, []
         return otra
 
     def area_cara(self):
@@ -772,11 +1408,14 @@ class Escena(object):
         return max(float(self.A0[caras].sum()), 1e-12)
 
 
-def medir_pose(esc, P, ojos=None, dientes=None, n_peores=N_PEORES):
+def medir_pose(esc, P, ojos=None, dientes=None, n_peores=N_PEORES, cerrada=None, accesorios=None):
     """Todas las medidas de una pose (``P``: puntos de la cabeza en el mundo, en el orden de la malla).
 
-    ``ojos``: ``{lado: (centro, puntos del ojo)}`` en la pose; ``dientes``: puntos de los dientes en la pose (o
-    None). Devuelve un diccionario con las medidas (ver el principio), sus peores elementos y la nota. Las medidas
+    ``ojos``: ``{lado: (centro, puntos del ojo[, M])}`` en la pose (el centro del ojo deformado y la parte lineal de
+    su deformación: ``deformacion_ojo``; sin ``M``, se calcula con el ojo de reposo si se tiene);
+    ``dientes``: puntos de los dientes en la pose (o None); ``cerrada``: si la pose deja la boca cerrada
+    (``boca_cerrada``; None: no se mide la rendija entre los labios); ``accesorios``: ``{nombre: puntos}`` en la
+    pose. Devuelve un diccionario con las medidas (ver el principio), sus peores elementos y la nota. Las medidas
     principales y la nota no cuentan la región «interior» (la boca y las cuencas por dentro, si el modelo las
     tiene), que sale aparte en ``regiones``."""
     topo, R, D = esc.topo, esc.R, esc.D
@@ -848,11 +1487,13 @@ def medir_pose(esc, P, ojos=None, dientes=None, n_peores=N_PEORES):
     for lado, datos in sorted(esc.ojos.items()):
         if not ojos or lado not in ojos:
             continue
-        centro, V = ojos[lado]
+        centro, V = ojos[lado][:2]
         cand = datos["candidatos"]
         radio_max = float(np.linalg.norm(V - np.asarray(centro)[None, :], axis=1).max()) * 1.001
-        h = hondura_ojo(P, cand, centro, V, datos["T"], radio_max)
-        nueva = h - np.maximum(datos["hondura_reposo"], 0.0)
+        if datos.get("frac_reposo") is None:  # lo de reposo solo en largo (escenas de antes, a mano)
+            nueva = hondura_ojo(P, cand, centro, V, datos["T"], radio_max) - np.maximum(datos["hondura_reposo"], 0.0)
+        else:
+            nueva = hondura_ojo_nueva(P, cand, centro, V, datos["T"], radio_max, datos["frac_reposo"])
         malas = nueva > TOL_OJO * datos["radio"]
         pen["ojo_" + lado] = _penetracion(esc, cand, nueva, malas, n_peores, radio=datos["radio"])
     if pen:
@@ -872,6 +1513,29 @@ def medir_pose(esc, P, ojos=None, dientes=None, n_peores=N_PEORES):
         pen["labios"] = _penetracion(esc, sup, nueva, malas, n_peores)
         hondo["labios"] = pen["labios"]["max_D"]
     salida["penetracion"] = pen
+
+    # párpados despegados del ojo, rendija entre los labios con la boca cerrada y accesorios
+    despegado = {}
+    for lado, datos in sorted(esc.parpados.items()):
+        if not ojos or lado not in ojos or lado not in esc.ojos:
+            continue
+        centro, V = ojos[lado][:2]
+        if len(ojos[lado]) > 2:
+            M = ojos[lado][2]
+        elif "V0" in esc.ojos[lado]:
+            M = deformacion_ojo(esc.ojos[lado]["V0"], V, esc.ojos[lado]["c0"])[1]
+        else:
+            M = np.eye(3)
+        d = despegado_parpado(P, datos["borde"], centro, M, datos["base_reposo"])
+        abierto = ojo_abierto(P, datos["borde"], datos["n_arriba"], centro, OJO_ABIERTO)
+        despegado[lado] = _despegado(esc, datos, np.where(abierto, d, 0.0), n_peores)
+        despegado[lado]["cerrado"] = int((~abierto).sum())
+    salida["parpado_despegado"] = despegado
+    if esc.rendija is not None and cerrada is not None:
+        salida["rendija_labios"] = _rendija(esc, P, dientes, cerrada, n_peores)
+    if esc.accesorios and accesorios is not None:
+        salida["accesorios"] = {a["nombre"]: _accesorio(esc, a, P, accesorios[a["nombre"]], n_peores)
+                                for a in esc.accesorios if a["nombre"] in accesorios}
 
     # área y desplazamiento por región (aquí sí, todas las regiones, también el interior)
     A1 = areas_caras(N1)
@@ -901,10 +1565,92 @@ def medir_pose(esc, P, ojos=None, dientes=None, n_peores=N_PEORES):
     nota = 10.0 * pct_vuelta + 5.0 * pct_doblez + 2.0 * pct_pico + 1.0 * pct_estirada
     for valor in hondo.values():
         nota += min(100.0 * (valor or 0.0), 10.0)
-    salida["nota"] = _r(nota)
+    salida["nota_v2"] = _r(nota)
+    salida["nota"] = _r(nota + sum(_terminos_nuevos(salida).values()))
     salida["_vectores"] = {"r": np.where(esc.cuenta_e, r, 1.0), "picos": pk_c, "vuelta": caras_vuelta_c,
                            "desp": desp}
     return salida
+
+
+def _terminos_nuevos(m):
+    """Lo que suman a la nota (sobre ``nota_v2``) el párpado despegado y la rendija entre los labios (ver el
+    principio): ``{"parpado": ..., "rendija": ...}``."""
+    salida = {}
+    desp = [d.get("max_D") or 0.0 for d in (m.get("parpado_despegado") or {}).values()]
+    if desp:
+        salida["parpado"] = min(PESO_DESPEGADO * max(max(desp) - DESPEGADO_INVISIBLE, 0.0), 10.0)
+    r = m.get("rendija_labios") or {}
+    if r.get("cerrada"):
+        salida["rendija"] = min(PESO_RENDIJA * max((r.get("max_D") or 0.0) - RENDIJA_INVISIBLE, 0.0), 10.0) + \
+            min(PESO_DIENTES_VISTOS * (r.get("dientes_area_D2") or 0.0), 5.0)
+    return salida
+
+
+def _despegado(esc, datos, d, n_peores):
+    D = esc.D
+    borde = datos["borde"]
+    pos = np.where(d > 1e-9 * D, d, 0.0)  # sin el ruido de redondeo
+    orden = np.argsort(-d)[:n_peores]
+    return {"max_D": _r(float(pos.max()) / D if len(d) else 0.0),
+            "media_D": _r(float(pos.mean()) / D if len(d) else 0.0),
+            "n": int((d > TOL_DESPEGADO * D).sum()),
+            "peores": [{"v": int(borde[k]), "despegado_D": _r(d[k] / D),
+                        "parpado": "arriba" if k < datos["n_arriba"] else "abajo", "pos": _pos(esc.R[borde[k]])}
+                       for k in orden if d[k] > TOL_DESPEGADO * D]}
+
+
+def _rendija(esc, P, dientes, cerrada, n_peores):
+    if not cerrada:
+        return {"cerrada": False}
+    r, D = esc.rendija, esc.D
+    g = rendija(P, r["sup"], r["inf"], r["abierta_reposo"])
+    k = int(np.argmax(g)) if len(g) else 0
+    separan = np.linalg.norm(P[r["sup"]] - P[r["inf"]], axis=1) - r["d0"] if len(g) else np.zeros(0)
+    salida = {"cerrada": True, "max_D": _r(max(float(g.max()), 0.0) / D if len(g) else 0.0),
+              "x_D": _r(r["x"][k] / D) if len(g) else None,
+              "largo_D": _r(largo_abierto(g, r["tramo"], TOL_RENDIJA * D) / D),
+              "n": int((g > TOL_RENDIJA * D).sum()),
+              "aprieta_D": _r(max(float(-g.min()), 0.0) / D if len(g) else 0.0),
+              "separacion_max_D": _r(max(float(separan.max()), 0.0) / D if len(g) else 0.0),
+              "peores": [{"v": int(r["sup"][j]), "pareja": int(r["inf"][j]), "rendija_D": _r(g[j] / D),
+                          "pos": _pos(esc.R[r["sup"][j]])} for j in np.argsort(-g)[:n_peores]
+                         if g[j] > TOL_RENDIJA * D]}
+    vistos = np.zeros(0, dtype=bool)
+    if r.get("T_dientes") is not None and dientes is not None:
+        vistos = dientes_delante(P, r["T_cab"], dientes, r["T_dientes"], r["q"]) & ~r["vistos_reposo"]
+        columnas = np.unique(np.nonzero(vistos)[0] % r["nx"])
+        salida["dientes_area_D2"] = _r(float(vistos.sum()) * r["area_celda"])
+        salida["dientes_ancho_D"] = _r(len(columnas) * r["ancho_celda"])
+    salida["dientes_px"] = int(vistos.sum())
+    salida["dientes_visibles"] = bool(vistos.any())
+    return salida
+
+
+def _accesorio(esc, a, P, A, n_peores):
+    D = esc.D
+    A = np.asarray(A, dtype=float)
+    m = a["muestras"]
+    cerca, raiz = a["cerca"], a["raiz"]
+    deriva = np.zeros(len(m))  # lo que se mueve respecto a su ancla, en los ejes de su triángulo
+    ds = np.zeros(len(m))      # lo que se separa (+) o se acerca (-) a la piel por la normal
+    s1 = np.zeros(len(m))
+    if raiz.any():
+        r1 = relativa_ancla(A[m[raiz]], P, esc.T_piel, a["ancla"][raiz], a["bar"][raiz])
+        deriva[raiz] = np.linalg.norm(r1 - a["r0"][raiz], axis=1)
+        ds[raiz] = r1[:, 2] - a["r0"][raiz][:, 2]
+    if cerca.any():
+        s1[cerca] = distancia_piel(A[m[cerca]], P, esc.T_piel, a["cercanos"][cerca])
+    cruzan = cerca & (a["s0"] >= 0.0) & (s1 < -TOL_ACCESORIO * D)
+    vuelta = giros(a["N0"], normales_caras(A, a["malla"]), a["indices"]) > GIRO_VUELTA
+    orden = np.argsort(-deriva)[:n_peores]
+    return {"deriva_D": _r(float(deriva.max()) / D if len(deriva) else 0.0),
+            "separa_D": _r(max(float(ds.max()), 0.0) / D if len(ds) else 0.0),
+            "acerca_D": _r(max(float(-ds.min()), 0.0) / D if len(ds) else 0.0),
+            "n": int((deriva > TOL_ACCESORIO * D).sum()), "cruzan": int(cruzan.sum()),
+            "vueltas": int(vuelta.sum()),
+            "peores": [{"v": int(m[k]), "deriva_D": _r(deriva[k] / D), "normal_D": _r(ds[k] / D),
+                        "distancia_reposo_D": _r(a["s0"][k] / D), "pos": _pos(a["A0"][m[k]])}
+                       for k in orden if deriva[k] > TOL_ACCESORIO * D]}
 
 
 def _centro_cara(esc, f):
@@ -980,6 +1726,13 @@ CLAVES_RESUMEN = (
     ("pen_dientes_D", lambda m: m["penetracion"].get("dientes", {}).get("max_D", 0.0)),
     ("cruce_labios_D", lambda m: m["penetracion"].get("labios", {}).get("max_D", 0.0)),
     ("area_pct_abs", lambda m: abs(m["area_pct"] or 0.0)),
+    ("nota_v2", lambda m: m.get("nota_v2", m["nota"])),
+    ("parpado_despegado_D", lambda m: max([d.get("max_D") or 0.0 for d in m.get("parpado_despegado", {}).values()]
+                                          or [0.0])),
+    ("rendija_labios_D", lambda m: (m.get("rendija_labios") or {}).get("max_D") or 0.0),
+    ("dientes_vistos_D2", lambda m: (m.get("rendija_labios") or {}).get("dientes_area_D2") or 0.0),
+    ("acc_deriva_D", lambda m: max([a.get("deriva_D") or 0.0 for a in m.get("accesorios", {}).values()] or [0.0])),
+    ("acc_vueltas", lambda m: sum(a.get("vueltas") or 0 for a in m.get("accesorios", {}).values())),
 )
 
 
@@ -993,7 +1746,18 @@ def resumir(medidas, n=5):
     salida["nota"] = _r(sum(notas) / max(len(notas), 1))
     salida["nota_max"] = _r(notas[0] if notas else 0.0)
     salida["nota_10_peores"] = _r(sum(notas[:10]) / max(min(len(notas), 10), 1))
+    notas = sorted((m.get("nota_v2", m["nota"]) or 0.0 for m in medidas.values()), reverse=True)
+    salida["nota_v2"] = _r(sum(notas) / max(len(notas), 1))
+    salida["nota_v2_max"] = _r(notas[0] if notas else 0.0)
+    salida["nota_v2_10_peores"] = _r(sum(notas[:10]) / max(min(len(notas), 10), 1))
     salida["poses"] = len(medidas)
+    # lo nuevo: cuántas poses lo tienen y lo peor
+    cerradas = [m["rendija_labios"] for m in medidas.values() if (m.get("rendija_labios") or {}).get("cerrada")]
+    salida["boca_cerrada"] = {"poses": len(cerradas),
+                              "con_rendija": sum(1 for r in cerradas if (r.get("max_D") or 0.0) > TOL_RENDIJA),
+                              "con_dientes_vistos": sum(1 for r in cerradas if r.get("dientes_visibles"))}
+    salida["parpado_despegado"] = {"poses": sum(1 for m in medidas.values() if any(
+        (d.get("max_D") or 0.0) > TOL_DESPEGADO for d in m.get("parpado_despegado", {}).values()))}
     return salida
 
 
@@ -1099,7 +1863,8 @@ def leer_escena(c, cmds, om):
     esc.pos = pos
     esc.med = med
     esc.fn = fn
-    # ojos: piel cerca de cada ojo, triángulos del ojo y cuánto se mete ya en reposo
+    # ojos: piel cerca de cada ojo, triángulos del ojo y cuánto se mete ya en reposo (en largo y en proporción). El
+    # centro en reposo es el joint del ojo; en cada pose, adonde lo lleva la deformación del ojo (``centro_afin``)
     esc.fn_ojos = {}
     for lado, (o, centro, radio) in ojos.items():
         joint = nombres.joint(lado, "ojo")
@@ -1113,8 +1878,26 @@ def leer_escena(c, cmds, om):
         V0 = _puntos(fo, om)
         radio_max = float(np.linalg.norm(V0 - c0[None, :], axis=1).max()) * 1.001
         h0 = hondura_ojo(R, cand, c0, V0, T, radio_max)
-        esc.ojos[lado] = {"candidatos": cand, "T": T, "radio": radio, "hondura_reposo": h0}
+        esc.ojos[lado] = {"candidatos": cand, "T": T, "radio": radio, "hondura_reposo": h0,
+                          "frac_reposo": fraccion_ojo(R, cand, c0, V0, T, radio_max), "c0": c0, "V0": V0}
         esc.fn_ojos[lado] = (fo, joint if cmds.objExists(joint) else None, c0)
+    # el borde de los párpados (sin las esquinas) que en reposo tiene el ojo detrás: el del mapa si pasa por las guías
+    # de los párpados; si no, el del otro ojo en espejo (``bordes_parpados``)
+    esc.bordes_parpado = {}
+    if mapa is not None:
+        de_ojos = {lado: b for lado, b in mapa.ojos.items() if lado in esc.ojos}
+        radios = {lado: o["radio"] for lado, o in esc.ojos.items()}
+        for lado, (arriba, abajo, esquinas, de_donde) in bordes_parpados(base, de_ojos, pos, radios,
+                                                                        ESPEJO_PARPADO * D).items():
+            esc.bordes_parpado[lado] = de_donde
+            o = esc.ojos[lado]
+            borde = np.array(list(arriba) + list(abajo), dtype=np.int64)
+            rho0, lejos0 = corte_ojo(R, borde, o["c0"], o["V0"], o["T"])
+            ok = np.isfinite(lejos0) & (lejos0 > 1e-12) & lejos_de_las_esquinas(base, borde, esquinas, ESQUINA_OJO)
+            if ok.any():
+                esc.parpados[lado] = {"borde": borde[ok], "n_arriba": int(ok[:len(arriba)].sum()),
+                                      "base_reposo": np.maximum(rho0[ok], lejos0[ok]),
+                                      "fuera_reposo_D": (rho0[ok] - lejos0[ok]) / esc.D}
     # dientes: la piel de delante de los dientes en reposo (un rayo hacia +Z no los corta)
     if esc.fn_dientes:
         V0 = V_dientes
@@ -1137,19 +1920,116 @@ def leer_escena(c, cmds, om):
         inf = np.array(list(abajo), dtype=np.int64)
         if len(sup) and len(inf) >= 2:
             esc.labios = (sup, inf, cruce_labios(R, sup, inf))
+        esc.rendija = preparar_rendija(esc, mapa, R, base, pos, med, m.caras,
+                                       (V_dientes, np.concatenate(T_dientes)) if esc.fn_dientes else None)
     esc.mapa = mapa
+    # accesorios unidos a la cabeza: sus muestras, sus triángulos de la piel cercanos y su distancia en reposo. Un
+    # FaceRig de antes de los accesorios no los une (ni sabe cuáles son): no se miden
+    esc.T_piel = triangulos([m.caras[f] for f in esc.topo.indices])
+    esc.fn_accesorios = {}
+    esc.accesorios_medidos = hasattr(rig_maya, "_accesorios_unidos")
+    try:
+        unidos = rig_maya._accesorios_unidos(datos) if esc.accesorios_medidos else []
+    except Exception:  # noqa: BLE001 - un FaceRig sin accesorios
+        unidos = []
+    for t in unidos:
+        if not malla_maya.es_malla(t):
+            continue
+        fa = om.MFnMesh(malla_maya.dag(malla_maya.forma_de(t)))
+        caras = malla_maya.leer(t, con_uv=False).caras
+        a = preparar_accesorio(t.split("|")[-1], _puntos(fa, om), caras, esc)
+        if a is not None:
+            esc.accesorios.append(a)
+            esc.fn_accesorios[a["nombre"]] = fa
     return esc
 
 
-def leer_pose(esc, cmds, om):
-    """Puntos de la cabeza, de los ojos (con su centro) y de los dientes en la pose actual."""
+def preparar_rendija(esc, mapa, R, base, pos, med, caras, dientes=None, celdas=(240, 120)):
+    """Lo que hace falta para medir la rendija entre los labios (``esc.rendija``; ver el principio): las parejas (cada
+    vértice del borde de arriba, sin las comisuras, con su pareja en el de abajo, ``zonas.Mapa.pareja_labio``, la
+    que usa el rig para los labios pegajosos), su distancia y los tramos del borde en reposo y, con ``dientes``
+    (``(puntos, triángulos)`` en reposo), la rejilla de frente sobre la boca, los triángulos de la cabeza cerca de la
+    boca (también la boca por dentro) y dónde se ven ya los dientes en reposo. None sin parejas."""
+    D = esc.D
+    arriba, _, _ = mapa.boca
+    cx = mapa.media_boca() or 1.0
+    pares = []
+    for u in arriba:
+        if abs(base[u][0]) >= 0.85 * cx:
+            continue
+        w = mapa.pareja_labio(u)
+        if w is not None:
+            pares.append((base[u][0], u, w))
+    if not pares:
+        return None
+    pares.sort()
+    sup = np.array([p[1] for p in pares], dtype=np.int64)
+    inf = np.array([p[2] for p in pares], dtype=np.int64)
+    r = {"sup": sup, "inf": inf, "x": R[sup, 0], "d0": np.linalg.norm(R[sup] - R[inf], axis=1),
+         "abierta_reposo": apertura_labios(R, sup, inf),
+         "tramo": np.linalg.norm(np.diff(R[sup], axis=0), axis=1) if len(sup) > 1 else np.zeros(0),
+         "T_dientes": None}
+    if dientes is not None and len(dientes[1]):
+        V0, T_d = dientes
+        xs = [pos[k][0] for k in ("L_comisura", "R_comisura") if k in pos] or [-cx, cx]
+        x0, x1 = min(xs) - 0.05 * D, max(xs) + 0.05 * D
+        y0, y1 = med["y_boca"] - 0.2 * D, med["y_boca"] + 0.2 * D
+        caja = (R[:, 0] > x0 - 0.3 * D) & (R[:, 0] < x1 + 0.3 * D) & (R[:, 1] > y0 - 0.5 * D) & (R[:, 1] < y1 + 0.5 * D)
+        r.update({"q": (x0, x1, celdas[0], y0, y1, celdas[1]), "nx": celdas[0],
+                  "area_celda": (x1 - x0) / (celdas[0] - 1) * (y1 - y0) / (celdas[1] - 1) / (D * D),
+                  "ancho_celda": (x1 - x0) / (celdas[0] - 1) / D,
+                  "T_cab": triangulos([c for c in caras if all(caja[v] for v in c)]), "T_dientes": T_d})
+        r["vistos_reposo"] = dientes_delante(R, r["T_cab"], V0, T_d, r["q"])
+    return r
+
+
+def preparar_accesorio(nombre, A0, caras, esc, k=32):
+    """Lo que hace falta para medir un accesorio (puntos ``A0`` en reposo, ``caras``) en cada pose: sus muestras
+    (``muestras_accesorio``), los triángulos de la piel cerca de cada una, el punto de la piel más cercano a cada una
+    en reposo (su ancla, ``anclas_piel``) y su distancia, cuáles están cerca de la piel (``cerca``, a menos de
+    ``ACCESORIO_PEGADO``: las que pueden cruzarla) y cuáles son su raíz (``raiz``, a menos de ``ACCESORIO_RAIZ``, o
+    si no hay ninguna tan pegada, las más pegadas: donde se mide la deriva) y las normales de sus caras en reposo.
+    None si no tiene caras."""
+    A0 = np.asarray(A0, dtype=float)
+    if not len(caras) or not len(A0) or esc.T_piel is None or not len(esc.T_piel):
+        return None
+    muestras = muestras_accesorio(A0, esc.R, esc.topo.en_piel, esc.D)
+    cercanos = triangulos_cercanos(A0[muestras], esc.R, esc.T_piel, k)
+    ancla, bar, s0 = anclas_piel(A0[muestras], esc.R, esc.T_piel, cercanos)
+    indices = np.arange(len(caras), dtype=np.int64)
+    malla = types.SimpleNamespace(n_caras=len(caras), grupos=grupos_caras(caras, indices))
+    d0 = np.abs(s0)
+    raiz = d0 < ACCESORIO_RAIZ * esc.D
+    if not raiz.any() and len(d0):  # nada tan pegado (unas gafas, un gorro): lo más pegado que tenga
+        raiz = d0 <= d0.min() + 0.01 * esc.D
+    return {"nombre": nombre, "muestras": muestras, "cercanos": cercanos, "ancla": ancla, "bar": bar, "s0": s0,
+            "r0": relativa_ancla(A0[muestras], esc.R, esc.T_piel, ancla, bar),
+            "cerca": d0 < ACCESORIO_PEGADO * esc.D, "raiz": raiz, "malla": malla, "indices": indices,
+            "N0": normales_caras(A0, malla), "A0": A0, "vertices": int(len(A0))}
+
+
+def leer_pose_completa(esc, cmds, om):
+    """Puntos de la cabeza, de los ojos (``(centro, puntos, M)``: adonde lleva la deformación del ojo el centro de
+    reposo y su parte lineal, ``deformacion_ojo``; el joint no va con el squash de «estirar»), de los dientes y de los
+    accesorios en la pose actual."""
     P = _puntos(esc.fn, om)
     ojos = {}
     for lado, (fo, joint, c0) in esc.fn_ojos.items():
-        centro = np.array(cmds.xform(joint, q=True, ws=True, t=True)) if joint else c0
-        ojos[lado] = (centro, _puntos(fo, om))
+        V = _puntos(fo, om)
+        datos = esc.ojos.get(lado) or {}
+        centro, M = deformacion_ojo(datos["V0"], V, c0) if "V0" in datos else (c0, np.eye(3))
+        ojos[lado] = (centro, V, M)
     dientes = np.concatenate([_puntos(f, om) for f in esc.fn_dientes]) if esc.fn_dientes else None
-    return P, ojos, dientes
+    accesorios = {k: _puntos(f, om) for k, f in getattr(esc, "fn_accesorios", {}).items()}
+    return P, ojos, dientes, accesorios
+
+
+def leer_pose(esc, cmds, om):
+    """Lo de antes de la ronda 3, para los scripts que ya lo usan: puntos de la cabeza, de los ojos (``(centro,
+    puntos)``, con el centro del ojo deformado) y de los dientes en la pose actual (lo demás,
+    ``leer_pose_completa``)."""
+    P, ojos, dientes, _ = leer_pose_completa(esc, cmds, om)
+    return P, {lado: o[:2] for lado, o in ojos.items()}, dientes
 
 
 def _rango_canal(c, cmds, control, canal):
@@ -1184,13 +2064,15 @@ def poses_a_medir(c, cmds, rapido=False):
                     if abs(v - reposo) > 1e-6:
                         salida.append(("{}.{}={}".format(control, canal, _r(v)), "canal", {control + "." + canal: v}))
     mirada = c.rango("C_mirada_CTRL", "translateY") if cmds.objExists("C_mirada_CTRL") else (-1.0, 1.0)
-    for nombre, valores in combinaciones:
+    todas = [(n, v, False) for n, v in combinaciones] + ([] if rapido else [(n, v, True) for n, v in
+                                                                         COMBINACIONES_CARTOON])
+    for nombre, valores, enteras in todas:
         completos = poses.simetrica({k: v for k, v in valores.items() if not isinstance(v, str)})
         for k, v in valores.items():
             if isinstance(v, str):  # la mirada: hasta donde llega el panel
                 completos[k] = mirada[1] if v == "arriba" else mirada[0]
         existen = {k: v for k, v in completos.items() if cmds.objExists(k)}
-        if existen:
+        if existen and (not enteras or len(existen) == len(completos)):
             salida.append(("combo:" + nombre, "combinacion", existen))
     return salida
 
@@ -1216,6 +2098,23 @@ def deshacer(c, cmds, antes):
         cmds.setAttr(attr, v)
 
 
+def _info_parpados(esc):
+    """Por ojo, el borde de los párpados que se mide: cuántos vértices (y del de arriba), lo que están fuera del ojo en
+    reposo (mínimo, mediana y máximo, en D) y de dónde sale (``borde_de``: «mapa», «espejo» o «lejos de la guía», ver
+    ``bordes_parpados``; el último, sin vértices: ese ojo no se mide)."""
+    salida = {}
+    for lado in sorted(set(esc.parpados) | set(esc.bordes_parpado)):
+        p = esc.parpados.get(lado)
+        salida[lado] = {"borde": int(len(p["borde"])) if p else 0, "arriba": p["n_arriba"] if p else 0}
+        if p:
+            salida[lado]["fuera_reposo_D"] = [_r(float(p["fuera_reposo_D"].min())),
+                                              _r(float(np.median(p["fuera_reposo_D"]))),
+                                              _r(float(p["fuera_reposo_D"].max()))]
+        if lado in esc.bordes_parpado:
+            salida[lado]["borde_de"] = esc.bordes_parpado[lado]
+    return salida
+
+
 def medir_escena(ruta, rapido=False, imagenes=None):
     from maya import cmds
     import maya.api.OpenMaya as om
@@ -1232,7 +2131,9 @@ def medir_escena(ruta, rapido=False, imagenes=None):
         raise RuntimeError("la escena no tiene el rig construido: " + ruta)
     esc = leer_escena(c, cmds, om)
     t_leer = time.time() - t0
+    datos = c.datos()
     info = {"escena": ruta, "nombre": os.path.splitext(os.path.basename(ruta))[0], "D": _r(esc.D),
+            "plantilla": datos.get("plantilla"), "medida_version": VERSION,
             "vertices": int(esc.topo.n), "caras_piel": int(len(esc.topo.indices)),
             "regiones": {nombre: int(((esc.topo.region_v == k) & esc.topo.en_piel).sum())
                          for k, nombre in enumerate(REGIONES)},
@@ -1243,7 +2144,17 @@ def medir_escena(ruta, rapido=False, imagenes=None):
                          "detras_en_reposo": esc.dientes["detras_en_reposo"]} if esc.dientes else None),
             "labios": ({"sup": int(len(esc.labios[0])), "inf": int(len(esc.labios[1])),
                         "cruce_reposo_D": _r(max(float(esc.labios[2].max()), 0.0) / esc.D)} if esc.labios else None),
-            "mallas": c.mallas(), "modulos": c.datos().get("modulos")}
+            "parpados": _info_parpados(esc),
+            "rendija": ({"parejas": int(len(esc.rendija["sup"])), "con_dientes": esc.rendija["T_dientes"] is not None,
+                         "dientes_vistos_en_reposo_px": int(esc.rendija["vistos_reposo"].sum())
+                         if esc.rendija["T_dientes"] is not None else 0} if esc.rendija else None),
+            "accesorios": {a["nombre"]: {"vertices": a["vertices"], "muestras": int(len(a["muestras"])),
+                                         "cerca": int(a["cerca"].sum()), "raiz": int(a["raiz"].sum()),
+                                         "caras": int(len(a["indices"])),
+                                         "distancia_reposo_D": [_r(float(a["s0"].min()) / esc.D),
+                                                                _r(float(a["s0"].max()) / esc.D)]}
+                           for a in esc.accesorios} if esc.accesorios_medidos else None,
+            "mallas": c.mallas(), "modulos": datos.get("modulos")}
     # pesos
     if cmds.objExists(nombres.SKIN):
         tabla = rig_maya.leer_pesos(nombres.SKIN, esc.nombre_cabeza)
@@ -1255,6 +2166,7 @@ def medir_escena(ruta, rapido=False, imagenes=None):
     reposo_modelo.pop("_vectores")
     info["reposo_frente_al_modelo"] = reposo_modelo
     # poses
+    from facerig import poses as poses_facerig
     lista = poses_a_medir(c, cmds, rapido)
     medidas, vectores, valores = {}, {}, {}
     t1 = time.time()
@@ -1262,10 +2174,11 @@ def medir_escena(ruta, rapido=False, imagenes=None):
         c.restablecer()
         antes = posar(c, cmds, vals, nombre[5:] if vals is None else None)
         try:
-            P, ojos, dientes = leer_pose(esc, cmds, om)
+            P, ojos, dientes, accesorios = leer_pose_completa(esc, cmds, om)
         finally:
             deshacer(c, cmds, antes)
-        m = medir_pose(esc, P, ojos, dientes)
+        cerrada = boca_cerrada(vals if vals is not None else poses_facerig.INCLUIDAS.get(nombre[5:], {}))
+        m = medir_pose(esc, P, ojos, dientes, cerrada=cerrada, accesorios=accesorios)
         vectores[nombre] = m.pop("_vectores")
         m["tipo"] = tipo
         if vals:
@@ -1280,7 +2193,12 @@ def medir_escena(ruta, rapido=False, imagenes=None):
                                   and (cero["picos"]["max"] or 0.0) < 1e-6 and cero["dobleces"]["n"] == 0
                                   and abs(cero["estiramiento"]["max"] - 1.0) < 1e-6
                                   and abs(cero["estiramiento"]["min"] - 1.0) < 1e-6 and abs(cero["area_pct"]) < 1e-6
-                                  and all(p["n"] == 0 and not p["max_D"] for p in cero["penetracion"].values()))
+                                  and all(p["n"] == 0 and not p["max_D"] for p in cero["penetracion"].values())
+                                  and all(not d["max_D"] for d in cero.get("parpado_despegado", {}).values())
+                                  and not (cero.get("rendija_labios") or {}).get("max_D")
+                                  and not (cero.get("rendija_labios") or {}).get("dientes_px")
+                                  and all(not a["deriva_D"] and not a["vueltas"]
+                                          for a in cero.get("accesorios", {}).values()))
     info["resumen"] = resumir(medidas)
     info["resumen"]["por_tipo"] = {
         tipo: _r(np.mean([m["nota"] or 0.0 for m in medidas.values() if m["tipo"] == tipo]))
@@ -1371,20 +2289,33 @@ def tabla(info, n=12):
     res = info["resumen"]
     lineas.append("== {}  ({} poses, {} s, {} ms por pose)  D = {}".format(
         info["nombre"], res["poses"], info["tiempo_s"]["total"], info["tiempo_s"]["por_pose_ms"], info["D"]))
-    lineas.append("  nota media {} · 10 peores {} · peor {}   por tipo: {}   reposo a cero: {}".format(
-        res["nota"], res["nota_10_peores"], res["nota_max"],
+    lineas.append("  nota media {} (v2 {}) · 10 peores {} · peor {}   por tipo: {}   reposo a cero: {}".format(
+        res["nota"], res.get("nota_v2"), res["nota_10_peores"], res["nota_max"],
         ", ".join("{} {}".format(k, v) for k, v in res["por_tipo"].items()), "sí" if info["reposo_da_cero"] else "NO"))
+    bc = res.get("boca_cerrada") or {}
+    lineas.append("  boca cerrada: {} poses, con rendija (>{} D) {}, con dientes a la vista {} · párpado despegado "
+                  "(>{} D) en {} poses · accesorios: {}".format(
+                      bc.get("poses", 0), TOL_RENDIJA, bc.get("con_rendija", 0), bc.get("con_dientes_vistos", 0),
+                      TOL_DESPEGADO, (res.get("parpado_despegado") or {}).get("poses", 0),
+                      "no se miden (este FaceRig no los une)" if info.get("accesorios") is None
+                      else ", ".join(sorted(info["accesorios"])) or "ninguno"))
     filas = [("pose", "nota", "vuel", "dobl", "picos", "pmax", "r>1.6", "r<.55", "rmax", "ojo%D", "dien%D",
-              "lab%D", "área%")]
+              "lab%D", "desp%D", "rend%D", "dientes", "acc%D", "área%")]
     peores = sorted(info["poses"].items(), key=lambda kv: -(kv[1]["nota"] or 0.0))[:n]
     for nombre, m in peores:
         pen = m["penetracion"]
         ojo = max([v["max_D"] for k, v in pen.items() if k.startswith("ojo")] or [0.0])
+        desp = max([d.get("max_D") or 0.0 for d in m.get("parpado_despegado", {}).values()] or [0.0])
+        rend = m.get("rendija_labios") or {}
+        acc = max([a.get("deriva_D") or 0.0 for a in m.get("accesorios", {}).values()] or [0.0])
         filas.append((nombre[:44], str(m["nota"]), str(m["vueltas"]["n"]), str(m["dobleces"]["n"]),
                       str(m["picos"]["n"]), str(m["picos"]["max"]), str(m["estiramiento"]["n_largas"]),
                       str(m["estiramiento"]["n_cortas"]), str(m["estiramiento"]["max"]),
                       str(_r(100 * (ojo or 0.0), 3)), str(_r(100 * (pen.get("dientes", {}).get("max_D") or 0.0), 3)),
-                      str(_r(100 * (pen.get("labios", {}).get("max_D") or 0.0), 3)), str(m["area_pct"])))
+                      str(_r(100 * (pen.get("labios", {}).get("max_D") or 0.0), 3)), str(_r(100 * desp, 3)),
+                      str(_r(100 * (rend.get("max_D") or 0.0), 3)) if rend.get("cerrada") else "-",
+                      str(rend.get("dientes_px", "-")) if rend.get("cerrada") else "-", str(_r(100 * acc, 3)),
+                      str(m["area_pct"])))
     anchos = [max(len(f[k]) for f in filas) for k in range(len(filas[0]))]
     for f in filas:
         lineas.append("  " + "  ".join(f[k].ljust(anchos[k]) for k in range(len(f))))
@@ -1399,7 +2330,8 @@ def tabla(info, n=12):
         lineas.append("  reposo del rig frente al modelo: nota {} · vueltas {} · picos {} (máx {}) · r máx {} · "
                       "r mín {}".format(rm["nota"], rm["vueltas"]["n"], rm["picos"]["n"], rm["picos"]["max"],
                                         rm["estiramiento"]["max"], rm["estiramiento"]["min"]))
-    for clave in ("vueltas", "picos", "pen_ojo_D", "pen_dientes_D", "cruce_labios_D", "aristas_largas"):
+    for clave in ("vueltas", "picos", "pen_ojo_D", "pen_dientes_D", "cruce_labios_D", "aristas_largas",
+                  "parpado_despegado_D", "rendija_labios_D", "dientes_vistos_D2", "acc_deriva_D", "acc_vueltas"):
         filas_c = res["peores"].get(clave) or []
         if filas_c:
             lineas.append("  peores por {}: {}".format(clave, ", ".join("{} ({})".format(a, b) for a, b in filas_c)))
