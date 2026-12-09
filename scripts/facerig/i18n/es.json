@@ -52,6 +52,7 @@
  "reconocidas": "Reconocidas {n}: {piezas}.",
  "ninguna_reconocida": "No se ha reconocido ninguna pieza. Asigna las mallas a mano.",
  "asignada": "{pieza}: {nombre}.",
+ "aviso_pieza_a_mano": "{pieza}: se queda {nombre}, que asignaste a mano (se ha reconocido {otra}). Para usar lo reconocido, quítala con × y vuelve a reconocer las piezas.",
  "sec_estilo": "Estilo",
  "plantilla": "Plantilla",
  "plantilla_realista": "Realista",
