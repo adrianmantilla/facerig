@@ -7,7 +7,8 @@ La cara se reparte entre cuatro tipos de influencia:
   delante del pivote. Junto a los labios el corte es seco (el labio de abajo va con la mandíbula,
   el de arriba no); hacia las mejillas la transición se abre. La línea acaba en el fondo de la barbilla
   aunque la guía del mentón quede en la punta (barbillas cartoon altas), y con la piel entera el peso se
-  suaviza por ella (sin saltos de un vértice a otro junto a las comisuras), salvo en el corte de los labios.
+  suaviza por ella (sin saltos de un vértice a otro junto a las comisuras), salvo en el corte de los labios
+  (el labio de arriba y el borde del de abajo lejos de las comisuras).
 * ``L/R_parpadoSup_jnt`` y ``L/R_parpadoInf_jnt``: el anillo de piel alrededor del hueco de cada ojo,
   partido en mitad de arriba y mitad de abajo.
 * ``L/R_oreja01_jnt`` y ``L/R_oreja02_jnt`` (si hay orejas): lo que sobresale de la cabeza alrededor de
@@ -154,16 +155,20 @@ def suavizar(valores, grafo, fijos=(), vueltas=VUELTAS_SUAVE, paso=PASO_SUAVE):
     return w
 
 
-def fijos_mandibula(lados, D, hasta=0.9, alcance=0.2):
+def fijos_mandibula(lados, D, hasta=0.9, alcance=0.2, hasta_abajo=0.6):
     """Vértices en los que no se suaviza el peso de la mandíbula, para que el corte entre los labios siga
-    seco: el borde de los dos labios y la piel del labio de arriba a menos de ``alcance`` D de su borde (por la
-    piel), salvo junto a las comisuras (más allá de ``hasta`` · media boca), donde sí se suaviza."""
+    seco: el borde del labio de arriba y su piel a menos de ``alcance`` D del borde (por la piel), salvo junto a
+    las comisuras (más allá de ``hasta`` · media boca), y el borde del de abajo hasta ``hasta_abajo`` medias
+    bocas. Más allá, el borde de abajo se suaviza con la piel de debajo: hacia la comisura la altura empieza a
+    pesar en ``zonas.Lados.abajo`` y, en bocas pequeñas o con pocos vértices, un vértice del borde se quedaba con
+    mucho menos peso que sus vecinos (y la piel se daba la vuelta al mover la mandíbula de lado)."""
     mapa = lados.mapa
     if mapa is None or not mapa.boca:
         return set()
     cx = mapa.media_boca() or lados.cx
     arriba, abajo, _ = mapa.boca
-    fijos = {v for v in list(arriba) + list(abajo) if abs(mapa.puntos[v][0]) < hasta * cx}
+    fijos = {v for v in arriba if abs(mapa.puntos[v][0]) < hasta * cx}
+    fijos.update(v for v in abajo if abs(mapa.puntos[v][0]) < hasta_abajo * cx)
     for i in mapa.piel:
         if abs(mapa.puntos[i][0]) >= hasta * cx:
             continue

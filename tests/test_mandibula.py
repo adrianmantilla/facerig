@@ -109,8 +109,10 @@ class Mandibula(unittest.TestCase):
         cx = mapa.media_boca()
         fijos = pesos.fijos_mandibula(lados, D)
         arriba, abajo, esquinas = mapa.boca
-        for v in list(arriba) + list(abajo):
+        for v in arriba:
             self.assertEqual(v in fijos, abs(m.puntos[v][0]) < 0.9 * cx)
+        for v in abajo:  # el borde de abajo se suaviza antes, hacia la comisura
+            self.assertEqual(v in fijos, abs(m.puntos[v][0]) < 0.6 * cx)
         for v in esquinas:
             self.assertNotIn(v, fijos)
         for i in mapa.piel:
@@ -149,6 +151,10 @@ class Mandibula(unittest.TestCase):
             if abs(m.puntos[v][0]) < 0.6 * cx:
                 self.assertGreater(w[v], 0.95)
         self.assertTrue(all(0.0 <= v <= 1.0 for v in w))
+        # hacia la comisura el borde de abajo va bajando, sin un vértice hundido entre sus vecinos
+        borde = sorted((v for v in abajo if m.puntos[v][0] > 0.5 * cx), key=lambda v: m.puntos[v][0])
+        for a, b in zip(borde, borde[1:]):
+            self.assertLessEqual(w[b], w[a] + 0.02)
 
 
 class Retoque(unittest.TestCase):
