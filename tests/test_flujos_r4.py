@@ -9,6 +9,7 @@
   deformada, con los labios juntos), y aviso si la boca empeora.
 * Volver a guías, mover una guía y construir: lo pintado va encima de los pesos de las guías nuevas; sin mover
   nada, lo mismo que antes.
+* Pesos iniciales: la cara se queda en su pose y, si la comprobación falla, se rehace lo que sale de los pesos.
 
 Sin Maya: lo de Maya hecho a mano.
 """
@@ -619,6 +620,34 @@ class PesosDelRespaldo(unittest.TestCase):
         for respaldo, falta in (({"pesos": guardados}, False), ({"pesos": guardados, "guias": self.GUIAS}, True)):
             salida, _ = self._pesos(respaldo, tabla, pos, falta=falta)
             self.assertEqual(salida, guardados)  # como siempre: mandan los guardados
+
+
+# --- grupos_r3.flujos · Pesos iniciales -------------------------------------------------------------------------
+
+
+class RestablecerPesos(unittest.TestCase):
+    """Si la comprobación falla tras poner los pesos iniciales, al menos se rehace lo que sale de ellos."""
+
+    def test_si_la_comprobacion_falla(self):
+        c, carpeta = _controlador()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        for comprobado, esperado in ((True, ["poner", "arco", "comprobar"]),
+                                     (False, ["poner", "arco", "comprobar", "rehacer"])):
+            ll = _Llamadas()
+            with mock.patch.object(api.cmds, "objExists", lambda n: True, create=True), \
+                    mock.patch.object(api.Controlador, "datos", lambda self: {"modulos": [], "mallas": {}}), \
+                    mock.patch.object(api.Controlador, "_cabeza", lambda self: "cab"), \
+                    mock.patch.object(api.Controlador, "influencias", lambda self: ["C_cabeza_jnt"]), \
+                    mock.patch.object(api.Controlador, "_guias_del_rig", lambda self, d, l, o=False: {}), \
+                    mock.patch.object(api.malla_maya, "puntos_base", lambda m: []), \
+                    mock.patch.object(api.formas_maya, "medidas_del_rig", lambda d, p: {}), \
+                    mock.patch.object(api.rig_maya, "pesos_iniciales", lambda *a: {"C_cabeza_jnt": []}), \
+                    mock.patch.object(api.rig_maya, "poner_pesos", ll("poner")), \
+                    mock.patch.object(api.rig_maya, "arco_con_los_pesos", ll("arco")), \
+                    mock.patch.object(api.Controlador, "_comprobar_al_construir", ll("comprobar", comprobado)), \
+                    mock.patch.object(api.Controlador, "_rehacer_de_los_pesos", ll("rehacer")):
+                c.restablecer_pesos()
+            self.assertEqual(ll.nombres(), esperado)
 
 
 if __name__ == "__main__":

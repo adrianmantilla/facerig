@@ -781,11 +781,14 @@ class Controlador(object):
             cmds.warning("FaceRig: " + t("aviso_restos_rig", lista=", ".join(restos)))
 
     def _comprobar_al_construir(self):
-        """Autocomprobación justo después de construir (corrige lo que puede). Si falla, el rig se queda."""
+        """Autocomprobación justo después de construir (corrige lo que puede). Si falla, el rig se queda. Devuelve si
+        se ha podido comprobar."""
         try:
             self.comprobar_rig(corregir=True)
+            return True
         except Exception:  # noqa: BLE001 - la comprobación no puede romper lo ya construido
             escena.cambiar(comprobacion=None)
+            return False
 
     @_un_paso
     def comprobar_rig(self, corregir=True):
@@ -793,19 +796,19 @@ class Controlador(object):
         ``corregir``) y devuelve los resultados, como ``revisar``. También quedan guardados en la escena. Mide con las
         guías con las que se hizo el rig (las de la escena van pegadas a la piel deformada y se mueven con ella) y
         dice solo lo que el rig tiene (``_partes_del_rig``). Con ``corregir``, los accesorios copian otra vez los
-        pesos de la piel, que han podido cambiar (``rig_maya.refrescar_accesorios``). Un solo paso de deshacer (también
-        lo corregido: pesos y formas)."""
+        pesos de la piel, que han podido cambiar (``rig_maya.refrescar_accesorios``). Mide con la cara en reposo y
+        después la deja en la pose en que estaba. Un solo paso de deshacer (también lo corregido: pesos y formas)."""
         if not self.construido():
             raise ErrorFaceRig("error_sin_rig")
         datos = self.datos()
         cabeza = self._cabeza()
-        self.restablecer()
-        pos = self._guias_del_rig(datos, False)
-        med = plantillas.medidas(pos)
-        mapa = rig_maya.mapa_cabeza(datos["mallas"], cabeza)
-        medidas, corregido = rig_maya.autocomprobar(cabeza, mapa, pos, med, corregir)
-        if corregir and rig_maya.refrescar_accesorios(cabeza):
-            rig_maya.accesorios_en_arco()  # con sus pesos nuevos
+        with rig_maya._cara_en_reposo():
+            pos = self._guias_del_rig(datos, False)
+            med = plantillas.medidas(pos)
+            mapa = rig_maya.mapa_cabeza(datos["mallas"], cabeza)
+            medidas, corregido = rig_maya.autocomprobar(cabeza, mapa, pos, med, corregir)
+            if corregir and rig_maya.refrescar_accesorios(cabeza):
+                rig_maya.accesorios_en_arco()  # con sus pesos nuevos
         res = autocomprobar.resultados(medidas, corregido, self._partes_del_rig())
         escena.cambiar(comprobacion=[[r.clave, r.estado, r.valores] for r in res])
         return res
@@ -1097,9 +1100,10 @@ class Controlador(object):
         """Vuelve a los pesos iniciales por regiones (los que calcula construir, con las guías de entonces:
         ``rig_maya.pesos_iniciales``) y comprueba el rig como al construir (``comprobar_rig``): corrige los labios y el
         recorrido de los párpados para esos pesos y rehace lo que sale de ellos (labios pegajosos, correctivos de la
-        mandíbula, la rendija del ojo cerrado y los accesorios). Queda como recién construido. Los párpados van en arco,
-        como en un rig nuevo (``rig_maya.arco_con_los_pesos``), también en un rig de antes que iba lineal. Un solo paso
-        de deshacer."""
+        mandíbula, la rendija del ojo cerrado y los accesorios). Queda como recién construido. Si la comprobación
+        falla, al menos rehace lo que sale de los pesos (``_rehacer_de_los_pesos``). Los párpados van en arco, como en
+        un rig nuevo (``rig_maya.arco_con_los_pesos``), también en un rig de antes que iba lineal. La cara se queda en
+        la pose en que estaba. Un solo paso de deshacer."""
         if not cmds.objExists(nombres.SKIN):
             raise ErrorFaceRig("error_sin_rig")
         datos = self.datos()
@@ -1110,7 +1114,8 @@ class Controlador(object):
                                          formas_maya.medidas_del_rig(datos, pos), infl)
         rig_maya.poner_pesos(nombres.SKIN, cabeza, tabla)
         rig_maya.arco_con_los_pesos(activar=True)  # son los pesos calculados: van en arco, también en un rig de antes
-        self._comprobar_al_construir()  # como al construir: si la comprobación falla, los pesos se quedan
+        if not self._comprobar_al_construir():  # como al construir; si falla, los pesos se quedan
+            self._rehacer_de_los_pesos()
 
     def tamano_controles(self, valor):
         """Cambia el tamaño de las curvas de los controles (no mueve nada)."""

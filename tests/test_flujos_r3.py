@@ -10,6 +10,7 @@ cambian desde el panel (pintar, espejo, restablecer, comprobar y corregir), lo q
 accesorios, la piel que va en arco, las formas de los pesos y las de la rendija del ojo cerrado.
 """
 
+import contextlib
 import fnmatch
 import json
 import shutil
@@ -376,7 +377,14 @@ class Comprobacion(unittest.TestCase):
             ll.lista.append(("autocomprobar", (cabeza, mapa, pos, med, corregir_), {}))
             return medidas, None
 
+        @contextlib.contextmanager
+        def en_reposo():  # mide en reposo y después deja la pose en que estaba
+            ll.lista.append(("reposo", (), {}))
+            yield
+            ll.lista.append(("pose_de_antes", (), {}))
+
         with mock.patch.object(api.Controlador, "construido", lambda self: True), \
+                mock.patch.object(api.rig_maya, "_cara_en_reposo", en_reposo), \
                 mock.patch.object(api.Controlador, "datos", lambda self: {"mallas": {"cabeza": "cab"}}), \
                 mock.patch.object(api.Controlador, "_cabeza", lambda self: "cab"), \
                 mock.patch.object(api.Controlador, "restablecer", ll("restablecer")), \
@@ -395,7 +403,7 @@ class Comprobacion(unittest.TestCase):
 
     def test_con_las_guias_del_rig_y_los_accesorios_al_dia(self):
         res, ll, guardado, del_rig = self._comprobar(True)
-        self.assertEqual(ll.nombres(), ["restablecer", "autocomprobar", "refrescar", "en_arco"])
+        self.assertEqual(ll.nombres(), ["reposo", "autocomprobar", "refrescar", "en_arco", "pose_de_antes"])
         cabeza, mapa, pos, med, corregir = ll.lista[1][1]
         self.assertIs(pos, del_rig)  # no las de la escena, que se mueven con la piel deformada
         self.assertEqual((cabeza, mapa, med, corregir), ("cab", "mapa", {"D": 1.0, "de": del_rig}, True))
@@ -405,9 +413,9 @@ class Comprobacion(unittest.TestCase):
         self.assertEqual(guardado[-1]["comprobacion"], [[r.clave, r.estado, r.valores] for r in res])
         # sin corregir no se toca nada; si ningún accesorio cambia, el arco se queda
         _, ll, _, _ = self._comprobar(False)
-        self.assertEqual(ll.nombres(), ["restablecer", "autocomprobar"])
+        self.assertEqual(ll.nombres(), ["reposo", "autocomprobar", "pose_de_antes"])
         _, ll, _, _ = self._comprobar(True, refrescados=())
-        self.assertEqual(ll.nombres(), ["restablecer", "autocomprobar", "refrescar"])
+        self.assertEqual(ll.nombres(), ["reposo", "autocomprobar", "refrescar", "pose_de_antes"])
 
 
 class _CmdsUndo(object):
@@ -714,7 +722,7 @@ class LoQueSaleDeLosPesos(unittest.TestCase):
                 mock.patch.object(api.rig_maya, "poner_pesos", ll("poner")), \
                 mock.patch.object(api.rig_maya, "arco_con_los_pesos", ll("arco")), \
                 mock.patch.object(api.formas_maya, "rehacer_de_pesos", ll("formas")), \
-                mock.patch.object(api.Controlador, "_comprobar_al_construir", ll("comprobar")):
+                mock.patch.object(api.Controlador, "_comprobar_al_construir", ll("comprobar", True)):
             self.c.restablecer_pesos()
         # «Comprobar y corregir» rehace las formas, la rendija y los accesorios con los pesos nuevos
         self.assertEqual(ll.nombres(), ["poner", "arco", "comprobar"])
