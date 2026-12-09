@@ -2,6 +2,7 @@
 
     python3 herramientas/comparar_fluidez.py --antes a.json [b.json ...] --despues c.json [d.json ...]
         [--peor 0.3] [--n 10] [--sin texto,texto]
+    python3 herramientas/comparar_fluidez.py --tabla a.json [b.json ...]
 
 No necesita Maya ni numpy. Empareja las cabezas por nombre (sin ``_facerig`` ni ``_preparada``; se escriben con su
 nombre corto, N1..N3 y O1..O5) y, dentro de cada cabeza, los barridos que salen en las dos tandas (por su nombre). Por
@@ -12,6 +13,9 @@ por zona (la de lo peor del barrido, ``zona_principal``: la de después si empeo
 ``--n`` que más cambian, con sus puntos. ``--sin``: barridos que no se listan (los que contienen alguno de esos
 textos; sí cuentan). Termina con los totales de todas las cabezas (la nota, la suma de las notas medias) y lo que
 empeora y mejora por zona. Un número más bajo siempre es mejor.
+
+Con ``--tabla``, una tanda sola: una línea por cabeza (plantilla, nota, barridos, limpios, con más de ``MAL`` puntos,
+con más de 0,1 de rango perdido, con caras dadas la vuelta de paso y los cuatro peores) y el TOTAL.
 """
 
 import json
@@ -127,6 +131,25 @@ def comparar_cabeza(antes, despues, peor=PEOR):
     return salida
 
 
+def tabla(escenas):
+    """Las líneas de ``--tabla`` (``escenas``: ``{clave: escena}``, en ese orden)."""
+    lineas = ["{:<5} {:<9} {:>7} {:>5} {:>7} {:>6} {:>6} {:>8}  {}".format(
+        "cab", "plantilla", "nota", "barr", "limpios", "mal", "rango", "pliegue", "peores (puntos)")]
+    total = 0.0
+    for k, e in escenas.items():
+        b = e.get("barridos") or []
+        r = resumen(b)
+        rango = sum(1 for f in b if (f.get("rango") or 0.0) > 0.1)
+        pl = sum(1 for f in b if (((f.get("mallas") or {}).get("cabeza") or {}).get("pliegues") or {}).get("de_paso", 0))
+        peores = sorted(b, key=lambda f: (-_puntos(f), f["nombre"]))[:4]
+        lineas.append("{:<5} {:<9} {:>7} {:>5} {:>7} {:>6} {:>6} {:>8}  {}".format(
+            corto(k)[:5], str(e.get("plantilla"))[:9], fmt(r["nota"]), len(b), r["limpios"], r["mal"], rango, pl,
+            "; ".join("{} {}".format(f["nombre"][:40], fmt(_puntos(f))) for f in peores if _puntos(f))))
+        total += r["nota"]
+    lineas.append("TOTAL (suma de las notas) {}".format(fmt(total)))
+    return lineas
+
+
 def fmt(v, n=4):
     if v is None:
         return "-"
@@ -151,6 +174,9 @@ def _opcion(args, nombre, defecto, tipo=float):
 
 
 def main(argv):
+    if "--tabla" in argv:
+        print("\n".join(tabla(cargar([a for a in argv if a != "--tabla"]))))
+        return 0
     if "--antes" not in argv or "--despues" not in argv:
         print(__doc__)
         return 2

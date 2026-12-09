@@ -100,7 +100,8 @@ def _max(valores):
 
 def resumen(info, poses, campo="nota", nivel=None):
     """Lo que se compara de una tanda en las ``poses`` (ver el principio). ``nivel``: la versión en la que se compara
-    (None: la suya); en la 3, el párpado despegado de la versión 3 (``max_v3_D``) y sin las medidas de la 4."""
+    (None: la suya); por debajo de la 4, el párpado despegado de la versión 3 (``max_v3_D``) y sin las medidas de la 4
+    (en la 2 el despegado no se compara: la otra tanda no lo tiene; sale el de la 3, como antes)."""
     ps = info["poses"]
     version = version_de(info)
     nivel = version if nivel is None else min(nivel, version)
@@ -114,7 +115,7 @@ def resumen(info, poses, campo="nota", nivel=None):
     nueva = es_nueva(info)
     acc = nueva and info.get("accesorios") is not None  # None: el FaceRig de la escena no une accesorios
     cerradas = [ps[p]["rendija_labios"] for p in poses if (ps[p].get("rendija_labios") or {}).get("cerrada")]
-    desp = "max_v3_D" if nivel == 3 else "max_D"
+    desp = "max_v3_D" if nivel < 4 else "max_D"
     v4 = nivel >= 4
     cierres = [c for p in poses for c in (ps[p].get("cierre_ojo") or {}).values()]
     r = {

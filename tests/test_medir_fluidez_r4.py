@@ -226,6 +226,14 @@ class PruebaComparar(unittest.TestCase):
         self.assertEqual([x[1] for x in c["mejoran"]], ["a"])
         self.assertEqual(c["por_zona"], {"labio_inf": [0, 1], "parpado_sup_L": [1, 0]})
 
+    def test_tabla(self):
+        escenas = {"CABEZA_3D_C": {"plantilla": "realista", "barridos": [fila("a", 0.0), fila("b", 0.5, rango=0.2)]}}
+        lineas = cf.tabla(escenas)
+        self.assertEqual(len(lineas), 3)
+        self.assertTrue(lineas[1].startswith("O4"))
+        self.assertIn("b 0.5", lineas[1])
+        self.assertEqual(lineas[2], "TOTAL (suma de las notas) 0.25")
+
     def test_main(self):
         import io
         import json
