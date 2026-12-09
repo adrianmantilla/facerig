@@ -428,6 +428,31 @@ class Revision(unittest.TestCase):
         self.assertNotIn("chk_orientacion", res)
         self.assertEqual(res["chk_centrada"].arreglo, "centrar")
 
+    def test_tumbada(self):
+        # la cabeza de prueba (caja 17 x 22 x 23, como CAJA), girada +90° en X: boca abajo, más honda que alta y con los
+        # ojos debajo del centro; -90°: boca arriba
+        def tumbar(p, signo):  # alrededor del centro de CAJA
+            return (p[0], -signo * (p[2] - 1.25) + 11.0, signo * (p[1] - 11.0) + 1.25)
+        (x0, y0, z0), (x1, y1, z1) = CAJA
+        for signo, grados in ((1, 100), (-1, 80)):
+            esquinas = [tumbar(p, signo) for p in ((x0, y0, z0), (x1, y1, z1))]
+            caja = tuple(tuple(f(a[k], b[k]) for k in range(3)) for f in (min, max) for a, b in [esquinas])
+            ojos = {lado: (tumbar(c, signo), r) for lado, (c, r) in ojos_de(OJOS).items()}
+            for datos in (_datos(caja=caja, ojos=ojos), _datos(caja=caja, ojos={}, ojos_sueltos=ojos)):
+                res = _por_clave(datos)
+                self.assertEqual(res["chk_orientacion"].estado, "error")
+                self.assertAlmostEqual(res["chk_orientacion"].valores["grados"], grados, delta=2)
+                self.assertTrue(comprobaciones.bloquea(list(res.values())))
+        # recta, como siempre
+        self.assertEqual(_por_clave(_datos())["chk_orientacion"].estado, "bien")
+        # con los ojos bajos (una cartoon de cráneo grande y sin cuello) pero más alta que honda, tampoco
+        bajos = ojos_de(((2.6, 7.0, 6.5), (-2.6, 7.0, 6.5)))
+        self.assertEqual(_por_clave(_datos(ojos=bajos))["chk_orientacion"].estado, "bien")
+        # ni más honda que alta (una coleta) con los ojos donde siempre
+        honda = ((-8.5, 0.0, -20.0), (8.5, 22.0, 11.5))
+        self.assertEqual(_por_clave(_datos(caja=honda, ojos=ojos_de(((2.6, 13.5, 6.5), (-2.6, 13.5, 6.5)))))
+                         ["chk_orientacion"].estado, "bien")
+
     def test_cuerpo_y_otra_cabeza(self):
         for ojos in ({}, ojos_de(OJOS)):  # con los ojos reconocidos, también
             res = _por_clave(_datos(ojos=ojos, cuerpo=True, caja=((-30.0, -80.0, -10.0), (30.0, 22.0, 11.5))))
@@ -470,6 +495,52 @@ class Revision(unittest.TestCase):
 
 def _resultado(clave, estado, arreglo=None, **valores):
     return comprobaciones.Resultado(clave, estado, valores, arreglo)
+
+
+class Guias(unittest.TestCase):
+    """Los bordes de la boca, los párpados y el cuello, respecto al eje de la propia cabeza (P12)."""
+
+    CAJA = ((-8.0, 0.0, -11.0), (8.0, 22.0, 12.0))
+    OJOS = {"L": ((2.6, 15.0, 8.0), 1.2), "R": ((-2.6, 15.0, 8.0), 1.2)}
+
+    @staticmethod
+    def _bucle(cx, cy, cz, a, b, n=16, plano="xy"):
+        if plano == "xy":
+            return [(cx + a * math.cos(t), cy + b * math.sin(t), cz) for t in [2.0 * math.pi * i / n for i in range(n)]]
+        return [(cx + a * math.cos(t), cy, cz + b * math.sin(t)) for t in [2.0 * math.pi * i / n for i in range(n)]]
+
+    def _bucles(self):
+        return [self._bucle(0.0, 6.0, 10.0, 2.0, 0.4),  # la boca
+                self._bucle(2.6, 14.8, 9.0, 1.3, 0.6), self._bucle(-2.6, 14.8, 9.0, 1.3, 0.6),  # los párpados
+                self._bucle(0.0, 0.5, -1.0, 3.0, 3.0, plano="xz")]  # el cuello
+
+    def test_cabeza_movida_como_centrada(self):
+        from facerig import guias_maya
+        centrada = comprobaciones.reconocer_bordes(self._bucles(), self.CAJA, self.OJOS)
+        self.assertEqual(centrada["indices"]["boca"], 0)
+        self.assertEqual((centrada["indices"]["L"], centrada["indices"]["R"]), (1, 2))
+        mover = guias_maya._mover_x
+        for dx in (2.4, -0.8, 0.05):  # 0,15, 0,05 y 0,003 anchos
+            bordes = guias_maya.reconocer_bordes(mover(self._bucles(), dx), mover(self.CAJA, dx),
+                                                 mover(self.OJOS, dx), None, None)
+            self.assertEqual(bordes["indices"], centrada["indices"])
+            for clave in ("izq", "der", "arriba", "abajo"):
+                for a, b in zip(bordes["boca"][clave], mover(centrada["boca"][clave], dx)):
+                    self.assertAlmostEqual(a, b)
+            self.assertAlmostEqual(bordes["parpados"]["R"]["centro"][0], -2.6 + dx)
+        # respecto a X = 0 del mundo, con la cabeza movida 0,15 anchos, el párpado derecho se tomaba por la boca
+        mundo = comprobaciones.reconocer_bordes(mover(self._bucles(), 2.4), mover(self.CAJA, 2.4),
+                                                mover(self.OJOS, 2.4))
+        self.assertEqual(mundo["indices"].get("boca"), 2)
+
+    def test_lados_de_los_ojos(self):
+        from facerig import guias_maya
+        # con la cabeza lejos de X = 0, los dos ojos quedan al mismo lado: el izquierdo es el de más X
+        lados = guias_maya.lados_ojos([("o1", (10.0, 15.0, 8.0), 1.2), ("o2", (15.2, 15.0, 8.0), 1.2)])
+        self.assertEqual((lados["L"][0], lados["R"][0]), ("o2", "o1"))
+        self.assertEqual(guias_maya.eje_cabeza({"L": ((15.2, 0, 0), 1), "R": ((10.0, 0, 0), 1)}, self.CAJA), 12.6)
+        # uno solo: por el lado de X = 0 (como antes)
+        self.assertEqual(list(guias_maya.lados_ojos([("o", (-2.6, 15.0, 8.0), 1.2)])), ["R"])
 
 
 class ArreglarTodo(unittest.TestCase):
