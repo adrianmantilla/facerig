@@ -559,6 +559,28 @@ def rayo_frontal(cabeza, x, y, z_min=None):
     return None
 
 
+def vista_frontal(cabeza, z_min=None):
+    """Función ``(x, y) -> z`` de lo primero de la piel que se ve desde delante en (x, y), sin lo de dentro (el
+    interior de la boca, las cuencas); None si no se ve piel (o queda por detrás de ``z_min``). Para muchos rayos
+    seguidos: lee la malla y sus conjuntos una sola vez."""
+    fn = om.MFnMesh(dag(forma_de(cabeza)))
+    z_alto = caja(cabeza)[1][2] + 10.0
+    dentro = caras_interiores(cabeza)
+    abajo = om.MFloatVector(0, 0, -1)
+
+    def z_en(x, y):
+        hits = fn.allIntersections(om.MFloatPoint(x, y, z_alto), abajo, om.MSpace.kWorld, 1e6, False,
+                                   sortHits=True)
+        if not hits:
+            return None
+        for p, cara in zip(hits[0], hits[2]):
+            if cara in dentro:
+                continue
+            return None if z_min is not None and p.z < z_min else p.z
+        return None
+    return z_en
+
+
 def y_dientes(mallas, ojos=None):
     """Altura del hueco entre los incisivos de arriba y los de abajo (``labios.hueco_incisivos``), o None si
     faltan los dientes o no cuadran con los ojos (la boca tiene que quedar entre 0,4 y 2,5 veces la separación

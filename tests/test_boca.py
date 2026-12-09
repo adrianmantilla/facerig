@@ -1,6 +1,6 @@
 """La boca sin Maya: el hueco entre los dientes, la línea entre los labios cerca de él, cuándo valen las guías
-de los labios, dónde van las de la boca sin su borde y el interior de la boca y las cuencas que han perdido su
-etiqueta."""
+de los labios, dónde van las de la boca sin su borde, la comisura en la silueta y el interior de la boca y las
+cuencas que han perdido su etiqueta."""
 
 import math
 import unittest
@@ -131,6 +131,26 @@ class Linea(unittest.TestCase):
         self.assertGreater(labios.separar_labios(m, _guias(7.3), OJOS, y_dientes=7.4), 10)
         boca = reparar.reconocer(m, OJOS)[0]["boca"]
         self.assertAlmostEqual((boca["arriba"][1] + boca["abajo"][1]) / 2.0, 7.3, delta=0.15)
+
+
+class Comisura(unittest.TestCase):
+    BORDE = ([(2.4 * math.cos(math.pi * k / 24), 8.5 + 0.15 * math.sin(math.pi * k / 24), 8.6) for k in range(48)])
+
+    def test_esquina_de_la_silueta(self):
+        # de frente, la boca abierta solo llega a 2.0: el borde sigue 0.4 más allá metido detrás de la piel
+        def frente(x, y):
+            return None if abs(x) < 2.0 else 9.0
+        x, y, z = labios.comisura(self.BORDE, 5.0, frente)
+        self.assertAlmostEqual(x, 2.0, delta=0.06)
+        self.assertAlmostEqual(y, 8.5, delta=0.05)
+        self.assertEqual(z, 9.0)  # en la piel que se ve, no en el borde
+
+    def test_sin_hueco_de_frente_el_extremo_del_borde(self):
+        x, y, z = labios.comisura(self.BORDE, 5.0, lambda x, y: 9.0)
+        self.assertAlmostEqual(x, 2.4)
+        self.assertEqual(z, 9.0)
+        # lo que se ve queda demasiado lejos del borde: no es su piel
+        self.assertEqual(labios.comisura(self.BORDE, 5.0, lambda x, y: 20.0)[2], 8.6)
 
 
 class Guias(unittest.TestCase):

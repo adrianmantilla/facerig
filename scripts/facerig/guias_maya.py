@@ -179,6 +179,7 @@ def rasgos(mallas):
     y_boca = None
     if bordes["boca"]:
         y_boca = (bordes["boca"]["arriba"][1] + bordes["boca"]["abajo"][1]) / 2.0
+        salida["borde_boca"] = bucles[bordes["indices"]["boca"]]
     else:  # labios unidos: el pliegue junto a los dientes (o a su altura), como al separarlos
         linea = labios.buscar_linea(malla_maya.leer_mundo(cabeza), ojos, y_dientes)
         if linea is not None:
@@ -220,9 +221,17 @@ def estimar(mallas, plantilla):
         p = malla_maya.rayo_frontal(cabeza, x, y, z_min=zc)
         if p is not None:
             pos[clave] = p
-    # boca hundida (el borde de los labios se mete hacia dentro): la comisura, a la piel que se ve de frente
+    # la comisura, en la esquina de la silueta de los labios vista de frente (el borde de la boca puede seguir más
+    # allá, metido detrás de la piel) y en la piel
     boca = r.get("boca")
-    if boca and (malla_maya.comisura_hundida(cabeza, boca) or 0.0) > comprobaciones.COMISURA_HUNDIDA:
+    if boca and r.get("borde_boca"):
+        D = max(pos["L_ojo"][1] - (boca["arriba"][1] + boca["abajo"][1]) / 2.0, 1e-3)
+        p = labios.comisura(r["borde_boca"], D, malla_maya.vista_frontal(cabeza, z_min=zc))
+        if p is not None:
+            pos["L_comisura"] = p
+    # boca hundida (el borde de los labios se mete hacia dentro): la comisura, a la piel que se ve de frente
+    if boca and (malla_maya.comisura_hundida(cabeza, {"izq": pos["L_comisura"], "der": boca["der"]}) or 0.0) \
+            > comprobaciones.COMISURA_HUNDIDA:
         x, y, _ = pos["L_comisura"]
         p = malla_maya.rayo_frontal(cabeza, x, y, z_min=zc)
         if p is not None:

@@ -290,6 +290,64 @@ def linea_valida(m, linea, D, y_dientes=None):
     return False
 
 
+def _corte_borde(borde, x):
+    """Dónde cruza el bucle ``borde`` la vertical ``x``: ``(y de arriba, y de abajo, z más adelantada)`` o None."""
+    ys, zs = [], []
+    n = len(borde)
+    for k in range(n):
+        a, b = borde[k], borde[(k + 1) % n]
+        if a[0] == b[0] or (a[0] - x) * (b[0] - x) > 0.0:
+            continue
+        t = (x - a[0]) / (b[0] - a[0])
+        ys.append(a[1] + t * (b[1] - a[1]))
+        zs.append(a[2] + t * (b[2] - a[2]))
+    if len(ys) < 2:
+        return None
+    return max(ys), min(ys), max(zs)
+
+
+def comisura(borde, D, frente, paso=0.01):
+    """La comisura izquierda (+X) de una boca con borde: la esquina de la silueta de los labios vista de frente.
+
+    ``borde``: puntos del bucle del borde de la boca; ``frente(x, y)``: z de lo primero de la piel que se ve de
+    frente en (x, y) (sin el interior de la boca), o None. Desde el centro hacia fuera, por el medio del hueco
+    entre los labios, la comisura está donde lo que se ve deja de quedar hondo (``HONDO``): más allá, el borde
+    sigue metido detrás de la piel. Va en esa piel si queda a menos de ``HONDO`` por delante del borde. Si de
+    frente no se ve la boca abierta, el extremo del borde (con la misma regla para ponerlo en la piel)."""
+    if len(borde) < 3:
+        return None
+    extremo = max(borde, key=lambda p: p[0])
+    if extremo[0] <= 0.0:
+        return None
+
+    def en_la_piel(x, y, z_borde):
+        z = frente(x, y)
+        return (x, y, z if z is not None and 0.0 <= z - z_borde <= HONDO * D else z_borde)
+
+    def hondo(x):
+        c = _corte_borde(borde, x)
+        if c is None:
+            return None
+        y = (c[0] + c[1]) / 2.0
+        z = frente(x, y)
+        return z is None or z < c[2] - HONDO * D, y, c[2]
+
+    centro = hondo(0.0)
+    if centro is None or not centro[0]:
+        return en_la_piel(extremo[0], extremo[1], extremo[2])
+    x = 0.0
+    while True:
+        x += paso * D
+        if x >= extremo[0]:
+            break
+        h = hondo(x)
+        if h is None:
+            break
+        if not h[0]:
+            return en_la_piel(x, h[1], h[2])
+    return en_la_piel(extremo[0], extremo[1], extremo[2])
+
+
 def _vecinos(m, valida):
     g = {}
     for f, c in enumerate(m.caras):
