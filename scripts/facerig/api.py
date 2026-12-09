@@ -540,6 +540,11 @@ class Controlador(object):
                                          caras=malla_maya.leer_mundo(cabeza).caras)  # (como al revisar)
             reparar_maya.centrar([cabeza] + otras,
                                  reparar.transformacion_centrar((plano["normal"], plano["d"]), plano["centro"]))
+            # el saco de la boca y las cuencas que han perdido su conjunto se buscaron con la cabeza fuera de su sitio
+            # (el saco, por X = 0): se olvida lo que se encontró para que la próxima revisión los busque con ella en
+            # su sitio. Si no, con la misma malla se daría por bueno y la boca de una cabeza ya preparada antes
+            # parecería cerrada («separar los labios»)
+            escena.cambiar(interior=None)
             if len(ojos) < 2:  # con la cabeza girada no se reconocían los ojos (ni lo de la boca): ahora sí
                 cmds.select(clear=True)
                 self.detectar()

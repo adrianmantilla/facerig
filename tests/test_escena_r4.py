@@ -649,6 +649,44 @@ class ArreglarTodo(unittest.TestCase):
         c, hechos = self._controlador([antes, antes, antes, antes, antes, antes, []])
         self.assertEqual(c.arreglar_todo(), ["pivote", "centrar"])
 
+    def test_centrar_vuelve_a_buscar_lo_de_dentro(self):
+        # el saco de la boca de una cabeza ya preparada se buscó con ella fuera de X = 0 y no se encontró: tras
+        # centrarla se olvida lo encontrado, para que la revisión siguiente lo busque con la cabeza en su sitio
+        import shutil
+        import tempfile
+        from unittest import mock
+        from facerig import api
+        from facerig.ajustes import Ajustes
+        carpeta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        c = api.Controlador(Ajustes(carpeta))
+        ojos = {"L": ((14.8, 18.5, 5.0), 1.5), "R": ((7.6, 18.5, 5.0), 1.5)}
+        plano = {"normal": (1.0, 0.0, 0.0), "d": 11.2, "centro": (11.2, 11.0, 0.0)}  # X = 11,2
+        centradas, cambios = [], []
+        parches = [
+            mock.patch.object(api.Controlador, "_cabeza", lambda self_: "cabeza"),
+            mock.patch.object(api.Controlador, "mallas", lambda self_: {"cabeza": "cabeza", "ojo_L": "ojo_L",
+                                                                         "ojo_R": "ojo_R"}),
+            mock.patch.object(api.Controlador, "construido", lambda self_: False),
+            mock.patch.object(api.Controlador, "_ojos", lambda self_, mallas: ojos),
+            mock.patch.object(api.malla_maya, "es_malla", lambda m: True),
+            mock.patch.object(api.malla_maya, "respaldo", lambda m: None),
+            mock.patch.object(api.malla_maya, "puntos", lambda m: []),
+            mock.patch.object(api.malla_maya, "leer_mundo", lambda m: mock.Mock(caras=[])),
+            mock.patch.object(api.guias_maya, "existen", lambda: False),
+            mock.patch.object(api.reparar, "plano_propio", lambda *a, **k: plano),
+            mock.patch.object(api.reparar_maya, "centrar", lambda mallas, tr: centradas.append((mallas, tr))),
+            mock.patch.object(api.escena, "cambiar", lambda **k: cambios.append(k)),
+            mock.patch.object(api.cmds, "flushUndo", lambda: None, create=True)]
+        for p in parches:
+            p.start()
+            self.addCleanup(p.stop)
+        c.arreglar("centrar")
+        self.assertEqual([m for m, _ in centradas], [["cabeza", "ojo_L", "ojo_R"]])
+        R, t = centradas[0][1]
+        self.assertAlmostEqual(t[0], -11.2, 6)
+        self.assertIn({"interior": None}, cambios)
+
 
 class PanelNormal(unittest.TestCase):
     """El botón «Preparar cabeza» (modo Normal) con un controlador falso."""
