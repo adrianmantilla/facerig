@@ -317,6 +317,14 @@ class Escena(unittest.TestCase):
         # sin sus ojos (objetivos de una forma, por ejemplo) no es otra cabeza
         objetivo = dict(mallas, objetivo=(((-8.5 + dx, 0.0, -9.0), (8.5 + dx, 22.0, 11.5)), 8000))
         self.assertEqual(reparar.otras_cabezas(caja, 8000, objetivo, ojos=("ojo_L", "ojo_R")), [])
+        # la otra cabeza con su pelo (también lleva los ojos dentro): se dice la cabeza, no también el pelo
+        con_pelo = dict(otra, copia_pelo=(((-9.0 + dx, 4.0, -10.0), (9.0 + dx, 23.5, 9.0)), 9000))
+        self.assertEqual(reparar.otras_cabezas(caja, 8000, con_pelo, ojos=("ojo_L", "ojo_R")), ["copia"])
+        # dos cabezas más, una a cada lado: las dos
+        dos = dict(otra, copia2=(((-8.5 - dx, 0.0, -9.0), (8.5 - dx, 22.0, 11.5)), 8000),
+                   copia2_ojo1=(bola((2.6 - dx, 13.5, 6.5), 1.2), 400),
+                   copia2_ojo2=(bola((-2.6 - dx, 13.5, 6.5), 1.2), 400))
+        self.assertEqual(reparar.otras_cabezas(caja, 8000, dos, ojos=("ojo_L", "ojo_R")), ["copia", "copia2"])
 
 
 # --- lo que decide la revisión -------------------------------------------------------------------------------------

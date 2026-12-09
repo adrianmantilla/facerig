@@ -1211,18 +1211,19 @@ def otras_cabezas(caja, vertices, mallas, ojos=()):
     cabeza completa además de la de ``caja`` (con ``vertices``): una copia encima, en su sitio (una LOD: los mismos
     vértices, o casi, y la misma caja, o casi), o una cabeza aparte de su tamaño, con al menos la mitad de sus vértices
     y con sus propios ojos dentro (una pareja de mallas redondas, ``ojos_sueltos``, que no son los de la cabeza:
-    ``ojos``, sus nombres). Por nombre."""
+    ``ojos``, sus nombres). De cada cabeza aparte, una malla: su pelo o un gorro también llevan sus ojos dentro, y de
+    las que van unas sobre otras se dice la de un número de vértices más parecido al de esta. Por nombre."""
     tam = [max(caja[1][k] - caja[0][k], 1e-9) for k in range(3)]
     centro = _centro_caja(caja)
     cajas = {n: c for n, (c, _) in mallas.items()}
-    salida = []
+    encima, aparte = [], []
     for nombre in sorted(mallas):
         c, n = mallas[nombre]
         lados = [c[1][k] - c[0][k] for k in range(3)]
         p = _centro_caja(c)
         if all(abs(lados[k] / tam[k] - 1.0) <= 0.05 and abs(p[k] - centro[k]) <= 0.05 * tam[k] for k in range(3)):
             if abs(n - vertices) <= 0.1 * vertices:  # encima, en su sitio
-                salida.append(nombre)
+                encima.append(nombre)
             continue
         if n < 0.5 * vertices or not all(0.7 <= lados[k] / tam[k] <= 1.45 for k in range(3)):
             continue
@@ -1230,8 +1231,13 @@ def otras_cabezas(caja, vertices, mallas, ojos=()):
             continue
         dentro = {o: cc for o, cc in cajas.items() if o != nombre and o not in ojos and _dentro(_centro_caja(cc), c)}
         if ojos_sueltos(c, dentro):
-            salida.append(nombre)
-    return salida
+            aparte.append(nombre)
+    elegidas = []
+    for nombre in sorted(aparte, key=lambda o: (abs(mallas[o][1] - vertices), o)):
+        c = cajas[nombre]
+        if not any(_dentro(_centro_caja(c), cajas[e]) or _dentro(_centro_caja(cajas[e]), c) for e in elegidas):
+            elegidas.append(nombre)
+    return sorted(encima + elegidas)
 
 
 # --- cabeza unida al cuerpo ------------------------------------------------------------------------
