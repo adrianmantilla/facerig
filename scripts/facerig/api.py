@@ -74,6 +74,8 @@ class Controlador(object):
             nombre = sel[0]
         if clave != "union" and not malla_maya.es_malla(nombre):
             raise ErrorFaceRig("error_no_malla", nombre=nombre)
+        if clave != "union" and deteccion_maya.vacia(nombre):
+            raise ErrorFaceRig("error_malla_vacia", nombre=nombre)
         datos = self.datos()
         if clave == "union":
             datos["mallas"][clave] = nombre
@@ -228,14 +230,18 @@ class Controlador(object):
         dientes o unos ojos nuevos sustituyen a los de antes). Se respeta lo asignado a mano que sigue en la escena
         (y se avisa si se ha reconocido otra malla, o si otra pieza se queda vacía porque se ha reconocido en esa
         malla: ``avisos_piezas``). Pone o quita el módulo de la lengua según haya lengua. Con las piezas, los
-        accesorios (``_reconocer_accesorios``). Devuelve ``{pieza: nombre}`` con lo reconocido."""
+        accesorios (``_reconocer_accesorios``). Devuelve ``{pieza: nombre}`` con lo reconocido.
+
+        Una pieza que es una forma más del nodo de otra pasa a su propio nodo (``deteccion_maya.elegir``), y se avisa,
+        como de los nodos de malla vacíos, que no se miran."""
         self._avisos_piezas = []  # si falla, que no queden los de la vez anterior
         seleccion = cmds.ls(selection=True, long=True) or []
         datos = self.datos()
         accesorios_a_mano = "accesorios" in datos["a_mano"]
         # con una selección cuenta también lo que está oculto (se esconde la cabeza para llegar a los dientes)
         previas = {k: deteccion_maya.sigue(datos["mallas"].get(k), ocultas=True) for k in deteccion.PIEZAS}
-        reconocidas, partes, vistas = deteccion_maya.reconocer(seleccion, previas["cabeza"])
+        reconocidas, partes, vistas, vacias = deteccion_maya.reconocer(seleccion, previas["cabeza"])
+        reconocidas, partes, separadas = deteccion_maya.elegir(reconocidas, partes)
         if vistas is None:  # mirando toda la escena, lo que no se ve no se queda, ni lo asignado a mano
             previas = {k: deteccion_maya.sigue(datos["mallas"].get(k)) for k in deteccion.PIEZAS}
         a_mano = [k for k in datos["a_mano"] if k in deteccion.PIEZAS]
@@ -254,14 +260,15 @@ class Controlador(object):
         elif not final["lengua"] and "lengua" in datos["modulos"]:
             datos["modulos"].remove("lengua")
         escena.escribir(datos)
-        self._avisos_piezas = avisos_deteccion(reconocidas, final, avisos)
+        self._avisos_piezas = avisos_mallas(vacias, separadas) + avisos_deteccion(reconocidas, final, avisos)
         for texto in self._avisos_piezas:
             cmds.warning("FaceRig: " + texto)
         return {k: datos["mallas"][k] for k in deteccion.PIEZAS if final[k] and final[k] == reconocidas.get(k)}
 
     def avisos_piezas(self):
-        """Los avisos del último «Reconocer piezas» (textos): lo asignado a mano que se queda aunque se haya
-        reconocido otra malla, y las piezas que se quedan vacías porque su malla es la de otra asignada a mano."""
+        """Los avisos del último «Reconocer piezas» (textos): los nodos de malla vacíos que no se han mirado, las
+        piezas que han pasado a su propio nodo, lo asignado a mano que se queda aunque se haya reconocido otra malla, y
+        las piezas que se quedan vacías porque su malla es la de otra asignada a mano."""
         return list(self._avisos_piezas)
 
     def cambiar(self, **cambios):
@@ -342,6 +349,24 @@ class Controlador(object):
                 salida["L" if malla_maya.centro_y_radio(m)[0][0] >= 0 else "R"] = m
         return salida
 
+    def _arreglar_formas(self, mallas):
+        """«Arreglar» las formas de más de las piezas (``malla_maya.formas_sobrantes``) sin perder nada: antes se guarda
+        una copia de la pieza como estaba (``malla_maya.respaldo``); las intermedias que no mueven nada se borran y las
+        que son mallas (otra pieza, a veces) pasan a su propio nodo (``deteccion_maya.separar``), y se avisa."""
+        separadas = []
+        for m in mallas:
+            sobrantes = malla_maya.formas_sobrantes(m)
+            if not sobrantes:
+                continue
+            malla_maya.respaldo(m)
+            intermedias = [f for f in sobrantes if cmds.getAttr(f + ".intermediateObject")]
+            if intermedias:
+                cmds.delete(intermedias)
+            separadas += [deteccion_maya.separar(f) for f in sobrantes if f not in intermedias]
+        if separadas:
+            cmds.warning("FaceRig: " + t("aviso_formas_separadas", n=len(separadas),
+                                         mallas=", ".join(s.split("|")[-1] for s in separadas)))
+
     def arreglar(self, que):
         """Hace uno de los arreglos que propone ``revisar`` (``Resultado.arreglo``)."""
         if que == "reiniciar":
@@ -371,8 +396,7 @@ class Controlador(object):
                                              "labios", "boca") and guias_maya.existen()):
             raise ErrorFaceRig("error_arreglar_con_rig")
         if que == "formas":  # no cambia la malla que se ve: vale con las guías puestas
-            for m in [cabeza] + otras:
-                malla_maya.quitar_formas_sobrantes(m)
+            self._arreglar_formas([cabeza] + otras)
             return
         if que in ("historial", "congelar", "pivote"):
             for m in [cabeza] + (otras if que == "congelar" else []):  # ojos y dientes también, congelados
@@ -942,6 +966,21 @@ class Controlador(object):
     def visores_paso(self, n):
         mallas = self.datos()["mallas"]
         espacio_maya.paso(PASOS[int(n)], mallas.get("cabeza"))
+
+
+def avisos_mallas(vacias, separadas):
+    """Los avisos de «Reconocer piezas» (textos) sobre las mallas: los nodos de malla vacíos (sin vértices), que no
+    se han podido mirar (``vacias``, sus formas), y las piezas que eran una forma más del nodo de otra y han pasado a
+    uno propio (``separadas``: ``[(pieza, nodo de antes, nodo nuevo)]``, de ``deteccion_maya.elegir``)."""
+    salida = []
+    if vacias:
+        nombres_ = sorted({v.split("|")[-2] if v.count("|") > 1 else v.split("|")[-1] for v in vacias})
+        salida.append(t("aviso_mallas_vacias", n=len(nombres_),
+                        mallas=", ".join(nombres_[:10]) + (", …" if len(nombres_) > 10 else "")))
+    for pieza, antes, nuevo in separadas:
+        salida.append(t("aviso_pieza_separada", pieza=t("pieza_" + pieza), nombre=antes.split("|")[-1],
+                        nuevo=nuevo.split("|")[-1]))
+    return salida
 
 
 def avisos_deteccion(reconocidas, final, avisos):
