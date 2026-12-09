@@ -266,7 +266,8 @@ def revisar(datos):
         res.append(_r("chk_cuerpo", ERROR, alto=round(alto, 1)))
     if datos.get("otras_cabezas"):  # si la que se usa no está en el centro, puede que la buena sea la otra
         otra = {"cabeza": datos.get("nombre_cabeza", ""), "lista": ", ".join(datos["otras_cabezas"])}
-        if sitio in ("centrar", "girada") or abs(centro_x) >= CENTRADA_X * ancho:
+        # (movida tan poco que no se nota, se centra igual: «centrar» por tener más parejas en su plano, ``mejor``)
+        if sitio == "girada" or (sitio == "centrar" and _movida(datos)) or abs(centro_x) >= CENTRADA_X * ancho:
             res.append(_r("chk_otra_cabeza", ERROR, **otra))
         else:
             res.append(_r("chk_otra_cabeza", AVISO, **otra))
@@ -368,10 +369,16 @@ def estado_plano(datos):
         return "dudosa"
     if plano["giro"] > GIRO_MAXIMO:
         return "girada"
-    (x0, _, _), (x1, _, _) = datos["caja"]
-    movida = abs(plano["x"]) >= CENTRADA_X * max(x1 - x0, 1e-6) or plano["giro"] >= CENTRADA_GIRO
     mejor = plano["simetria"] - datos.get("simetria", 0.0) >= MEJORA_CENTRAR
-    return "centrar" if movida or mejor else "centrada"
+    return "centrar" if _movida(datos) or mejor else "centrada"
+
+
+def _movida(datos):
+    """Su plano de simetría (``datos["plano"]``) queda a ``CENTRADA_X`` anchos o más de X = 0 o girado
+    ``CENTRADA_GIRO`` grados o más."""
+    plano = datos["plano"]
+    (x0, _, _), (x1, _, _) = datos["caja"]
+    return abs(plano["x"]) >= CENTRADA_X * max(x1 - x0, 1e-6) or plano["giro"] >= CENTRADA_GIRO
 
 
 def _giro_ojos(ojos):
