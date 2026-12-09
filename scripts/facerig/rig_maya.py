@@ -193,6 +193,9 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
             padre = {"cabeza": jc, "mandibula": jm or jc}.get(con)
             if padre is None:  # comisura: a medias entre la cabeza y la mandíbula
                 padre = cmds.createNode("transform", name="frn_{}_retoque_{}_medio".format(lado, sitio), parent=rig)
+                # en el sitio del joint: así gira a medias alrededor de él (en el origen giraría alrededor del
+                # origen del mundo y el joint se iría de su sitio, más cuanto más lejos esté la cabeza)
+                cmds.xform(padre, worldSpace=True, translation=p_)
                 cmds.parentConstraint([jc] + ([jm] if jm else []), padre, maintainOffset=True,
                                       name="frn_{}_retoque_{}_pc".format(lado, sitio))
             retoque_j[(lado, sitio)] = _joint(controles.joint_retoque(lado, sitio), p_, padre, radio * 0.35)
