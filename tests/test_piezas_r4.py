@@ -82,6 +82,17 @@ class BocaMuyAbierta(unittest.TestCase):
             esc.mallas[piezas[p]] = Movida(esc.mallas[piezas[p]], _giro("y", 8.0), BISAGRA, (0.25 * D, 0.0, 0.0))
         self.assertEqual(esc.reconocer().piezas, piezas)
 
+    def test_a_un_lado_un_palo_no_es_la_lengua(self):
+        """Lo ancho se mide a lo largo del eje de lado a lado de la arcada de abajo, no en el giro de cada pieza: un
+        palo cruzado en la boca (un cigarro, como en N3 y O1), de caja casi tan ancha como la arcada, es delgado en su
+        propio giro y, sin lengua, se tomaba por ella al buscarla con la mandíbula a un lado."""
+        esc = escena_completa()
+        del esc.mallas[COMPLETA["lengua"]]
+        palo = Caja((-0.35, MORDIDA - 0.65, 0.0), (0.35, MORDIDA + 0.05, 7.0))
+        esc.mallas["palo"] = Movida(palo, _giro("y", 30.0), (0.0, MORDIDA - 0.3, 3.5))
+        piezas = esc.reconocer().piezas
+        self.assertEqual(piezas, {k: v for k, v in COMPLETA.items() if k != "lengua"})
+
     def test_a_un_lado_no_cambia_lo_que_ya_habia(self):
         """Lo que se busca lejos del eje solo se queda si encuentra más piezas sin cambiar las que ya había: una pieza
         apartada del eje sin los dientes de arriba no se toma por los de abajo."""
