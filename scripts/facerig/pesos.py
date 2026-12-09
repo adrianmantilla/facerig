@@ -450,13 +450,16 @@ def factor_parpado(puntos, mapa, lado, ojo, r):
 # Caras finas (casi sin área: las mallas hechas por IA tienen muchas, también en los párpados). Un vértice que casi
 # toca un lado de su cara que no es suyo (a menos de FINA veces el lado más largo de la cara) va hacia lo que vale
 # ese lado en ese punto (en línea recta entre sus dos vértices): si no, con el párpado girando un poco distinto en
-# un vértice que en el de al lado, la cara se da la vuelta. Cuanto más cerca del lado, más fuerte: a FINA, nada; a
-# la mitad, 3 veces lo que ya vale; a la décima parte, 99 veces (como si se quedara con el del lado). Con muchas
-# caras finas juntas un vértice puede tener varios lados cerca: se reparte por esa fuerza, y se repite
-# VUELTAS_FINAS veces, cada vez a medio camino, porque los vértices de esos lados también se mueven. Solo las caras
-# casi planas de verdad (las de O2 que se daban la vuelta, a 0,016-0,018 del lado): las alargadas de las cabezas
-# realistas (el forro del párpado de N1, a 0,1-0,2) no se tocan, porque ahí el peso baja a propósito hacia el
-# lagrimal (``factor_parpado``) y en línea recta los párpados se volvían a cruzar.
+# un vértice que en el de al lado, la cara se da la vuelta. En cada vuelta va a medio camino de (lo que vale +
+# fuerza x lo del lado) / (1 + fuerza), con fuerza 0 a FINA, 3 a la mitad y 99 a la décima parte (con varios lados
+# cerca, se reparten por esa fuerza); se repite VUELTAS_FINAS veces, porque los vértices de esos lados también se
+# mueven, y así acaba con lo que vale el lado salvo muy cerca de FINA (con fuerza 0,5, a 0,8 de FINA, el 97 %; con
+# 0,1, el 61 %): la fuerza dice lo deprisa que llega. Ni en línea recta sigue del todo al lado si las dos puntas
+# pesan muy distinto: en la esquina de fuera de O4, donde se tocan dos capas de la malla con pesos de arriba y de
+# abajo muy distintos, una cara así (a 0,011 del lado) se da la vuelta igual (sin esto, no; pero O2 da 60 más).
+# Solo las caras casi planas de verdad (las de O2 que se daban la vuelta, a 0,016-0,018 del lado): las alargadas de
+# las cabezas realistas (el forro del párpado de N1, a 0,1-0,2) no se tocan, porque ahí el peso baja a propósito
+# hacia el lagrimal (``factor_parpado``) y en línea recta los párpados se volvían a cruzar.
 FINA = 0.06
 VUELTAS_FINAS = 20
 
