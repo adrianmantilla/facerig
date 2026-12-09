@@ -344,8 +344,11 @@ def sigue_a(influencia):
 
 
 # desde dónde (en medias bocas, |x| / cx) la comisura puede quedarse también piel que no va a medias, hasta
-# del todo en la propia esquina: el labio de arriba más cerca del centro no baja nada al abrir
+# del todo en la propia esquina (el labio de arriba más cerca del centro no baja nada al abrir), y cuánto de lo
+# que le falta se queda allí: con todo, la esquina iría a medias pero sus vecinos no, y la piel de alrededor se
+# daría la vuelta al mover la mandíbula de lado
 ESQUINA_RETOQUE = (0.8, 0.95)
+FUERZA_ESQUINA = 0.5
 
 
 def repartir_retoque(valores, extra, esquina=0.0):
@@ -455,7 +458,7 @@ def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=Fals
             extra = pesos_retoque(p, pos, med, retoque, lados.abajo(i, 0.02 * D, arriba=1.0), alcance)
             if extra:
                 base = {k: v[i] for k, v in salida.items() if not controles.es_retoque(k)}
-                for k, v in repartir_retoque(base, extra, suave(e0, e1, abs(p[0]))).items():
+                for k, v in repartir_retoque(base, extra, FUERZA_ESQUINA * suave(e0, e1, abs(p[0]))).items():
                     salida[k][i] = v
     return salida
 
