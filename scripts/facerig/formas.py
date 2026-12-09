@@ -93,7 +93,9 @@ FORMAS = (
     # normales se cruzan y desde unos 0,16 D salen dobleces (así, ni con 0,22 D). La boca no se mueve (fuera_boca:
     # los labios la tienen cerrada): antes la zona llegaba a la comisura y la sacaba 0,12 D, la boca se ensanchaba y,
     # con fruncir_U («soplar»), no llegaba a fruncirse. Lo que no se mueve junto a la boca se compensa algo más fuerte
-    # (0,20 D en vez de 0,17 D): de 0,15 D a 0,45 D por fuera de la comisura, el carrillo se hincha como antes
+    # (0,20 D en vez de 0,17 D), pero no del todo: la máscara va por X y a 0,15 D por fuera de la comisura deja 0,26
+    # y a 0,25 D, 0,58. De 0,15 D a 0,25 D el carrillo se hincha la mitad que antes (CHICO_REALISTA: 0,08-0,11 D
+    # frente a 0,19 D; el máximo, 0,12 D frente a 0,19 D, y en otras cabezas 0,095 D) y desde 0,30 D, como antes
     Forma("hinchar", True, "mejillas", "mejillas", (
         C("mejilla", (0.55, 0.50, 0.55), (0.20, 0.0, 0.09), desplazar=(0.08, -0.35, 0.0), fuera_boca=0.45),)),
     Forma("arrugar_nariz", True, "nariz", "mejillas", (
