@@ -886,8 +886,8 @@ def _cabeza_y_ojos(esc, libres):
 
 def _con_ojos(esc, nombres, candidatas):
     """``(cabeza, (ojo_L, ojo_R))`` con la mejor de las mallas de ``nombres`` que envuelven a una pareja de ojos de
-    ``candidatas`` (``_candidatas_ojo``): con CHOQUES direcciones o, si no hay ninguna, con una menos, pero entonces solo
-    mallas de pocos trozos. None si no hay ninguna."""
+    ``candidatas`` (``_candidatas_ojo``): con CHOQUES direcciones o, si no hay ninguna, con una menos, pero entonces
+    solo mallas de pocos trozos. None si no hay ninguna."""
     for minimo in (CHOQUES, CHOQUES - 1):
         opciones = []
         for n in nombres:
