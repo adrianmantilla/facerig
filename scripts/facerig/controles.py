@@ -46,6 +46,7 @@ GIRO_BOCA = 30.0              # grados de rotateZ del control de toda la boca pa
 GIRO_CEJA = 30.0              # grados de rotateZ del control de la ceja para inclinarla del todo
 
 ANGULO_MANDIBULA = 25.0       # grados con el control a -1
+CIERRE_MANDIBULA = 0.2        # lo que el control de la mandíbula sube por encima del reposo (cerrar más, apretar)
 AVANCE_APERTURA = 0.3         # en D: al abrir, la mandíbula también se adelanta (el cóndilo resbala)
 ANGULO_LATERAL = 10.0
 ADELANTE_MANDIBULA = 0.12     # en D
@@ -167,7 +168,7 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
     if "mandibula" in modulos:
         nuevo("C_mandibula_CTRL", "C", "mandibula", "arco_u", _desplazado(pos["C_menton"], (0, 0.03, 0.18), D),
               (0.7 * D, 0.25 * D), unidad=0.25 * D,
-              canales={TY: (-1.0, 0.2), TX: (-1.0, 1.0), TZ: (-1.0, 1.0)})
+              canales={TY: (-1.0, CIERRE_MANDIBULA), TX: (-1.0, 1.0), TZ: (-1.0, 1.0)})
         nuevo("C_menton_CTRL", "C", "mandibula", "pildora_v", _desplazado(pos["C_menton"], (0, -0.06, 0.1), D),
               (0.07 * D, 0.11 * D), sigue="mandibula", canales={TY: (-1.0, 1.0)})
         for lado in nombres.LADOS:
@@ -309,6 +310,7 @@ def conductores(formas_presentes):
     tabla["labio_inf_arriba"] = [("C_labio_inf_CTRL", TY, 1.0)]
     tabla["labio_inf_abajo"] = [("C_labio_inf_CTRL", TY, -1.0)]
     tabla["boca_abierta_corr"] = [("C_mandibula_CTRL", TY, -1.0)]
+    tabla["boca_cerrada_corr"] = [("C_mandibula_CTRL", TY, 1.0 / CIERRE_MANDIBULA)]
     tabla["labio_sup_fuera"] = [("C_labio_sup_CTRL", TZ, 1.0)]
     tabla["labio_sup_dentro"] = [("C_labio_sup_CTRL", TZ, -1.0)]
     tabla["labio_inf_fuera"] = [("C_labio_inf_CTRL", TZ, 1.0)]

@@ -5,7 +5,7 @@ import math
 import unittest
 
 import sintetica
-from facerig import formas, plantillas
+from facerig import controles, formas, pesos, plantillas, zonas
 
 
 class Dientes(unittest.TestCase):
@@ -179,6 +179,86 @@ class Apretar(unittest.TestCase):
         self.assertEqual(formas._lejos_del_borde(0, (0.0, 1.0, 0.0), None, 1.0, 0.1), 0.0)
         self.assertEqual(formas._lejos_del_borde(0, (0.0, 1.2, 0.0), None, 1.0, 0.1), 1.0)
         self.assertAlmostEqual(formas._lejos_del_borde(0, (0.0, 0.95, 0.0), None, 1.0, 0.1), 0.5)
+
+
+class BocaCerrada(unittest.TestCase):
+    """boca_cerrada_corr: con la mandíbula cerrada del todo, la línea de la boca se queda donde estaba."""
+
+    def setUp(self):
+        self.pts = sintetica.puntos()
+        self.pos = sintetica.guias()
+        self.med = plantillas.medidas(self.pos)
+        self.lados = zonas.Lados(self.pts, self.pos, self.med)
+
+    def _skin(self, p, d, w):
+        """Lo que hace el skin de la mandíbula con translateY = CIERRE_MANDIBULA (como _conectar_mandibula)."""
+        t = controles.CIERRE_MANDIBULA
+        ang = math.radians(-controles.ANGULO_MANDIBULA * t)
+        piv = self.pos["L_mandibula"]
+        y, z = p[1] + d[1], p[2] + d[2]
+        ry, rz = y - piv[1], z - piv[2]
+        gy = piv[1] + ry * math.cos(ang) - rz * math.sin(ang)
+        gz = piv[2] + ry * math.sin(ang) + rz * math.cos(ang) - controles.AVANCE_APERTURA * self.med["D"] * t
+        return (1.0 - w) * y + w * gy, (1.0 - w) * z + w * gz
+
+    def test_deshace_lo_que_sube_la_mandibula(self):
+        tabla = pesos.calcular(self.pts, self.pos, lados=self.lados)
+        mand = tabla[pesos.MANDIBULA]
+        indices, deltas = formas.generar("boca_cerrada_corr", self.pts, self.pos, None, self.med,
+                                         zonas=formas.Zonas(self.lados, mand))
+        self.assertTrue(indices)
+        D, y_boca = self.med["D"], self.med["y_boca"]
+        partes = []
+        for i, d in zip(indices, deltas):
+            p = self.pts[i]
+            self.assertEqual(d[0], 0.0)
+            antes = self._skin(p, (0.0, 0.0, 0.0), mand[i])
+            ahora = self._skin(p, d, mand[i])
+            mov = (antes[0] - p[1], antes[1] - p[2])
+            resto = (ahora[0] - p[1], ahora[1] - p[2])
+            # lo que queda es una parte (entre 0 y 1) de lo que la mandíbula lo movía, en la misma dirección
+            largo = math.hypot(*mov)
+            if largo < 1e-6 * D:
+                continue
+            parte = (resto[0] * mov[0] + resto[1] * mov[1]) / largo ** 2
+            self.assertGreaterEqual(parte, -1e-6)
+            self.assertLessEqual(parte, 1.0 + 1e-6)
+            self.assertLess(abs(resto[0] * mov[1] - resto[1] * mov[0]) / largo, 1e-6 * D)
+            if abs(p[0]) < 0.4 * self.med["ancho_boca"]:
+                partes.append((abs(p[1] - y_boca), parte))
+        # junto a la línea de la boca casi no se mueve; más lejos, más
+        partes.sort()
+        self.assertLess(partes[0][1], 0.3)
+        self.assertGreater(partes[-1][1], partes[0][1])
+
+    def test_lo_que_sigue_a_la_mandibula_con_retoque(self):
+        D = self.med["D"]
+        indices = [i for i, p in enumerate(self.pts) if abs(p[1] - self.med["y_boca"]) < 0.3 * D]
+        sin = formas._sigue_mandibula(self.pts, indices, self.pos, self.med, None, self.lados)
+        tabla = pesos.calcular(self.pts, self.pos, lados=self.lados)
+        mand = tabla[pesos.MANDIBULA]
+        # sin retoque: el peso de la mandíbula, y sin pesos, el mismo
+        con_pesos = formas._sigue_mandibula(self.pts, indices, self.pos, self.med, mand, self.lados)
+        for i in indices:
+            self.assertAlmostEqual(con_pesos[i], mand[i])
+            self.assertAlmostEqual(sin[i], mand[i])
+        # con retoque: el peso de la mandíbula más lo de los joints que van con ella
+        retoque = controles.puntos_retoque(self.pos, ("boca", "mandibula"))
+        tabla_r = pesos.calcular(self.pts, self.pos, retoque=retoque, lados=self.lados)
+        va = {controles.joint_retoque(l, s): formas.SIGUE_RETOQUE[c] for l, s, _, _, c in retoque}
+        sigue = formas._sigue_mandibula(self.pts, indices, self.pos, self.med, tabla_r[pesos.MANDIBULA],
+                                        self.lados)
+        distintos = 0
+        for i in indices:
+            esperado = tabla_r[pesos.MANDIBULA][i] + sum(tabla_r[j][i] * k for j, k in va.items())
+            self.assertAlmostEqual(sigue[i], esperado)
+            distintos += abs(esperado - tabla_r[pesos.MANDIBULA][i]) > 0.05
+        self.assertGreater(distintos, 0)
+
+    def test_control_de_la_mandibula(self):
+        cond = controles.conductores(formas.lista(cerrar_labios=True))
+        self.assertEqual(cond["boca_cerrada_corr"], [("C_mandibula_CTRL", controles.TY,
+                                                      1.0 / controles.CIERRE_MANDIBULA)])
 
 
 if __name__ == "__main__":

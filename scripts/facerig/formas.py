@@ -116,6 +116,9 @@ FORMAS = (
         C("C:menton", (0.56, 0.40, 0.56), (0.0, -0.10, 0.0), desplazar=(0.0, -0.03, -0.65),
           fuera_mandibula=True))),
     Forma("cerrar_labios", False, "boca", "boca", ()),  # especial: depende del hueco entre labios
+    # correctivo de la mandíbula cerrada más allá del reposo (translateY > 0): los labios ya se tocan, así que no
+    # suben con ella (especial: deshace lo que la mandíbula los mueve)
+    Forma("boca_cerrada_corr", False, "boca", "mandibula", ()),
     # labios por tramos (izquierda y derecha; el del centro mueve el labio entero)
     Forma("labio_sup_tramo_arriba", True, "boca", "boca", (
         C("X:labio_sup", (0.22, 0.20, 0.30), (0.0, 0.075, 0.015), mascara="sup"),)),
@@ -529,6 +532,8 @@ def generar(nombre, puntos, pos, normales=None, med=None, dientes=None, zonas=No
     salida = {}
     if forma.base == "cerrar_labios":
         _cerrar_labios(puntos, med, salida, zonas)
+    elif forma.base == "boca_cerrada_corr":
+        _boca_cerrada(puntos, pos, med, salida, zonas)
     else:
         lados = (lado,) if forma.lateral else None
         for comp in forma.componentes:
@@ -598,6 +603,81 @@ def apertura_suelta(pos, med):
 
 def _suave(e0, e1, x):
     return pesos.suave(e0, e1, x)
+
+
+# capa de retoque: lo que sus joints de la boca van con la mandíbula (los del labio de abajo, del todo; los de las
+# comisuras, a medias; los del labio de arriba van con la cabeza)
+SIGUE_RETOQUE = {"mandibula": 1.0, "medio": 0.5, "cabeza": 0.0}
+
+
+def _sigue_mandibula(puntos, indices, pos, med, mandibula=None, lados=None):
+    """``{i: lo que el vértice va con la mandíbula}`` de los ``indices``.
+
+    Es su peso de la mandíbula (``mandibula``, de :class:`Zonas`), salvo si la cabeza tiene capa de retoque: sus
+    joints se quedan con parte de ese peso y los del labio de abajo (y a medias los de las comisuras) van con la
+    mandíbula. Se sabe si la tiene porque ``mandibula`` se parece más al peso de ``pesos.calcular`` repartido con
+    el retoque que al de sin él. Sin ``mandibula``, el de ``pesos.calcular`` sin retoque."""
+    D = med["D"]
+    retoque = controles.puntos_retoque(pos, ("boca", "mandibula"))
+    sigue = {controles.joint_retoque(lado, sitio): SIGUE_RETOQUE[con] for lado, sitio, _, _, con in retoque}
+    sin, con, mas = {}, {}, {}
+    for i in indices:
+        p = puntos[i]
+        fy = lados.abajo(i, pesos.banda_mandibula(p[0], D, lados.cx)) if lados is not None else None
+        sin[i] = pesos.peso_mandibula(p, pos, med, fy)
+        if mandibula is not None and lados is not None:
+            extra = pesos.pesos_retoque(p, pos, med, retoque, lados.abajo(i, 0.02 * D, arriba=1.0))
+            con[i] = sin[i] * (1.0 - sum(extra.values()))
+            mas[i] = sum(v * sigue[j] for j, v in extra.items())
+    if mandibula is None:
+        return sin
+    if con and sum(abs(mandibula[i] - con[i]) for i in con) < sum(abs(mandibula[i] - sin[i]) for i in con):
+        return {i: mandibula[i] + mas[i] for i in indices}
+    return {i: mandibula[i] for i in indices}
+
+
+def _boca_cerrada(puntos, pos, med, salida, zonas=None):
+    """Correctivo de la mandíbula cerrada más allá del reposo, del todo (translateY = CIERRE_MANDIBULA): en
+    reposo los labios ya se tocan (o los junta «Cerrar labios»), así que no suben con ella, se aprietan; lo que
+    sube es el mentón. Cada vértice cerca de la línea de la boca deshace lo que la mandíbula lo mueve (con lo que
+    la sigue: ``_sigue_mandibula``). Los deltas van antes del skin: se corrigen con el giro."""
+    D = med["D"]
+    mapa = zonas.lados.mapa if zonas is not None and zonas.con_boca() else None
+    y_boca, z_boca = med["y_boca"], med["z_boca"]
+    cx = max(med["ancho_boca"] / 2.0, 1e-3)
+    cuanto = {}
+    for i, p in enumerate(puntos):
+        x, y, z = p
+        if z < z_boca - 0.6 * D:
+            continue
+        if mapa is not None:  # por la piel: el labio se enrolla hacia dentro
+            d = mapa.borde_boca(i)
+            cerca = 0.0 if d is None else 1.0 - _suave(0.1 * D, 0.45 * D, d)
+        else:
+            cerca = 1.0 - _suave(0.0, 0.3 * D, abs(y - y_boca))
+        f = cerca * (1.0 - _suave(1.0, 1.5, abs(x) / cx))
+        if f > 1e-4:
+            cuanto[i] = f
+    sigue = _sigue_mandibula(puntos, sorted(cuanto), pos, med, zonas.mandibula if zonas is not None else None,
+                             zonas.lados if zonas is not None else None)
+    piv = pos["L_mandibula"]
+    t = controles.CIERRE_MANDIBULA
+    ang = math.radians(-controles.ANGULO_MANDIBULA * t)
+    co, se = math.cos(ang), math.sin(ang)
+    avance = -controles.AVANCE_APERTURA * D * t
+    for i, f in cuanto.items():
+        w = min(sigue[i], 1.0)
+        if w <= 1e-4:
+            continue
+        # lo que la mandíbula mueve el punto (giro alrededor del pivote y hacia atrás)
+        ry, rz = puntos[i][1] - piv[1], puntos[i][2] - piv[2]
+        gy = ry * co - rz * se - ry
+        gz = ry * se + rz * co - rz + avance
+        ty, tz = -f * w * gy, -f * w * gz
+        # antes del skin: (1 - w)·d + w·giro(d) = t
+        a, b = 1.0 - w + w * co, w * se
+        det = a * a + b * b
+        salida[i] = [0.0, (a * ty + b * tz) / det, (-b * ty + a * tz) / det]
 
 
 def pegar_labios(puntos, pos, med, banda, n=N_PEGAR, zonas=None):
