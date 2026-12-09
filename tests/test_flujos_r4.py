@@ -10,6 +10,7 @@
 * Volver a guías, mover una guía y construir: lo pintado va encima de los pesos de las guías nuevas; sin mover
   nada, lo mismo que antes.
 * Pesos iniciales: la cara se queda en su pose y, si la comprobación falla, se rehace lo que sale de los pesos.
+* Un rig de otra versión: al quitarlo se pregunta si se conservan sus formas de partida.
 
 Sin Maya: lo de Maya hecho a mano.
 """
@@ -25,7 +26,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6 import QtWidgets  # noqa: E402
 
-from facerig import api, comprobaciones, deshacer_maya, nombres, pesos_pintados, rig_maya  # noqa: E402
+from facerig import api, comprobaciones, deshacer_maya, escena, nombres, pesos_pintados, rig_maya  # noqa: E402
 from facerig.ajustes import Ajustes  # noqa: E402
 from facerig.errores import ErrorFaceRig  # noqa: E402
 from facerig.i18n import t  # noqa: E402
@@ -648,6 +649,88 @@ class RestablecerPesos(unittest.TestCase):
                     mock.patch.object(api.Controlador, "_rehacer_de_los_pesos", ll("rehacer")):
                 c.restablecer_pesos()
             self.assertEqual(ll.nombres(), esperado)
+
+
+# --- J · un rig de otra versión ---------------------------------------------------------------------------------
+
+
+class RespaldoFormasDeAntes(unittest.TestCase):
+    """Con ``formas_de_antes`` el respaldo guarda también las formas de partida (como «anterior»), salvo las que FaceRig
+    rehace solo y las que salen de los pesos; el estado ``version_rig`` dice si el rig es de otra versión."""
+
+    def test_respaldo(self):
+        datos = {"mallas": {"cabeza": "cab"}, "formas": {"sonrisa_L": "esculpida"}, "guias": {"a": [0, 0, 0]},
+                 "boca": "entreabierta", "hueco": 0.2, "version_rig": None}
+        todas = {"sonrisa_L": ([1], [(0.0, 1.0, 0.0)]), "sonrisa_R": ([2], [(0.0, 2.0, 0.0)]),
+                 "pegar_labios_1": ([3], [(0.0, 3.0, 0.0)]), "boca_cerrada_corr": ([4], [(0.0, 4.0, 0.0)]),
+                 "rendija_sup_L": ([5], [(0.0, 5.0, 0.0)])}
+        with mock.patch.object(rig_maya, "_deforma", lambda nodo, malla: True), \
+                mock.patch.object(rig_maya, "leer_pesos", lambda skin, malla: {"C_cabeza_jnt": [1.0]}), \
+                mock.patch.object(rig_maya.formas_maya, "leer_todas", lambda: todas):
+            normal = rig_maya.respaldo_actual(datos)
+            de_antes = rig_maya.respaldo_actual(datos, formas_de_antes=True)
+        self.assertEqual(sorted(normal["formas"]), ["sonrisa_L"])
+        self.assertEqual(sorted(de_antes["formas"]), ["sonrisa_L", "sonrisa_R"])
+        self.assertEqual(de_antes["estados"], {"sonrisa_L": "esculpida", "sonrisa_R": "anterior"})
+        self.assertEqual((normal["guias"], normal["hueco"], normal["version"]), ({"a": [0, 0, 0]}, 0.2, None))
+
+    def test_otra_version(self):
+        c, carpeta = _controlador()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        for construido, version, esperado in ((True, None, True), (True, "0.0.9", True),
+                                              (True, api.facerig.__version__, False), (False, None, False)):
+            with mock.patch.object(api.Controlador, "construido", lambda self: construido), \
+                    mock.patch.object(api.Controlador, "datos", lambda self: {"version_rig": version}):
+                self.assertEqual(c.rig_de_otra_version(), esperado)
+
+    def test_escena_de_antes_sin_version(self):
+        self.assertIsNone(escena.DEFECTO["version_rig"])
+
+
+class PanelOtraVersion(_PanelBase, unittest.TestCase):
+    """Volver a guías con un rig de otra versión pregunta si se conservan sus formas."""
+
+    def test_volver_con_un_rig_de_otra_version(self):
+        self.c.construir()
+        self.c.otra_version = True
+        for respuesta, construido, llamada in ((None, True, None), (True, False, True)):
+            self.p._formas_de_antes = lambda: respuesta
+            self.c.llamadas = []
+            self.p._volver()
+            self.assertEqual(self.c.construido(), construido)
+            self.assertEqual([x[1] for x in self.c.llamadas if x[0] == "volver_a_guias"],
+                             [] if llamada is None else [llamada])
+        self.assertEqual(self.p.mensaje.text(), t("vuelto_a_guias_formas_de_antes"))
+        # con un rig de esta versión, sin preguntar: las formas de partida se rehacen igual
+        self.c.construir()
+        self.c.otra_version = False
+        del self.p._formas_de_antes
+        self.c.llamadas = []
+        self.p._volver()
+        self.assertEqual([x for x in self.c.llamadas if x[0] == "volver_a_guias"], [("volver_a_guias", False)])
+
+
+class PanelNormalOtraVersion(_PanelBase, unittest.TestCase):
+    """En Normal, volver de Animar a las guías con un rig de otra versión."""
+
+    def setUp(self):
+        super(PanelNormalOtraVersion, self).setUp()
+        self.p.poner_modo("sencillo")
+
+    def test_volver_desde_animar(self):
+        self.c.construir()
+        self.p.refrescar()
+        preguntas = []
+        self.p._pregunta = lambda *a, **k: preguntas.append(a) or True
+        self.c.otra_version = True
+        self.p._formas_de_antes = lambda: None  # no sigue
+        self.p._elegir_normal(1)
+        self.assertTrue(self.c.construido())
+        self.p._formas_de_antes = lambda: True
+        self.p._elegir_normal(1)
+        self.assertFalse(self.c.construido())
+        self.assertEqual(preguntas, [])  # la pregunta de la otra versión ya dice que se quita el rig
+        self.assertIn(("volver_a_guias", True), self.c.llamadas)
 
 
 if __name__ == "__main__":

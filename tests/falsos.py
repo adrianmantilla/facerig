@@ -26,6 +26,7 @@ class ControladorFalso(object):
         self._valores = {}
         self.seleccion = []
         self._avisos_piezas = []  # los de «Reconocer piezas» (las pruebas los ponen)
+        self.otra_version = False  # el rig lo hizo otra versión de FaceRig (las pruebas lo ponen)
         self.bloques = []  # los bloques de deshacer abiertos, por nombre
 
     def _apuntar(self, *args):
@@ -51,6 +52,9 @@ class ControladorFalso(object):
 
     def al_abrir(self):
         return False
+
+    def rig_de_otra_version(self):
+        return self._rig and self.otra_version
 
     def hay_guias(self):
         return self._guias
@@ -160,11 +164,12 @@ class ControladorFalso(object):
     def comprobacion(self):
         return list(getattr(self, "_comprobacion", []))
 
-    def volver_a_guias(self):
+    def volver_a_guias(self, formas_de_antes=False):
+        self._apuntar("volver_a_guias", formas_de_antes)
         self._rig = False
 
-    def reconstruir(self):
-        self._rig = False
+    def reconstruir(self, formas_de_antes=False):
+        self.volver_a_guias(formas_de_antes)
         return self.construir()
 
     def borrar_todo(self):

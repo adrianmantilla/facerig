@@ -320,7 +320,7 @@ class Reconstruir(unittest.TestCase):
         # boca abierta, la del labio de abajo baja hacia la barbilla), y construir después hace el mismo rig
         _, llamadas = self._reconstruir(True, "volver_a_guias")
         self.assertEqual([x[0] for x in llamadas], ["desmontar", "devolver_guias"])
-        self.assertEqual(llamadas[0][2], {"conservar": True})
+        self.assertEqual(llamadas[0][2], {"conservar": True, "formas_de_antes": False})
         self.assertEqual(llamadas[1][1], (self.guias,))
         # sin todas las guías guardadas (escenas de antes), se quedan como estén; sin el rig, no hace nada
         self.datos = {"guias": {"C_cuello": [0.0, 1.0, 2.0]}, "modulos": ["mandibula"]}
@@ -332,7 +332,7 @@ class Reconstruir(unittest.TestCase):
         self.assertEqual(hecho, {"joints": 3})
         self.assertEqual([x[0] for x in llamadas],
                          ["desmontar", "devolver_guias", "guardar_guias", "construir", "comprobar_rig"])
-        self.assertEqual(llamadas[0][2], {"conservar": True})   # guarda pesos y formas
+        self.assertEqual(llamadas[0][2], {"conservar": True, "formas_de_antes": False})   # guarda pesos y formas
         self.assertEqual(llamadas[1][1], (self.guias,))          # las guías con las que se hizo
         self.assertEqual(llamadas[3][2], {"respaldo": "respaldo"})  # con lo que se guardó al quitarlo
         self.assertEqual(llamadas[4][2], {"corregir": True})    # y se comprueba como al construir

@@ -13,6 +13,7 @@ import maya.api.OpenMaya as om
 import maya.api.OpenMayaAnim as oma
 from maya import cmds
 
+import facerig
 from facerig import (autocomprobar as autocomprobar_, controles, deshacer_maya, deteccion, escena, formas, formas_maya,
                      guias_maya, i18n, malla_maya, nombres, pesos, pesos_pintados, plantillas, zonas)
 from facerig.errores import ErrorFaceRig
@@ -350,7 +351,7 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         _crear_conjuntos(definidos)
         guias_maya.mostrar(False)
         estado = escena.leer()
-        estado.update({"construido": True, "formas": estados, "modulos": modulos})
+        estado.update({"construido": True, "formas": estados, "modulos": modulos, "version_rig": facerig.__version__})
         if buscados is not None:  # buscados ahora: quedan apuntados (y se ven en el panel)
             _guardar_accesorios(estado, buscados)
         escena.escribir(estado)
@@ -1858,20 +1859,39 @@ def restos():
     return [] if construido() else _deformadores()
 
 
-def respaldo_actual(datos):
+def _de_partida_y_propia(nombre):
+    """¿Es una forma de la lista de construir que FaceRig no rehace sola (ni ``formas_maya.automatica`` ni de las que
+    salen de los pesos, ``formas_maya.de_los_pesos``)? Las que se pueden guardar como las hizo un rig de otra
+    versión."""
+    if formas_maya.automatica(nombre) or formas_maya.de_los_pesos([nombre]):
+        return False
+    try:
+        formas.buscar(nombre)
+    except KeyError:
+        return False
+    return True
+
+
+def respaldo_actual(datos, formas_de_antes=False):
     """Pesos pintados y formas esculpidas, para volver a ponerlos tras reconstruir. Solo los del skin y el blendShape
     que deforman la cabeza de ahora: si es otra malla (cambiada con el rig hecho), no son suyos. Con los pesos van las
     guías y el hueco de la boca con los que se hizo el rig: al construir con otras guías, lo pintado va encima de los
-    pesos de las guías nuevas (``_pesos_del_respaldo``)."""
+    pesos de las guías nuevas (``_pesos_del_respaldo``). Con ``formas_de_antes`` (un rig de otra versión,
+    ``version``, que se quiere seguir viendo igual), también las formas de partida que FaceRig no rehace solo
+    (``_de_partida_y_propia``), marcadas «anterior»: vuelven como estaban."""
     salida = {"pesos": None, "formas": {}, "estados": dict(datos.get("formas", {})),
               "guias": datos.get("guias") or None,
-              "hueco": datos.get("hueco", 0.0) if datos.get("boca") == "entreabierta" else 0.0}
+              "hueco": datos.get("hueco", 0.0) if datos.get("boca") == "entreabierta" else 0.0,
+              "version": datos.get("version_rig")}
     cabeza = datos["mallas"].get("cabeza")
     if _deforma(nombres.SKIN, cabeza):
         salida["pesos"] = leer_pesos(nombres.SKIN, cabeza)
     if _deforma(nombres.BLENDSHAPE, cabeza):
         for n, (i, d) in formas_maya.leer_todas().items():
-            if salida["estados"].get(n, "partida") != "partida":
+            estado = salida["estados"].get(n, "partida")
+            if estado == "partida" and formas_de_antes and _de_partida_y_propia(n):
+                estado = salida["estados"][n] = "anterior"
+            if estado != "partida":
                 salida["formas"][n] = {"i": list(i), "d": [list(x) for x in d]}
     return salida
 
@@ -1895,13 +1915,14 @@ def leer_respaldo():
         return None
 
 
-def desmontar(conservar=True):
+def desmontar(conservar=True, formas_de_antes=False):
     """Quita el rig y deja las mallas como estaban antes de construirlo. Quita todos los deformadores de FaceRig, estén
     en la malla que estén (``_deformadores``: también si la cabeza de los datos ya no es la del rig), y en cada malla
     que deformaban, los restos que dejan al quitarlos (la forma de partida...: ``malla_maya.quitar_restos_de_deformar``),
-    para que no quede historial. Con ``conservar`` guarda pesos y formas (``respaldo_actual``)."""
+    para que no quede historial. Con ``conservar`` guarda pesos y formas (``respaldo_actual``; con ``formas_de_antes``,
+    también las de partida de un rig de otra versión)."""
     datos = escena.leer()
-    respaldo = respaldo_actual(datos) if conservar and construido() else None
+    respaldo = respaldo_actual(datos, formas_de_antes) if conservar and construido() else None
     cmds.undoInfo(openChunk=True, chunkName="facerig_desmontar")
     try:
         formas_maya.terminar()
@@ -1918,6 +1939,7 @@ def desmontar(conservar=True):
                 malla_maya.quitar_restos_de_deformar(forma)
         guias_maya.mostrar(True)
         datos["construido"] = False
+        datos["version_rig"] = None
         escena.escribir(datos)
         if respaldo is not None:
             guardar_respaldo(respaldo)

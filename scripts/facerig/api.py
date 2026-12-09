@@ -11,6 +11,7 @@ import os
 
 from maya import cmds, mel
 
+import facerig
 from facerig import (animacion_maya, autocomprobar, comprobaciones, deshacer_maya, deteccion, deteccion_maya, escena,
                      espacio_maya, espejo, formas, formas_maya, guias_maya, malla_maya, nombres, pesos, pesos_pintados,
                      plantillas, poses, reparar_maya, rig_maya)
@@ -824,26 +825,34 @@ class Controlador(object):
         return [comprobaciones.Resultado(c, e, v, None) for c, e, v in (self.datos().get("comprobacion") or [])]
 
     @_un_paso
-    def volver_a_guias(self):
+    def volver_a_guias(self, formas_de_antes=False):
         """Quita el rig guardando los pesos y las formas (para construir otra vez) y deja las guías donde estaban al
         construirlo: mientras está hecho, las de la piel van pegadas a la cara deformada y se mueven con ella (al
         posar, o con la boca que cierra el rig en reposo), y al quitarlo no vuelven solas. En escenas sin todas las
-        guías guardadas, se quedan como estén."""
+        guías guardadas, se quedan como estén. Las formas de partida se rehacen al construir; con ``formas_de_antes``
+        (un rig de otra versión, ``rig_de_otra_version``), se guardan también y vuelven como estaban."""
         self._soltar_vistas()
         if self.construido():
             self._nombres_al_dia()
             guias = formas_maya.guias_del_rig(self.datos())
-            rig_maya.desmontar(conservar=True)  # deja guardados los pesos y las formas para construir
+            # deja guardados los pesos y las formas para construir
+            rig_maya.desmontar(conservar=True, formas_de_antes=formas_de_antes)
             if guias is not None:
                 _devolver_guias(guias)
 
+    def rig_de_otra_version(self):
+        """¿El rig hecho es de otra versión de FaceRig (o de antes de que se apuntara, ``version_rig``)? Al quitarlo,
+        sus formas de partida se rehacen con esta versión y la cara puede cambiar (salvo con ``volver_a_guias`` con
+        ``formas_de_antes``). False sin rig."""
+        return self.construido() and self.datos().get("version_rig") != facerig.__version__
+
     @_un_paso
-    def reconstruir(self):
+    def reconstruir(self, formas_de_antes=False):
         """Rehace el rig conservando pesos y formas, y lo comprueba como al construir (recorrido de los párpados,
         rendija del ojo cerrado, pesos de los labios). Con el rig hecho, lo quita como «Volver a guías» (las guías
-        vuelven a donde estaban al construirlo); sin el rig (después de «Volver a guías»), con las guías como
-        estén y los pesos y las formas que se guardaron al quitarlo."""
-        self.volver_a_guias()
+        vuelven a donde estaban al construirlo; ``formas_de_antes``, como allí); sin el rig (después de «Volver a
+        guías»), con las guías como estén y los pesos y las formas que se guardaron al quitarlo."""
+        self.volver_a_guias(formas_de_antes)
         return self.construir()
 
     def borrar_todo(self):

@@ -367,6 +367,24 @@ class PanelFaceRig(QtWidgets.QWidget):
             return contextlib.nullcontext()
         return bloque(getattr(funcion, "__name__", "accion").strip("_<>") or "accion")
 
+    def _formas_de_antes(self):
+        """Antes de quitar el rig: si lo hizo otra versión de FaceRig (``rig_de_otra_version``), al construir otra vez
+        sus formas de partida se rehacen con esta y la cara cambia. Pregunta si se conservan las de antes. Devuelve
+        True (conservarlas), False (rehacerlas; sin preguntar con un rig de esta versión) o None (no seguir)."""
+        if not self.hacer(self.c.rig_de_otra_version):
+            return False
+        caja = QtWidgets.QMessageBox(self.padre_dialogos)
+        caja.setIcon(QtWidgets.QMessageBox.Question)
+        caja.setWindowTitle(t("rig_otra_version_titulo"))
+        caja.setText(t("rig_otra_version_texto"))
+        conservar = caja.addButton(t("rig_otra_version_conservar"), QtWidgets.QMessageBox.AcceptRole)
+        rehacer = caja.addButton(t("rig_otra_version_rehacer"), QtWidgets.QMessageBox.DestructiveRole)
+        caja.addButton(QtWidgets.QMessageBox.Cancel)
+        caja.setDefaultButton(conservar)
+        caja.exec()
+        boton = caja.clickedButton()
+        return True if boton is conservar else False if boton is rehacer else None
+
     def _pregunta(self, clave_titulo, clave_texto, **valores):
         r = QtWidgets.QMessageBox.question(self.padre_dialogos, t(clave_titulo), t(clave_texto, **valores))
         return r == QtWidgets.QMessageBox.Yes
@@ -548,12 +566,18 @@ class PanelFaceRig(QtWidgets.QWidget):
     def _elegir_normal(self, i):
         """Pulsar un paso ya hecho. Volver de Animar a las guías desmonta el rig (las formas se guardan)."""
         if i < 2 and self._estado_normal() == 2:
-            if not self._pregunta("n_volver_titulo", "n_volver_texto"):
+            if self.hacer(self.c.rig_de_otra_version):  # pregunta si se conservan sus formas (o no sigue)
+                de_antes = self._formas_de_antes()
+                if de_antes is None:
+                    return
+            elif self._pregunta("n_volver_titulo", "n_volver_texto"):
+                de_antes = False
+            else:
                 return
-            self.hacer(self.c.volver_a_guias)
+            self.hacer(self.c.volver_a_guias, de_antes)
             if self.fallo:
                 return
-            self.avisar(t("vuelto_a_guias"))
+            self.avisar(t("vuelto_a_guias_formas_de_antes") if de_antes else t("vuelto_a_guias"))
         self.ir_normal(i)
 
     def _refrescar_normal(self):
@@ -1172,13 +1196,21 @@ class PanelFaceRig(QtWidgets.QWidget):
         self._refrescar_construir()
 
     def _volver(self):
-        self.hacer(self.c.volver_a_guias)
+        """Volver a guías. Devuelve si se ha hecho."""
+        de_antes = self._formas_de_antes()
+        if de_antes is None:
+            return False
+        self.hacer(self.c.volver_a_guias, de_antes)
         if not self.fallo:
-            self.avisar(t("vuelto_a_guias"))
+            self.avisar(t("vuelto_a_guias_formas_de_antes") if de_antes else t("vuelto_a_guias"))
         self._refrescar_construir()
+        return not self.fallo
 
     def _reconstruir(self):
-        r = self.hacer(self.c.reconstruir)
+        de_antes = self._formas_de_antes()
+        if de_antes is None:
+            return
+        r = self.hacer(self.c.reconstruir, de_antes)
         if r:
             self.avisar(t("reconstruido", **r))
         self._refrescar_construir()
@@ -1396,8 +1428,8 @@ class PanelFaceRig(QtWidgets.QWidget):
                 self.avisar(t("pesos_restablecidos"))
 
     def _volver_desde_ajustar(self):
-        self._volver()
-        self.ir_a(1)
+        if self._volver():
+            self.ir_a(1)
 
     # --- 6 · probar ----------------------------------------------------------------------------------
 
