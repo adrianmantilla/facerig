@@ -171,14 +171,15 @@ def labios(cabeza, pos=None, ojos=None, y_dientes=None):
     return hecho
 
 
-def boca(cabeza, interiores=(), ojos=None):
-    """Interior de la boca cosido al borde de los labios. ``interiores``: dientes y lengua (si hay)."""
+def boca(cabeza, interiores=(), ojos=None, y_dientes=None):
+    """Interior de la boca cosido al borde de los labios. ``interiores``: dientes y lengua (si hay);
+    ``y_dientes``: el hueco entre los incisivos, para coser al mismo borde que reconoce la auditoría."""
     t = _base(cabeza)
     m = malla_maya.leer(t)
     viejas = [i for i, e in enumerate(m.etiquetas) if e == reparar.BOCA]
     if viejas:
         m.quitar_caras(viejas)
-    rasgos, ciclos, indices = reparar.reconocer(m, ojos)
+    rasgos, ciclos, indices = reparar.reconocer(m, ojos, y_dientes)
     if "boca" not in indices:
         raise ErrorFaceRig("error_sin_boca")
     labios = rasgos["boca"]

@@ -243,7 +243,9 @@ class Controlador(object):
                                 malla_maya.y_dientes(mallas, ojos))
         elif que == "boca":
             interiores = [mallas.get(k) for k in ("dientes_sup", "dientes_inf", "lengua")]
-            reparar_maya.boca(cabeza, [m for m in interiores if malla_maya.es_malla(m)], self._ojos(mallas))
+            ojos = self._ojos(mallas)
+            reparar_maya.boca(cabeza, [m for m in interiores if malla_maya.es_malla(m)], ojos,
+                              malla_maya.y_dientes(mallas, ojos))
         else:
             raise ValueError(que)
         # la malla cambia por OpenMaya y eso no se deshace: que Ctrl+Z no deje la escena a medias
