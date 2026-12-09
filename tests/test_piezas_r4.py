@@ -6,11 +6,15 @@ La detección se prueba con las mallas de prueba de ``test_piezas`` y ``test_pie
 mandíbula de verdad); lo de Maya, sin Maya, con lo que hace falta de ``cmds`` hecho a mano.
 """
 
+import shutil
+import tempfile
+import types
 import unittest
+from unittest import mock
 
 from facerig import deteccion
 from test_piezas import COMPLETA, MORDIDA, R_OJO, X_OJO, Y_OJO, Z_OJO, Caja, Elipsoide, Varias, escena_completa, ojo
-from test_piezas_r3 import BISAGRA, D, NOMBRES, Movida, _abrir, _escena, _giro, _girar_cabeza, arcada_honda
+from test_piezas_r3 import BISAGRA, D, Movida, _abrir, _escena, _giro, _girar_cabeza, _maya, arcada_honda
 
 
 def _dientes_sueltos(arriba):
@@ -298,6 +302,216 @@ class OjosJuntos(unittest.TestCase):
         """Sin la malla (solo las cajas, como en ``render_cara``), no se puede partir: sin ojos, como antes."""
         piezas = self._escena().reconocer(con_malla=False).piezas
         self.assertNotIn("ojo_L", piezas)
+
+
+# --- en Maya (sin Maya: ``cmds`` hecho a mano) -------------------------------------------------------------------
+
+class ElegirOjosJuntos(unittest.TestCase):
+    """``deteccion_maya.elegir`` con los dos ojos en una malla: se parte en dos (``partir_ojos``) y cada ojo es un
+    nodo; si no se puede, los ojos se quedan sin malla y sin partes, y se avisa."""
+
+    def _elegir(self, partidos):
+        _, dm = _maya()
+        formas = {"|cab": ["|cab|cabShape"], "|Eyes": ["|Eyes|EyesShape"], "|iris": ["|iris|irisShape"]}
+        piezas = {"cabeza": "|cab|cabShape", "ojo_L": "|Eyes|EyesShape", "ojo_R": "|Eyes|EyesShape"}
+        partes = {"ojo_L": ["|iris|irisShape"]}
+        partir = []
+
+        def relativos(n, **k):
+            return list(formas.get(n, [])) if k.get("shapes") else [n.rsplit("|", 1)[0]]
+
+        with mock.patch.object(dm.cmds, "listRelatives", relativos, create=True), \
+                mock.patch.object(dm.cmds, "ls", lambda n, **k: [n] if n else [], create=True), \
+                mock.patch.object(dm.malla_maya, "forma_de", lambda t: (formas.get(t) or [None])[0]), \
+                mock.patch.object(dm, "partir_ojos", lambda n: partir.append(n) or partidos):
+            salida = dm.elegir(piezas, partes)
+        self.assertEqual(partir, ["|Eyes"])
+        return salida
+
+    def test_se_parte(self):
+        salida, partes, separadas = self._elegir(("|Eyes", "|Eyes_R"))
+        self.assertEqual(salida, {"cabeza": "|cab", "ojo_L": "|Eyes", "ojo_R": "|Eyes_R"})
+        self.assertEqual(partes, {"ojo_L": ["|iris"]})
+        self.assertEqual(separadas, [("ojos", "|Eyes", "|Eyes_R")])
+
+    def test_no_se_puede_partir(self):
+        salida, partes, separadas = self._elegir(None)
+        self.assertEqual(salida, {"cabeza": "|cab", "ojo_L": None, "ojo_R": None})
+        self.assertEqual(partes, {})
+        self.assertEqual(separadas, [("ojos", "|Eyes", None)])
+
+
+class PartirOjos(unittest.TestCase):
+    """``deteccion_maya.partir_ojos``: el nodo se queda con el ojo izquierdo y una copia, con el derecho; antes, una
+    copia de respaldo. No se toca nada si lo mueve otra cosa o lleva deformadores."""
+
+    def _partir(self, movido=False, deformadores=(), hijos=()):
+        _, dm = _maya()
+        pts, caras = Varias([ojo(-1), ojo(1)]).forma()
+        leida = types.SimpleNamespace(puntos=pts, caras=caras)
+        hechos = []
+
+        def ls(n, **k):
+            if k.get("uuid"):
+                return ["UUID-" + n]
+            if k.get("type") == "geometryFilter":
+                return list(deformadores)
+            if isinstance(n, str) and n.startswith("UUID-"):
+                return [n[5:]]
+            return [n] if isinstance(n, str) else list(n)
+
+        def duplicar(n, name):
+            hechos.append(("copia", n, name))
+            return ["|" + name]
+
+        with mock.patch.object(dm.cmds, "ls", ls, create=True), \
+                mock.patch.object(dm.cmds, "listHistory", lambda *a, **k: ["historial"], create=True), \
+                mock.patch.object(dm.cmds, "duplicate", duplicar, create=True), \
+                mock.patch.object(dm.cmds, "listRelatives", lambda n, **k: list(hijos), create=True), \
+                mock.patch.object(dm.cmds, "delete", lambda *a, **k: hechos.append(("borrar", a, k)), create=True), \
+                mock.patch.object(dm.malla_maya, "forma_de", lambda t: t + "|EyesShape"), \
+                mock.patch.object(dm.malla_maya, "leer_mundo", lambda t: leida), \
+                mock.patch.object(dm.malla_maya, "respaldo", lambda t: hechos.append(("respaldo", t))), \
+                mock.patch.object(dm.malla_maya, "caras_componentes",
+                                  lambda t, i: ["{}.f[{}:{}]".format(t, min(i), max(i))]), \
+                mock.patch.object(dm, "_movido", lambda t: movido):
+            return dm.partir_ojos("|Eyes"), hechos
+
+    def test_se_parte_en_dos(self):
+        salida, hechos = self._partir(hijos=["|Eyes_R|pestanas"])
+        n = len(ojo(1).forma()[1])
+        self.assertEqual(salida, ("|Eyes", "|Eyes_R"))
+        self.assertEqual(hechos[:2], [("respaldo", "|Eyes"), ("copia", "|Eyes", "Eyes_R")])
+        self.assertIn(("borrar", ("|Eyes_R|pestanas",), {}), hechos)  # lo que cuelga, en la copia, sobra
+        # el nodo se queda con el de +x (borra las caras del otro) y la copia con el de -x
+        self.assertIn(("borrar", (["|Eyes.f[0:{}]".format(n - 1)],), {}), hechos)
+        self.assertIn(("borrar", (["|Eyes_R.f[{}:{}]".format(n, 2 * n - 1)],), {}), hechos)
+        self.assertIn(("borrar", ("|Eyes",), {"constructionHistory": True}), hechos)
+        self.assertIn(("borrar", ("|Eyes_R",), {"constructionHistory": True}), hechos)
+
+    def test_no_se_toca_si_lo_mueve_otra_cosa_o_tiene_deformadores(self):
+        for movido, deformadores in ((True, ()), (False, ("skinCluster1",)), (False, ("blendShape1",))):
+            salida, hechos = self._partir(movido, deformadores)
+            self.assertIsNone(salida)
+            self.assertEqual(hechos, [])
+
+
+class SepararConElNodoMovido(unittest.TestCase):
+    """Si al nodo de varias formas lo mueve otra cosa (una restricción, una animación), ``separar`` no hace nada: en un
+    nodo propio, la forma dejaría de seguirlo. ``elegir`` deja esa pieza sin malla, para avisar."""
+
+    def test_separar_no_toca_nada(self):
+        _, dm = _maya()
+        tocado = []
+        with mock.patch.object(dm.cmds, "ls", lambda n, **k: [n], create=True), \
+                mock.patch.object(dm.cmds, "listRelatives", lambda n, **k: ["|D"], create=True), \
+                mock.patch.object(dm.malla_maya, "respaldo", lambda t: tocado.append(t)), \
+                mock.patch.object(dm, "_movido", lambda t: True):
+            self.assertIsNone(dm.separar("|D|infShape"))
+        self.assertEqual(tocado, [])
+
+    def test_elegir_deja_la_pieza_sin_malla(self):
+        _, dm = _maya()
+        formas = {"|D": ["|D|supShape", "|D|infShape"]}
+
+        def relativos(n, **k):
+            return list(formas.get(n, [])) if k.get("shapes") else [n.rsplit("|", 1)[0]]
+
+        with mock.patch.object(dm.cmds, "listRelatives", relativos, create=True), \
+                mock.patch.object(dm.cmds, "ls", lambda n, **k: [n] if n else [], create=True), \
+                mock.patch.object(dm.malla_maya, "forma_de", lambda t: (formas.get(t) or [None])[0]), \
+                mock.patch.object(dm, "separar", lambda f: None):
+            salida, _, separadas = dm.elegir({"dientes_sup": "|D|supShape", "dientes_inf": "|D|infShape"}, {})
+        self.assertEqual(salida, {"dientes_sup": "|D", "dientes_inf": None})
+        self.assertEqual(separadas, [("dientes_inf", "|D", None)])
+
+
+class AvisosR4(unittest.TestCase):
+    def test_ojos_y_lo_que_no_se_separa(self):
+        from facerig.i18n import t
+        api, _ = _maya()
+        avisos = api.avisos_mallas([], [("ojos", "|cara|Eyes", "|cara|Eyes_R"), ("ojos", "|Eyes", None),
+                                        ("dientes_inf", "|cara|D", None), (None, "|cara|OJO", None)])
+        self.assertEqual(avisos, [t("aviso_ojos_separados", nombre="Eyes", nuevo="Eyes_R"),
+                                  t("aviso_ojos_juntos", nombre="Eyes"),
+                                  t("aviso_pieza_no_separada", pieza=t("pieza_dientes_inf"), nombre="D"),
+                                  t("aviso_malla_no_separada", nombre="OJO")])
+
+
+class ArreglarFormasR4(unittest.TestCase):
+    """«Arreglar» las formas de más: las que no son mallas se avisan aparte («formas», no «mallas»), y si al nodo lo
+    mueve otra cosa no se separa nada."""
+
+    def _arreglar(self, sobrantes, mallas_forma, separar):
+        from facerig.ajustes import Ajustes
+        api, dm = _maya()
+        carpeta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        c = api.Controlador(Ajustes(carpeta))
+        datos = {"mallas": {"cabeza": "|cab"}, "a_mano": [], "modulos": []}
+        avisos = []
+        with mock.patch.object(api.Controlador, "datos", lambda c: datos), \
+                mock.patch.object(api.malla_maya, "es_malla", lambda n: n == "|cab" or n in mallas_forma), \
+                mock.patch.object(api.malla_maya, "transform_de", lambda n: n), \
+                mock.patch.object(api.malla_maya, "formas_sobrantes", lambda n: sobrantes.pop(n, [])), \
+                mock.patch.object(api.malla_maya, "respaldo", lambda n: None), \
+                mock.patch.object(dm, "separar", separar), \
+                mock.patch.object(api.cmds, "ls", lambda n, **k: [n], create=True), \
+                mock.patch.object(api.cmds, "getAttr", lambda a: False, create=True), \
+                mock.patch.object(api.cmds, "warning", avisos.append, create=True):
+            self.quietos = c._arreglar_formas(["|cab"])
+        return avisos
+
+    def test_curvas_y_mallas_por_separado(self):
+        from facerig.i18n import t
+        avisos = self._arreglar({"|cab": ["|cab|restoShape", "|cab|curvaShape"]}, {"|cab|restoShape"},
+                                lambda f: "|" + f.split("|")[-1].replace("Shape", ""))
+        self.assertEqual(self.quietos, [])
+        self.assertEqual(avisos, ["FaceRig: " + t("aviso_formas_separadas", n=1, mallas="resto"),
+                                  "FaceRig: " + t("aviso_formas_otras_separadas", n=1, formas="curva")])
+
+    def test_nodo_movido(self):
+        from facerig.i18n import t
+        avisos = self._arreglar({"|cab": ["|cab|restoShape"]}, {"|cab|restoShape"}, lambda f: None)
+        self.assertEqual(avisos, ["FaceRig: " + t("aviso_formas_movido", nombre="cab")])
+        self.assertEqual(self.quietos, ["|cab"])  # para que construir no siga (``_una_malla_por_pieza``)
+
+
+class ConstruirConVariasMallas(unittest.TestCase):
+    """Antes de construir, cada pieza tiene que ser la única malla de su nodo (``_una_malla_por_pieza``). Si no se ha
+    podido separar (al nodo lo mueve otra cosa: ``_arreglar_formas`` lo devuelve), error claro, no el del skin de
+    Maya."""
+
+    def _construir(self, quietos):
+        from facerig.ajustes import Ajustes
+        from facerig.errores import ErrorFaceRig
+        api, _ = _maya()
+        carpeta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        c = api.Controlador(Ajustes(carpeta))
+        formas = {"|D": ["|D|supShape", "|D|infShape"], "|cab": ["|cab|cabShape"]}
+        datos = {"mallas": {"cabeza": "|cab", "dientes_sup": "|D"}, "a_mano": [], "modulos": []}
+        arreglados = []
+        with mock.patch.object(api.Controlador, "datos", lambda c_: datos), \
+                mock.patch.object(api.Controlador, "_arreglar_formas",
+                                  lambda c_, nodos: arreglados.extend(nodos) or quietos), \
+                mock.patch.object(api.malla_maya, "es_malla", lambda n: n in formas), \
+                mock.patch.object(api.malla_maya, "transform_de", lambda n: n), \
+                mock.patch.object(api.cmds, "ls", lambda n, **k: [n], create=True), \
+                mock.patch.object(api.cmds, "listRelatives", lambda n, **k: list(formas.get(n, [])), create=True):
+            try:
+                c._una_malla_por_pieza()
+            except ErrorFaceRig as error:
+                return arreglados, error
+        return arreglados, None
+
+    def test_separadas_sigue(self):
+        self.assertEqual(self._construir([]), (["|D"], None))
+
+    def test_sin_separar_error(self):
+        arreglados, error = self._construir(["|D"])
+        self.assertEqual(arreglados, ["|D"])
+        self.assertEqual((error.clave, error.valores), ("error_pieza_varias_mallas", {"nombre": "D"}))
 
 
 if __name__ == "__main__":

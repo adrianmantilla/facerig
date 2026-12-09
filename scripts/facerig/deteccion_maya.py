@@ -327,8 +327,13 @@ def elegir(piezas, partes):
     falla a medias) y los arreglos miran la primera. Si un transform lleva varias piezas (las dos arcadas como dos
     formas del mismo nodo), una se queda en él (``_la_que_queda``); las demás formas de malla del nodo (otras piezas,
     partes o mallas de más, como una copia del ojo ×4) pasan a un transform propio (``una_malla``, con copia antes).
-    ``separadas`` es ``[(pieza o None, transform de antes, transform nuevo)]``. Las partes van al transform en el que
-    quedan; las que siguen en el transform de una pieza o de otra parte no cuentan: van con él."""
+    Si al nodo lo mueve otra cosa, no se separa nada (``una_malla``) y las otras piezas se quedan sin malla.
+    Con los dos ojos en una sola malla (las dos piezas, ella), se parte en dos (``partir_ojos``); si no se puede, los
+    ojos se quedan sin malla (y sin partes).
+
+    ``separadas`` es ``[(qué, transform de antes, transform nuevo o None si no se ha podido)]``, con qué: la pieza,
+    None (una malla que no es ninguna) u «ojos» (la malla de los dos ojos, partida). Las partes van al transform en el
+    que quedan; las que siguen en el transform de una pieza o de otra parte no cuentan: van con él."""
     padres = {}
 
     def transform(forma):
@@ -346,12 +351,22 @@ def elegir(piezas, partes):
         primera = (cmds.ls(malla_maya.forma_de(t), long=True) or [None])[0]
         for forma, nuevo in una_malla(_la_que_queda(t, formas, primera)).items():
             nuevos[forma], antes[forma] = nuevo, t
-    salida = {p: nuevos.get(forma) or transform(forma) for p, forma in sorted(piezas.items())}
+    salida = {p: nuevos[forma] if forma in nuevos else transform(forma) for p, forma in sorted(piezas.items())}
     separadas = [(p, antes[forma], nuevos[forma]) for p, forma in sorted(piezas.items()) if forma in nuevos]
     separadas += [(None, antes[f], nuevos[f]) for f in sorted(nuevos) if f not in set(piezas.values())]
-    usados = set(salida.values())
+    quitar = set()
+    if salida.get("ojo_L") and salida.get("ojo_L") == salida.get("ojo_R"):
+        juntos = salida["ojo_L"]
+        ojos = partir_ojos(juntos)
+        separadas.append(("ojos", juntos, ojos[1] if ojos else None))
+        salida["ojo_L"], salida["ojo_R"] = ojos or (None, None)
+        if not ojos:
+            quitar = {"ojo_L", "ojo_R"}
+    usados = {v for v in salida.values() if v}
     salida_partes = {}
     for p, formas in sorted(partes.items()):
+        if p in quitar:
+            continue
         lista = []
         for forma in formas:
             t = nuevos.get(forma) or transform(forma)
@@ -366,11 +381,40 @@ def elegir(piezas, partes):
 def una_malla(forma):
     """Deja ``forma`` (ruta larga) como la única malla de su transform, la que mira FaceRig (``malla_maya.forma_de``):
     las demás formas de malla que no son intermedias (se vean o no) pasan cada una a un transform propio
-    (``separar``, que antes guarda una copia). Devuelve ``{forma separada: transform nuevo}``."""
+    (``separar``, que antes guarda una copia). Devuelve ``{forma separada: transform nuevo}``, con None en las que
+    no se han podido separar (al transform lo mueve otra cosa: ``separar``), para avisar."""
     t = cmds.listRelatives(forma, parent=True, fullPath=True)[0]
     otras = [f for f in cmds.listRelatives(t, shapes=True, type="mesh", noIntermediate=True, fullPath=True) or []
              if f != forma]
     return {f: separar(f) for f in sorted(otras)}
+
+
+def partir_ojos(nodo):
+    """Parte en dos la malla ``nodo`` (transform, ruta larga) que lleva los dos ojos juntos, por donde dice
+    ``deteccion.ojos_juntos``: ``nodo`` se queda con el ojo izquierdo (el de +x) y una copia suya en el mismo grupo,
+    «<nombre>_R», con el derecho; las dos, con sus materiales y en sus capas, y sin historial. Antes se guarda una copia
+    de ``nodo`` tal como estaba (``malla_maya.respaldo``). Devuelve ``(izquierdo, derecho)`` (ruta larga) o None, sin
+    tocar nada, si no se puede partir sin perder algo: si a ``nodo`` lo mueve otra cosa (``_movido``: la copia no lo
+    seguiría), si su malla lleva deformadores (un skin, un blendShape...) o si ya no se parte así."""
+    t = cmds.ls(nodo, long=True)[0]
+    forma = malla_maya.forma_de(t)
+    if not forma or _movido(t) or cmds.ls(cmds.listHistory(forma, pruneDagObjects=True) or [],
+                                          type="geometryFilter"):
+        return None
+    m = malla_maya.leer_mundo(t)
+    mitades = deteccion.ojos_juntos(m.puntos, m.caras)
+    if not mitades:
+        return None
+    malla_maya.respaldo(t)
+    corto = t.split("|")[-1].split(":")[-1]
+    copia = cmds.ls(cmds.duplicate(t, name=corto + "_R")[0], long=True)[0]
+    uuid = cmds.ls(copia, uuid=True)[0]
+    for hijo in cmds.listRelatives(copia, children=True, type="transform", fullPath=True) or []:
+        cmds.delete(hijo)  # lo que cuelga del nodo (otra malla, un grupo) ya está en el de antes
+    for nodo_, caras in ((t, mitades[1]), (copia, mitades[0])):
+        cmds.delete(malla_maya.caras_componentes(nodo_, caras))
+        cmds.delete(nodo_, constructionHistory=True)
+    return t, cmds.ls(uuid, long=True)[0]
 
 
 def _sin_shape(forma):
@@ -407,9 +451,14 @@ def separar(forma):
     grupo, en el mismo sitio y en las mismas capas, y lo devuelve (ruta larga). La forma es el mismo nodo: se queda con
     su material, su historial y sus deformadores. Antes se guarda una copia del transform tal como estaba
     (``malla_maya.respaldo``, con sus formas con nombres propios: ``_sin_nombres_repetidos``). El transform nuevo se
-    llama como la forma sin «Shape» (DENTADURA_INFShape: DENTADURA_INF)."""
+    llama como la forma sin «Shape» (DENTADURA_INFShape: DENTADURA_INF).
+
+    Si al transform lo mueve otra cosa (``_movido``: una restricción, una expresión o una animación), no se toca nada
+    y devuelve None: el transform nuevo no se llevaría lo que lo mueve y la forma se quedaría quieta."""
     forma = cmds.ls(forma, long=True)[0]
     t = cmds.listRelatives(forma, parent=True, fullPath=True)[0]
+    if _movido(t):
+        return None
     _sin_nombres_repetidos(malla_maya.respaldo(t))
     nombre = _sin_shape(forma)
     padre = cmds.listRelatives(t, parent=True, fullPath=True)
