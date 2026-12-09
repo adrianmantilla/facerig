@@ -656,6 +656,8 @@ class Controlador(object):
         if not guias_maya.existen():
             raise ErrorFaceRig("error_sin_guias")
         self._nombres_al_dia()
+        if not self.construido():
+            self._una_malla_por_pieza()
         self._quitar_restos()
         if "orejas" in self.datos()["modulos"]:
             self._completar_guias()
@@ -670,6 +672,23 @@ class Controlador(object):
             raise
         self._comprobar_al_construir()
         return hecho
+
+    def _una_malla_por_pieza(self):
+        """Antes de construir: cada pieza, la única malla de su nodo. Con otra malla en el nodo, el skin de la pieza
+        falla y el rig no se puede hacer. «Reconocer piezas», «Usar selección» y «Arreglar» las formas de más ya lo
+        dejan así, pero no una escena guardada antes (las dos arcadas como dos formas del mismo nodo) ni una malla
+        añadida después: se arregla como con «Arreglar» (``_arreglar_formas``: con copia antes y aviso; si el nodo
+        era varias piezas, se vuelven a reconocer)."""
+        varias = []
+        for clave, malla in sorted(self.datos().get("mallas", {}).items()):
+            if clave not in deteccion.PIEZAS or not malla or not malla_maya.es_malla(malla):
+                continue
+            nodo = cmds.ls(malla_maya.transform_de(malla), long=True)[0]
+            mallas = cmds.listRelatives(nodo, shapes=True, type="mesh", noIntermediate=True, fullPath=True) or []
+            if len(mallas) > 1 and nodo not in varias:
+                varias.append(nodo)
+        if varias:
+            self._arreglar_formas(varias)
 
     def _quitar_restos(self):
         """Antes de construir, sin el rig: quita los restos de un rig que no se quitó entero (``rig_maya.restos``: las
