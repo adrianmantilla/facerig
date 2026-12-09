@@ -12,7 +12,7 @@ import maya.api.OpenMayaAnim as oma
 from maya import cmds
 
 from facerig import (autocomprobar as autocomprobar_, controles, deteccion, escena, formas, formas_maya, guias_maya,
-                     malla_maya, nombres, pesos, plantillas, zonas)
+                     i18n, malla_maya, nombres, pesos, plantillas, zonas)
 from facerig.errores import ErrorFaceRig
 
 PIEL = "facerig_piel_GRP"
@@ -251,16 +251,16 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         partes = datos.get("partes") or {}
         _skin_dientes(mallas, jc, jm, med)
         for parte in partes.get("dientes_sup", []):
-            _skin_fijo(parte, jc)
+            _skin_parte(parte, jc)
         for parte in partes.get("dientes_inf", []):
-            _skin_fijo(parte, jm or jc)
+            _skin_parte(parte, jm or jc)
         for lado in nombres.LADOS:
             if lado in ojos_j:
                 if "cartoon" in modulos:  # antes del skin del ojo
                     _formas_pupila(lado, mallas.get("ojo_" + lado), pos[nombres.con_lado(lado, "ojo")])
                 _skin_fijo(mallas.get("ojo_" + lado), ojos_j[lado])
                 for parte in partes.get("ojo_" + lado, []):
-                    _skin_fijo(parte, ojos_j[lado])
+                    _skin_parte(parte, ojos_j[lado])
         lengua_m = mallas.get("lengua")
         if malla_maya.es_malla(lengua_m):
             if lengua_j:
@@ -480,6 +480,16 @@ def _skin_fijo(malla, joint):
     nombre = "frn_" + malla_maya.transform_de(malla).split("|")[-1] + "_skin"
     return cmds.skinCluster(joint, malla_maya.transform_de(malla), toSelectedBones=True, name=nombre,
                             maximumInfluences=1)[0]
+
+
+def _skin_parte(malla, joint):
+    """Una parte de una pieza (córnea, iris, encía...) va rígida con el joint de su pieza. Si ya lleva un skin de otro
+    rig, no se puede unir otra vez: se queda como está y se avisa (sin que falle todo el rig por ella)."""
+    forma = malla_maya.forma_de(malla)
+    if forma and cmds.ls(cmds.listHistory(forma, pruneDagObjects=True) or [], type="skinCluster"):
+        cmds.warning("FaceRig: " + i18n.t("aviso_parte_con_skin", malla=malla.split("|")[-1]))
+        return None
+    return _skin_fijo(malla, joint)
 
 
 def _misma(a, b):
