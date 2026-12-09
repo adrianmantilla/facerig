@@ -170,6 +170,14 @@ class AlisadoDelFactor(unittest.TestCase):
         self.assertTrue(bajan)  # donde la rampa se dobla (llega a 1), baja un poco
         self.assertTrue(all(lagrimal(puntos[i]) - f[i] < 0.25 for i in bajan))
 
+    def test_anillos(self):
+        cadena = {k: {k - 1, k + 1} - {-1, 8} for k in range(8)}  # 0 - 1 - 2 - ... - 7
+        pesos_ = pesos._anillos({0}, cadena, 1, 2)
+        self.assertEqual(sorted(pesos_), [0, 1, 2, 3])
+        for v, esperado in ((0, 1.0), (1, 1.0), (2, 2.0 / 3.0), (3, 1.0 / 3.0)):
+            self.assertAlmostEqual(pesos_[v], esperado, places=12)
+        self.assertEqual(pesos._anillos(set(), cadena, 1, 2), {})
+
     def test_en_un_abanico_sube_junto_al_lagrimal(self):
         def lagrimal(p):
             return min(max((p[0] - 0.5) / 0.4, 0.0), 1.0)

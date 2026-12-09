@@ -107,10 +107,12 @@ ALCANCE_PARPADO = (0.5, 1.3)
 LAGRIMAL_DE_MAS = 1.1
 # el factor de los párpados (lagrimal por alcance) se alisa por la malla cerca del ojo: tantas veces (cada vez,
 # la mitad hacia la media de los vecinos); solo baja, salvo el lagrimal donde salta más de SALTO_LAGRIMAL dentro
-# de una cara (y ANILLOS_SALTO vecinos más allá)
+# de una cara: ahí sube entero hasta ANILLOS_SALTO vecinos más allá y, de ahí, cada vez menos hasta nada en
+# RAMPA_SALTO vecinos más
 ALISAR_PARPADO = 20
 SALTO_LAGRIMAL = 0.4
-ANILLOS_SALTO = 2
+ANILLOS_SALTO = 3
+RAMPA_SALTO = 6
 
 
 def pesos_parpado(p, pos, med, lado, arriba=None):
@@ -214,6 +216,18 @@ def _alisar(valores, vecinos, libres, veces):
     return salida
 
 
+def _anillos(semilla, vecinos, llenos, rampa):
+    """``{vértice: peso}`` de los vértices a menos de ``llenos`` + ``rampa`` aristas (``vecinos``) de ``semilla``:
+    1 hasta ``llenos`` aristas y de ahí baja en línea recta (sería 0 a ``llenos`` + ``rampa`` + 1)."""
+    anillo = dict.fromkeys(semilla, 0)
+    frente = set(semilla)
+    for k in range(1, llenos + rampa + 1):
+        frente = set(j for i in frente for j in vecinos.get(i, ()) if j not in anillo)
+        for j in frente:
+            anillo[j] = k
+    return {v: 1.0 if k <= llenos else 1.0 - float(k - llenos) / (rampa + 1) for v, k in anillo.items()}
+
+
 def factor_parpado(puntos, mapa, lado, ojo, r):
     """Factor (0 a 1) de los pesos de los dos párpados de ese ojo en cada vértice de ``puntos``, o None sin
     el borde de ese ojo en ``mapa`` (un ``zonas.Mapa``; entonces no se toca nada). ``r``: ``radio_parpado``.
@@ -225,9 +239,10 @@ def factor_parpado(puntos, mapa, lado, ojo, r):
     cabeza realista va en abanico del lagrimal al medio del párpado) una cara con un vértice que gira entero
     y otro que no gira se da la vuelta. Alisados solo bajan: si subieran, junto al lagrimal los párpados se
     volverían a cruzar y la piel lejana iría otra vez con ellos. Solo sube el lagrimal donde salta más de
-    ``SALTO_LAGRIMAL`` dentro de una cara (y ``ANILLOS_SALTO`` vecinos más allá), que es donde la malla no
-    tiene vértices para repartir el salto. El borde del ojo guarda el suyo: los bordes se siguen juntando
-    donde deben."""
+    ``SALTO_LAGRIMAL`` dentro de una cara, que es donde la malla no tiene vértices para repartir el salto:
+    entero hasta ``ANILLOS_SALTO`` vecinos más allá y cada vez menos en ``RAMPA_SALTO`` vecinos más (si se
+    cortara de golpe, el salto pasaría al borde de lo que sube). El borde del ojo guarda el suyo: los bordes
+    se siguen juntando donde deben."""
     if lado not in mapa.ojos:
         return None
     n = len(puntos)
@@ -242,7 +257,7 @@ def factor_parpado(puntos, mapa, lado, ojo, r):
     zona = set(i for i, p in enumerate(puntos) if _distancia(p, ojo) < 2.0 * r)
     caras = [c for c in mapa.caras_piel if any(v in zona for v in c)]
     vecinos = {}
-    sube = set()
+    salto = set()
     for c in caras:
         for k in range(len(c)):
             a, b = c[k], c[(k + 1) % len(c)]
@@ -250,16 +265,16 @@ def factor_parpado(puntos, mapa, lado, ojo, r):
             vecinos.setdefault(b, set()).add(a)
         valores = [lagrimal[v] for v in c]
         if max(valores) - min(valores) > SALTO_LAGRIMAL:
-            sube.update(c)
-    for _ in range(ANILLOS_SALTO):
-        sube.update([j for i in sube for j in vecinos.get(i, ())])
+            salto.update(c)
+    sube = _anillos(salto, vecinos, ANILLOS_SALTO, RAMPA_SALTO)
     libres = sorted(zona - fijos)
     vecinos = {i: sorted(vs) for i, vs in vecinos.items()}
     lagrimal_liso = _alisar(lagrimal, vecinos, libres, ALISAR_PARPADO)
     alcance_liso = _alisar(alcance, vecinos, libres, ALISAR_PARPADO)
     salida = []
     for i in range(n):
-        lg = lagrimal_liso[i] if i in sube else min(lagrimal_liso[i], lagrimal[i])
+        bajo = min(lagrimal_liso[i], lagrimal[i])
+        lg = bajo + sube.get(i, 0.0) * (lagrimal_liso[i] - bajo)
         salida.append(lg * min(alcance_liso[i], alcance[i]))
     return salida
 
