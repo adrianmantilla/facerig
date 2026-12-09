@@ -48,6 +48,12 @@ FONDO_OJOS = 0.2
 # sin ojos, la cara mira hacia atrás si detrás del centro hay al menos tantos bordes grandes (párpados, boca) y delante
 # ninguno
 BORDES_DETRAS = 2
+# vistos de lado, los ojos quedan en las cabezas de prueba 25-45° por encima de la horizontal que pasa por el centro de
+# su caja (en medio, ELEVACION_OJOS), y la caja es más alta que honda (1,34-1,39 veces). Tumbada (girada unos 90° en X,
+# como al traerla de un programa con la Z hacia arriba), los ojos salen por debajo de -20° (boca abajo) o por encima de
+# 100° (boca arriba) y la caja, más honda que alta: no mira hacia +Z (el plano de simetría no lo ve: sigue siendo X = 0)
+ELEVACION_OJOS = 35.0
+ELEVACION_TUMBADA = (-20.0, 100.0)
 
 
 def _medir(pts):
@@ -275,11 +281,12 @@ def revisar(datos):
             res.append(_r("chk_orientacion", ERROR, grados=mira))
     else:
         delante = all(c[2] > zc for c, _ in ojos.values())
-        if delante and sitio != "girada":
+        tumbada = _tumbada(ojos, datos["caja"]) if sitio != "girada" else None
+        if delante and sitio != "girada" and tumbada is None:
             res.append(_r("chk_orientacion", BIEN))
         else:
-            res.append(_r("chk_orientacion", ERROR, grados=round(plano["giro"]) if delante
-                          else _angulo_frente(ojos, datos["caja"])))
+            res.append(_r("chk_orientacion", ERROR, grados=tumbada if tumbada is not None
+                          else round(plano["giro"]) if delante else _angulo_frente(ojos, datos["caja"])))
         res.append(_r("chk_ojos", BIEN, n=len(ojos)))
         tapados = [lado for lado, n in (datos.get("ojos_tapados") or {}).items() if n]
         if tapados:
@@ -386,16 +393,33 @@ def _angulo_frente(ojos, caja):
     return int(round(math.degrees(math.atan2(abs(mx), mz))))
 
 
+def _tumbada(ojos, caja):
+    """Cuánto se aparta la cara de +Z (grados, por la altura de sus ojos ``{lado: (centro, radio)}`` vista de lado) si
+    la cabeza parece tumbada: los ojos fuera de ``ELEVACION_TUMBADA`` y la caja más honda que alta. Si no, None."""
+    (_, y0, z0), (_, y1, z1) = caja
+    if y1 - y0 >= z1 - z0:
+        return None
+    my = sum(c[1] for c, _ in ojos.values()) / len(ojos) - (y0 + y1) / 2.0
+    mz = sum(c[2] for c, _ in ojos.values()) / len(ojos) - (z0 + z1) / 2.0
+    elevacion = math.degrees(math.atan2(my, mz))
+    if ELEVACION_TUMBADA[0] <= elevacion <= ELEVACION_TUMBADA[1]:
+        return None
+    return int(round(abs(elevacion - ELEVACION_OJOS)))
+
+
 def _mira_sin_ojos(datos, sitio):
     """Sin ojos reconocidos: cuánto se aparta la cara de +Z (grados) si se sabe que no mira hacia allí, o None. Por su
     plano (``sitio`` ``"girada"``), por unos ojos sin reconocer (``ojos_sueltos``: la cabeza girada no deja reconocerlos)
-    que quedan detrás o por los bordes grandes (párpados, boca: ``bordes_lados``, ``(delante, detrás)``) si están todos
-    detrás."""
+    que quedan detrás o la dejan tumbada (``_tumbada``) o por los bordes grandes (párpados, boca: ``bordes_lados``,
+    ``(delante, detrás)``) si están todos detrás."""
     if sitio == "girada":
         return round(datos["plano"]["giro"])
     (x0, y0, z0), (x1, y1, z1) = datos["caja"]
     sueltos = datos.get("ojos_sueltos") or {}
     if len(sueltos) == 2:
+        tumbada = _tumbada(sueltos, datos["caja"])
+        if tumbada is not None:
+            return tumbada
         mz = sum(c[2] for c, _ in sueltos.values()) / 2.0 - (z0 + z1) / 2.0
         if abs(mz) >= FONDO_OJOS * max(z1 - z0, 1e-6):
             angulo = _angulo_frente(sueltos, datos["caja"])
