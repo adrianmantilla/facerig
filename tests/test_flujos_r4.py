@@ -1,0 +1,148 @@
+"""Ronda 4 de los flujos del panel: que las herramientas no rompan el rig ni pierdan el trabajo del usuario.
+
+* Con el rig hecho, Construir, Importar guías y la boca en reposo no tocan nada; Exportar guías da las del rig.
+
+Sin Maya: lo de Maya hecho a mano.
+"""
+
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6 import QtWidgets  # noqa: E402
+
+from facerig import api  # noqa: E402
+from facerig.ajustes import Ajustes  # noqa: E402
+from facerig.errores import ErrorFaceRig  # noqa: E402
+from facerig.i18n import t  # noqa: E402
+
+from falsos import ControladorFalso  # noqa: E402
+
+APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+def _controlador():
+    carpeta = tempfile.mkdtemp()
+    return api.Controlador(Ajustes(carpeta)), carpeta
+
+
+class _Llamadas(object):
+    def __init__(self):
+        self.lista = []
+
+    def __call__(self, nombre, devuelve=None):
+        def f(*args, **kwargs):
+            self.lista.append((nombre, args, kwargs))
+            return devuelve
+        return f
+
+    def nombres(self):
+        return [x[0] for x in self.lista]
+
+
+class _PanelBase(object):
+    """El panel (Avanzado) con el controlador falso, con piezas y guías."""
+
+    def setUp(self):
+        from facerig.panel import PanelFaceRig
+        self.carpeta = tempfile.mkdtemp()
+        self.ajustes = Ajustes(self.carpeta)
+        self.ajustes["modo"] = "avanzado"
+        self.c = ControladorFalso(self.ajustes, os.path.join(self.carpeta, "poses.json"))
+        self.p = PanelFaceRig(self.c)
+        self.p.show()
+        self.c.detectar()
+        self.c.colocar_guias()
+
+    def tearDown(self):
+        self.p.cerrar()
+        self.p.close()
+        self.p.deleteLater()
+        shutil.rmtree(self.carpeta, ignore_errors=True)
+
+
+# --- K, B, C, F · con el rig hecho no se toca lo que es del rig -------------------------------------------------
+
+
+class ConElRigHecho(unittest.TestCase):
+    """Construir e Importar guías fallan antes de tocar nada; Exportar guías da las del rig; la boca en
+    reposo no cambia."""
+
+    def setUp(self):
+        self.c, carpeta = _controlador()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+
+    def test_construir_no_toca_nada(self):
+        ll = _Llamadas()
+        with mock.patch.object(api.Controlador, "construido", lambda self: True), \
+                mock.patch.object(api.Controlador, "_nombres_al_dia", ll("nombres")), \
+                mock.patch.object(api.Controlador, "guardar_guias_en_escena", ll("guardar_guias")), \
+                mock.patch.object(api.rig_maya, "construir", ll("construir")):
+            with self.assertRaises(ErrorFaceRig) as error:
+                self.c.construir()
+        self.assertEqual((error.exception.clave, ll.lista), ("error_ya_construido", []))
+
+    def test_importar_guias(self):
+        ruta = os.path.join(tempfile.mkdtemp(), "guias.json")
+        self.addCleanup(shutil.rmtree, os.path.dirname(ruta), True)
+        with open(ruta, "w") as f:
+            json.dump({"facerig_guias": 1, "guias": {}}, f)
+        with mock.patch.object(api.Controlador, "construido", lambda self: True), \
+                mock.patch.object(api.guias_maya, "crear", mock.Mock(side_effect=AssertionError("crea guías"))):
+            with self.assertRaises(ErrorFaceRig) as error:
+                self.c.importar_guias(ruta)
+        self.assertEqual(error.exception.clave, "error_ya_construido")
+
+    def test_exportar_las_del_rig(self):
+        ruta = os.path.join(tempfile.mkdtemp(), "guias.json")
+        self.addCleanup(shutil.rmtree, os.path.dirname(ruta), True)
+        del_rig = {"C_labio_sup": [0.0, 1.0, 2.0], "C_labio_inf": [0.0, 0.5, 2.0]}
+        for construido, esperado in ((True, del_rig), (False, {"C_labio_sup": [0.0, 0.9, 2.0]})):
+            with mock.patch.object(api.Controlador, "construido", lambda self: construido), \
+                    mock.patch.object(api.Controlador, "datos", lambda self: {"plantilla": "realista"}), \
+                    mock.patch.object(api.Controlador, "_cabeza", lambda self: "cab"), \
+                    mock.patch.object(api.formas_maya, "guias_del_rig",
+                                      lambda datos: {k: tuple(v) for k, v in del_rig.items()}), \
+                    mock.patch.object(api.guias_maya, "leer",
+                                      lambda con_orejas=False: {"C_labio_sup": (0.0, 0.9, 2.0)}), \
+                    mock.patch.object(api.guias_maya, "nodo", lambda k: k), \
+                    mock.patch.object(api.cmds, "objExists", lambda n: False, create=True), \
+                    mock.patch.object(api.malla_maya, "caja", lambda m: ((0, 0, 0), (1, 1, 1))):
+                self.c.exportar_guias(ruta)
+            with open(ruta) as f:
+                self.assertEqual(json.load(f)["guias"], esperado)
+
+    def test_boca_en_reposo(self):
+        cambios = []
+        with mock.patch.object(api.Controlador, "construido", lambda self: True), \
+                mock.patch.object(api.escena, "cambiar", lambda **k: cambios.append(k)):
+            with self.assertRaises(ErrorFaceRig):
+                self.c.cambiar(boca="cerrada")
+            self.c.cambiar(paso=3)  # lo demás, sí
+        self.assertEqual(cambios, [{"paso": 3}])
+
+
+class PanelConElRig(_PanelBase, unittest.TestCase):
+    """Con el rig hecho, la boca en reposo e Importar guías, desactivados."""
+
+    def test_con_el_rig_hecho_boca_e_importar_desactivados(self):
+        self.p.refrescar()
+        self.p._refrescar_preparar()
+        self.p._refrescar_guias()
+        self.assertTrue(self.p.combo_boca.isEnabled())
+        self.assertTrue(self.p.boton_importar_guias.isEnabled())
+        self.c.construir()
+        self.p._refrescar_preparar()
+        self.p._refrescar_guias()
+        self.assertFalse(self.p.combo_boca.isEnabled())
+        self.assertEqual(self.p.combo_boca.toolTip(), t("boca_con_rig"))
+        self.assertFalse(self.p.boton_importar_guias.isEnabled())
+
+
+if __name__ == "__main__":
+    unittest.main()

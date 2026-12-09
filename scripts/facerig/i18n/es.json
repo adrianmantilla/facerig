@@ -85,6 +85,7 @@
  "boca_cerrada": "Cerrada",
  "boca_entreabierta": "Entreabierta",
  "boca_ayuda": "Si el modelo tiene los labios un poco separados, el rig crea la forma «Cerrar labios» activada en reposo",
+ "boca_con_rig": "La boca en reposo es con la que se hizo el rig. Para cambiarla, vuelve a guías.",
  "sec_comprobar": "Comprobaciones",
  "arreglar": "Arreglar",
  "arreglar_todo": "Arreglar todo",

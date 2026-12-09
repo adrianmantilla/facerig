@@ -16,6 +16,7 @@ from unittest import mock
 
 from facerig import api, formas, pesos
 from facerig.ajustes import Ajustes
+from facerig.errores import ErrorFaceRig
 from test_ojos_r3 import _cara, _generar, _hacia_el_ojo
 
 
@@ -84,10 +85,11 @@ class UnaMallaPorPieza(unittest.TestCase):
         self.assertEqual(llamadas, ["guardar_guias", "construir", "comprobar"])
 
     def test_con_el_rig_hecho_no_se_toca(self):
-        # construir con el rig hecho no cambia las piezas (falla en rig_maya.construir, como siempre)
-        llamadas, arreglados = self._construir({"cabeza": "|cab", "dientes_sup": "|D", "dientes_inf": "|D"},
-                                               {"|D": ["|D|supShape", "|D|infShape"]}, construido=True)
-        self.assertEqual(arreglados, [])
+        # construir con el rig hecho no cambia las piezas: falla antes de tocar nada (error_ya_construido)
+        with self.assertRaises(ErrorFaceRig) as error:
+            self._construir({"cabeza": "|cab", "dientes_sup": "|D", "dientes_inf": "|D"},
+                            {"|D": ["|D|supShape", "|D|infShape"]}, construido=True)
+        self.assertEqual(error.exception.clave, "error_ya_construido")
 
 
 def _sin_globo(nombre, m, pos, med, mapa):

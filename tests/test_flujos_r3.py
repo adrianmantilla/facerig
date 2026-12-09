@@ -308,7 +308,7 @@ class Construir(unittest.TestCase):
         self.assertEqual(llamadas, ["guardar_guias", "construir"])
         # con el rig ya hecho, no se toca
         hecho, llamadas, _, _ = self._construir(falla=ErrorFaceRig("error_ya_construido"), construido=(True, True))
-        self.assertEqual(llamadas, ["guardar_guias", "construir"])
+        self.assertEqual((hecho.clave, llamadas), ("error_ya_construido", []))
 
     def test_borrar_todo_quita_los_restos(self):
         _, llamadas, _, lista = self._construir(restos=["facerig_formas"], metodo="borrar_todo")

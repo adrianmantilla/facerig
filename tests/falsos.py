@@ -68,6 +68,8 @@ class ControladorFalso(object):
         return list(self._avisos_piezas)
 
     def cambiar(self, **cambios):
+        if "boca" in cambios and self._rig:
+            raise ErrorFaceRig("error_ya_construido")
         self._datos.update(cambios)
         return self.datos()
 
@@ -113,6 +115,8 @@ class ControladorFalso(object):
         return 24
 
     def importar_guias(self, ruta):
+        if self._rig:
+            raise ErrorFaceRig("error_ya_construido")
         self._guias = True
         return 24
 

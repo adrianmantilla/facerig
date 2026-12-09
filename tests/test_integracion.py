@@ -293,14 +293,20 @@ class Reconstruir(unittest.TestCase):
     def _reconstruir(self, construido, metodo="reconstruir"):
         ll = _Llamadas()
         datos = self.datos
-        with mock.patch.object(api.Controlador, "construido", lambda self: construido), \
+        estado = {"construido": construido}
+
+        def desmontar(*args, **kwargs):
+            ll.lista.append(("desmontar", args, kwargs))
+            estado["construido"] = False
+
+        with mock.patch.object(api.Controlador, "construido", lambda self: estado["construido"]), \
                 mock.patch.object(api.Controlador, "datos", lambda self: dict(datos)), \
                 mock.patch.object(api.Controlador, "_soltar_vistas", lambda self: None), \
                 mock.patch.object(api.Controlador, "_nombres_al_dia", lambda self: None), \
                 mock.patch.object(api.Controlador, "guardar_guias_en_escena", ll("guardar_guias")), \
                 mock.patch.object(api.Controlador, "comprobar_rig", ll("comprobar_rig")), \
                 mock.patch.object(api.guias_maya, "existen", lambda: True), \
-                mock.patch.object(api.rig_maya, "desmontar", ll("desmontar")), \
+                mock.patch.object(api.rig_maya, "desmontar", desmontar), \
                 mock.patch.object(api.rig_maya, "restos", lambda: []), \
                 mock.patch.object(api.rig_maya, "leer_respaldo", lambda: "respaldo"), \
                 mock.patch.object(api.rig_maya, "construir", ll("construir", {"joints": 3})), \

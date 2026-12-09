@@ -938,7 +938,10 @@ class PanelFaceRig(QtWidgets.QWidget):
             self.combo_boca.setCurrentIndex(i)
             self.combo_boca.blockSignals(False)
         self._poner_plantilla(datos)
-        self.combo_plantilla.setEnabled(not self.hacer(self.c.construido))
+        self.combo_plantilla.setEnabled(not construido)
+        # la boca en reposo es con la que se hizo el rig: cambiarla no haría nada hasta reconstruir
+        self.combo_boca.setEnabled(not construido)
+        self.combo_boca.setToolTip(t("boca_con_rig") if construido else t("boca_ayuda"))
 
     def _detectar(self):
         piezas = self.hacer(self.c.detectar)
@@ -1044,12 +1047,16 @@ class PanelFaceRig(QtWidgets.QWidget):
         s.addWidget(self.arbol_guias)
 
         s = self._seccion(capa, "sec_guias_archivo")
-        s.addWidget(_fila(_boton(t("exportar_guias"), self._exportar_guias),
-                          _boton(t("importar_guias"), self._importar_guias), 1))
+        self.boton_importar_guias = _boton(t("importar_guias"), self._importar_guias)
+        s.addWidget(_fila(_boton(t("exportar_guias"), self._exportar_guias), self.boton_importar_guias, 1))
 
     def _refrescar_guias(self):
         self.arbol_guias.clear()
         hay = bool(self.hacer(self.c.hay_guias))
+        # con el rig hecho no se importan (como no se colocan): cambiarían las guías del rig sin rehacerlo
+        construido = bool(self.hacer(self.c.construido))
+        self.boton_importar_guias.setEnabled(not construido)
+        self.boton_importar_guias.setToolTip(t("rig_construido") if construido else "")
         zonas = self.hacer(self.c.guias_por_zona) or {}
         for zona, claves in zonas.items():
             padre = QtWidgets.QTreeWidgetItem([t("zona_" + zona)])

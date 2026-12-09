@@ -314,6 +314,10 @@ class Controlador(object):
         return list(self._avisos_piezas)
 
     def cambiar(self, **cambios):
+        """Cambia datos de la escena. La boca en reposo (``boca``), solo sin el rig: el rig se hizo con la de entonces
+        (la forma cerrar_labios, el hueco) y cambiarla después no haría nada hasta reconstruir."""
+        if "boca" in cambios and self.construido():
+            raise ErrorFaceRig("error_ya_construido")
         return escena.cambiar(**cambios)
 
     def _ojos(self, mallas):
@@ -596,7 +600,11 @@ class Controlador(object):
         return pos
 
     def exportar_guias(self, ruta):
-        pos = guias_maya.leer(con_orejas=all(cmds.objExists(guias_maya.nodo(k)) for k in plantillas.todas()))
+        """Guarda las guías en un archivo. Con el rig hecho, las del rig (``formas_maya.guias_del_rig``): las de la
+        escena van pegadas a la piel deformada (los labios juntos en reposo) y se mueven con ella."""
+        pos = formas_maya.guias_del_rig(self.datos()) if self.construido() else None
+        if pos is None:
+            pos = guias_maya.leer(con_orejas=all(cmds.objExists(guias_maya.nodo(k)) for k in plantillas.todas()))
         datos = {"facerig_guias": 1, "plantilla": self.datos()["plantilla"],
                  "caja": [list(c) for c in malla_maya.caja(self._cabeza())],
                  "guias": {k: [round(c, 5) for c in v] for k, v in pos.items()}}
@@ -605,7 +613,10 @@ class Controlador(object):
         return len(pos)
 
     def importar_guias(self, ruta):
-        """Carga guías guardadas de otra cabeza: se ajustan a la caja de esta y se pegan a la piel."""
+        """Carga guías guardadas de otra cabeza: se ajustan a la caja de esta y se pegan a la piel. Con el rig hecho no
+        (como colocarlas): cambiarían las guías con las que se hizo el rig sin rehacerlo."""
+        if self.construido():
+            raise ErrorFaceRig("error_ya_construido")
         try:
             with open(ruta, encoding="utf-8") as f:
                 datos = json.load(f)
@@ -653,21 +664,24 @@ class Controlador(object):
         guias_maya.completar(estimadas, espejo=self.ajustes["espejo_guias"])
 
     def construir(self):
+        """Construye el rig con las guías de la escena y lo comprueba (``_comprobar_al_construir``). Con lo guardado al
+        quitar el rig (``rig_maya.leer_respaldo``): lo pintado y lo esculpido. Con el rig ya hecho no toca nada (las
+        guías de la escena van pegadas a la piel deformada: guardarlas cambiaría las del rig)."""
+        if self.construido():
+            raise ErrorFaceRig("error_ya_construido")
         if not guias_maya.existen():
             raise ErrorFaceRig("error_sin_guias")
         self._nombres_al_dia()
-        if not self.construido():
-            self._una_malla_por_pieza()
+        self._una_malla_por_pieza()
         self._quitar_restos()
         if "orejas" in self.datos()["modulos"]:
             self._completar_guias()
         self.guardar_guias_en_escena()
         respaldo = rig_maya.leer_respaldo()
-        antes = self.construido()
         try:
             hecho = rig_maya.construir(self.datos(), self.ajustes["tamano_controles"], respaldo=respaldo)
         except Exception:
-            if not antes and (self.construido() or rig_maya.restos()):
+            if self.construido() or rig_maya.restos():
                 rig_maya.desmontar(conservar=False)  # sin un rig a medias; lo guardado al quitarlo se queda
             raise
         self._comprobar_al_construir()
