@@ -710,7 +710,8 @@ REPARTO_LABIOS = 0.3     # ... y lo que baja el borde del labio de abajo para no
 MARGEN_LABIOS = 0.003    # el borde de abajo se queda así por debajo del de arriba (o tan cruzado como en reposo)
 CORTE_ARCADAS = 0.03     # dientes de arriba: los que quedan por encima de la línea de la boca menos esto
 ARRASTRE_COMISURA = 0.7  # de lado, la comisura hacia la que va la mandíbula la sigue al menos esto...
-RADIO_ARRASTRE = 0.4     # ... y lo de alrededor, menos, hasta aquí
+RADIO_ARRASTRE = 0.45    # ... y lo de alrededor, menos, hasta aquí...
+ARRASTRE_ARRIBA = 0.5    # ... y lo de encima de la línea de la boca, esta parte (la arrastra el labio de abajo)
 ANCLA_COMISURA = 0.6     # la otra comisura deshace esto de lo que la mueve la mandíbula...
 RADIO_ANCLA = 0.25       # ... y lo de alrededor, menos, hasta aquí
 DIENTES_SUPUESTOS = 0.1  # sin malla de dientes, los de arriba están así por detrás de la piel del labio de abajo
@@ -779,9 +780,10 @@ def _mandibula_movida(puntos, pos, med, salida, zonas=None, dientes=None, tx=0.0
       holgura que tenía con los dientes, hasta el margen (como :meth:`Dientes.falta`), y nunca más de lo que la
       mandíbula lo mueve; lo que ya estaba por detrás de los dientes (el saco de la boca) no cuenta;
     - de lado, el borde del labio de abajo baja lo que pasaría por encima del de arriba;
-    - de lado, la comisura hacia la que va la mandíbula la sigue (al menos ARRASTRE_COMISURA): si no, los dientes
-      de abajo se le meten; la otra se queda (deshace ANCLA_COMISURA de lo que la mueve), así lo de dentro de la
-      comisura, que apenas sigue a la mandíbula, no se dobla contra los dientes.
+    - de lado, la comisura hacia la que va la mandíbula la sigue (al menos ARRASTRE_COMISURA; lo de encima de la
+      línea de la boca, menos: la arrastra el labio de abajo): si no, el labio de abajo se le mete por encima y se
+      dobla; la otra se queda (deshace ANCLA_COMISURA de lo que la mueve), así lo de dentro de la comisura, que
+      apenas sigue a la mandíbula, no se dobla contra los dientes.
 
     Lo que se adelanta y lo que baja llega también a los vecinos (``_repartir``), sin escalones. Sin malla de
     dientes, se suponen los de arriba (``_dientes_supuestos``). Los deltas van antes del skin: se corrigen con el
@@ -870,6 +872,11 @@ def _mandibula_movida(puntos, pos, med, salida, zonas=None, dientes=None, tx=0.0
     baja = _repartir(baja, indices, reposo, REPARTO_LABIOS * D, tope)
 
     # de lado: la comisura hacia la que va la mandíbula la sigue y la otra se queda (en parte de lo que la mueve)
+    def de_abajo(i):
+        if zonas is not None:
+            return zonas.abajo[i]
+        return 1.0 - _suave(-0.05 * D, 0.05 * D, reposo[i][1] - y_boca)
+
     arrastre = {}
     if tx != 0.0:
         hacia = "L" if tx > 0.0 else "R"
@@ -882,8 +889,9 @@ def _mandibula_movida(puntos, pos, med, salida, zonas=None, dientes=None, tx=0.0
                 u = ((p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2 + (p[2] - c[2]) ** 2) / r2
                 if u >= 1.0:
                     continue
-                if k > 0.0:  # la sigue hasta k·(1 - u)² (lo que ya la sigue, se queda)
-                    m = max(k * (1.0 - u) ** 2 - w[i], 0.0)
+                if k > 0.0:  # la sigue hasta k·(1 - u)², lo de arriba menos (lo que ya la sigue, se queda)
+                    sube = ARRASTRE_ARRIBA + (1.0 - ARRASTRE_ARRIBA) * de_abajo(i)
+                    m = max(k * (1.0 - u) ** 2 * sube - w[i], 0.0)
                 else:  # se queda: deshace parte de lo que la mueve
                     m = k * (1.0 - u) ** 2 * w[i]
                 if m:

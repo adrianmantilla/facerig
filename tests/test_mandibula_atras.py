@@ -193,8 +193,10 @@ class Lado(unittest.TestCase):
         i, j = junto(hacia), junto(otra)
         lleva = c.posar(tx=1.0)  # lo que la mandíbula mueve cada punto, con lo que la sigue
         entera = [(q[0] - r[0]) / max(c.w[k], 1e-9) for k, (q, r) in enumerate(zip(lleva, c.reposo))]
-        # la comisura hacia la que va la mandíbula la sigue de lado al menos casi lo que pide ARRASTRE_COMISURA
-        self.assertGreater(con[i][0] - c.reposo[i][0], 0.9 * formas.ARRASTRE_COMISURA * entera[i])
+        # la comisura hacia la que va la mandíbula la sigue de lado al menos casi lo que pide ARRASTRE_COMISURA (lo
+        # de encima de la línea de la boca, la parte ARRASTRE_ARRIBA)
+        minimo = formas.ARRASTRE_COMISURA * formas.ARRASTRE_ARRIBA
+        self.assertGreater(con[i][0] - c.reposo[i][0], 0.9 * minimo * entera[i])
         self.assertGreater(con[i][0] - c.reposo[i][0], sin[i][0] - c.reposo[i][0])
         # la otra se mueve menos que sin el correctivo
         self.assertLess(abs(con[j][0] - c.reposo[j][0]), abs(sin[j][0] - c.reposo[j][0]))
