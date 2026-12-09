@@ -11,7 +11,8 @@ La cara se reparte entre cuatro tipos de influencia:
 * ``L/R_parpadoSup_jnt`` y ``L/R_parpadoInf_jnt``: el anillo de piel alrededor del hueco de cada ojo,
   partido en mitad de arriba y mitad de abajo.
 * ``L/R_oreja01_jnt`` y ``L/R_oreja02_jnt`` (si hay orejas): lo que sobresale de la cabeza alrededor de
-  la línea raíz-punta de la oreja, repartido entre la base y la mitad de arriba.
+  la línea raíz-punta de la oreja, repartido entre la base y la mitad de arriba; con la piel entera, también
+  una falda de la piel de alrededor que va con la oreja cada vez menos (al girarla, la unión no se dobla).
 * Capa de retoque (si la hay): un joint por punto, que se queda con la piel de su alrededor quitándosela
   solo a la influencia con la que viaja (el labio de arriba y las cejas a la cabeza, el de abajo a la
   mandíbula, la comisura a las dos a medias), así que con sus controles quietos la cara se mueve igual que
@@ -231,6 +232,41 @@ def pesos_oreja(p, pos, med, lado):
     return w * (1.0 - arriba), w * arriba
 
 
+# falda de piel alrededor de cada oreja: hasta dónde llega por la piel (en largos de oreja, de la raíz a la punta)
+# y desde qué peso de oreja se cuenta como oreja (en fracción del más alto)
+FALDA_OREJA, NUCLEO_OREJA = 0.8, 0.95
+
+
+def falda_oreja(tabla, puntos, pos, lado, grafo, alcance=FALDA_OREJA):
+    """Alrededor de la oreja, la piel de la cabeza va algo con ella, cada vez menos según se aleja por la piel
+    (``grafo``) hasta ``alcance`` largos de oreja: al girarla se estira toda esa piel en lugar de doblarse en la
+    unión. Solo quita peso a la cabeza, así que con la oreja quieta todo se mueve igual (sus joints cuelgan de la
+    cabeza); la mitad de arriba (por la altura en la oreja) va con el joint de la punta. Cambia ``tabla``."""
+    j1, j2 = oreja(lado, 1), oreja(lado, 2)
+    if j1 not in tabla or j2 not in tabla or CABEZA not in tabla:
+        return
+    w1, w2, wc = tabla[j1], tabla[j2], tabla[CABEZA]
+    wo = [a + b for a, b in zip(w1, w2)]
+    tope = max(wo) if wo else 0.0
+    raiz, punta = pos[lado + "_oreja"], pos[lado + "_oreja_punta"]
+    eje = [punta[k] - raiz[k] for k in range(3)]
+    largo2 = sum(c * c for c in eje)
+    if tope < 1e-3 or largo2 < 1e-12:
+        return
+    largo = alcance * math.sqrt(largo2)
+    nucleo = [i for i in grafo if wo[i] >= NUCLEO_OREJA * tope]
+    for i, d in enumerate(zonas.distancias(grafo, nucleo, len(puntos), limite=largo)):
+        if d >= largo:
+            continue
+        nuevo = min(max(wo[i], tope * (1.0 - suave(0.0, largo, d))), wo[i] + wc[i])
+        if nuevo <= wo[i] + 1e-9:
+            continue
+        t = sum((puntos[i][k] - raiz[k]) * eje[k] for k in range(3)) / largo2
+        arriba = suave(0.25, 0.75, t)
+        wc[i] -= nuevo - wo[i]
+        w1[i], w2[i] = nuevo * (1.0 - arriba), nuevo * arriba
+
+
 # lo más que alcanza el retoque de un sitio de la boca, en medias bocas (sin pasar de RADIO_RETOQUE): en una
 # boca pequeña 0,16 D es casi media boca; y el de una ceja, en distancias de su guía a la del párpado
 RADIO_RETOQUE_BOCA, RADIO_RETOQUE_CEJA = 0.45, 0.8
@@ -404,6 +440,9 @@ def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=Fals
         valores[CABEZA] = 1.0 - total
         for k, v in valores.items():
             salida[k][i] = v
+    if con_orejas and lados.mapa is not None:
+        for lado in ("L", "R"):
+            falda_oreja(salida, puntos, pos, lado, lados.mapa.piel)
     if retoque:  # el retoque se queda con su parte de la influencia con la que viaja
         alcance = radios_retoque(retoque, pos, D, lados.cx)
         e0, e1 = ESQUINA_RETOQUE[0] * lados.cx, ESQUINA_RETOQUE[1] * lados.cx
