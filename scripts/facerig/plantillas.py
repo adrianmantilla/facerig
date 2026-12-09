@@ -736,10 +736,12 @@ SUGERIR_OJO = 0.192         # radio del ojo / D en el límite
 SUGERIR_ABERTURA = 0.337    # ancho de la abertura del ojo vista de frente / D en el límite
 # Si el logaritmo del índice queda más cerca de 0 que SUGERIR_DUDA, se pregunta. Ruido de la medida (la misma cabeza
 # escalada, movida o inclinada, con «Arreglar todo» como en el panel): escalarla o moverla no cambia el índice (menos
-# de 1e-6); inclinarla 4° hacia delante o hacia atrás lo cambia hasta 0,041 (la D es vertical: cambia con la
-# inclinación, el ojo no). La duda es más ancha que eso, así que inclinada así una respuesta que no es dudosa no pasa
-# a ser la otra. El límite deja a CHICO_CARTOON fuera de la duda (0,054) y a CABEZA_HUMANA_HOMBRE dentro (-0,035,
-# que sigue saliendo realista): de las dos cabezas, la de menos margen es la que pregunta.
+# de 1e-6); inclinarla 4° hacia delante o hacia atrás lo cambia hasta 0,031 en CHICO_REALISTA, CHICO_CARTOON y
+# CABEZA_HUMANA_HOMBRE y más en las de ojos más grandes: 0,037 en CABEZA_3D_DEMO, 0,041 en CHICA_CARTOON y 0,060 en
+# CABEZA_3D_C (hacia atrás; la D es vertical: cambia con la inclinación, el ojo no). La duda es más ancha que el ruido
+# de las dos que quedan cerca del límite, así que inclinadas así no pasan de una respuesta a la otra sin dudar; el de
+# CABEZA_3D_C no, pero queda lejos (0,30). El límite deja a CHICO_CARTOON fuera de la duda (0,054) y a
+# CABEZA_HUMANA_HOMBRE dentro (-0,035, que sigue saliendo realista): de las dos, la de menos margen es la que pregunta.
 SUGERIR_DUDA = 0.042
 
 

@@ -1,8 +1,10 @@
 """Revisión de la plantilla (ronda 3): las cejas de una cabeza sin mallas de ojos. El perfil de la ceja se mide desde
 el párpado si el ojo de la caja queda por encima (``plantillas.base_perfil_ceja``), un perfil que empieza por encima
 de lo más bajo que puede ir la ceja no da arco (``plantillas.arco_ceja``) y, sin abertura del ojo, el borde del
-párpado de cada columna baja como la ceja de la plantilla (``plantillas.borde_columna_sin_abertura``)."""
+párpado de cada columna baja como la ceja de la plantilla (``plantillas.borde_columna_sin_abertura``). Y la plantilla
+sugerida de las cabezas de ojos más grandes inclinadas."""
 
+import math
 import unittest
 
 from facerig import plantillas
@@ -109,3 +111,23 @@ class EstimarSinOjos(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SugerenciaInclinadasOjosGrandes(unittest.TestCase):
+    """CABEZA_3D_DEMO (O3) y CABEZA_3D_C (O4) inclinadas 4° hacia delante y hacia atrás (giro en X), medidas como en el
+    panel: (radio del ojo / D, abertura / D). Cambian el índice más que las de cerca del límite (O4 hacia atrás,
+    0,060: más que ``SUGERIR_DUDA``), pero quedan lejos de él y siguen saliendo cartoon sin preguntar."""
+    BASE = {"O3": (0.23235, 0.36014), "O4": (0.27677, 0.42900)}
+    INCLINADAS = {"O3": [(0.225, 0.349), (0.241, 0.374)], "O4": [(0.266, 0.426), (0.289, 0.463)]}
+
+    def test_cartoon_sin_dudar(self):
+        for nombre, medidas in self.INCLINADAS.items():
+            for r, a in [self.BASE[nombre]] + medidas:
+                s = plantillas.sugerir_plantilla(r, a, 1.0)
+                self.assertEqual((s["plantilla"], s["dudosa"]), ("cartoon", False), (nombre, r, a))
+
+    def test_o4_hacia_atras_cambia_el_indice_mas_que_la_duda(self):
+        r, a = self.INCLINADAS["O4"][1]
+        ruido = math.log(plantillas.indice_ojo(r, a) / plantillas.indice_ojo(*self.BASE["O4"]))
+        self.assertGreater(ruido, plantillas.SUGERIR_DUDA)
+        self.assertGreater(math.log(plantillas.indice_ojo(*self.BASE["O4"])), plantillas.SUGERIR_DUDA + ruido)
