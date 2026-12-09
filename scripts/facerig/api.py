@@ -303,7 +303,8 @@ class Controlador(object):
         elif not final["lengua"] and "lengua" in datos["modulos"]:
             datos["modulos"].remove("lengua")
         escena.escribir(datos)
-        self._avisos_piezas = avisos_mallas(vacias, separadas) + avisos_deteccion(reconocidas, final, avisos)
+        self._avisos_piezas = avisos_mallas(vacias, separadas) + avisos_deteccion(reconocidas, final, avisos,
+                                                                                  datos.get("partes"))
         for texto in self._avisos_piezas:
             cmds.warning("FaceRig: " + texto)
         return {k: datos["mallas"][k] for k in deteccion.PIEZAS if final[k] and final[k] == reconocidas.get(k)}
@@ -1173,10 +1174,12 @@ def avisos_mallas(vacias, separadas):
     return salida
 
 
-def avisos_deteccion(reconocidas, final, avisos):
+def avisos_deteccion(reconocidas, final, avisos, partes=None):
     """Los avisos de «Reconocer piezas» (textos), de lo que da ``deteccion.combinar`` (``final`` y ``avisos``) con
     lo reconocido (``reconocidas``): cada pieza asignada a mano que se queda aunque se haya reconocido otra malla y
-    cada pieza que se queda vacía porque la malla en la que se ha reconocido es la de otra asignada a mano."""
+    cada pieza que se queda vacía porque la malla en la que se ha reconocido es la de otra asignada a mano. Y, con las
+    partes (``partes``: ``{pieza: [mallas]}``), si con los dientes van mallas sueltas (más de las dos encías): cada
+    una se mueve de una pieza con su arcada, y conviene saber cuáles son por si alguna no es de la que parece."""
     salida = [t("aviso_pieza_a_mano", pieza=t("pieza_" + k), nombre=previa.split("|")[-1], otra=otra.split("|")[-1])
               for k, previa, otra in avisos]
     for k in deteccion.PIEZAS:
@@ -1188,6 +1191,9 @@ def avisos_deteccion(reconocidas, final, avisos):
                 salida.append(t("aviso_pieza_vaciada", pieza=t("pieza_" + k), nombre=malla.split("|")[-1],
                                 otra=t("pieza_" + duena)))
                 break
+    sueltos = [len((partes or {}).get(k) or []) for k in ("dientes_sup", "dientes_inf")]
+    if sum(sueltos) > 2:
+        salida.append(t("aviso_dientes_sueltos", n=sum(sueltos), sup=sueltos[0], inf=sueltos[1]))
     return salida
 
 

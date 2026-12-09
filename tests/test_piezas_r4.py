@@ -437,6 +437,17 @@ class AvisosR4(unittest.TestCase):
                                   t("aviso_pieza_no_separada", pieza=t("pieza_dientes_inf"), nombre="D"),
                                   t("aviso_malla_no_separada", nombre="OJO")])
 
+    def test_dientes_sueltos(self):
+        """Más de una parte por arcada (que sería su encía): los dientes van sueltos y se avisa."""
+        from facerig.i18n import t
+        api, _ = _maya()
+        self.assertEqual(api.avisos_deteccion({}, {}, [], {"dientes_sup": ["encia"], "dientes_inf": ["encia2"]}), [])
+        partes = {"dientes_sup": ["d{}".format(i) for i in range(12)], "dientes_inf": ["e{}".format(i) for i in
+                                                                                       range(16)]}
+        self.assertEqual(api.avisos_deteccion({}, {}, [], partes),
+                         [t("aviso_dientes_sueltos", n=28, sup=12, inf=16)])
+        self.assertEqual(api.avisos_deteccion({}, {}, []), [])
+
 
 class ArreglarFormasR4(unittest.TestCase):
     """«Arreglar» las formas de más: las que no son mallas se avisan aparte («formas», no «mallas»), y si al nodo lo
