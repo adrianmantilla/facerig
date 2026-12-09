@@ -471,11 +471,19 @@ class Controlador(object):
             rig_maya.desmontar(conservar=True)
 
     def reconstruir(self):
+        """Rehace el rig conservando pesos y formas, y lo comprueba como al construir (recorrido de los párpados,
+        rendija del ojo cerrado, pesos de los labios). Con el rig hecho, las guías vuelven antes a donde estaban al
+        construirlo: mientras está hecho, las de la piel van pegadas a la cara deformada y se mueven con ella (al
+        posar, o con la boca que cierra el rig en reposo). Sin el rig (después de «Volver a guías»), con las guías
+        como estén y los pesos y las formas que se guardaron al quitarlo."""
         self._soltar_vistas()
-        self._nombres_al_dia()
-        if guias_maya.existen():
-            self.guardar_guias_en_escena()
-        return rig_maya.reconstruir(self.ajustes["tamano_controles"])
+        if self.construido():
+            self._nombres_al_dia()
+            guias = formas_maya.guias_del_rig(self.datos())
+            rig_maya.desmontar(conservar=True)  # deja guardados los pesos y las formas para construir
+            if guias is not None:
+                _devolver_guias(guias)
+        return self.construir()
 
     def borrar_todo(self):
         """Quita el rig, las guías y los datos de FaceRig de la escena (las mallas quedan como estaban)."""
@@ -803,6 +811,16 @@ class Controlador(object):
     def visores_paso(self, n):
         mallas = self.datos()["mallas"]
         espacio_maya.paso(PASOS[int(n)], mallas.get("cabeza"))
+
+
+def _devolver_guias(posiciones):
+    """Pone las guías en ``posiciones`` (``{clave: (x, y, z)}``, en el mundo). Las R que van en espejo de las L no
+    se tocan: las siguen."""
+    for clave, p in posiciones.items():
+        g = guias_maya.nodo(clave)
+        if not cmds.objExists(g) or cmds.listConnections(g + ".translate", source=True, destination=False):
+            continue
+        cmds.xform(g, worldSpace=True, translation=list(p))
 
 
 def carpeta_por_defecto(ajustes):

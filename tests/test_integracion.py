@@ -1,7 +1,7 @@
 """Lo que une las partes de FaceRig, sin Maya (o con lo de Maya hecho a mano): la boca del mapa a la altura de los
 dientes y una sola lista de caras de piel, la plantilla de las escenas de antes, las formas que FaceRig rehace solo
-(ni se exportan ni se importan), las que salen de los pesos (se rehacen como al construir) y restablecer una forma
-con las guías y las normales de construir."""
+(ni se exportan ni se importan), las que salen de los pesos (se rehacen como al construir), restablecer una forma
+con las guías y las normales de construir y reconstruir comprobando el rig."""
 
 import json
 import os
@@ -252,6 +252,64 @@ class FormasDeLosPesos(unittest.TestCase):
             self.assertEqual(escritas[n][0], list(i))
             self.assertEqual(escritas[n][1], list(d))
         self.assertGreater(self.med["hueco"], 0.0)  # con el hueco de la boca, como al construir
+
+
+class _Llamadas(object):
+    """Funciones de mentira que apuntan ``(nombre, args, kwargs)`` en orden."""
+
+    def __init__(self):
+        self.lista = []
+
+    def __call__(self, nombre, devuelve=None):
+        def f(*args, **kwargs):
+            self.lista.append((nombre, args, kwargs))
+            return devuelve
+        return f
+
+
+class Reconstruir(unittest.TestCase):
+    """Reconstruir quita el rig guardando pesos y formas, devuelve las guías a donde estaban al construir,
+    construye y se comprueba (como al construir)."""
+
+    def setUp(self):
+        carpeta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        self.c = api.Controlador(Ajustes(carpeta))
+        self.guias = {k: tuple(v) for k, v in sintetica.guias().items()}
+        self.datos = {"guias": {k: list(v) for k, v in self.guias.items()}, "modulos": ["mandibula"]}
+
+    def _reconstruir(self, construido):
+        ll = _Llamadas()
+        datos = self.datos
+        with mock.patch.object(api.Controlador, "construido", lambda self: construido), \
+                mock.patch.object(api.Controlador, "datos", lambda self: dict(datos)), \
+                mock.patch.object(api.Controlador, "_soltar_vistas", lambda self: None), \
+                mock.patch.object(api.Controlador, "_nombres_al_dia", lambda self: None), \
+                mock.patch.object(api.Controlador, "guardar_guias_en_escena", ll("guardar_guias")), \
+                mock.patch.object(api.Controlador, "comprobar_rig", ll("comprobar_rig")), \
+                mock.patch.object(api.guias_maya, "existen", lambda: True), \
+                mock.patch.object(api.rig_maya, "desmontar", ll("desmontar")), \
+                mock.patch.object(api.rig_maya, "leer_respaldo", lambda: "respaldo"), \
+                mock.patch.object(api.rig_maya, "construir", ll("construir", {"joints": 3})), \
+                mock.patch.object(api, "_devolver_guias", ll("devolver_guias")):
+            hecho = self.c.reconstruir()
+        return hecho, ll.lista
+
+    def test_con_el_rig_hecho(self):
+        hecho, llamadas = self._reconstruir(True)
+        self.assertEqual(hecho, {"joints": 3})
+        self.assertEqual([x[0] for x in llamadas],
+                         ["desmontar", "devolver_guias", "guardar_guias", "construir", "comprobar_rig"])
+        self.assertEqual(llamadas[0][2], {"conservar": True})   # guarda pesos y formas
+        self.assertEqual(llamadas[1][1], (self.guias,))          # las guías con las que se hizo
+        self.assertEqual(llamadas[3][2], {"respaldo": "respaldo"})  # con lo que se guardó al quitarlo
+        self.assertEqual(llamadas[4][2], {"corregir": True})    # y se comprueba como al construir
+
+    def test_sin_rig(self):
+        # después de «Volver a guías»: con las guías como estén y lo que se guardó al quitar el rig
+        _, llamadas = self._reconstruir(False)
+        self.assertEqual([x[0] for x in llamadas], ["guardar_guias", "construir", "comprobar_rig"])
+        self.assertEqual(llamadas[1][2], {"respaldo": "respaldo"})
 
 
 class RestablecerForma(unittest.TestCase):
