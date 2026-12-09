@@ -2,10 +2,13 @@
 y cómo se guardan para volver a encontrarlas aunque cambien de nombre o de grupo (UUID y ruta larga).
 """
 
+import math
+
 import maya.api.OpenMaya as om
 from maya import cmds
 
-from facerig import deteccion, espacio_maya, malla_maya, nombres
+from facerig import accesorios as reglas_accesorios
+from facerig import deteccion, espacio_maya, i18n, malla_maya, nombres
 
 # lo de FaceRig nunca es una pieza: el rig, las copias de antes de los arreglos y las referencias
 EXCLUIDOS = (nombres.GRUPO, nombres.ORIGINALES, nombres.GRUPO_REFERENCIA, espacio_maya.REFERENCIA)
@@ -615,19 +618,92 @@ def no_accesorios(datos):
     return salida
 
 
-def accesorios(cabeza, excluir=(), seleccion=None):
+def _piel(cabeza):
+    """Lo que pregunta ``_toca_la_piel`` a la piel de la cabeza (en el mundo): el punto más cercano y los rayos."""
+    d = malla_maya.dag(malla_maya.forma_de(cabeza))
+    matriz = d.inclusiveMatrix()
+    buscar = om.MMeshIntersector()
+    buscar.create(d.node(), matriz)
+    fn = om.MFnMesh(d)
+    return buscar, matriz, fn, fn.autoUniformGridParams()
+
+
+def _toca_la_piel(piel, puntos, caras, tope):
+    """¿Toca la piel de la cabeza (``_piel``) una malla de ``puntos`` (del mundo) y ``caras``? Algún vértice a menos
+    de ``tope`` de ella o alguna arista que la atraviesa: un cigarro entre los labios o el ala de un sombrero que corta
+    la frente pueden tener todos sus vértices lejos de la piel. Solo se tiran rayos por las aristas que pueden llegar a
+    ella (un extremo a menos de su largo)."""
+    buscar, matriz, fn, rejilla = piel
+    distancias = []
+    for p in puntos:
+        punto = om.MPoint(*p)
+        d = (om.MPoint(buscar.getClosestPoint(punto).point) * matriz).distanceTo(punto)  # viene en el de la malla
+        if d <= tope:
+            return True
+        distancias.append(d)
+    vistas = set()
+    for cara in caras:
+        for k, a in enumerate(cara):
+            b = cara[(k + 1) % len(cara)]
+            arista = (a, b) if a < b else (b, a)
+            if a == b or arista in vistas:
+                continue
+            vistas.add(arista)
+            pa, pb = puntos[a], puntos[b]
+            v = (pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2])
+            largo = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+            if largo <= 1e-12 or min(distancias[a], distancias[b]) > largo:
+                continue
+            choque = fn.anyIntersection(om.MFloatPoint(*pa), om.MFloatVector(v[0] / largo, v[1] / largo, v[2] / largo),
+                                        om.MSpace.kWorld, largo, False, accelParams=rejilla)
+            if choque and choque[0] is not None and choque[2] >= 0:
+                return True
+    return False
+
+
+def accesorios(cabeza, excluir=(), seleccion=None, avisos=None):
     """Las mallas que se ven y van pegadas a la cabeza sin ser piezas (``deteccion.accesorios``) en toda la escena o,
     con ``seleccion``, entre lo seleccionado: sus transforms (ruta larga), por orden. Sin las de ``excluir`` (las
     piezas, sus partes y la unión al cuerpo: ``no_accesorios``) ni las que ya mueve otra cosa (``atada``). Un transform
-    con varias formas que se ven no cuenta."""
+    con varias formas que se ven no cuenta.
+
+    Lo que se sale de la caja de la cabeza también es un accesorio si toca su piel (``_toca_la_piel``) y no es mucho
+    mayor que ella ni cuelga por debajo (``accesorios.puede_seguir``): un sombrero de ala ancha, un cigarro que sale
+    de la boca. Con ``avisos`` (una lista), se le añaden los textos de lo que toca la piel pero no la seguirá (un
+    cuerpo, ropa) y de los accesorios que son un trozo suelto diminuto (``accesorios.diminuto``: puede ser un resto
+    del modelo)."""
     if not cabeza or not malla_maya.es_malla(cabeza):
         return []
     caja = malla_maya.caja(cabeza)
+    alto = caja[1][1] - caja[0][1]
     c = Candidatas(seleccion)
-    mallas, vistos = {}, {}
+    mallas, claves, vistos = {}, {}, {}
     for clave in sorted(c.info):
         t = c.transformes[clave]
         if clave != t or t in excluir or not deteccion.toca_cabeza(caja, c.info[clave][0]) or atada(t, vistos):
             continue
         mallas[t] = (c.info[clave][0], malla_maya.puntos(c.formas[clave]))
-    return deteccion.accesorios(caja, mallas)
+        claves[t] = clave
+    salida = deteccion.accesorios(caja, mallas)
+    piel = None
+    for t in sorted(set(mallas) - set(salida)):
+        if piel is None:
+            piel = _piel(cabeza)
+        caja_t, puntos = mallas[t]
+        if not _toca_la_piel(piel, puntos, c.forma(claves[t])[1], reglas_accesorios.TOCA_PIEL * alto):
+            continue
+        if reglas_accesorios.puede_seguir(caja, caja_t, puntos):
+            salida.append(t)
+        elif avisos is not None:
+            avisos.append(i18n.t("aviso_accesorio_no_sigue", malla=t.split("|")[-1]))
+    if avisos is not None:
+        diminutos = [t for t in sorted(salida) if reglas_accesorios.diminuto(mallas[t][1], alto)]
+        tope = reglas_accesorios.DIMINUTOS_UNO_A_UNO
+        if len(diminutos) > tope:  # muchos (pestañas sueltas, pecas...): un aviso para todos
+            cortos = [t.split("|")[-1] for t in diminutos]
+            avisos.append(i18n.t("aviso_accesorios_diminutos", n=len(cortos),
+                                 mallas=", ".join(cortos[:tope]) + ", ..."))
+        else:
+            for t in diminutos:
+                avisos.append(i18n.t("aviso_accesorio_diminuto", malla=t.split("|")[-1], n=len(mallas[t][1])))
+    return sorted(salida)
