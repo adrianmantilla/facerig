@@ -790,11 +790,17 @@ def _guardar_accesorios(datos, nodos):
 
 def _accesorios_unidos(datos):
     """Las mallas (transform, ruta larga) con un skin de FaceRig que no son piezas ni partes: los accesorios unidos,
-    aunque ya no estén en la lista (quitados a mano después de construir)."""
+    aunque ya no estén en la lista (quitados a mano después de construir). Las piezas y sus partes, con sus nombres de
+    hoy (``deteccion_maya.resolver``, sin tocar ``datos``): renombradas después de construir siguen sin ser accesorios.
+    Un skin con alguna influencia que un accesorio no lleva (``influencias_accesorio``: el de un ojo, el de la lengua)
+    tampoco es el de un accesorio, aunque su malla ya no esté entre las piezas."""
     from facerig import deteccion_maya
-    fuera = deteccion_maya.no_accesorios(datos)
+    fuera = deteccion_maya.no_accesorios(deteccion_maya.resolver(json.loads(json.dumps(datos))))
     unidos = []
     for skin in cmds.ls("frn_*", type="skinCluster"):
+        influencias = cmds.skinCluster(skin, query=True, influence=True) or []
+        if len(influencias_accesorio(influencias)) < len(influencias):
+            continue
         for forma in cmds.skinCluster(skin, query=True, geometry=True) or []:
             t = cmds.ls(malla_maya.transform_de(forma), long=True)[0]
             if t not in fuera and t not in unidos:

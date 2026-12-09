@@ -546,6 +546,47 @@ class LoQueSaleDeLosPesos(unittest.TestCase):
         self.assertEqual([x[0] for x in calculados], ["|pelo", "|pestanas"])
         self.assertEqual(calculados[1][1:], ("cab", tabla, list(tabla), puntos["|pestanas"], (0.0, 10.0)))
 
+    def test_accesorios_unidos_sin_las_piezas_renombradas(self):
+        # después de construir se han renombrado el ojo y los dientes (los datos guardados aún tienen los nombres de
+        # antes) y se ha quitado el otro ojo de las piezas: sus skins (frn_*) no son los de un accesorio
+        skins = {"frn_pelo_skin": (["peloShape"], ["C_cabeza_jnt", "L_parpadoSup_jnt"]),
+                 "frn_ojo_L_skin": (["ojo_izqShape"], ["L_ojo_jnt"]),
+                 "frn_ojo_R_skin": (["ojo_RShape"], ["R_ojo_jnt"]),
+                 "frn_dientes_skin": (["dientes_arribaShape"], ["C_cabeza_jnt"]),
+                 "frn_lengua_skin": (["lenguaShape"], ["C_lengua_01_jnt", "C_lengua_02_jnt"]),
+                 "frn_barba_skin": (["barbaShape"], ["C_cabeza_jnt", "C_mandibula_jnt"])}
+        hoy = {"ojo_L": "ojo_izq", "dientes_sup": "dientes_arriba"}
+        guardados = {"mallas": {"cabeza": "cab", "ojo_L": "ojo_L", "dientes_sup": "dientes", "lengua": "lengua"},
+                     "partes": {}}
+        resueltos = []
+
+        class _Cmds(object):
+            def ls(self, patron, type=None, long=False):
+                if long:
+                    return ["|" + patron]
+                assert (patron, type) == ("frn_*", "skinCluster")
+                return sorted(skins)
+
+            def skinCluster(self, skin, query=False, geometry=False, influence=False):
+                return skins[skin][0] if geometry else skins[skin][1]
+
+        def resolver(datos):
+            resueltos.append(datos)
+            datos["mallas"] = {k: hoy.get(k, v) for k, v in datos["mallas"].items()}
+            return datos
+
+        with mock.patch.object(rig_maya, "cmds", _Cmds()), \
+                mock.patch.object(rig_maya.malla_maya, "transform_de", lambda forma: forma[:-len("Shape")]), \
+                mock.patch("facerig.deteccion_maya.resolver", resolver), \
+                mock.patch("facerig.deteccion_maya.no_accesorios",
+                           lambda datos: {"|" + n for n in datos["mallas"].values()}):
+            unidos = rig_maya._accesorios_unidos(guardados)
+        self.assertEqual(sorted(unidos), ["|barba", "|pelo"])
+        # con los nombres de hoy, sin cambiar los datos que le pasan
+        self.assertEqual(len(resueltos), 1)
+        self.assertIsNot(resueltos[0], guardados)
+        self.assertEqual(guardados["mallas"]["ojo_L"], "ojo_L")
+
     def test_anadir_influencia_unida_como_en_la_cabeza(self):
         class _Cmds(object):
             def __init__(self):
