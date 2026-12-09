@@ -18,9 +18,14 @@ def dag(nombre):
     return sel.getDagPath(0)
 
 
+# atributo de las copias de respaldo (``respaldo``): el UUID de la malla de la que son copia
+RESPALDO_DE = "facerig_respaldo_de"
+
+
 def forma_de(nombre):
-    """La malla (shape) de un transform o de la propia malla; None si no es una malla."""
-    if not nombre or not cmds.objExists(nombre):
+    """La malla (shape) de un transform o de la propia malla; None si no es una malla o si el nombre ya no es único
+    (otro nodo con el mismo nombre corto en otro grupo): mejor «no está» que un error de Maya."""
+    if not nombre or len(cmds.ls(nombre) or []) != 1:
         return None
     if cmds.nodeType(nombre) == "mesh":
         return nombre
@@ -214,18 +219,53 @@ def material_boca():
     return sg
 
 
+def es_respaldo(nombre):
+    """¿Es una copia de respaldo de FaceRig (de ahora, marcada, o de antes, dentro de ``nombres.ORIGINALES``)?"""
+    largos = cmds.ls(nombre, long=True) or []
+    if len(largos) != 1:
+        return False
+    t = transform_de(largos[0])
+    return cmds.attributeQuery(RESPALDO_DE, node=t, exists=True) or nombres.ORIGINALES in t.split("|")
+
+
+def buscar_respaldo(nombre):
+    """La copia de respaldo de una malla (ruta larga) o None. Se busca por el UUID que lleva marcado, así que se
+    encuentra aunque la malla cambie de nombre; en escenas de antes, la copia «<nombre>_original» dentro de
+    ``nombres.ORIGINALES`` (que se marca al encontrarla). Una malla del usuario que se llame «..._original» no lo es."""
+    t = cmds.ls(transform_de(nombre), long=True)[0]
+    uuid = (cmds.ls(t, uuid=True) or [""])[0]
+    for plug in sorted(cmds.ls("*." + RESPALDO_DE, recursive=True) or []):
+        nodo = plug.rsplit(".", 1)[0]
+        if cmds.getAttr(plug) == uuid:
+            return cmds.ls(nodo, long=True)[0]
+    viejo = "|{}|{}_original".format(nombres.ORIGINALES, t.split("|")[-1])
+    if len(cmds.ls(viejo) or []) == 1:
+        _marcar_respaldo(viejo, uuid)
+        return cmds.ls(viejo, long=True)[0]
+    return None
+
+
+def _marcar_respaldo(copia, uuid):
+    if not cmds.attributeQuery(RESPALDO_DE, node=copia, exists=True):
+        cmds.addAttr(copia, longName=RESPALDO_DE, dataType="string")
+    cmds.setAttr(copia + "." + RESPALDO_DE, uuid, type="string")
+
+
 def respaldo(nombre):
-    """Guarda una copia oculta de la malla en ``nombres.ORIGINALES`` (solo la primera vez)."""
-    t = transform_de(nombre)
-    corto = t.split("|")[-1]
-    copia = corto + "_original"
-    if cmds.objExists(copia):
+    """Guarda una copia oculta de la malla en ``nombres.ORIGINALES`` (solo la primera vez) y la devuelve (ruta
+    larga). La copia se llama «<nombre>_frRespaldo» y lleva el UUID de la malla (``RESPALDO_DE``)."""
+    t = cmds.ls(transform_de(nombre), long=True)[0]
+    copia = buscar_respaldo(t)
+    if copia:
         return copia
-    if not cmds.objExists(nombres.ORIGINALES):
+    grupo = "|" + nombres.ORIGINALES
+    if not cmds.objExists(grupo):
         cmds.group(empty=True, world=True, name=nombres.ORIGINALES)
-        cmds.setAttr(nombres.ORIGINALES + ".visibility", 0)
-    copia = cmds.duplicate(t, name=copia)[0]
-    cmds.parent(copia, nombres.ORIGINALES)
+        cmds.setAttr(grupo + ".visibility", 0)
+    corto = t.split("|")[-1].split(":")[-1]
+    copia = cmds.duplicate(t, name=corto + "_frRespaldo")[0]
+    copia = cmds.ls(cmds.parent(copia, grupo)[0], long=True)[0]
+    _marcar_respaldo(copia, (cmds.ls(t, uuid=True) or [""])[0])
     return copia
 
 
@@ -568,7 +608,8 @@ def restos(asignadas, excluir_grupos=()):
     salida = []
     for forma in cmds.ls(type="mesh", long=True, noIntermediate=True) or []:
         t = cmds.listRelatives(forma, parent=True, fullPath=True)[0]
-        if t in largos or any(t.startswith("|" + g + "|") for g in excluir_grupos):
+        if t in largos or any(t.startswith("|" + g + "|") for g in excluir_grupos) or \
+                cmds.attributeQuery(RESPALDO_DE, node=t, exists=True):
             continue
         corto = t.split("|")[-1]
         nombre = deteccion._palabras(corto)
