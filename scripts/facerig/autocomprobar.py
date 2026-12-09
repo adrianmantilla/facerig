@@ -9,7 +9,8 @@ acaba cada vértice y lo compara con lo que tendría que pasar:
 
 Lo que se puede corregir solo se corrige (``correcciones``): los vértices del labio que van con quien no
 deben cambian de joint (también los de la capa de retoque: ``corregir_pesos``), y el giro de cada párpado se
-ajusta a lo que le falta o le sobra. Después se vuelve a medir; si no ha cambiado nada, no se insiste. Los labios y los párpados salen de ``zonas.Mapa`` (por la piel); sin ese borde no se comprueban.
+ajusta a lo que le falta o le sobra. Después se vuelve a medir; si no ha cambiado nada, no se insiste. Los
+labios y los párpados salen de ``zonas.Mapa`` (por la piel); sin ese borde no se comprueban.
 """
 
 import math
