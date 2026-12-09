@@ -64,6 +64,7 @@
  "aviso_escala_atadas": "No se han escalado con la cabeza {n} mallas pegadas a ella que mueve otra cosa (una restricción, una expresión o un skin): {mallas}. Escálalas tú si hace falta.",
  "aviso_parte_con_skin": "{malla} ya va unida a otro rig: se queda así y no sigue a su pieza. Quítale ese skin y vuelve a construir si quieres que la siga.",
  "aviso_accesorio_atado": "{malla} ya se mueve con otra cosa (otro rig, una restricción o una animación): se queda así y no sigue a la cara.",
+ "aviso_accesorio_error": "{malla} no se ha podido unir a la cara y se queda como está: {error}",
  "sec_estilo": "Estilo",
  "plantilla": "Plantilla",
  "plantilla_realista": "Realista",

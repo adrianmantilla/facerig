@@ -1,5 +1,5 @@
-"""Accesorios (``deteccion``): lo que va pegado a la cabeza sin ser una pieza (pelo, cejas, pestañas, barba...). Sin
-Maya: mallas hechas de puntos."""
+"""Accesorios (``deteccion``): lo que va pegado a la cabeza sin ser una pieza (pelo, cejas, pestañas, barba...) y los
+pesos que copia de la piel más cercana a la raíz de cada trozo. Sin Maya: mallas hechas de puntos y pesos de prueba."""
 
 import math
 import unittest
@@ -98,6 +98,163 @@ class Reconocer(unittest.TestCase):
                   "R_pestanas": _malla(_pestanas(x=-3.5))}
         self.assertEqual(deteccion.accesorios(CABEZA, mallas), ["L_pestanas", "R_pestanas", "pelo"])
         self.assertEqual(deteccion.accesorios(CABEZA, {}), [])
+
+
+# pesos de una cabeza de 5 vértices: 0 cráneo, 1 mentón, 2 borde del párpado, 3 oreja, 4 labio con retoque
+PESOS = {
+    "C_cabeza_jnt": [1.0, 0.2, 0.3, 0.4, 0.3],
+    "C_mandibula_jnt": [0.0, 0.8, 0.0, 0.0, 0.2],
+    "L_parpadoSup_jnt": [0.0, 0.0, 0.7, 0.0, 0.0],
+    "L_oreja01_jnt": [0.0, 0.0, 0.0, 0.6, 0.0],
+    "L_retoque_labio_jnt": [0.0, 0.0, 0.0, 0.0, 0.5],
+}
+VALIDAS = ["C_cabeza_jnt", "C_mandibula_jnt", "L_parpadoSup_jnt", "L_parpadoInf_jnt"]
+
+
+def _pesos(cercanos, pesos=PESOS):
+    return deteccion.pesos_accesorio(cercanos, pesos, VALIDAS, "C_cabeza_jnt")
+
+
+class Pesos(unittest.TestCase):
+    def test_copia_el_vertice(self):
+        p = _pesos([((1, 2, 3), (1.0, 0.0, 0.0)), ((2, 0, 1), (1.0, 0.0, 0.0))])
+        self.assertAlmostEqual(p["C_mandibula_jnt"][0], 0.8)
+        self.assertAlmostEqual(p["C_cabeza_jnt"][0], 0.2)
+        self.assertAlmostEqual(p["L_parpadoSup_jnt"][1], 0.7)  # unas pestañas van con su párpado
+        self.assertAlmostEqual(p["C_cabeza_jnt"][1], 0.3)
+
+    def test_mezcla_baricentrica(self):
+        p = _pesos([((0, 1, 2), (0.5, 0.5, 0.0))])
+        self.assertAlmostEqual(p["C_cabeza_jnt"][0], 0.6)
+        self.assertAlmostEqual(p["C_mandibula_jnt"][0], 0.4)
+
+    def test_sin_orejas_ni_retoques(self):
+        p = _pesos([((3, 3, 3), (0.2, 0.3, 0.5)), ((4, 4, 4), (1.0, 0.0, 0.0))])
+        self.assertNotIn("L_oreja01_jnt", p)
+        self.assertNotIn("L_retoque_labio_jnt", p)
+        self.assertAlmostEqual(p["C_cabeza_jnt"][0], 1.0)  # la oreja: lo que queda es de la cabeza
+        self.assertAlmostEqual(p["C_cabeza_jnt"][1], 0.6)  # el labio: 0,3 y 0,2 vuelven a sumar 1
+        self.assertAlmostEqual(p["C_mandibula_jnt"][1], 0.4)
+
+    def test_suman_uno(self):
+        cercanos = [((i % 5, (i + 1) % 5, (i + 2) % 5), (0.2, 0.3, 0.5)) for i in range(5)]
+        p = _pesos(cercanos)
+        for v in range(5):
+            self.assertAlmostEqual(sum(col[v] for col in p.values()), 1.0)
+
+    def test_sin_peso_valido_va_con_la_cabeza(self):
+        solo_oreja = {"L_oreja01_jnt": [1.0], "C_cabeza_jnt": [0.0]}
+        p = deteccion.pesos_accesorio([((0, 0, 0), (1.0, 0.0, 0.0))], solo_oreja, VALIDAS, "C_cabeza_jnt")
+        self.assertEqual(p, {"C_cabeza_jnt": [1.0]})
+        # aunque la cabeza no esté entre las influencias de la tabla
+        p = deteccion.pesos_accesorio([((0, 0, 0), (1.0, 0.0, 0.0))], {"L_oreja01_jnt": [1.0]}, VALIDAS,
+                                      "C_cabeza_jnt")
+        self.assertEqual(p, {"C_cabeza_jnt": [1.0]})
+
+    def test_baricentricas_raras(self):
+        # un poco negativas (redondeo) o todas a cero: no dan pesos negativos ni dividen por cero
+        p = _pesos([((0, 1, 2), (1.02, -0.01, -0.01)), ((0, 1, 2), (0.0, 0.0, 0.0))])
+        for col in p.values():
+            self.assertTrue(all(w >= 0.0 for w in col))
+        self.assertAlmostEqual(p["C_cabeza_jnt"][0], 1.0)
+        self.assertAlmostEqual(sum(col[1] for col in p.values()), 1.0)
+
+    def test_solo_las_que_reciben_peso(self):
+        p = _pesos([((0, 0, 0), (1.0, 0.0, 0.0))])
+        self.assertEqual(list(p), ["C_cabeza_jnt"])
+        p = _pesos([((1, 2, 0), (0.4, 0.4, 0.2))])
+        self.assertEqual(list(p), ["C_cabeza_jnt", "C_mandibula_jnt", "L_parpadoSup_jnt"])  # en su orden
+
+    def test_sin_vertices(self):
+        self.assertEqual(_pesos([]), {"C_cabeza_jnt": []})
+
+
+# la piel de la cabeza para los trozos: 0 cráneo, 1 mandíbula, 2 párpado de arriba, 3 párpado de abajo
+PIEL = {
+    "C_cabeza_jnt": [1.0, 0.1, 0.2, 0.3],
+    "C_mandibula_jnt": [0.0, 0.9, 0.0, 0.0],
+    "L_parpadoSup_jnt": [0.0, 0.0, 0.8, 0.0],
+    "L_parpadoInf_jnt": [0.0, 0.0, 0.0, 0.7],
+}
+
+
+def _en(i):
+    """Un vértice del accesorio cuya piel más cercana es el vértice ``i`` de la cabeza."""
+    return ((i, i, i), (1.0, 0.0, 0.0))
+
+
+def _tira(filas):
+    """Una tira de quads de ``filas`` filas de dos vértices (la fila f son los vértices 2f y 2f + 1)."""
+    return [[2 * f, 2 * f + 1, 2 * f + 3, 2 * f + 2] for f in range(filas - 1)]
+
+
+def _por_raiz(cercanos, caras, distancias, banda=0.1, suelto=4.0):
+    return deteccion.pesos_accesorio(cercanos, PIEL, VALIDAS, "C_cabeza_jnt", caras=caras, distancias=distancias,
+                                     banda=banda, suelto=suelto)
+
+
+class Raiz(unittest.TestCase):
+    def test_pelo_que_roza_la_mandibula(self):
+        # 20 vértices pegados al cráneo, uno a la mandíbula (el 20) y dos lejos cuya piel más cercana es la mandíbula
+        cercanos = [_en(0)] * 20 + [_en(1), _en(1), _en(1)]
+        caras = [[i, i + 1, 21] for i in range(20)] + [[20, 21, 22]]
+        distancias = [0.0] * 21 + [5.0, 5.0]
+        p = _por_raiz(cercanos, caras, distancias)
+        self.assertEqual(p, {"C_cabeza_jnt": [1.0] * 23})  # la mandíbula, 0,043 de la raíz: no lo mueve
+        # copiando de la piel más cercana vértice a vértice, la punta iría con la mandíbula
+        self.assertAlmostEqual(_pesos(cercanos, PIEL)["C_mandibula_jnt"][22], 0.9)
+
+    def test_punta_de_la_pestana_con_su_parpado(self):
+        # la raíz en el párpado; la punta, más cerca de la frente que del párpado
+        cercanos = [_en(2), _en(2), _en(0), _en(0), _en(0), _en(0)]
+        p = _por_raiz(cercanos, _tira(3), [0.0, 0.0, 1.0, 1.0, 2.0, 2.0])
+        self.assertEqual(sorted(p), ["C_cabeza_jnt", "L_parpadoSup_jnt"])
+        for v in range(6):
+            self.assertAlmostEqual(p["L_parpadoSup_jnt"][v], 0.8)
+            self.assertAlmostEqual(p["C_cabeza_jnt"][v], 0.2)
+
+    def test_trozo_que_flota(self):
+        # sin tocar la piel: la raíz es su parte más cercana
+        cercanos = [_en(2), _en(2), _en(0), _en(0), _en(0), _en(0)]
+        p = _por_raiz(cercanos, _tira(3), [3.0, 3.05, 4.0, 4.0, 5.0, 5.0])
+        self.assertAlmostEqual(min(p["L_parpadoSup_jnt"]), 0.8)
+
+    def test_punta_suelta_del_pelo(self):
+        # un trocito de pelo que cuelga lejos de la piel, junto a la barbilla: con la cabeza, no con la mandíbula
+        cercanos = [_en(1)] * 4
+        p = _por_raiz(cercanos, _tira(2), [6.0, 6.0, 6.5, 6.5])
+        self.assertEqual(p, {"C_cabeza_jnt": [1.0] * 4})
+        # sin límite, iría con la mandíbula
+        p = _por_raiz(cercanos, _tira(2), [6.0, 6.0, 6.5, 6.5], suelto=None)
+        self.assertAlmostEqual(p["C_mandibula_jnt"][0], 0.9)
+
+    def test_dos_raices(self):
+        # un anillo de pestañas: arriba el párpado de arriba, abajo el de abajo; cada punta con su raíz
+        cercanos = [_en(2), _en(2), _en(0), _en(0), _en(0), _en(0), _en(3), _en(3)]
+        p = _por_raiz(cercanos, _tira(4), [0.0, 0.0, 2.0, 2.0, 2.0, 2.0, 0.0, 0.0])
+        self.assertEqual([round(w, 3) for w in p["L_parpadoSup_jnt"]], [0.8] * 4 + [0.0] * 4)
+        self.assertEqual([round(w, 3) for w in p["L_parpadoInf_jnt"]], [0.0] * 4 + [0.7] * 4)
+
+    def test_barba_pegada_copia_cada_vertice(self):
+        cercanos = [_en(0), _en(0), _en(1), _en(1), _en(1), _en(1)]
+        p = _por_raiz(cercanos, _tira(3), [0.0] * 6)
+        self.assertEqual([round(w, 3) for w in p["C_mandibula_jnt"]], [0.0, 0.0, 0.9, 0.9, 0.9, 0.9])
+
+    def test_raiz_casi_de_un_solo_parpado(self):
+        # una pestaña de arriba que roza el párpado de abajo en un vértice: el de abajo no la mueve
+        cercanos = [_en(2)] * 10 + [_en(3)]
+        caras = [[i, i + 1, 10] for i in range(9)]
+        p = _por_raiz(cercanos, caras, [0.0] * 11)
+        self.assertNotIn("L_parpadoInf_jnt", p)
+        self.assertAlmostEqual(p["C_cabeza_jnt"][10], 1.0)  # el que rozaba: le queda la cabeza
+        self.assertAlmostEqual(p["L_parpadoSup_jnt"][0], 0.8)
+
+    def test_vertice_suelto_y_suman_uno(self):
+        cercanos = [_en(2), _en(2), _en(0), _en(0), _en(1)]  # el 4 no está en ninguna cara
+        p = _por_raiz(cercanos, _tira(2), [0.0, 0.0, 1.0, 1.0, 1.0])
+        self.assertAlmostEqual(p["C_mandibula_jnt"][4], 0.9)
+        for v in range(5):
+            self.assertAlmostEqual(sum(col[v] for col in p.values()), 1.0)
 
 
 if __name__ == "__main__":

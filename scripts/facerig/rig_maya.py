@@ -284,6 +284,8 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
                 poner_pesos(s, lengua_m, {j: cad[i] for i, j in enumerate(lengua_j)})
             else:
                 _skin_fijo(lengua_m, jm or jc)
+        # accesorios (pelo, cejas, pestañas...): su skin, con los pesos de la piel más cercana
+        unidos, buscados = _skin_accesorios(datos, cabeza, tabla, influencias)
 
         # controles
         definidos = controles.definir(pos, med, modulos, cerrar_labios=med["hueco"] > 0)
@@ -311,7 +313,7 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         if "cartoon" in modulos:
             for lado in ojos_j:
                 _conectar_pupila_y_tamano(lado, ojos_j[lado])
-            _estirar(mallas, jc, pos, med, partes)
+            _estirar(mallas, jc, pos, med, partes, accesorios=unidos)
         suelta = formas.apertura_suelta(pos, med) if jm and cmds.objExists("C_mandibula_CTRL") else None
         for forma_, lista_c in controles.conductores(lista).items():
             _conectar_forma(bs, forma_, [c for c in lista_c if cmds.objExists(c[0])],
@@ -323,6 +325,8 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         guias_maya.mostrar(False)
         estado = escena.leer()
         estado.update({"construido": True, "formas": estados, "modulos": modulos})
+        if buscados is not None:  # buscados ahora: quedan apuntados (y se ven en el panel)
+            _guardar_accesorios(estado, buscados)
         escena.escribir(estado)
     finally:
         cmds.undoInfo(closeChunk=True)
@@ -615,6 +619,135 @@ def _skin_dientes(mallas, jc, jm, med):
     poner_pesos(skin, sup, {jc: [1.0 if i in arriba else 0.0 for i in range(n)],
                             jm: [0.0 if i in arriba else 1.0 for i in range(n)]})
     return skin
+
+
+# --- accesorios: lo que va pegado a la cabeza sin ser una pieza (pelo, cejas, pestañas, barba...) ---------------
+
+def influencias_accesorio(influencias):
+    """De las influencias del skin de la cabeza, las que mueven un accesorio: la cabeza, la mandíbula y los párpados
+    (ni las orejas ni los retoques)."""
+    validas = [pesos.CABEZA, pesos.MANDIBULA] + [pesos.parpado(lado, cual) for lado in nombres.LADOS
+                                                 for cual in ("sup", "inf")]
+    return [i for i in validas if i in influencias]
+
+
+def _cercanos(cabeza, puntos):
+    """Por cada punto (del mundo), los tres vértices del triángulo más cercano de la cabeza en reposo (su forma de
+    partida, sin las formas ni el skin) y sus baricéntricas, como los pide ``deteccion.pesos_accesorio``, y la
+    distancia de cada punto a la piel: ``(cercanos, distancias)``."""
+    d = malla_maya.dag(malla_maya.forma_original(cabeza))
+    fn = om.MFnMesh(d)
+    buscar = om.MMeshIntersector()
+    buscar.create(d.node(), d.inclusiveMatrix())
+    triangulos, salida, distancias = {}, [], []
+    for p in puntos:
+        punto = om.MPoint(*p)
+        cerca = buscar.getClosestPoint(punto)
+        clave = (cerca.face, cerca.triangle)
+        if clave not in triangulos:
+            triangulos[clave] = tuple(fn.getPolygonTriangleVertices(*clave))
+        u, v = cerca.barycentricCoords  # el punto es u·v0 + v·v1 + (1 - u - v)·v2
+        salida.append((triangulos[clave], (u, v, 1.0 - u - v)))
+        distancias.append(om.MPoint(cerca.point).distanceTo(punto))
+    return salida, distancias
+
+
+def _caras(malla):
+    """Las caras de una malla, cada una como lista de índices de vértice."""
+    cuentas, ids = om.MFnMesh(malla_maya.dag(malla_maya.forma_de(malla))).getVertices()
+    ids = list(ids)
+    caras, k = [], 0
+    for n in cuentas:
+        caras.append(ids[k:k + n])
+        k += n
+    return caras
+
+
+def _skin_accesorio(malla, cabeza, tabla, influencias):
+    """Un accesorio con su propio skin y los pesos de la piel de la cabeza más cercana a la raíz de cada trozo suyo
+    (``tabla``, los de la cabeza; ``deteccion.pesos_accesorio``): el pelo va con la cabeza, las pestañas con su
+    párpado y una barba con la mandíbula. Las formas (el blendShape de la cabeza) no le llegan. Si ya lo mueve otra
+    cosa (otro rig, una restricción...) o no se puede unir, se queda como está y se avisa. Devuelve el skin o
+    None."""
+    from facerig import deteccion_maya
+    t = cmds.ls(malla_maya.transform_de(malla), long=True)[0]
+    corto = t.split("|")[-1].split(":")[-1]
+    if deteccion_maya.atada(t):
+        cmds.warning("FaceRig: " + i18n.t("aviso_accesorio_atado", malla=corto))
+        return None
+    puntos = malla_maya.puntos(t)
+    if not puntos:
+        return None
+    cercanos, distancias = _cercanos(cabeza, puntos)
+    (_, y0, _), (_, y1, _) = malla_maya.caja(cabeza)
+    pesos_a = deteccion.pesos_accesorio(cercanos, tabla, influencias_accesorio(influencias), pesos.CABEZA,
+                                        caras=_caras(t), distancias=distancias,
+                                        banda=deteccion.RAIZ_ACCESORIO * (y1 - y0),
+                                        suelto=deteccion.SUELTO_ACCESORIO * (y1 - y0))
+    try:  # a su forma: un transform con otra forma (una que no se ve) no la arrastra
+        skin = cmds.skinCluster(list(pesos_a), malla_maya.forma_de(t), toSelectedBones=True,
+                                name="frn_{}_skin".format(corto), maximumInfluences=4, normalizeWeights=1,
+                                obeyMaxInfluences=False)[0]
+    except RuntimeError as error:
+        cmds.warning("FaceRig: " + i18n.t("aviso_accesorio_error", malla=corto, error=str(error).strip()))
+        return None
+    poner_pesos(skin, t, pesos_a)
+    return skin
+
+
+def _skin_accesorios(datos, cabeza, tabla, influencias):
+    """El skin de cada accesorio (``_skin_accesorio``). Si aún no se han buscado (escenas de antes, piezas puestas a
+    mano: ``datos["accesorios"]`` es None), se buscan ahora. Devuelve ``(unidos, buscados)``: los transforms que se han
+    unido (para el squash) y los accesorios buscados ahora (None si ya estaban)."""
+    from facerig import deteccion_maya
+    fuera = deteccion_maya.no_accesorios(datos)
+    lista, buscados = datos.get("accesorios"), None
+    if lista is None:
+        lista = buscados = deteccion_maya.accesorios(cabeza, fuera)
+    unidos = []
+    for n in lista:
+        if not malla_maya.es_malla(n):
+            continue
+        t = cmds.ls(malla_maya.transform_de(n), long=True)[0]
+        if t not in fuera and t not in unidos and _skin_accesorio(t, cabeza, tabla, influencias):
+            unidos.append(t)
+    return unidos, buscados
+
+
+def _guardar_accesorios(datos, nodos):
+    """Apunta en ``datos`` los accesorios buscados al construir (``deteccion_maya.poner_accesorios``)."""
+    from facerig import deteccion_maya
+    deteccion_maya.poner_accesorios(datos, nodos)
+
+
+def _accesorios_unidos(datos):
+    """Las mallas (transform, ruta larga) con un skin de FaceRig que no son piezas ni partes: los accesorios unidos,
+    aunque ya no estén en la lista (quitados a mano después de construir)."""
+    from facerig import deteccion_maya
+    fuera = deteccion_maya.no_accesorios(datos)
+    unidos = []
+    for skin in cmds.ls("frn_*", type="skinCluster"):
+        for forma in cmds.skinCluster(skin, query=True, geometry=True) or []:
+            t = cmds.ls(malla_maya.transform_de(forma), long=True)[0]
+            if t not in fuera and t not in unidos:
+                unidos.append(t)
+    return unidos
+
+
+def _soltar_accesorios(unidos):
+    """Con sus skins ya borrados (son ``frn_*``), cada accesorio (``unidos``) vuelve a quedar como estaba: si en su
+    historial solo queda la forma de partida que dejó el skin, se quita (los puntos no cambian)."""
+    for n in unidos:
+        if not malla_maya.es_malla(n):
+            continue
+        forma = malla_maya.forma_de(n)
+        entradas = cmds.listConnections(forma + ".inMesh", source=True, destination=False, shapes=True) or []
+        if entradas and not cmds.listHistory(forma, pruneDagObjects=True) and \
+                all(cmds.nodeType(e) == "mesh" and cmds.getAttr(e + ".intermediateObject") for e in entradas):
+            try:
+                cmds.delete(malla_maya.transform_de(n), constructionHistory=True)
+            except RuntimeError:  # de una referencia, por ejemplo: la forma de partida se queda, sin mover nada
+                pass
 
 
 def _pin_piel(cabeza, grupo):
@@ -1034,14 +1167,15 @@ def _rendija_con_tamano(lado, ctrl):
         cmds.connectAttr(por_tamano + ".output" + eje, formas_maya.peso(forma), force=True)
 
 
-def _estirar(mallas, jc, pos, med, partes=None, ctrl="C_estirar_CTRL"):
-    """Estirar y aplastar la cabeza entera (cara, ojos, dientes, lengua y sus partes) con un squash después del
-    skin."""
+def _estirar(mallas, jc, pos, med, partes=None, ctrl="C_estirar_CTRL", accesorios=()):
+    """Estirar y aplastar la cabeza entera (cara, ojos, dientes, lengua, sus partes y los accesorios) con un squash
+    después del skin."""
     if not cmds.objExists(ctrl):
         return None
     piezas = []
     nombres_ = [mallas.get(k) for k in ("cabeza", "ojo_L", "ojo_R", "dientes_sup", "dientes_inf", "lengua")]
     nombres_ += [p for lista in (partes or {}).values() for p in lista]
+    nombres_ += list(accesorios)
     for n in nombres_:
         if n and malla_maya.es_malla(n):
             t = cmds.ls(malla_maya.transform_de(n), long=True)[0]
@@ -1243,9 +1377,11 @@ def desmontar(conservar=True):
                 for nodo in cmds.ls(cmds.listHistory(forma, pruneDagObjects=True) or [], type=tipo):
                     if nodo.startswith("frn_") or nodo in (nombres.SKIN, nombres.BLENDSHAPE):
                         cmds.delete(nodo)
+        unidos = _accesorios_unidos(datos)
         for nodo in [nombres.GRUPO] + cmds.ls("facerig_*_SET") + cmds.ls("frn_*"):
             if cmds.objExists(nodo):
                 cmds.delete(nodo)
+        _soltar_accesorios(unidos)
         guias_maya.mostrar(True)
         datos["construido"] = False
         escena.escribir(datos)
