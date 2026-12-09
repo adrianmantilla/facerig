@@ -409,7 +409,6 @@ def _cerrar_labios(puntos, med, salida, zonas=None):
     if zonas is not None and zonas.con_boca():
         mapa = zonas.lados.mapa
         alcance = 0.3 * D
-        banda = 0.005 * D
         for i, p in enumerate(puntos):
             d = mapa.borde_boca(i)
             if d is None or d >= alcance:
@@ -418,9 +417,10 @@ def _cerrar_labios(puntos, med, salida, zonas=None):
             if h <= 0.0:
                 continue
             w = (1.0 - (d / alcance) ** 2) ** 2
-            # el lado, casi sin mezcla: los dos bordes tienen que llegar justo a la mitad (en la comisura el
-            # hueco ya es 0, así que no hay salto)
+            # el lado: los bordes (a medio hueco o más de la línea, por la piel) llegan justo a la mitad; lo de
+            # entre los dos (el saco, junto a las comisuras) pasa de un labio al otro poco a poco, sin escalón
             lado = mapa.lado_boca(i)
+            banda = max(0.005 * D, 0.5 * h)
             abajo = zonas.abajo[i] if lado is None else pesos.suave(-banda, banda, lado)
             salida[i] = [0.0, (2.0 * abajo - 1.0) * h / 2.0 * w, 0.0]
         return

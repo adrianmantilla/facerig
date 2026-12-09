@@ -307,5 +307,48 @@ class Saturacion(unittest.TestCase):
         self.assertGreater(pasan, 0)  # hay poses que pasan de 1 (risa, miedo, terror...)
 
 
+class CerrarLabios(unittest.TestCase):
+    """cerrar_labios: los bordes llegan a la mitad del hueco y lo de entre los dos labios pasa sin escalón."""
+
+    class _Mapa(object):
+        def __init__(self, lados):
+            self.lados = lados
+
+        def borde_boca(self, i):
+            return 0.0
+
+        def hueco(self, x):
+            return 0.1
+
+        def lado_boca(self, i):
+            return self.lados[i]
+
+    class _Zonas(object):
+        def __init__(self, mapa, n):
+            self.lados = type("Lados", (), {"mapa": mapa})()
+            self.abajo = [0.5] * n
+
+        def con_boca(self):
+            return True
+
+    def _dy(self, lados):
+        puntos = [(0.0, 0.0, 0.0)] * len(lados)
+        salida = {}
+        zonas_ = self._Zonas(self._Mapa(lados), len(lados))
+        formas._cerrar_labios(puntos, {"hueco": 0.1, "D": 1.0}, salida, zonas_)
+        return [salida[i][1] for i in range(len(lados))]
+
+    def test_bordes_a_la_mitad_y_sin_escalon_entre_medias(self):
+        dy = self._dy([-0.05, -0.2, 0.05, 0.2, 0.0, 0.005, 0.025])
+        self.assertAlmostEqual(dy[0], -0.05)  # borde de arriba (a medio hueco de la línea): baja medio hueco
+        self.assertAlmostEqual(dy[1], -0.05)
+        self.assertAlmostEqual(dy[2], 0.05)
+        self.assertAlmostEqual(dy[3], 0.05)
+        self.assertAlmostEqual(dy[4], 0.0)  # en medio, quieto
+        self.assertLess(dy[5], 0.01)  # muy cerca de la línea, casi quieto (antes, del todo: escalón)
+        self.assertGreater(dy[6], dy[5])
+        self.assertLess(dy[6], 0.05)
+
+
 if __name__ == "__main__":
     unittest.main()
