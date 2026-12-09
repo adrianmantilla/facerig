@@ -178,6 +178,7 @@ class AuditarConElRig(unittest.TestCase):
                 mock.patch.object(api.Controlador, "construido", lambda self: True), \
                 mock.patch.object(api.Controlador, "_datos_viejos", lambda self, d: {}), \
                 mock.patch.object(api.Controlador, "_ojos", lambda self, m: {}), \
+                mock.patch.object(api.Controlador, "_cara_como_se_modelo", lambda self: contextlib.nullcontext()), \
                 mock.patch.object(api.malla_maya, "es_malla", lambda m: True), \
                 mock.patch.object(api.malla_maya, "y_dientes", lambda *a, **k: None), \
                 mock.patch.object(api.malla_maya, "datos", lambda *a, **k: dict(info)), \
@@ -185,7 +186,7 @@ class AuditarConElRig(unittest.TestCase):
                 mock.patch.object(api.comprobaciones, "revisar", lambda i: vistos.append(i) or res), \
                 mock.patch.object(api.escena, "escribir", lambda d: None):
             salida = self.c.revisar()
-        # el historial de la cabeza es su rig (sin modelado debajo) y la comisura se mediría deformada
+        # el historial de la cabeza es su rig (sin modelado debajo) y la comisura es para colocar las guías
         self.assertFalse(vistos[0]["historial"])
         self.assertNotIn("comisura_hundida", vistos[0])
         self.assertEqual(comprobaciones.pendientes(salida), ["uv"])

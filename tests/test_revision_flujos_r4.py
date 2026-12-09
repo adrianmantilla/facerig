@@ -10,6 +10,8 @@
   conservan quedan como esculpidas y no siguen a las guías si se mueven: con Intro se congelaban las 75 de partida.
 * Al quitar el rig, un accesorio que sigue con los pesos que FaceRig le copió de la piel (su firma, en los datos) no
   se toma por pintado a mano aunque la cabeza se pintara después sin pasar por FaceRig: al construir se copia otra vez.
+* Con el rig hecho, Revisar mide la cabeza como se modeló (en reposo y sin las formas), no la cara en la pose en que
+  esté ni con los labios juntos de cerrar_labios.
 
 Sin Maya: lo de Maya hecho a mano.
 """
@@ -519,6 +521,111 @@ class FirmasAccesorios(unittest.TestCase):
 
     def test_escena_de_antes_sin_firmas(self):
         self.assertEqual(api.escena.DEFECTO["firmas_accesorios"], {})
+
+
+# --- D: con el rig hecho, Revisar mide la cabeza como se modeló ---------------------------------------------------
+
+
+class _CmdsEnvolvente(object):
+    """cmds con lo justo para ``_cara_como_se_modelo``: el envelope del blendShape de la cabeza."""
+
+    def __init__(self, existe=True, valor=1.0):
+        self.valores = {nombres.BLENDSHAPE + ".envelope": valor}
+        self.existe, self.puestos = existe, []
+
+    def objExists(self, n):
+        return self.existe and n == nombres.BLENDSHAPE
+
+    def getAttr(self, a):
+        return self.valores[a]
+
+    def setAttr(self, a, v):
+        self.puestos.append((a, v))
+        self.valores[a] = v
+
+
+class RevisarComoSeModelo(unittest.TestCase):
+    """Con el rig hecho, Revisar medía la cara deformada en la pose en que estuviera: con un guiño, simetría 68.7 % y
+    ojos tapados (N2); con la boca abierta, hueco 3.58; en reposo, la boca con los labios juntos de cerrar_labios
+    (hueco 0.0 en vez de 1.15). Ahora mide con la cara en reposo y las formas apagadas, fuera de la cola de deshacer,
+    y después la deja como estaba."""
+
+    def _controlador(self):
+        c, carpeta = _controlador()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        return c
+
+    def test_la_cara_como_se_modelo(self):
+        c = self._controlador()
+        ll = _Llamadas()
+        cmds_ = _CmdsEnvolvente(valor=0.8)
+
+        @contextlib.contextmanager
+        def marca(nombre):
+            ll(nombre + "_entra")()
+            try:
+                yield
+            finally:
+                ll(nombre + "_sale")()
+
+        with mock.patch.object(api, "cmds", cmds_), \
+                mock.patch.object(api.deshacer_maya, "sin_grabar", lambda: marca("sin_grabar")), \
+                mock.patch.object(api.rig_maya, "_cara_en_reposo", lambda: marca("reposo")):
+            with c._cara_como_se_modelo():
+                ll("medir")()
+                self.assertEqual(cmds_.valores[nombres.BLENDSHAPE + ".envelope"], 0.0)
+            with self.assertRaises(RuntimeError):
+                with c._cara_como_se_modelo():
+                    raise RuntimeError("al medir")
+        self.assertEqual(ll.nombres()[:5], ["sin_grabar_entra", "reposo_entra", "medir", "reposo_sale",
+                                            "sin_grabar_sale"])
+        self.assertEqual(cmds_.valores[nombres.BLENDSHAPE + ".envelope"], 0.8)  # también si falla al medir
+        self.assertEqual(cmds_.puestos[-1], (nombres.BLENDSHAPE + ".envelope", 0.8))
+
+    def test_sin_formas(self):
+        c = self._controlador()
+        cmds_ = _CmdsEnvolvente(existe=False)
+        with mock.patch.object(api, "cmds", cmds_), \
+                mock.patch.object(api.deshacer_maya, "sin_grabar", contextlib.nullcontext), \
+                mock.patch.object(api.rig_maya, "_cara_en_reposo", contextlib.nullcontext):
+            with c._cara_como_se_modelo():
+                pass
+        self.assertEqual(cmds_.puestos, [])
+
+    def test_revisar_mide_dentro(self):
+        dentro = {"si": False}
+        medidos = []
+
+        @contextlib.contextmanager
+        def como_se_modelo(self_):
+            dentro["si"] = True
+            try:
+                yield
+            finally:
+                dentro["si"] = False
+
+        def medir(nombre):
+            return lambda *a, **k: medidos.append((nombre, dentro["si"])) or ({} if nombre == "ojos" else
+                                                                               {"es_malla": True, "bordes": {}})
+
+        for construido in (True, False):
+            c = self._controlador()
+            del medidos[:]
+            with mock.patch.object(api.Controlador, "datos", lambda self: {"mallas": {"cabeza": "cab"}}), \
+                    mock.patch.object(api.Controlador, "construido", lambda self: construido), \
+                    mock.patch.object(api.Controlador, "_datos_viejos", lambda self, d: {}), \
+                    mock.patch.object(api.Controlador, "_ojos", lambda self, m: medir("ojos")()), \
+                    mock.patch.object(api.Controlador, "_auditoria", lambda self, m: {}), \
+                    mock.patch.object(api.Controlador, "_cara_como_se_modelo", como_se_modelo), \
+                    mock.patch.object(api.malla_maya, "es_malla", lambda m: True), \
+                    mock.patch.object(api.malla_maya, "y_dientes", lambda *a, **k: None), \
+                    mock.patch.object(api.malla_maya, "datos", medir("datos")), \
+                    mock.patch.object(api.malla_maya, "historial_de_modelado", lambda m: []), \
+                    mock.patch.object(api.reparar_maya, "interior", lambda *a, **k: {}), \
+                    mock.patch.object(api.comprobaciones, "revisar", lambda i: []), \
+                    mock.patch.object(api.escena, "escribir", lambda d: None):
+                c.revisar()
+            self.assertEqual(medidos, [("ojos", construido), ("datos", construido)])
 
 
 if __name__ == "__main__":

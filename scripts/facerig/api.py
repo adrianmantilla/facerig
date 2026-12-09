@@ -5,6 +5,7 @@ métodos). Los fallos que el usuario puede arreglar salen como ``ErrorFaceRig`` 
 de texto; el panel los muestra traducidos.
 """
 
+import contextlib
 import functools
 import json
 import os
@@ -419,9 +420,10 @@ class Controlador(object):
         lo apunta (con su hueco); con el rig hecho se quedan la boca y el hueco con los que se hizo.
 
         Con el rig hecho la auditoría solo mira (``_sin_arreglos_con_rig``): los arreglos cambian la malla, y con el
-        rig no se pueden hacer (salvo las UV). Tampoco dice lo que solo sale por el rig: el historial de la cabeza (sus
-        deformadores; sí el de modelado que quede debajo) ni la comisura hundida (se mediría la boca deformada, con los
-        labios juntos en reposo)."""
+        rig no se pueden hacer (salvo las UV). Mide la cabeza como se modeló (``_cara_como_se_modelo``: en reposo y sin
+        las formas), no la cara en la pose en que esté. Tampoco dice lo que solo sale por el rig: el historial de la
+        cabeza (sus deformadores; sí el de modelado que quede debajo) ni la comisura hundida (es para colocar las
+        guías, y el rig ya está hecho con ellas)."""
         datos = self.datos()
         cabeza = datos["mallas"].get("cabeza")
         viejos = self._datos_viejos(datos)
@@ -429,16 +431,18 @@ class Controlador(object):
         if not malla_maya.es_malla(cabeza):
             res = comprobaciones.revisar({"es_malla": False, "datos_viejos": viejos})
             return _sin_arreglos_con_rig(res) if construido else res
-        ojos = self._ojos(datos["mallas"])
-        y_dientes = malla_maya.y_dientes(datos["mallas"], ojos)
-        if not construido:  # el saco de la boca y las cuencas, aunque hayan perdido su conjunto
-            datos["interior"] = reparar_maya.interior(cabeza, ojos, y_dientes, datos.get("interior"))
-        info = malla_maya.datos(cabeza, ojos, y_dientes)
+        # con el rig hecho, la cara deformada en la pose en que estuviera daba avisos que no son del modelo (con un
+        # guiño, la simetría y los ojos tapados) y la boca con los labios juntos de cerrar_labios, sin su hueco
+        with self._cara_como_se_modelo() if construido else contextlib.nullcontext():
+            ojos = self._ojos(datos["mallas"])
+            y_dientes = malla_maya.y_dientes(datos["mallas"], ojos)
+            if not construido:  # el saco de la boca y las cuencas, aunque hayan perdido su conjunto
+                datos["interior"] = reparar_maya.interior(cabeza, ojos, y_dientes, datos.get("interior"))
+            info = malla_maya.datos(cabeza, ojos, y_dientes)
         info["datos_viejos"] = viejos
         if not construido:  # con el rig hecho, las piezas llevan sus deformadores y sus grupos
             info.update(self._auditoria(datos["mallas"]))
-        # con el rig hecho, la cara que se mira es la deformada, con los labios juntos en reposo (cerrar_labios): su
-        # hueco no es el de la malla, y el rig (reconstruir, restablecer cerrar_labios) sigue con el que se hizo
+        # con el rig hecho, el rig (reconstruir, restablecer cerrar_labios) sigue con la boca y el hueco con que se hizo
         if not construido:
             boca = (info.get("bordes") or {}).get("boca")
             datos.update({"boca": "entreabierta" if boca else "cerrada", "hueco": boca["hueco"] if boca else 0.0})
@@ -448,6 +452,22 @@ class Controlador(object):
         escena.escribir(datos)
         res = comprobaciones.revisar(info)
         return _sin_arreglos_con_rig(res) if construido else res
+
+    @contextlib.contextmanager
+    def _cara_como_se_modelo(self):
+        """Con el rig hecho, la cabeza y sus piezas como se modelaron mientras dura, para medirlas (``revisar``): la
+        cara en reposo (``rig_maya._cara_en_reposo``; el skin queda como al atarlo) y las formas apagadas (sin los
+        labios juntos de cerrar_labios), fuera de la cola de deshacer. Después, la pose y las formas como estaban."""
+        envolvente = nombres.BLENDSHAPE + ".envelope"
+        with deshacer_maya.sin_grabar(), rig_maya._cara_en_reposo():
+            antes = cmds.getAttr(envolvente) if cmds.objExists(nombres.BLENDSHAPE) else None
+            try:
+                if antes is not None:
+                    cmds.setAttr(envolvente, 0.0)
+                yield
+            finally:
+                if antes is not None:
+                    cmds.setAttr(envolvente, antes)
 
     def _mallas_ojos(self, mallas):
         salida = {}
