@@ -1,10 +1,11 @@
-"""Párpados y ojos sin Maya: el factor del lagrimal y el alcance por la piel."""
+"""Párpados y ojos sin Maya: el factor del lagrimal, el alcance por la piel y el filo que se ve en la
+autocomprobación."""
 
 import math
 import unittest
 
 import cara_malla
-from facerig import pesos, plantillas, zonas
+from facerig import autocomprobar, pesos, plantillas, zonas
 
 
 def _cara():
@@ -17,6 +18,13 @@ def _cara():
 
 def _cerca(m, x, y):
     return min(range(len(m.puntos)), key=lambda i: math.dist(m.puntos[i][:2], (x, y)))
+
+
+def _girar(p, centro, grados):
+    """Gira ``p`` alrededor del eje X que pasa por ``centro`` (positivo: hacia abajo por delante)."""
+    a = math.radians(grados)
+    y, z = p[1] - centro[1], p[2] - centro[2]
+    return (p[0], y * math.cos(a) - z * math.sin(a) + centro[1], y * math.sin(a) + z * math.cos(a) + centro[2])
 
 
 class Lagrimal(unittest.TestCase):
@@ -89,6 +97,34 @@ class AlcancePorLaPiel(unittest.TestCase):
         self.assertLess(medio, sin)
         self.assertGreater(medio, 0.0)
         self.assertEqual(lejos, 0.0)
+
+
+class FiloDelParpado(unittest.TestCase):
+    def test_borde_escondido_detras_del_filo(self):
+        """Si la piel de junto al borde de arriba queda más abajo que el propio borde (el borde va por dentro,
+        detrás del filo), lo que cuenta es el filo: con el radio se ve que el párpado se pasa."""
+        m, pos, _, mapa = _cara()
+        centro = pos["L_ojo"]
+        r = pesos.radio_parpado(pos, "L")
+        arriba, _, _ = mapa.ojos["L"]
+        filo = autocomprobar.filo_parpado(mapa, "L", r)
+        self.assertTrue(set(arriba) <= set(filo[0]))
+        borde = autocomprobar.medir_parpado(m.puntos, mapa, "L", centro)
+        abierto = autocomprobar.medir_parpado(m.puntos, mapa, "L", centro, r)
+        self.assertGreater(abierto, 5.0)
+        self.assertLessEqual(abierto, borde + 1e-9)  # el filo nunca está más abierto que el borde
+        # el párpado de arriba entero gira lo que mide abierto: los filos se tocan
+        cerrado = list(m.puntos)
+        for i in filo[0]:
+            cerrado[i] = _girar(m.puntos[i], centro, abierto)
+        self.assertAlmostEqual(autocomprobar.medir_parpado(cerrado, mapa, "L", centro, r), 0.0, delta=1e-6)
+        # la piel de junto al borde (no el borde) baja 50° más: el borde no se entera, el filo sí
+        bordes = set(arriba)
+        for i in filo[0]:
+            if i not in bordes:
+                cerrado[i] = _girar(m.puntos[i], centro, abierto + 50.0)
+        self.assertAlmostEqual(autocomprobar.medir_parpado(cerrado, mapa, "L", centro), borde - abierto, delta=1e-6)
+        self.assertLess(autocomprobar.medir_parpado(cerrado, mapa, "L", centro, r), -10.0)
 
 
 if __name__ == "__main__":

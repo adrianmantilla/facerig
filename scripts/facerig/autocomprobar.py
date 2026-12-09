@@ -14,7 +14,7 @@ medir. Los labios y los párpados salen de ``zonas.Mapa`` (por la piel); sin ese
 
 import math
 
-from facerig import comprobaciones, controles
+from facerig import comprobaciones, controles, pesos
 
 POSES = (
     ("abrir", {"C_mandibula_CTRL.translateY": -1.0}),
@@ -27,8 +27,15 @@ BAJA_SUP = 0.03
 SIGUE_INF = 0.8
 # lo más que puede quedar abierto un ojo cerrado o pasarse el párpado de arriba (en grados)
 GRADOS_PARPADO = 3.0
+# un ojo cerrado con una rendija se ve enseguida: se corrige a partir de esto (en grados), aunque esté «bien»
+GRADOS_RENDIJA = 1.0
 # más que esto no se corrige solo: seguramente las guías del párpado están mal puestas
 MAX_CORREGIR_PARPADO = 25.0
+# El filo que se ve de cada párpado: lo más bajo del de arriba y lo más alto del de abajo a menos de esto del
+# borde por la piel, en r (la distancia de las guías de los párpados al centro del ojo). No siempre es el
+# borde del agujero del ojo: hay párpados que siguen por dentro hacia arriba y atrás (el borde queda escondido
+# detrás del filo) y párpados gruesos cuyo filo de delante queda más abajo que el borde.
+FILO_PARPADO = 0.5
 
 
 # textos de los resultados (clave_estado)
@@ -92,28 +99,76 @@ def _angulo(p, centro):
     return math.degrees(math.atan2(p[1] - centro[1], p[2] - centro[2]))
 
 
-def medir_parpado(cerrado, mapa, lado, centro):
-    """Grados que le faltan al párpado de arriba para llegar al de abajo con el ojo cerrado (negativo: se
-    pasa), en el tramo del medio del ojo. None sin borde del párpado."""
+def filo_parpado(mapa, lado, radio):
+    """``(arriba, abajo)``: vértices de la piel de cada párpado de ese ojo a menos de ``FILO_PARPADO`` ·
+    ``radio`` del borde por la piel (los del borde, también), o None sin borde."""
+    if lado not in mapa.ojos:
+        return None
+    arriba, abajo, _ = mapa.ojos[lado]
+    sup, inf = set(arriba), set(abajo)
+    limite = FILO_PARPADO * radio
+    for i in range(len(mapa.puntos)):
+        d = mapa.borde_ojo(lado, i)
+        if d is None or d > limite or mapa.dentro(i):
+            continue
+        s = mapa.lado_ojo(lado, i)
+        if s:
+            (sup if s > 0 else inf).add(i)
+    return sorted(sup), sorted(inf)
+
+
+def _u_ojo(mapa, lado):
+    """Función que da la ``u`` de un punto: 0 en la esquina de dentro del ojo, 1 en la de fuera (por la x)."""
+    _, _, (e0, e1) = mapa.ojos[lado]
+    xa, xb = mapa.puntos[e0][0], mapa.puntos[e1][0]
+    x_dentro, x_fuera = (xa, xb) if abs(xa) < abs(xb) else (xb, xa)
+    if abs(x_fuera - x_dentro) < 1e-9:
+        return None
+    return lambda p: (p[0] - x_dentro) / (x_fuera - x_dentro)
+
+
+def _faltas(cerrado, mapa, lado, centro, radio=None, solo_medio=True):
+    """``[(u, grados)]``, uno por vértice del borde de arriba: lo que le falta para llegar al de abajo con el ojo
+    cerrado (negativo: se pasa); ``u`` (en reposo) de 0 en la esquina de dentro a 1 en la de fuera. Con
+    ``solo_medio``, solo el tramo del medio del ojo. None sin borde del párpado. Con ``radio`` (la distancia de
+    las guías de los párpados al centro del ojo), entre los filos que se ven (``filo_parpado``); sin él, entre
+    los vértices del borde."""
     if lado not in mapa.ojos:
         return None
     arriba, abajo, (e0, e1) = mapa.ojos[lado]
-    x0, x1 = sorted((mapa.puntos[e0][0], mapa.puntos[e1][0]))
-    medio, ancho = (x0 + x1) / 2.0, (x1 - x0) / 2.0
-    if ancho <= 0.0:
+    reposo = mapa.puntos
+    medio, ancho = (reposo[e0][0] + reposo[e1][0]) / 2.0, abs(reposo[e1][0] - reposo[e0][0]) / 2.0
+    u_de = _u_ojo(mapa, lado)
+    if u_de is None:
         return None
+    filo = filo_parpado(mapa, lado, radio) if radio else None
     de_abajo = sorted((cerrado[v][0], v) for v in abajo)
     faltas = []
     for v in arriba:
         x = cerrado[v][0]
-        if abs(x - medio) > 0.5 * ancho:
+        if solo_medio and abs(x - medio) > 0.5 * ancho:
             continue
         w = min(de_abajo, key=lambda par: abs(par[0] - x))[1]
-        faltas.append(_angulo(cerrado[v], centro) - _angulo(cerrado[w], centro))
+        a_sup, a_inf = _angulo(cerrado[v], centro), _angulo(cerrado[w], centro)
+        if filo:  # el tramo del ojo a la x de v (en reposo), una décima del medio ancho a cada lado
+            xv, tramo = reposo[v][0], 0.1 * ancho
+            a_sup = min([a_sup] + [_angulo(cerrado[i], centro) for i in filo[0] if abs(reposo[i][0] - xv) <= tramo])
+            a_inf = max([a_inf] + [_angulo(cerrado[i], centro) for i in filo[1] if abs(reposo[i][0] - xv) <= tramo])
+        faltas.append((u_de(reposo[v]), a_sup - a_inf))
+    return faltas
+
+
+def medir_parpado(cerrado, mapa, lado, centro, radio=None):
+    """Grados que le faltan al párpado de arriba para llegar al de abajo con el ojo cerrado (negativo: se
+    pasa), en el tramo del medio del ojo (la mediana). None sin borde del párpado.
+
+    Con ``radio`` (la distancia de las guías de los párpados al centro del ojo) se mide entre los filos que
+    se ven (``filo_parpado``) en cada tramo del ojo; sin él, entre los vértices del borde."""
+    faltas = _faltas(cerrado, mapa, lado, centro, radio)
     if not faltas:
         return None
-    faltas.sort()
-    return faltas[len(faltas) // 2]
+    valores = sorted(f for _, f in faltas)
+    return valores[len(valores) // 2]
 
 
 def medir(reposo, poses, mapa, pos, med):
@@ -123,7 +178,7 @@ def medir(reposo, poses, mapa, pos, med):
         salida["boca"] = medir_boca(reposo, poses["abrir"], mapa, pos, med)
     if "parpadeo" in poses:
         for lado in ("L", "R"):
-            falta = medir_parpado(poses["parpadeo"], mapa, lado, pos[lado + "_ojo"])
+            falta = medir_parpado(poses["parpadeo"], mapa, lado, pos[lado + "_ojo"], pesos.radio_parpado(pos, lado))
             if falta is not None:
                 salida["parpados"][lado] = falta
     return salida
@@ -135,7 +190,7 @@ def correcciones(medidas):
     boca = medidas.get("boca") or {}
     return {"a_cabeza": list(boca.get("sup_malos", [])), "a_mandibula": list(boca.get("inf_flojos", [])),
             "parpados": {lado: falta for lado, falta in medidas.get("parpados", {}).items()
-                         if GRADOS_PARPADO < abs(falta) <= MAX_CORREGIR_PARPADO}}
+                         if (falta > GRADOS_RENDIJA or falta < -GRADOS_PARPADO) and abs(falta) <= MAX_CORREGIR_PARPADO}}
 
 
 def hay_que_corregir(c):
