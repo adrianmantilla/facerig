@@ -339,6 +339,26 @@ class TramosCeja(unittest.TestCase):
         self.assertAlmostEqual(deltas[0][1], 0.10, places=9)
         self.assertAlmostEqual(deltas[1][1], elipse[1][1], places=9)
 
+    def test_sin_corte_en_las_guias_de_las_puntas(self):
+        # las guías de N1 (en D): la de fuera 0,14 D más atrás que la del medio. Con el paso más largo que la
+        # distancia entre guías, en la guía de la punta el reparto aún no es solo suyo; la altura y la Z alrededor
+        # de las que cae la forma saltaban ahí a las de esa guía: la forma se cortaba en una línea (un 16 % de lo
+        # que sube, con un pico en la piel de N1)
+        pos = {"L_ceja_int": (0.2804, 2.7506, 0.9985), "L_ceja_med": (0.4191, 2.8300, 0.9965),
+               "L_ceja_ext": (0.5661, 2.7605, 0.8523)}
+        pos.update({"R" + k[1:]: (-v[0], v[1], v[2]) for k, v in list(pos.items())})
+        e = 1e-7
+        for nombre in ("ceja_int_subir", "ceja_med_subir", "ceja_ext_subir", "ceja_int_bajar", "ceja_ext_bajar"):
+            comp = formas.buscar(nombre + "_L")[0].componentes[0]
+            for borde in (pos["L_ceja_int"][0], pos["L_ceja_ext"][0]):
+                for y, z in ((2.671, 0.798), (2.758, 0.863), (2.835, 0.909), (2.758, 1.017)):
+                    salida = {}
+                    self.assertTrue(formas._tramo_ceja(comp, "L", [(borde - e, y, z), (borde + e, y, z)], pos,
+                                                       self.MED, salida))
+                    a, b = salida.get(0, [0.0] * 3), salida.get(1, [0.0] * 3)
+                    for c in range(3):
+                        self.assertAlmostEqual(a[c], b[c], delta=1e-5, msg=(nombre, borde, y, z))
+
 
 class DetrasDelOjo(unittest.TestCase):
     POS = {"L_ojo": (3.0, 20.0, 5.0), "L_parpado_sup": (3.0, 20.8, 6.3), "L_parpado_inf": (3.0, 19.3, 6.3)}

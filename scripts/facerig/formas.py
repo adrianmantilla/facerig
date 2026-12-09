@@ -398,7 +398,10 @@ def _tramo_ceja(comp, lado, puntos, pos, med, salida):
     la piel de encima se doblaba; en N1, a 0,16 D, hasta 1,7). Ahora, a lo largo de la ceja, se reparte con los
     otros dos (``reparto_ceja``, con un paso de al menos ``PASO_CEJA``): solo, sube su tramo, entero en su guía y
     nada en las de al lado; los tres juntos, toda la ceja lo mismo. Las puntas caen con el radio en X de la
-    componente; arriba, abajo y en Z, con los suyos alrededor de la ceja a esa altura (las guías repartidas igual).
+    componente; arriba, abajo y en Z, con los suyos alrededor de la ceja a esa altura (las guías repartidas igual,
+    también más allá de las de las puntas: con el paso más largo que la distancia entre guías, en la guía de la punta
+    el reparto aún no es solo suyo, y saltar ahí a su altura cortaba la forma en una línea; en N1, junto a la de
+    fuera, que está 0,9 cm más atrás que la del medio, un 16 % de lo que sube, con un pico en la piel).
     Devuelve False (para hacerla como una elipse) si las guías no están en orden de dentro a fuera."""
     if comp.centro not in CEJA_TRAMOS:
         return False
@@ -417,15 +420,10 @@ def _tramo_ceja(comp, lado, puntos, pos, med, salida):
         h = reparto_ceja(ts, k, t, paso)
         if h <= 0.0:
             continue
-        ux = 0.0
-        if t < ts[0]:
-            ux, cy, cz = (ts[0] - t) / rx, centros[0][1], centros[0][2]
-        elif t > ts[2]:
-            ux, cy, cz = (t - ts[2]) / rx, centros[2][1], centros[2][2]
-        else:
-            partes = [reparto_ceja(ts, j, t, paso) for j in range(3)]
-            cy = sum(f * c[1] for f, c in zip(partes, centros))
-            cz = sum(f * c[2] for f, c in zip(partes, centros))
+        ux = (ts[0] - t) / rx if t < ts[0] else ((t - ts[2]) / rx if t > ts[2] else 0.0)
+        partes = [reparto_ceja(ts, j, t, paso) for j in range(3)]
+        cy = sum(f * c[1] for f, c in zip(partes, centros))
+        cz = sum(f * c[2] for f, c in zip(partes, centros))
         q = ux * ux + ((p[1] - cy) / ry) ** 2 + ((p[2] - cz) / rz) ** 2
         if q >= 1.0:
             continue
