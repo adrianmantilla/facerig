@@ -114,7 +114,7 @@
  "chk_pivote_bien": "Pivote en el origen.",
  "chk_pivote_aviso": "El pivote no está en el origen.",
  "chk_centrada_bien": "Centrada en X = 0.",
- "chk_centrada_aviso": "No está centrada o no está recta (centro en X = {x}, girada {grados}°): las guías y el espejo de formas y pesos van por X = 0. Si es simétrica, «Arreglar» la lleva a X = 0, recta, con todas sus piezas y sin cambiar su forma; si no, llévala tú y congela.",
+ "chk_centrada_aviso": "No está centrada o no está recta (centro en X = {x}, girada {grados}°): las guías y el espejo de formas y pesos van por X = 0, así que las guías del lado derecho y las del centro saldrían fuera de su sitio. Si es simétrica, «Arreglar» la lleva a X = 0, recta, con todas sus piezas y sin cambiar su forma; si no, llévala tú y congela.",
  "chk_otra_cabeza_aviso": "Hay otra cabeza completa en la escena ({lista}): se usa «{cabeza}» y la otra no lleva rig. Si la buena es la otra, asígnala en Avanzado o bórrala.",
  "chk_otra_cabeza_error": "Hay otra cabeza completa en la escena ({lista}) y la que se usa, «{cabeza}», no está en el centro: puede que no sea la buena. Asigna la cabeza en Avanzado o borra la que sobra.",
  "chk_escala_bien": "Escala correcta ({alto} cm de alto).",
