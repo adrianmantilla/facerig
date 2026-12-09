@@ -4,6 +4,7 @@
 * Con el rig hecho, Auditar solo mira.
 * Mensajes de Restablecer forma y Quitar animación.
 * Ctrl+Z: un paso por acción, los pesos escritos por OpenMaya se deshacen y las poses de medir no se graban.
+* Escenas de antes: los ids de las piezas se apuntan al abrirlas; la cabeza que falta, por su nombre.
 
 Sin Maya: lo de Maya hecho a mano.
 """
@@ -325,6 +326,42 @@ class PanelDeshacer(_PanelBase, unittest.TestCase):
         self.assertEqual(self.c.bloques, ["construir"])
         self.p.hacer(lambda: None)
         self.assertEqual(self.c.bloques[-1], "lambda")
+
+
+# --- G · escenas de antes ---------------------------------------------------------------------------------------
+
+
+class CabezaQueFalta(unittest.TestCase):
+    """Escenas de antes: los ids de las piezas se apuntan al abrirlas; la cabeza que falta, por su nombre."""
+
+    def setUp(self):
+        self.c, carpeta = _controlador()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+
+    def test_la_cabeza_que_falta_por_su_nombre(self):
+        for cabeza, clave, valores in (("|grupo|cabeza_geo", "error_cabeza_no_esta", {"nombre": "cabeza_geo"}),
+                                       ("", "error_sin_cabeza", {})):
+            with mock.patch.object(api.Controlador, "datos", lambda self: {"mallas": {"cabeza": cabeza}}), \
+                    mock.patch.object(api.malla_maya, "es_malla", lambda m: False):
+                with self.assertRaises(ErrorFaceRig) as error:
+                    self.c._cabeza()
+            self.assertEqual((error.exception.clave, error.exception.valores), (clave, valores))
+
+    def test_ids_al_abrir(self):
+        estado = {"modificada": False}
+        cmds_ = mock.Mock()
+        cmds_.file = lambda query=False, modified=None: estado["modificada"] if query else estado.update(
+            modificada=modified)
+        for hay, escribe, esperado in ((False, True, False), (True, False, False), (True, True, True)):
+            estado["modificada"] = False
+            llamadas = []
+            with mock.patch.object(api, "cmds", cmds_), \
+                    mock.patch.object(api.escena, "hay_proyecto", lambda: hay), \
+                    mock.patch.object(api.Controlador, "_nombres_al_dia",
+                                      lambda self: llamadas.append(1) or escribe):
+                self.assertEqual(self.c.al_abrir(), esperado)
+            self.assertEqual(len(llamadas), 1 if hay else 0)
+            self.assertFalse(estado["modificada"])  # apuntar los ids no da la escena por cambiada
 
 
 if __name__ == "__main__":

@@ -49,6 +49,9 @@ class ControladorFalso(object):
         self.bloques.append(nombre)
         yield
 
+    def al_abrir(self):
+        return False
+
     def hay_guias(self):
         return self._guias
 

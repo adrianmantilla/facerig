@@ -437,6 +437,7 @@
  "error_pose_vacia": "La cara está en reposo: no hay pose que guardar.",
  "error_seleccion": "Selecciona primero la malla en la escena.",
  "error_sin_cabeza": "Falta la cabeza. Asígnala en el paso 1.",
+ "error_cabeza_no_esta": "No se encuentra la cabeza «{nombre}». Si la has renombrado, devuélvele ese nombre; si no, asígnala en el paso 1.",
  "error_sin_guias": "No hay guías. Colócalas en el paso 2.",
  "error_sin_rig": "Primero construye el rig (paso 3).",
  "error_topologia": "El archivo es de una malla con {archivo} vértices y esta tiene {esperado}: no se pueden cargar.",

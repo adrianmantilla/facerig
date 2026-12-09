@@ -89,6 +89,8 @@ class Controlador(object):
     def _cabeza(self):
         cabeza = self.datos()["mallas"].get("cabeza")
         if not malla_maya.es_malla(cabeza):
+            if cabeza:  # apuntada, pero ya no está con ese nombre (renombrada o borrada fuera de FaceRig)
+                raise ErrorFaceRig("error_cabeza_no_esta", nombre=cabeza.split("|")[-1])
             raise ErrorFaceRig("error_sin_cabeza")
         return cabeza
 
@@ -96,6 +98,19 @@ class Controlador(object):
         """Lo que se haga dentro, un solo paso de la cola de deshacer de Maya (``deshacer_maya.bloque``): para que cada
         acción del panel se deshaga con un Ctrl+Z."""
         return deshacer_maya.bloque(nombre)
+
+    def al_abrir(self):
+        """Al abrir una escena con datos de FaceRig: apunta los ids (UUID y ruta) de las piezas que estén en su sitio,
+        si no los tenía (escenas de antes), para seguirlas aunque se renombren con el rig hecho (``_nombres_al_dia``).
+        Sin entrar en la cola de deshacer ni dar la escena por cambiada. Devuelve si ha escrito algo."""
+        if not escena.hay_proyecto():
+            return False
+        cambiada = cmds.file(query=True, modified=True)
+        with deshacer_maya.sin_grabar():
+            escrito = self._nombres_al_dia()
+        if escrito and not cambiada:
+            cmds.file(modified=False)
+        return escrito
 
     # --- 1 · preparar ------------------------------------------------------------------------------
 
@@ -171,11 +186,14 @@ class Controlador(object):
 
     def _nombres_al_dia(self):
         """Guarda en la escena los nombres de hoy de las piezas y de sus partes si alguna se ha renombrado o movido
-        (``datos`` los pone al día sin escribir): desmontar y reconstruir el rig leen los datos guardados tal cual."""
+        (``datos`` los pone al día sin escribir): desmontar y reconstruir el rig leen los datos guardados tal cual.
+        Devuelve si ha escrito."""
         guardados = escena.leer()
         datos = deteccion_maya.resolver(escena.leer())
         if any(datos.get(k) != guardados.get(k) for k in ("mallas", "partes", "ids")):
             escena.escribir(datos)
+            return True
+        return False
 
     def _buscar_partes(self, datos):
         """Vuelve a buscar las partes de las piezas de ``datos`` (córneas, iris, encías...)."""
@@ -708,6 +726,7 @@ class Controlador(object):
         if not guias_maya.existen():
             raise ErrorFaceRig("error_sin_guias")
         self._nombres_al_dia()
+        self._cabeza()  # si falta, que diga cuál
         self._una_malla_por_pieza()
         self._quitar_restos()
         if "orejas" in self.datos()["modulos"]:

@@ -268,6 +268,7 @@ class Construir(unittest.TestCase):
 
         with mock.patch.object(api.Controlador, "construido", lambda self: estado["construido"]), \
                 mock.patch.object(api.Controlador, "datos", lambda self: {"modulos": ["mandibula"]}), \
+                mock.patch.object(api.Controlador, "_cabeza", lambda self: "cab"), \
                 mock.patch.object(api.Controlador, "_soltar_vistas", lambda self: None), \
                 mock.patch.object(api.Controlador, "_nombres_al_dia", lambda self: None), \
                 mock.patch.object(api.Controlador, "guardar_guias_en_escena", ll("guardar_guias")), \
