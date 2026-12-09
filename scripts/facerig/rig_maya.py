@@ -683,7 +683,7 @@ def _skin_accesorio(malla, cabeza, tabla, influencias):
     pesos_a = deteccion.pesos_accesorio(cercanos, tabla, influencias_accesorio(influencias), pesos.CABEZA,
                                         caras=_caras(t), distancias=distancias,
                                         banda=deteccion.RAIZ_ACCESORIO * (y1 - y0),
-                                        suelto=deteccion.SUELTO_ACCESORIO * (y1 - y0))
+                                        suelto=deteccion.SUELTO_ACCESORIO * (y1 - y0), puntos=puntos)
     try:  # a su forma: un transform con otra forma (una que no se ve) no la arrastra
         skin = cmds.skinCluster(list(pesos_a), malla_maya.forma_de(t), toSelectedBones=True,
                                 name="frn_{}_skin".format(corto), maximumInfluences=4, normalizeWeights=1,

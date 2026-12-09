@@ -257,5 +257,74 @@ class Raiz(unittest.TestCase):
             self.assertAlmostEqual(sum(col[v] for col in p.values()), 1.0)
 
 
+def _doblada(n=5, grosor=3.0):
+    """Una hoja con grosor doblada por un borde, como una barba maciza cuya cara de fuera solo se une a la de dentro
+    por la patilla: una rejilla de n × n vértices pegada a la piel (los primeros n·n, columna c = índice % n) y la
+    misma por fuera, a ``grosor`` (el vértice n·n + i encima del i), unidas solo por la columna 0. Devuelve
+    (puntos, caras, distancias)."""
+    puntos = [(float(i % n), float(i // n), 0.0) for i in range(n * n)]
+    puntos += [(x, y, grosor) for x, y, _ in puntos]
+    caras, fuera = [], n * n
+    for f in range(n - 1):
+        for c in range(n - 1):
+            a, b, d, e = f * n + c, f * n + c + 1, (f + 1) * n + c + 1, (f + 1) * n + c
+            caras.append([a, e, d, b])  # dentro, mirando a la piel
+            caras.append([fuera + a, fuera + b, fuera + d, fuera + e])
+        a, e = f * n, (f + 1) * n  # el doblez: la columna 0 de dentro con la de fuera
+        caras.append([a, fuera + a, fuera + e, e])
+    return puntos, caras, [0.0] * (n * n) + [grosor] * (n * n)
+
+
+class Grosor(unittest.TestCase):
+    def _barba(self, con_puntos):
+        # por dentro, las dos primeras columnas sobre el cráneo y las demás sobre la mandíbula
+        puntos, caras, distancias = _doblada()
+        cercanos = [_en(0 if i % 5 < 2 else 1) for i in range(25)] * 2
+        return deteccion.pesos_accesorio(cercanos, PIEL, VALIDAS, "C_cabeza_jnt", caras=caras, distancias=distancias,
+                                         banda=0.1, suelto=10.0, puntos=puntos if con_puntos else None)
+
+    def test_por_fuera_como_por_dentro(self):
+        # la cara de fuera va con el vértice de dentro que tiene debajo: la barba no se cizalla al abrir la boca
+        p = self._barba(con_puntos=True)
+        for i in range(25):
+            for col in p.values():
+                self.assertAlmostEqual(col[25 + i], col[i])
+        self.assertAlmostEqual(p["C_mandibula_jnt"][25 + 12], 0.9)  # el centro de fuera, con la mandíbula
+
+    def test_por_saltos_da_la_vuelta_por_el_doblez(self):
+        # sin los puntos (por saltos de malla) toda la cara de fuera copia la columna del doblez, sobre el cráneo: al
+        # abrir la boca, la de dentro baja con la mandíbula y la de fuera no
+        p = self._barba(con_puntos=False)
+        self.assertAlmostEqual(p["C_mandibula_jnt"][12], 0.9)
+        self.assertAlmostEqual(p["C_mandibula_jnt"][25 + 12], 0.0)
+
+    def test_pestana_con_puntos(self):
+        # una tira de pestaña que sale del párpado: con los puntos, la punta sigue con su raíz
+        puntos = [(float(i % 2), 0.0, float(i // 2)) for i in range(6)]
+        cercanos = [_en(2), _en(2), _en(0), _en(0), _en(0), _en(0)]
+        p = deteccion.pesos_accesorio(cercanos, PIEL, VALIDAS, "C_cabeza_jnt", caras=_tira(3),
+                                      distancias=[0.0, 0.0, 1.0, 1.0, 2.0, 2.0], banda=0.1, suelto=4.0, puntos=puntos)
+        for v in range(6):
+            self.assertAlmostEqual(p["L_parpadoSup_jnt"][v], 0.8)
+
+    def test_mas_cercano_como_a_la_fuerza(self):
+        # puntos sueltos y una rejilla plana (con empates); con y sin pista, y desde lejos
+        import random
+        azar = random.Random(7)
+        puntos = [(azar.uniform(-5, 5), azar.uniform(-5, 5), azar.uniform(-1, 1)) for _ in range(300)]
+        puntos += [(float(i % 7), float(i // 7), 0.0) for i in range(49)]
+        indices = list(range(0, 349, 2))
+        arbol = deteccion._arbol(indices, puntos)
+
+        def d2(i, p):
+            return sum((puntos[i][k] - p[k]) ** 2 for k in range(3))
+
+        for _ in range(300):
+            p = (azar.uniform(-12, 12), azar.uniform(-12, 12), azar.uniform(-6, 6))
+            pista = azar.choice(indices) if azar.random() < 0.5 else None
+            fuerza = min(d2(i, p) for i in indices)
+            self.assertAlmostEqual(d2(deteccion._mas_cercano(arbol, p, puntos, pista), p), fuerza)
+
+
 if __name__ == "__main__":
     unittest.main()

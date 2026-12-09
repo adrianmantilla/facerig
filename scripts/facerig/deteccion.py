@@ -831,12 +831,61 @@ def _copiar_pesos(vertices, baricentricas, pesos, usadas, principal):
     return _sumar_uno(valores, principal)
 
 
-def _desde_la_raiz(copiados, caras, distancias, banda, principal, suelto=None):
+def _arbol(indices, puntos):
+    """Árbol k-d de los ``puntos`` de ``indices``, para ``_mas_cercano``: cada nodo es ``(índice, eje, izquierda,
+    derecha, caja)``, con la caja de los puntos que cuelgan de él, y parte por la mediana en el eje en el que más se
+    extienden (una malla plana no se parte en el eje en el que no tiene grosor)."""
+    if not indices:
+        return None
+    minimo = [min(puntos[i][k] for i in indices) for k in range(3)]
+    maximo = [max(puntos[i][k] for i in indices) for k in range(3)]
+    extension = [maximo[k] - minimo[k] for k in range(3)]
+    eje = extension.index(max(extension))
+    orden = sorted(indices, key=lambda i: (puntos[i][eje], i))
+    m = len(orden) // 2
+    return orden[m], eje, _arbol(orden[:m], puntos), _arbol(orden[m + 1:], puntos), tuple(minimo + maximo)
+
+
+def _mas_cercano(arbol, p, puntos, pista=None):
+    """El índice del punto del árbol (``_arbol``) más cercano a ``p``. ``pista``, uno de sus puntos que ya cae cerca
+    (el de un vecino), acota la búsqueda desde el principio: llega antes al mismo punto (o a uno igual de cerca)."""
+    mejor, dmejor = None, float("inf")
+    if pista is not None:
+        q = puntos[pista]
+        mejor, dmejor = pista, (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 + (q[2] - p[2]) ** 2
+    x, y, z = p[0], p[1], p[2]
+    pila = [arbol]
+    while pila:
+        nodo = pila.pop()
+        if nodo is None:
+            continue
+        i, eje, izquierda, derecha, (x0, y0, z0, x1, y1, z1) = nodo
+        dx = x0 - x if x < x0 else (x - x1 if x > x1 else 0.0)
+        dy = y0 - y if y < y0 else (y - y1 if y > y1 else 0.0)
+        dz = z0 - z if z < z0 else (z - z1 if z > z1 else 0.0)
+        if dx * dx + dy * dy + dz * dz >= dmejor:  # nada de lo que cuelga de aquí está más cerca
+            continue
+        q = puntos[i]
+        d = (q[0] - x) ** 2 + (q[1] - y) ** 2 + (q[2] - z) ** 2
+        if d < dmejor:
+            mejor, dmejor = i, d
+        if p[eje] < q[eje]:  # primero el lado de p
+            pila.append(derecha)
+            pila.append(izquierda)
+        else:
+            pila.append(izquierda)
+            pila.append(derecha)
+    return mejor
+
+
+def _desde_la_raiz(copiados, caras, distancias, banda, principal, suelto=None, puntos=None):
     """Cada trozo suelto del accesorio (``trozos``) se agarra por su raíz: sus vértices hasta ``banda`` más lejos de
     la piel que el más pegado. La raíz se queda con los pesos copiados de la piel; el resto del trozo, con los del
-    vértice de la raíz más cercano por la malla (el de menos saltos). Una influencia que en la raíz no llega de media
-    a MINIMO_RAIZ no mueve el trozo, y un trozo que no se acerca a la piel a menos de ``suelto`` (una punta suelta
-    del pelo) va entero con ``principal``."""
+    vértice de la raíz más cercano: en el espacio si se dan los ``puntos`` del accesorio (la cara de fuera de una barba
+    o de unas cejas con grosor va como la de dentro, que tiene debajo), si no por la malla (el de menos saltos, que en
+    una malla con grosor da la vuelta por el borde y cizalla la cara de fuera). Una influencia que en la raíz no llega
+    de media a MINIMO_RAIZ no mueve el trozo, y un trozo que no se acerca a la piel a menos de ``suelto`` (una punta
+    suelta del pelo) va entero con ``principal``."""
     vecinos = {}
     for cara in caras:
         for k, a in enumerate(cara):
@@ -857,20 +906,26 @@ def _desde_la_raiz(copiados, caras, distancias, banda, principal, suelto=None):
             for inf, w in copiados[v].items():
                 reparto[inf] = reparto.get(inf, 0.0) + w / len(raiz)
         quedan = {inf for inf, w in reparto.items() if w >= MINIMO_RAIZ} | {principal}
+        if quedan == {principal}:  # el trozo entero con la principal (el pelo de N3): no hay nada que buscar
+            for v in grupo:
+                salida[v] = {principal: 1.0}
+            continue
         origen = {v: v for v in raiz}
+        arbol = _arbol(raiz, puntos) if puntos is not None else None
         cola = deque(raiz)
-        while cola:
+        while cola:  # desde la raíz hacia fuera: el de un vecino ya cae cerca
             v = cola.popleft()
             for u in sorted(vecinos.get(v, ())):
                 if u not in origen:
-                    origen[u] = origen[v]
+                    origen[u] = origen[v] if arbol is None else _mas_cercano(arbol, puntos[u], puntos, origen[v])
                     cola.append(u)
         for v in grupo:
             salida[v] = _sumar_uno({inf: w for inf, w in copiados[origen[v]].items() if inf in quedan}, principal)
     return salida
 
 
-def pesos_accesorio(cercanos, pesos, influencias, principal, caras=None, distancias=None, banda=0.0, suelto=None):
+def pesos_accesorio(cercanos, pesos, influencias, principal, caras=None, distancias=None, banda=0.0, suelto=None,
+                    puntos=None):
     """Los pesos de un accesorio, copiados de la piel de la cabeza más cercana: ``cercanos`` dice, por cada vértice del
     accesorio, los vértices de la cabeza del triángulo más cercano y sus baricéntricas (``((i, j, k), (a, b, c))``), y
     ``pesos`` es ``{influencia: [peso por vértice de la cabeza]}``. Solo cuentan las ``influencias`` dadas (la cabeza,
@@ -879,9 +934,10 @@ def pesos_accesorio(cercanos, pesos, influencias, principal, caras=None, distanc
 
     Con las ``caras`` del accesorio y la distancia de cada vértice a la piel (``distancias``), solo copia la raíz de
     cada trozo suelto (``_desde_la_raiz``, con ``banda``: lo que está pegado a la piel o, si el trozo flota, su parte
-    más cercana); el resto del trozo va con su raíz, y un trozo que no llega a ``suelto`` de la piel va con
-    ``principal``. Así el pelo va con la cabeza aunque roce la mandíbula o caiga junto a un ojo, las pestañas (hasta
-    la punta) con su párpado y una barba con la mandíbula.
+    más cercana); el resto del trozo va con el vértice de su raíz más cercano (con los ``puntos`` del accesorio, en el
+    espacio), y un trozo que no llega a ``suelto`` de la piel va con ``principal``. Así el pelo va con la cabeza
+    aunque roce la mandíbula o caiga junto a un ojo, las pestañas (hasta la punta) con su párpado y una barba con la
+    mandíbula, por dentro y por fuera.
 
     Devuelve ``{influencia: [peso por vértice del accesorio]}`` con las que reciben algo (``principal``, siempre), en
     el orden de ``influencias``."""
@@ -889,7 +945,7 @@ def pesos_accesorio(cercanos, pesos, influencias, principal, caras=None, distanc
     copiados = [_copiar_pesos(vertices, baricentricas, pesos, usadas, principal)
                 for vertices, baricentricas in cercanos]
     if caras is not None and distancias is not None:
-        copiados = _desde_la_raiz(copiados, caras, distancias, banda, principal, suelto)
+        copiados = _desde_la_raiz(copiados, caras, distancias, banda, principal, suelto, puntos)
     if principal not in usadas:
         usadas.append(principal)
     salida = {inf: [c.get(inf, 0.0) for c in copiados] for inf in usadas}
