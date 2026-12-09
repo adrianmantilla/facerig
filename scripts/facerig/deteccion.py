@@ -5,17 +5,23 @@ Se miran todas las mallas por su forma y su sitio, siempre en el mismo orden, y 
 - La cabeza es la malla que envuelve a los dos ojos: desde el centro de cada ojo, los rayos hacia los dos lados,
   arriba, abajo y atrás chocan con ella (el pelo no envuelve por debajo; el cuerpo y los dientes no llegan). Entre las
   que envuelven, la de caja mayor. Sin ojos aparte, la caja mayor con uno o dos trozos (el pelo tiene decenas).
-- Los ojos, la pareja simétrica más grande de piezas redondas dentro de la cabeza, delante y en la mitad de arriba.
-  Con la cabeza girada a un lado, la simetría se mira respecto al plano que parte por la mitad lo que mide la cabeza a
-  lo largo de la línea de los ojos, y lo de la boca se mide desde la cabeza (``_EnMarco``), como si estuviera derecha.
+- Los ojos, la pareja simétrica más grande de piezas redondas y parecidas dentro de la cabeza, delante y en la mitad
+  de arriba. Un nombre de otra pieza (los dientes, la lengua) aparta a una malla de los ojos, salvo que sin ella no
+  haya pareja: la forma manda. Con los dos ojos en una sola malla (dos trozos redondos y simétricos), los ojos son
+  ella, partida por la mitad (``ojos_juntos``). Con la cabeza girada a un lado, la simetría se mira respecto al plano
+  que parte por la mitad lo que mide la cabeza a lo largo de la línea de los ojos, y lo de la boca se mide desde la
+  cabeza (``_EnMarco``), como si estuviera derecha.
 - La boca se estima con los ojos (D, la distancia vertical ojo-boca). Primero la lengua, por su nombre o por su forma
-  (larga, plana y llena, por sus ejes propios: da igual que esté inclinada). Los dientes son las dos arcadas, una
-  encima de la otra y de anchos parecidos: el filo de los incisivos de arriba, visto de frente, llega al de los de
-  abajo o, con la boca abierta, queda por encima sin nada en medio. Si el nombre dice cuál es la de arriba y cuál la de
-  abajo, manda. Una malla con las dos arcadas vale para las dos piezas (el rig reparte sus vértices). La lengua no pasa
-  de la mordida.
+  (larga, plana y llena, por sus ejes propios: da igual que esté inclinada; sin nombre, tan ancha como una arcada).
+  Los dientes son las dos arcadas, una encima de la otra y de anchos parecidos: el filo de los incisivos de arriba,
+  visto de frente, llega al de los de abajo o, con la boca abierta, queda por encima sin nada en medio (la de abajo se
+  va hacia atrás con la mandíbula). Si el nombre dice cuál es la de arriba y cuál la de abajo, manda. Una malla con las
+  dos arcadas vale para las dos piezas (el rig reparte sus vértices). La lengua no pasa de la mordida más que levantada
+  hacia el paladar. Si falta lo que va con la mandíbula, se busca también algo apartado del eje (la mandíbula a un
+  lado).
 - Lo que va pegado a una pieza sale aparte, como «partes» suyas: córnea, iris o pupila (dentro del ojo y tapando su
-  centro por delante) y encías sueltas (encima de los dientes de arriba o debajo de los de abajo).
+  centro por delante), encías sueltas (encima de los dientes de arriba o debajo de los de abajo) y dientes sueltos
+  (cada diente su malla, dentro de su arcada).
 - Lo que va pegado a la cabeza sin ser una pieza ni una parte (pelo, cejas, pestañas, barba, un gorro, unas gafas...)
   es un «accesorio» (``accesorios``): toca la cabeza y casi entero cabe en su caja algo ampliada. El rig le pone un skin
   con los pesos de la piel más cercana a la raíz de cada trozo suyo (``pesos_accesorio``).
@@ -60,6 +66,8 @@ REDONDEZ_OJO_NOMBRE = 0.4
 MIN_RADIO_OJO = 0.04        # radio / ancho de la cabeza (el máximo es comprobaciones.MAX_RADIO_OJO)
 SIMETRIA_OJOS = 0.1         # |xL + xR| y |yL - yR| frente a la separación de los ojos
 RADIOS_PAREJA = 0.6         # radio del ojo menor / radio del mayor
+REDONDEZ_PAREJA = 0.15      # los dos ojos, igual de redondos: la diferencia de redondez, como mucho (en las 8 de
+                            # prueba, 0,02; las pestañas de O2 junto a su ojo, 0,22)
 GIRO_OJOS = 0.6             # la cabeza girada a un lado: |z| de la línea de los ojos (de largo 1), hasta unos 37°
 GIRO_CAJA = 0.3             # ... y el centro de su caja, a tanto (por la separación) del plano entre los ojos (a 20°,
                             # las 8 de prueba, hasta 0,16; el medio de lo que mide la cabeza, a 0,012 como mucho)
@@ -74,6 +82,8 @@ CHOQUES = 4                 # direcciones que tienen que chocar para envolver (e
 ALCANCE = 20.0              # en radios del ojo: un choque más lejos no cuenta (el suelo, una cúpula de cielo)
 MAX_TROZOS_CABEZA = 2       # sin ojos aparte, la cabeza tiene uno o dos trozos (el pelo de prueba, 76)
 MUCHOS_TROZOS = 10          # una malla con más trozos es pelo, pestañas o restos sueltos, no una cabeza
+MITADES = ("#L", "#R")      # los dos ojos en una malla: sus mitades, con el nombre de la malla y esto detrás (ningún
+                            # nodo de Maya lleva «#» en el nombre)
 CAJA_PARTE_OJO = 1.3        # una parte del ojo cabe en su caja ampliada tanto...
 TAPA_PARTE_OJO = 1.3        # ... y el rayo hacia delante desde su centro la toca antes de tantos radios
 
@@ -230,6 +240,33 @@ def trozos(caras):
     for v in padre:
         grupos.setdefault(raiz(v), []).append(v)
     return sorted((sorted(g) for g in grupos.values()), key=lambda g: g[0])
+
+
+def ojos_juntos(puntos, caras):
+    """Las dos mitades de una malla que puede llevar los dos ojos juntos (los dos globos, con sus córneas o iris si van
+    en ella): sus trozos (``trozos``) quedan a un lado o a otro del centro de la malla en X, sin ninguno a caballo.
+    ``(caras de la mitad de +x, caras de la de -x)``, con los índices de las caras en orden, o None. Si es una pareja de
+    ojos o no lo dice ``deteccion`` (``_ojos_juntos``), y con estas mitades la parte ``deteccion_maya`` en dos."""
+    grupos = trozos(caras)
+    if len(grupos) < 2:
+        return None
+    usados = [v for g in grupos for v in g]
+    caja = _caja_de(puntos, usados)
+    medio = (caja[0][0] + caja[1][0]) / 2.0
+    lado = {}
+    for g in grupos:
+        xs = [puntos[v][0] for v in g]
+        if min(xs) > medio:
+            signo = 1
+        elif max(xs) < medio:
+            signo = -1
+        else:
+            return None
+        for v in g:
+            lado[v] = signo
+    mas = [k for k, cara in enumerate(caras) if cara and lado[cara[0]] == 1]
+    menos = [k for k, cara in enumerate(caras) if cara and lado[cara[0]] == -1]
+    return (mas, menos) if mas and menos else None
 
 
 def perfil_frontal(puntos, indices=None):
@@ -516,6 +553,7 @@ class _Escena(object):
             self.mallas[nombre] = _Malla(nombre, valor[0], valor[1] if len(valor) > 1 else 0)
         self.con_rayos = rayo is not None
         self._rayo, self._forma = rayo, forma
+        self._mitades, self._de = {}, {}
         self._vaciar()
 
     def _vaciar(self):
@@ -529,8 +567,29 @@ class _Escena(object):
     def rayo(self, nombre, origen, direccion):
         clave = (nombre, tuple(round(v, 6) for v in origen), direccion)
         if clave not in self._rayos:
-            self._rayos[clave] = self._rayo(nombre, origen, direccion) if self._rayo else None
+            self._rayos[clave] = self._rayo(self.real(nombre), origen, direccion) if self._rayo else None
         return self._rayos[clave]
+
+    def mitades(self, nombre):
+        """Si ``nombre`` puede llevar los dos ojos juntos (``ojos_juntos``), sus dos mitades como dos mallas más de la
+        escena: ``[nombre + MITADES[0] (la de +x), nombre + MITADES[1]]``; si no, []. Sus rayos van a la malla entera
+        y sus formas son su parte de ella."""
+        if nombre not in self._mitades:
+            f = self.forma(nombre)
+            partes = ojos_juntos(f[0], f[1]) if f and f[0] else None
+            salida = []
+            for sufijo, caras in zip(MITADES, partes or ()):
+                indices = sorted({v for k in caras for v in f[1][k]})
+                mitad = nombre + sufijo
+                self.mallas[mitad] = _Malla(mitad, _caja_de(f[0], indices), len(indices))
+                self._de[mitad] = (nombre, indices)
+                salida.append(mitad)
+            self._mitades[nombre] = salida
+        return self._mitades[nombre]
+
+    def real(self, nombre):
+        """La malla de verdad: la de una mitad (``mitades``) o ``nombre`` mismo."""
+        return self._de[nombre][0] if nombre in self._de else nombre
 
     def choques(self, contenedora, origen, alcance):
         """En cuántas de las cinco DIRECCIONES choca con ``contenedora`` un rayo desde ``origen`` a menos de
@@ -546,7 +605,14 @@ class _Escena(object):
 
     def forma(self, nombre):
         if nombre not in self._formas:
-            self._formas[nombre] = self._forma(nombre) if self._forma else None
+            if nombre in self._de:  # una mitad: sus puntos y sus caras
+                malla, indices = self._de[nombre]
+                puntos, caras = self.forma(malla)
+                nuevo = {v: k for k, v in enumerate(indices)}
+                self._formas[nombre] = ([puntos[v] for v in indices],
+                                        [[nuevo[v] for v in cara] for cara in caras if cara and cara[0] in nuevo])
+            else:
+                self._formas[nombre] = self._forma(nombre) if self._forma else None
         return self._formas[nombre]
 
     def n_trozos(self, nombre):
@@ -710,14 +776,18 @@ def _marco(esc, cabeza, ojos):
     return origen, (x, y, z)
 
 
-def _candidatas_ojo(esc, libres):
+def _candidatas_ojo(esc, libres, con_nombres=True):
     """Las mallas que pueden ser un ojo por su nombre y por su forma (redondas), una vez para todas las cabezas que se
     prueban: por cada eje, ``(valores, nombres)`` ordenados por esa coordenada de su centro, para mirar en cada cabeza
-    solo las que caen en su caja (con mil mallas en la escena, mirarlas todas en cada una es lento)."""
+    solo las que caen en su caja (con mil mallas en la escena, mirarlas todas en cada una es lento). Un nombre de
+    accesorio, de pestaña o de párpado la aparta siempre; uno de otra pieza (dientes, lengua, encía), solo con
+    ``con_nombres``."""
     lista = []
     for n in libres:
         m = esc.mallas[n]
-        if m.es(_NO_OJO, _ACCESORIOS) or m.llamada(_NOMBRES["dientes"], _NOMBRES["lengua"], _ENCIAS):
+        if m.es(_NO_OJO, _ACCESORIOS):
+            continue
+        if con_nombres and m.llamada(_NOMBRES["dientes"], _NOMBRES["lengua"], _ENCIAS):
             continue
         if m.redondez <= (REDONDEZ_OJO_NOMBRE if m.llamada(_NOMBRES["ojo"]) else REDONDEZ_OJO):
             continue
@@ -746,9 +816,9 @@ def _ojos_de(esc, cabeza, minimo, candidatas):
 
     Candidatas: redondas, de radio entre MIN_RADIO_OJO y MAX_RADIO_OJO del ancho de la cabeza, en su mitad de arriba,
     delante de su centro y envueltas por ella (``minimo`` direcciones). La pareja: una a cada lado, simétricas
-    (``_pareja_recta`` o, con la cabeza girada, ``_pareja_girada``) y de tamaño parecido. Gana la de más volumen (y
-    luego la que más envuelve, la que tiene nombre de ojo y la de más vértices). Los rayos se lanzan al final, solo
-    para las parejas que pueden ganar."""
+    (``_pareja_recta`` o, con la cabeza girada, ``_pareja_girada``), de tamaño parecido e igual de redondas
+    (REDONDEZ_PAREJA: un ojo con las pestañas del otro, no). Gana la de más volumen (y luego la que más envuelve, la que
+    tiene nombre de ojo y la de más vértices). Los rayos se lanzan al final, solo para las parejas que pueden ganar."""
     c = esc.mallas[cabeza]
     y0 = c.caja[0][1]
     ancho, alto = c.tam[0], c.tam[1]
@@ -769,6 +839,8 @@ def _ojos_de(esc, cabeza, minimo, candidatas):
             mr = esc.mallas[r]
             if ml.centro[0] <= mr.centro[0] or min(ml.radio, mr.radio) < RADIOS_PAREJA * max(ml.radio, mr.radio):
                 continue
+            if abs(ml.redondez - mr.redondez) > REDONDEZ_PAREJA:
+                continue
             parejas.append((-(ml.volumen + mr.volumen), l, r))
     mejor = None
     for volumen, l, r in sorted(parejas):
@@ -788,11 +860,23 @@ def _ojos_de(esc, cabeza, minimo, candidatas):
 
 
 def _cabeza_y_ojos(esc, libres):
-    """``(cabeza, (ojo_L, ojo_R) o None)``. Primero, las mallas que envuelven a una pareja de ojos (con CHOQUES
-    direcciones; si no hay ninguna, con una menos, pero entonces solo mallas de pocos trozos); si no, la cabeza sin
-    ojos."""
+    """``(cabeza, (ojo_L, ojo_R) o None)``. Primero, las mallas que envuelven a una pareja de ojos (``_con_ojos``); si
+    no hay ninguna, otra vez sin apartar a las que se llaman como otra pieza (la forma manda: unos ojos que se llaman
+    «Teeth_R» siguen siendo ojos), y si tampoco, la cabeza sin ojos (``_cabeza_sin_ojos``), con los dos ojos en una
+    sola malla si los lleva así (``_ojos_juntos``)."""
     nombres = [n for n in esc.nombres() if n in libres and esc.mallas[n].volumen > 0]
-    candidatas = _candidatas_ojo(esc, libres)
+    for con_nombres in (True, False):
+        hallada = _con_ojos(esc, nombres, _candidatas_ojo(esc, libres, con_nombres))
+        if hallada:
+            return hallada
+    cabeza = _cabeza_sin_ojos(esc, nombres)
+    return cabeza, (_ojos_juntos(esc, cabeza, libres) if cabeza is not None else None)
+
+
+def _con_ojos(esc, nombres, candidatas):
+    """``(cabeza, (ojo_L, ojo_R))`` con la mejor de las mallas de ``nombres`` que envuelven a una pareja de ojos de
+    ``candidatas`` (``_candidatas_ojo``): con CHOQUES direcciones o, si no hay ninguna, con una menos, pero entonces solo
+    mallas de pocos trozos. None si no hay ninguna."""
     for minimo in (CHOQUES, CHOQUES - 1):
         opciones = []
         for n in nombres:
@@ -813,7 +897,37 @@ def _cabeza_y_ojos(esc, libres):
 
         n, pareja = min(opciones, key=orden)
         return n, pareja[:2]
-    return _cabeza_sin_ojos(esc, nombres), None
+    return None
+
+
+def _ojos_juntos(esc, cabeza, libres):
+    """Los dos ojos en una sola malla, dentro de ``cabeza``: de las mallas sin nombre de otra cosa, más anchas que
+    altas y con el centro donde van los ojos (dentro de su caja, en su mitad de arriba y delante de su centro), la que
+    se parte en dos mitades (``_Escena.mitades``) que son una pareja de ojos de la cabeza (``_ojos_de``, con las mismas
+    reglas que dos ojos sueltos); si hay varias, la de más volumen. ``(ojo_L, ojo_R)`` con los nombres de sus mitades
+    (``_Escena.real`` da el de la malla), o None."""
+    c = esc.mallas[cabeza]
+    y_min = c.caja[0][1] + 0.45 * c.tam[1]
+    mejor = None
+    for n in sorted(libres):
+        m = esc.mallas[n]
+        if n == cabeza or m.es(_NO_OJO, _ACCESORIOS) or m.llamada(_NOMBRES["dientes"], _NOMBRES["lengua"], _ENCIAS):
+            continue
+        if m.tam[0] <= m.tam[1] or m.centro[1] <= y_min or m.centro[2] <= c.centro[2] or \
+                not _punto_dentro(m.centro, c.caja):
+            continue
+        mitades = esc.mitades(n)
+        if not mitades:
+            continue
+        candidatas = _candidatas_ojo(esc, mitades)
+        for minimo in (CHOQUES, CHOQUES - 1):
+            pareja = _ojos_de(esc, cabeza, minimo, candidatas)
+            if pareja:
+                orden = (-m.volumen, n)
+                if mejor is None or orden < mejor[0]:
+                    mejor = (orden, pareja[:2])
+                break
+    return mejor[1] if mejor else None
 
 
 def _cabeza_sin_ojos(esc, nombres):
@@ -1290,9 +1404,11 @@ def _partes(esc, piezas, libres, boca=None):
 def reconocer(mallas, rayo=None, forma=None):
     """``mallas`` es ``{nombre: (caja, vértices)}``. Devuelve ``Reconocimiento(piezas, partes)``: ``{pieza: nombre}``
     con lo reconocido y ``{pieza: [nombres]}`` con lo que va pegado a una pieza. Con los dientes de arriba y de abajo
-    en una sola malla, las dos piezas apuntan a ella."""
+    en una sola malla, las dos piezas apuntan a ella; con los dos ojos en una sola malla, también los dos ojos (para el
+    rig hay que partirla: ``ojos_juntos`` dice por dónde)."""
     esc = _Escena(mallas, rayo, forma)
-    libres = set(esc.mallas)
+    todas = set(esc.mallas)
+    libres = set(todas)
     cabeza, ojos = _cabeza_y_ojos(esc, libres)
     if cabeza is None:
         return Reconocimiento({}, {})
@@ -1300,12 +1416,13 @@ def reconocer(mallas, rayo=None, forma=None):
     libres.discard(cabeza)
     if ojos:
         piezas["ojo_L"], piezas["ojo_R"] = ojos
-        libres -= set(ojos)
+        libres -= {esc.real(o) for o in ojos}
         for clave in ("ojo_L", "ojo_R"):  # lo de dentro de los ojos no es de la boca
             libres -= set(_partes_ojo(esc, piezas[clave], libres))
     de_la_boca, boca = _boca(esc, cabeza, ojos, libres)
     piezas.update(de_la_boca)
-    return Reconocimiento(piezas, _partes(esc, piezas, set(esc.mallas), boca))
+    partes = _partes(esc, piezas, todas - {esc.real(n) for n in piezas.values()}, boca)
+    return Reconocimiento({k: esc.real(n) for k, n in piezas.items()}, partes)
 
 
 def buscar_partes(mallas, piezas, rayo=None, forma=None):

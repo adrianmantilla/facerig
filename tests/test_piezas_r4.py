@@ -9,7 +9,7 @@ mandíbula de verdad); lo de Maya, sin Maya, con lo que hace falta de ``cmds`` h
 import unittest
 
 from facerig import deteccion
-from test_piezas import COMPLETA, MORDIDA, Caja, Elipsoide, Varias, escena_completa, ojo
+from test_piezas import COMPLETA, MORDIDA, R_OJO, X_OJO, Y_OJO, Z_OJO, Caja, Elipsoide, Varias, escena_completa, ojo
 from test_piezas_r3 import BISAGRA, D, NOMBRES, Movida, _abrir, _escena, _giro, _girar_cabeza, arcada_honda
 
 
@@ -193,6 +193,111 @@ class CabezaCabeceando(unittest.TestCase):
             _girar_cabeza(esc, "x", 30.0)
             r = esc.reconocer()
             self.assertNotEqual(r.piezas.get("dientes_sup"), r.piezas.get("dientes_inf"), con_nombres)
+
+
+class OjosConNombresQueConfunden(unittest.TestCase):
+    def test_nombres_de_otra_pieza(self):
+        """El nombre solo desempata: unos ojos que se llaman «Tongue_L» y «Teeth_R», una cabeza «Body», unos dientes
+        «Eye_upper» y «Eye_lower» y una lengua «Head_tongue» son lo que dicen su forma y su sitio (antes, sin ojos)."""
+        nombres = {"polySurface1": "Body", "polySurface2": "Tongue_L", "polySurface3": "Teeth_R",
+                   "polySurface4": "Eye_upper", "polySurface5": "Eye_lower", "polySurface6": "Head_tongue"}
+        esc = escena_completa()
+        esc.mallas = {nombres[n]: m for n, m in esc.mallas.items()}
+        self.assertEqual(esc.reconocer().piezas, {p: nombres[n] for p, n in COMPLETA.items()})
+
+    def test_con_ojos_de_verdad_el_nombre_aparta(self):
+        """Con una pareja de ojos sin nombres raros, lo redondo que se llama como otra pieza no compite con ella."""
+        esc = escena_completa()
+        esc.mallas["teeth_L"] = Elipsoide((X_OJO + 0.2, Y_OJO + 0.1, Z_OJO - 0.2), (1.6, 1.6, 1.6))
+        esc.mallas["teeth_R"] = Elipsoide((-X_OJO - 0.2, Y_OJO + 0.1, Z_OJO - 0.2), (1.6, 1.6, 1.6))
+        self.assertEqual(esc.reconocer().piezas, COMPLETA)
+
+
+class UnOjoConPestanas(unittest.TestCase):
+    def test_no_hacen_pareja(self):
+        """Sin el ojo derecho, las pestañas del otro lado (igual de grandes pero menos redondas: 0,72 frente a 1, como
+        las de O2) no hacen pareja con el izquierdo (REDONDEZ_PAREJA): sin ojos, en vez de un ojo y unas pestañas."""
+        esc = escena_completa()
+        del esc.mallas["polySurface3"]
+        esc.mallas["polySurface9"] = Elipsoide((-X_OJO, Y_OJO, Z_OJO), (R_OJO, 0.72 * R_OJO, R_OJO))
+        piezas = esc.reconocer().piezas
+        self.assertNotIn("ojo_L", piezas)
+        self.assertNotIn("ojo_R", piezas)
+        self.assertEqual(piezas["cabeza"], "polySurface1")
+
+    def test_dos_ojos_un_poco_distintos_si(self):
+        """Dos ojos de verdad casi igual de redondos (un poco aplastado uno) siguen siendo pareja."""
+        esc = escena_completa()
+        esc.mallas["polySurface3"] = Elipsoide((-X_OJO, Y_OJO, Z_OJO), (R_OJO, 0.9 * R_OJO, R_OJO))
+        self.assertEqual(esc.reconocer().piezas, COMPLETA)
+
+
+class OjosJuntos(unittest.TestCase):
+    def _escena(self, nombre="polySurface9", girada=0.0):
+        """La cabeza de prueba con los dos ojos en una sola malla, ``nombre``."""
+        esc = escena_completa()
+        esc.mallas[nombre] = Varias([esc.mallas.pop("polySurface3"), esc.mallas.pop("polySurface2")])
+        if girada:
+            _girar_cabeza(esc, "y", girada)
+        return esc
+
+    def test_los_dos_en_una_malla(self):
+        """Los dos ojos en una malla (dos trozos redondos y simétricos donde van los ojos): los dos ojos son ella,
+        con nombre o sin él, y la boca se mide igual que con los ojos sueltos (antes, sin ojos)."""
+        for nombre in ("polySurface9", "Eyes", "pSphere_ojos"):
+            r = self._escena(nombre).reconocer()
+            esperado = dict(COMPLETA, ojo_L=nombre, ojo_R=nombre)
+            self.assertEqual(r.piezas, esperado, nombre)
+            self.assertEqual(r.partes, {}, nombre)
+
+    def test_con_la_cabeza_girada(self):
+        r = self._escena(girada=20.0).reconocer()
+        self.assertEqual(r.piezas["ojo_L"], "polySurface9")
+        self.assertEqual(r.piezas["ojo_R"], "polySurface9")
+        self.assertEqual(r.piezas["dientes_sup"], "polySurface4")
+
+    def test_con_sus_partes(self):
+        """El iris de cada ojo, en otra malla, es una parte de su mitad (del ojo de su lado)."""
+        esc = self._escena()
+        esc.mallas["iris_a"] = Elipsoide((X_OJO, Y_OJO, Z_OJO + 1.2), (0.6, 0.6, 0.3))
+        esc.mallas["iris_b"] = Elipsoide((-X_OJO, Y_OJO, Z_OJO + 1.2), (0.6, 0.6, 0.3))
+        self.assertEqual(esc.reconocer().partes, {"ojo_L": ["iris_a"], "ojo_R": ["iris_b"]})
+
+    def test_por_donde_se_parte(self):
+        """``ojos_juntos`` da las caras de cada mitad: las del de +x (el izquierdo) y las del de -x, en orden."""
+        pts, caras = Varias([ojo(-1), ojo(1)]).forma()
+        n = len(ojo(1).forma()[1])
+        self.assertEqual(deteccion.ojos_juntos(pts, caras), (list(range(n, 2 * n)), list(range(n))))
+
+    def test_lo_que_no_se_parte(self):
+        """Un trozo solo, o un trozo a caballo de la mitad (una máscara, unas gafas con su puente), no se parte."""
+        self.assertIsNone(deteccion.ojos_juntos(*Varias([ojo(-1), ojo(1)], soldadas=True).forma()))
+        puente = Caja((-X_OJO, Y_OJO + 1.0, Z_OJO), (X_OJO, Y_OJO + 1.2, Z_OJO + 0.2))
+        self.assertIsNone(deteccion.ojos_juntos(*Varias([ojo(-1), ojo(1), puente]).forma()))
+        self.assertIsNone(deteccion.ojos_juntos(*ojo(1).forma()))
+
+    def test_con_ojos_sueltos_mandan_ellos(self):
+        """Solo se busca si no hay una pareja de ojos sueltos: con los dos ojos aparte, una malla con las dos córneas
+        (dos esferas algo mayores que los ojos) no cambia nada."""
+        esc = escena_completa()
+        esc.mallas["polySurface9"] = Varias([Elipsoide((x, Y_OJO, Z_OJO), (1.6, 1.6, 1.6)) for x in (-X_OJO, X_OJO)])
+        self.assertEqual(esc.reconocer().piezas, COMPLETA)
+
+    def test_otra_cosa_con_dos_trozos_no(self):
+        """Las cejas en una malla (dos trozos alargados) o una malla que se llama pestañas no son los ojos."""
+        esc = escena_completa()
+        del esc.mallas["polySurface2"], esc.mallas["polySurface3"]
+        esc.mallas["polySurface9"] = Varias([Caja((x - 1.5, Y_OJO + 2.0, Z_OJO), (x + 1.5, Y_OJO + 2.4, Z_OJO + 0.8))
+                                             for x in (-X_OJO, X_OJO)])
+        esc.mallas["eyelashes"] = Varias([ojo(-1), ojo(1)])
+        piezas = esc.reconocer().piezas
+        self.assertNotIn("ojo_L", piezas)
+        self.assertNotIn("ojo_R", piezas)
+
+    def test_sin_la_malla_no(self):
+        """Sin la malla (solo las cajas, como en ``render_cara``), no se puede partir: sin ojos, como antes."""
+        piezas = self._escena().reconocer(con_malla=False).piezas
+        self.assertNotIn("ojo_L", piezas)
 
 
 if __name__ == "__main__":
