@@ -461,8 +461,9 @@ def puntos_piel(m):
     return [m.puntos[v] for v in sorted(usados)]
 
 
-def datos(cabeza, ojos=None):
-    """Lo que necesita ``comprobaciones.revisar`` (y los rasgos para colocar guías)."""
+def datos(cabeza, ojos=None, y_dientes=None):
+    """Lo que necesita ``comprobaciones.revisar`` (y los rasgos para colocar guías). ``y_dientes``: altura del hueco
+    entre los incisivos, si se sabe."""
     if not es_malla(cabeza):
         return {"es_malla": False}
     ojos = ojos or {}
@@ -471,7 +472,7 @@ def datos(cabeza, ojos=None):
     _, simetria = espejo.mapa(pts)
     c = caja(cabeza)
     m = leer(cabeza, espacio=om.MSpace.kWorld)
-    bordes, ciclos, indices = reparar.reconocer(m, ojos)
+    bordes, ciclos, indices = reparar.reconocer(m, ojos, y_dientes)
     bloqueadas, duras = estado_normales(cabeza)
     salida = {"es_malla": True, "caras": total, "tris": tris, "ngons": ngons, "historial": tiene_historial(cabeza),
               "congelada": congelada(cabeza), "pivote_origen": pivote_en_origen(cabeza), "caja": c,
@@ -480,7 +481,8 @@ def datos(cabeza, ojos=None):
               "no_manifold": len(reparar.no_manifold(m))
               + len(set(reparar.vertices_pajarita(m, m.piel)) | set(reparar.vertices_pellizco(m))
                     | set(reparar.vertices_solapa(m))),
-              "boca_interior": reparar.BOCA in m.etiquetas, "uv_no_manifold": reparar.uv_no_manifold(m)}
+              "boca_interior": reparar.BOCA in m.etiquetas, "uv_no_manifold": reparar.uv_no_manifold(m),
+              "y_dientes": y_dientes}
     if bordes.get("boca"):
         salida["comisura_hundida"] = comisura_hundida(cabeza, bordes["boca"])
     if ojos:

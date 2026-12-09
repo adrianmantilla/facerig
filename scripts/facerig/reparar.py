@@ -336,15 +336,16 @@ def ciclos_borde(m, valida=None):
     return ciclos
 
 
-def reconocer(m, ojos=None):
+def reconocer(m, ojos=None, y_dientes=None):
     """Bordes de la piel reconocidos: ``(rasgos, ciclos, indices)``.
 
-    ``rasgos`` es lo que da ``comprobaciones.reconocer_bordes``; ``indices`` dice qué ciclo es cada cosa:
+    ``rasgos`` es lo que da ``comprobaciones.reconocer_bordes`` (``y_dientes``: altura del hueco entre los
+    incisivos, si se sabe); ``indices`` dice qué ciclo es cada cosa:
     ``{"boca": i, "cuello": i, "L": i, "R": i, "agujeros": [i, ...]}``.
     """
     ciclos = ciclos_borde(m, m.piel)
     listas = [[m.puntos[v] for v in c] for c in ciclos]
-    rasgos = comprobaciones.reconocer_bordes(listas, m.caja(), ojos, m.puntos)
+    rasgos = comprobaciones.reconocer_bordes(listas, m.caja(), ojos, m.puntos, y_dientes)
     return rasgos, ciclos, rasgos.pop("indices")
 
 
@@ -550,12 +551,13 @@ def tapar(m, ciclo, etiqueta=None):
     return caras
 
 
-def arreglar_agujeros(m, ojos=None, max_puntos=comprobaciones.MAX_PUNTOS_AGUJERO):
+def arreglar_agujeros(m, ojos=None, max_puntos=comprobaciones.MAX_PUNTOS_AGUJERO, y_dientes=None):
     """Quita las caras sobrantes, tapa los agujeros pequeños (y los que tocan otro borde en un vértice) y
     separa los vértices pellizcados.
 
     Al final quita las arrugas (caras dobladas una sobre otra) y los vértices con solo dos caras (solapas).
-    No toca la boca, los párpados ni el cuello.
+    No toca la boca, los párpados ni el cuello (ni, con ``y_dientes``, un borde del centro de la cara a la altura
+    de los dientes: puede ser la boca).
     Devuelve ``(caras quitadas, agujeros tapados, vértices separados, arrugas, solapas)``.
     """
     sobrantes = caras_sobrantes(m)
@@ -565,8 +567,8 @@ def arreglar_agujeros(m, ojos=None, max_puntos=comprobaciones.MAX_PUNTOS_AGUJERO
     # al tapar se pueden separar pajaritas nuevas, y al separar un pellizco junto al párpado puede quedar un
     # agujerito suelto: unas pocas vueltas de las dos cosas bastan
     for _ in range(6):
-        _, ciclos, indices = reconocer(m, ojos)
-        guardar = {indices.get(k) for k in ("boca", "cuello", "L", "R")}
+        _, ciclos, indices = reconocer(m, ojos, y_dientes)
+        guardar = {indices.get(k) for k in ("boca", "cuello", "L", "R")} | set(indices.get("protegidos", ()))
         hechos = 0
         for i, ciclo in enumerate(ciclos):
             if i in guardar or len(ciclo) > max_puntos:
@@ -969,3 +971,4 @@ def saco_boca(m, ciclo, D, dentro=None):
         fondo_uv = m.anadir_uv((1.0 + (columnas[k] + columnas[k + 1]) / 2.0, 1.0)) if m.con_uv else None
         m.anadir_cara([previo[k], previo[j], fondo_p], [previo_uv[k], previo_uv[k + 1], fondo_uv], material, BOCA)
     return fondo_p
+

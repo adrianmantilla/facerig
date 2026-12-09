@@ -124,6 +124,7 @@
  "chk_parpados_bien": "Borde de los párpados encontrado.",
  "chk_parpados_aviso": "No encuentro el borde del párpado del ojo {lados}: la cabeza no tiene agujero para el ojo (cuenca cerrada o el ojo esculpido en la piel). Los párpados se colocarán por proporciones. Abre el agujero del ojo en la malla.",
  "chk_comisura_aviso": "La boca está hundida: el borde de los labios se mete hacia dentro. La guía de la comisura se lleva a la piel al colocarla; revisa que quede en la esquina de la boca.",
+ "chk_boca_dientes_aviso": "El borde de la boca no está a la altura de los dientes (queda a {d} D del hueco entre los incisivos): puede que no sea la boca (un agujero o un corte en otro pliegue) o que los dientes estén mal asignados. Revisa la malla y las piezas antes de seguir.",
  "chk_datos_viejos_aviso": "Los datos de FaceRig guardados en la escena no cuadran (piezas que ya no existen: {lista}; guías guardadas fuera de la cabeza: {n}). «Arreglar» los olvida y vuelve a reconocer las piezas; las guías de la escena se quedan.",
  "chk_restos_bien": "Sin mallas sobrantes que parezcan piezas.",
  "chk_restos_aviso": "Mallas que parecen piezas y no se usan: {lista}. Pueden ser copias o restos de otra versión; si no hacen falta, bórralas.",
