@@ -729,11 +729,12 @@ def influencias_accesorio(influencias):
 def _cercanos(cabeza, puntos):
     """Por cada punto (del mundo), los tres vértices del triángulo más cercano de la cabeza en reposo (su forma de
     partida, sin las formas ni el skin) y sus baricéntricas, como los pide ``deteccion.pesos_accesorio``, y la
-    distancia de cada punto a la piel: ``(cercanos, distancias)``."""
+    distancia de cada punto a la piel (en el mundo): ``(cercanos, distancias)``."""
     d = malla_maya.dag(malla_maya.forma_original(cabeza))
     fn = om.MFnMesh(d)
+    matriz = d.inclusiveMatrix()
     buscar = om.MMeshIntersector()
-    buscar.create(d.node(), d.inclusiveMatrix())
+    buscar.create(d.node(), matriz)
     triangulos, salida, distancias = {}, [], []
     for p in puntos:
         punto = om.MPoint(*p)
@@ -743,7 +744,9 @@ def _cercanos(cabeza, puntos):
             triangulos[clave] = tuple(fn.getPolygonTriangleVertices(*clave))
         u, v = cerca.barycentricCoords  # el punto es u·v0 + v·v1 + (1 - u - v)·v2
         salida.append((triangulos[clave], (u, v, 1.0 - u - v)))
-        distancias.append(om.MPoint(cerca.point).distanceTo(punto))
+        # el punto de la piel viene en el espacio de la malla: con una escala en su transform (O2, de un FBX, ×100)
+        # la distancia al punto del mundo no tendría sentido
+        distancias.append((om.MPoint(cerca.point) * matriz).distanceTo(punto))
     return salida, distancias
 
 
