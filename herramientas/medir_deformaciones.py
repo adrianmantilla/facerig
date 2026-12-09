@@ -50,6 +50,16 @@ a propósito) y comparando con el reposo del rig. D es la distancia vertical ojo
   0,5 % de D (``TOL_LABIOS``).
 * área: cambio del área de la cara (todas las regiones menos «resto» e «interior») y de cada región, en %.
 * desplazamiento: lo más que se mueve cada región, en D (para ver poses que casi no mueven nada o que explotan).
+* párpado despegado (``parpado_despegado``, por ojo): lo que el borde de los párpados (los dos bordes de
+  ``zonas.Mapa.ojos`` que en reposo tienen el ojo detrás, sin lo que queda a menos de 15 % del ancho del ojo de una
+  esquina, ``ESQUINA_OJO``) se aleja del centro del ojo más que en reposo, medido en el espacio del ojo en reposo
+  (``despegado_parpado``: se deshace la parte lineal de la deformación del ojo, así que no cuenta que el ojo gire
+  —ni que la córnea se vaya de debajo del párpado al mirar a un lado—, se escale con sus párpados o se estire con
+  «estirar»), en D. Deslizar por encima del ojo (girar alrededor de su centro) no despega; levantarse hacia fuera
+  (las cejas que tiran del párpado y se ve la cuenca) sí. Solo donde el ojo está abierto (``ojo_abierto``: entre ese
+  vértice y el del otro párpado más cercano en X hay más de 3°, ``OJO_ABIERTO``, alrededor del centro del ojo,
+  visto de lado): con el ojo cerrado no se ve. Se dan el máximo, la media del borde, cuántos pasan de 0,5 % de D
+  (``TOL_DESPEGADO``), cuántos están cerrados y los peores.
 
 Regiones de cada vértice (por la piel, con las guías y los bordes de ``zonas.Mapa``): cada región parte de unos
 vértices semilla y llega, andando por la piel, hasta su alcance (``ALCANCE``); cada vértice va a la región a la
@@ -76,17 +86,30 @@ cuántas pasan de 10 (``GRADIENTE``), las islas (un vértice con más de 0,5 y t
 revés), los vértices con más de 4 influencias y los que no suman 1.
 
 Nota de cada pose (0 = perfecta; ``nota``; el área de la cara es la de todas las regiones menos «resto» e
-«interior»): 10 por cada 1 % del área de la cara con caras dadas la vuelta, 5 por
-cada 1 % con dobleces, 2 por cada 1 % con picos, 1 por cada 1 % con aristas muy estiradas o encogidas, y por cada
-penetración (ojo, dientes, labios) 1 por cada 1 % de D de lo más hondo (hasta 10 cada una). La nota de la escena
-es la media de todas sus poses; también se da la peor y la media de las 10 peores.
+«interior»): ``nota = nota_v2 + párpado``, con
+
+* ``nota_v2`` (la de la versión 2, con la penetración en el ojo medida como arriba): 10 por cada 1 % del área de la
+  cara con caras dadas la vuelta, 5 por cada 1 % con dobleces, 2 por cada 1 % con picos, 1 por cada 1 % con aristas
+  muy estiradas o encogidas, y por cada penetración (ojo, dientes, labios) 1 por cada 1 % de D de lo más hondo (hasta
+  10 cada una);
+* párpado: 1 por cada 1 % de D que el párpado más despegado (de los dos ojos) pasa de 0,25 % de D, lo que no se ve
+  (``PESO_DESPEGADO``, ``DESPEGADO_INVISIBLE``), hasta 10: como una penetración.
+
+La nota de la escena es la media de todas sus poses; también se da la peor y la media de las 10 peores (y lo mismo
+con ``nota_v2``).
+
+Compatibilidad (``medida_version`` 3 en la información de cada escena): los campos de antes siguen y se calculan
+igual, menos ``penetracion.ojo_L``/``ojo_R`` (el centro y el descuento del reposo, arriba) y ``nota``, que suma los
+términos nuevos; ``nota_v2`` es la de antes. Los campos nuevos de cada pose son ``nota_v2`` y
+``parpado_despegado``; las poses nuevas, las combinaciones de párpados con cejas y las del módulo cartoon.
+``comparar_medidas.py`` compara ``nota_v2`` con la ``nota`` de un archivo de antes.
 
 Escribe ``salida.json`` (por escena: resumen con las peores poses por cada medida, la nota, las medidas de cada
 pose, los puntos calientes con su vértice, posición en reposo, región y pose, y los pesos) y una tabla en
 castellano. Con ``--imagenes carpeta`` y ``herramientas/render_cara.py`` (``dibujar``), dibuja las 6 peores poses
 con el estiramiento o los picos en color, encuadradas en la región peor.
 
-Las funciones de medida no necesitan Maya (``tests/test_medir.py``).
+Las funciones de medida no necesitan Maya (``tests/test_medir.py``, ``tests/test_medida_r3.py``).
 """
 
 import heapq
@@ -111,6 +134,10 @@ RAIZ = os.path.abspath(os.environ.get("FACERIG_CLON") or os.path.dirname(os.path
 if os.path.join(RAIZ, "scripts") not in sys.path:
     sys.path.insert(0, os.path.join(RAIZ, "scripts"))
 
+# versión de las medidas: 3 = ronda 3 (ojo deformado, párpado despegado y la nota con nota_v2 aparte); los
+# archivos de antes no la tienen
+VERSION = 3
+
 # umbrales
 LARGA, CORTA = 1.6, 0.55     # estiramiento de una arista (largo en la pose / en reposo)
 GIRO_VUELTA = 90.0           # grados: la cara apunta al revés
@@ -120,11 +147,18 @@ PICO = 0.35                  # picos: en largos de arista
 TOL_OJO = 0.01               # penetración en el ojo: en radios del ojo
 TOL_DIENTES = 0.005          # penetración en los dientes: en D
 TOL_LABIOS = 0.005           # labio de abajo por encima del de arriba: en D
+TOL_DESPEGADO = 0.005        # párpado despegado del ojo: en D
+OJO_ABIERTO = 3.0            # párpado despegado: solo donde los párpados se separan más de esto (grados)
+ESQUINA_OJO = 0.15           # párpado despegado: sin lo que queda tan cerca de una esquina (de 0 a 1 a lo ancho)
 GRADIENTE = 10.0             # pesos: salto por arista / largo, en 1/D
 GIRO_OREJA = 30.0            # grados para los giros libres de las orejas
 DETRAS = 0.05                # interior: lo que en reposo queda así de detrás de los dientes (en D)
 ENVOLVENTE = 0.1             # ... de los dientes que tiene a menos de esto en X, Y (en D)
 N_PEORES = 10
+# nota (ver el principio): lo que suma el párpado despegado, por lo que pasa de lo que no se ve
+# (``DESPEGADO_INVISIBLE``, en D)
+PESO_DESPEGADO = 100.0       # 1 por cada 1 % de D, hasta 10
+DESPEGADO_INVISIBLE = 0.0025
 
 REGIONES = ("boca", "ojo_L", "ojo_R", "ceja_L", "ceja_R", "mejilla_L", "mejilla_R", "nariz", "menton_cuello",
             "frente", "interior", "resto")
@@ -552,7 +586,7 @@ def cruce_labios(P, sup, inf):
     return np.where(fuera, 0.0, y_inf - P[sup, 1])
 
 
-# --- ojos deformados -----------------------------------------------------------------------------------
+# --- ojos deformados y párpados ------------------------------------------------------------------------
 
 def deformacion_ojo(V0, V1, c0, n_max=3000):
     """``(centro, M)``: el ajuste afín (por mínimos cuadrados) que lleva los puntos del ojo en reposo ``V0`` a los de la
@@ -634,6 +668,63 @@ def hondura_ojo_nueva(P, candidatos, centro, V, T, radio_max, frac_reposo):
     base = np.maximum(np.asarray(frac_reposo, dtype=float)[cerca], 0.0)
     salida[cerca[ok]] = lejos[ok] - rho[ok] - base[ok] * lejos[ok]
     return salida
+
+
+def ojo_abierto(P, borde, n_arriba, centro, minimo=3.0):
+    """Máscara de los vértices ``borde`` (los ``n_arriba`` primeros, del párpado de arriba; los demás, del de abajo)
+    junto a los que el ojo está abierto en la pose: entre ese vértice y el del otro párpado más cercano en X hay más
+    de ``minimo`` grados alrededor del centro del ojo, visto de lado (como ``autocomprobar.medir_parpado``). Con los
+    párpados juntos o cruzados (el ojo cerrado ahí) lo que se separe del ojo no se ve."""
+    borde = np.asarray(borde, dtype=np.int64)
+    salida = np.ones(len(borde), dtype=bool)
+    arriba, abajo = borde[:n_arriba], borde[n_arriba:]
+    if not len(arriba) or not len(abajo):
+        return salida
+    c = np.asarray(centro, dtype=float)
+    angulo = np.degrees(np.arctan2(P[borde, 1] - c[1], P[borde, 2] - c[2]))
+    a_sup, a_inf = angulo[:n_arriba], angulo[n_arriba:]
+    cerca = np.abs(P[arriba, 0][:, None] - P[abajo, 0][None, :]).argmin(1)
+    salida[:n_arriba] = a_sup - a_inf[cerca] > minimo
+    cerca = np.abs(P[abajo, 0][:, None] - P[arriba, 0][None, :]).argmin(1)
+    salida[n_arriba:] = a_sup[cerca] - a_inf > minimo
+    return salida
+
+
+def lejos_de_las_esquinas(P, borde, esquinas, margen):
+    """Máscara de los vértices ``borde`` del ojo que quedan a más de ``margen`` (de 0 a 1 a lo ancho del ojo, por la
+    x de ``P`` entre sus dos ``esquinas``) de las dos esquinas. Junto a las esquinas los párpados se juntan y lo que se
+    ve entre ellos (el lagrimal) no es el ojo."""
+    borde = np.asarray(borde, dtype=np.int64)
+    esquinas = list(esquinas or [])
+    if len(esquinas) < 2:
+        return np.ones(len(borde), dtype=bool)
+    xa, xb = P[esquinas[0]][0], P[esquinas[1]][0]
+    if abs(xb - xa) < 1e-12:
+        return np.ones(len(borde), dtype=bool)
+    u = (P[borde, 0] - xa) / (xb - xa)
+    return (u > margen) & (u < 1.0 - margen)
+
+
+def despegado_parpado(P, borde, centro, M, base_reposo):
+    """Lo que se separa del ojo cada vértice ``borde`` (del borde de los párpados) en la pose más que en reposo, en el
+    espacio del ojo en reposo: ``e - base_reposo`` con ``e = |M⁻¹ · (P - centro)|`` (``centro`` y ``M``, la parte
+    lineal de la deformación del ojo: ``deformacion_ojo``), pasado al mundo (por ``|P - centro| / e``).
+    ``base_reposo``: su distancia al centro del ojo en reposo (o la de la superficie del ojo en su dirección, si en
+    reposo estaba dentro). Positivo: el párpado se aleja del ojo y se abre un hueco hacia la cuenca; negativo: se
+    acerca o se mete (eso lo mide la penetración). No cuenta que el párpado deslice por encima del ojo (que gire
+    alrededor de su centro), ni que el ojo gire, se escale con el párpado o se estire con «estirar» (ni que la córnea
+    se vaya de debajo del párpado al mirar a un lado)."""
+    borde = np.asarray(borde, dtype=np.int64)
+    if not len(borde):
+        return np.zeros(0)
+    v = P[borde] - np.asarray(centro, dtype=float)[None, :]
+    rho = np.linalg.norm(v, axis=1)
+    try:
+        e = np.linalg.norm(np.linalg.solve(np.asarray(M, dtype=float), v.T).T, axis=1)
+    except np.linalg.LinAlgError:
+        e = rho
+    escala = np.where(e > 1e-12, rho / np.maximum(e, 1e-300), 1.0)
+    return (e - np.asarray(base_reposo, dtype=float)) * escala
 
 
 # --- pesos (sin Maya) ------------------------------------------------------------------------------
@@ -847,6 +938,7 @@ class Escena(object):
         self.ojos = {}           # lado -> {"candidatos", "T", "radio", "hondura_reposo", "frac_reposo"}
         self.dientes = None      # {"candidatos", "T", "hondura_reposo"}
         self.labios = None       # (sup, inf, cruce en reposo)
+        self.parpados = {}       # lado -> {"borde", "n_arriba", "base_reposo"} (necesita el ojo en ``ojos``)
         self._mascaras()
 
     def poner_regiones(self, region_v):
@@ -875,6 +967,7 @@ class Escena(object):
         otra.ref = largo_medio(otra.R, self.topo)
         otra.prep_picos = preparar_picos(otra.R, self.topo, otra.ref)
         otra.ojos, otra.dientes, otra.labios = {}, None, None
+        otra.parpados = {}
         return otra
 
     def area_cara(self):
@@ -885,7 +978,8 @@ class Escena(object):
 def medir_pose(esc, P, ojos=None, dientes=None, n_peores=N_PEORES):
     """Todas las medidas de una pose (``P``: puntos de la cabeza en el mundo, en el orden de la malla).
 
-    ``ojos``: ``{lado: (centro, puntos del ojo)}`` en la pose (el centro del ojo deformado: ``deformacion_ojo``);
+    ``ojos``: ``{lado: (centro, puntos del ojo[, M])}`` en la pose (el centro del ojo deformado y la parte lineal de
+    su deformación: ``deformacion_ojo``; sin ``M``, se calcula con el ojo de reposo si se tiene);
     ``dientes``: puntos de los dientes en la pose (o None). Devuelve un diccionario con las medidas (ver el
     principio), sus peores elementos y la nota. Las medidas principales y la nota no cuentan la región «interior»
     (la boca y las cuencas por dentro, si el modelo las tiene), que sale aparte en ``regiones``."""
@@ -985,6 +1079,24 @@ def medir_pose(esc, P, ojos=None, dientes=None, n_peores=N_PEORES):
         hondo["labios"] = pen["labios"]["max_D"]
     salida["penetracion"] = pen
 
+    # párpados despegados del ojo
+    despegado = {}
+    for lado, datos in sorted(esc.parpados.items()):
+        if not ojos or lado not in ojos or lado not in esc.ojos:
+            continue
+        centro, V = ojos[lado][:2]
+        if len(ojos[lado]) > 2:
+            M = ojos[lado][2]
+        elif "V0" in esc.ojos[lado]:
+            M = deformacion_ojo(esc.ojos[lado]["V0"], V, esc.ojos[lado]["c0"])[1]
+        else:
+            M = np.eye(3)
+        d = despegado_parpado(P, datos["borde"], centro, M, datos["base_reposo"])
+        abierto = ojo_abierto(P, datos["borde"], datos["n_arriba"], centro, OJO_ABIERTO)
+        despegado[lado] = _despegado(esc, datos, np.where(abierto, d, 0.0), n_peores)
+        despegado[lado]["cerrado"] = int((~abierto).sum())
+    salida["parpado_despegado"] = despegado
+
     # área y desplazamiento por región (aquí sí, todas las regiones, también el interior)
     A1 = areas_caras(N1)
     caras_cara = topo.indices[esc.cara[topo.indices]]
@@ -1013,10 +1125,33 @@ def medir_pose(esc, P, ojos=None, dientes=None, n_peores=N_PEORES):
     nota = 10.0 * pct_vuelta + 5.0 * pct_doblez + 2.0 * pct_pico + 1.0 * pct_estirada
     for valor in hondo.values():
         nota += min(100.0 * (valor or 0.0), 10.0)
-    salida["nota"] = _r(nota)
+    salida["nota_v2"] = _r(nota)
+    salida["nota"] = _r(nota + sum(_terminos_nuevos(salida).values()))
     salida["_vectores"] = {"r": np.where(esc.cuenta_e, r, 1.0), "picos": pk_c, "vuelta": caras_vuelta_c,
                            "desp": desp}
     return salida
+
+
+def _terminos_nuevos(m):
+    """Lo que suma a la nota (sobre ``nota_v2``) el párpado despegado (ver el principio): ``{"parpado": ...}``."""
+    salida = {}
+    desp = [d.get("max_D") or 0.0 for d in (m.get("parpado_despegado") or {}).values()]
+    if desp:
+        salida["parpado"] = min(PESO_DESPEGADO * max(max(desp) - DESPEGADO_INVISIBLE, 0.0), 10.0)
+    return salida
+
+
+def _despegado(esc, datos, d, n_peores):
+    D = esc.D
+    borde = datos["borde"]
+    pos = np.where(d > 1e-9 * D, d, 0.0)  # sin el ruido de redondeo
+    orden = np.argsort(-d)[:n_peores]
+    return {"max_D": _r(float(pos.max()) / D if len(d) else 0.0),
+            "media_D": _r(float(pos.mean()) / D if len(d) else 0.0),
+            "n": int((d > TOL_DESPEGADO * D).sum()),
+            "peores": [{"v": int(borde[k]), "despegado_D": _r(d[k] / D),
+                        "parpado": "arriba" if k < datos["n_arriba"] else "abajo", "pos": _pos(esc.R[borde[k]])}
+                       for k in orden if d[k] > TOL_DESPEGADO * D]}
 
 
 def _centro_cara(esc, f):
@@ -1092,6 +1227,9 @@ CLAVES_RESUMEN = (
     ("pen_dientes_D", lambda m: m["penetracion"].get("dientes", {}).get("max_D", 0.0)),
     ("cruce_labios_D", lambda m: m["penetracion"].get("labios", {}).get("max_D", 0.0)),
     ("area_pct_abs", lambda m: abs(m["area_pct"] or 0.0)),
+    ("nota_v2", lambda m: m.get("nota_v2", m["nota"])),
+    ("parpado_despegado_D", lambda m: max([d.get("max_D") or 0.0 for d in m.get("parpado_despegado", {}).values()]
+                                          or [0.0])),
 )
 
 
@@ -1105,7 +1243,14 @@ def resumir(medidas, n=5):
     salida["nota"] = _r(sum(notas) / max(len(notas), 1))
     salida["nota_max"] = _r(notas[0] if notas else 0.0)
     salida["nota_10_peores"] = _r(sum(notas[:10]) / max(min(len(notas), 10), 1))
+    notas = sorted((m.get("nota_v2", m["nota"]) or 0.0 for m in medidas.values()), reverse=True)
+    salida["nota_v2"] = _r(sum(notas) / max(len(notas), 1))
+    salida["nota_v2_max"] = _r(notas[0] if notas else 0.0)
+    salida["nota_v2_10_peores"] = _r(sum(notas[:10]) / max(min(len(notas), 10), 1))
     salida["poses"] = len(medidas)
+    # lo nuevo: cuántas poses lo tienen y lo peor
+    salida["parpado_despegado"] = {"poses": sum(1 for m in medidas.values() if any(
+        (d.get("max_D") or 0.0) > TOL_DESPEGADO for d in m.get("parpado_despegado", {}).values()))}
     return salida
 
 
@@ -1229,6 +1374,16 @@ def leer_escena(c, cmds, om):
         esc.ojos[lado] = {"candidatos": cand, "T": T, "radio": radio, "hondura_reposo": h0,
                           "frac_reposo": fraccion_ojo(R, cand, c0, V0, T, radio_max), "c0": c0, "V0": V0}
         esc.fn_ojos[lado] = (fo, joint if cmds.objExists(joint) else None, c0)
+        # el borde de los párpados (sin las esquinas) que en reposo tiene el ojo detrás
+        if mapa is not None and lado in mapa.ojos:
+            arriba, abajo, esquinas = mapa.ojos[lado]
+            borde = np.array(list(arriba) + list(abajo), dtype=np.int64)
+            rho0, lejos0 = corte_ojo(R, borde, c0, V0, T)
+            ok = np.isfinite(lejos0) & (lejos0 > 1e-12) & lejos_de_las_esquinas(base, borde, esquinas, ESQUINA_OJO)
+            if ok.any():
+                esc.parpados[lado] = {"borde": borde[ok], "n_arriba": int(ok[:len(arriba)].sum()),
+                                      "base_reposo": np.maximum(rho0[ok], lejos0[ok]),
+                                      "fuera_reposo_D": (rho0[ok] - lejos0[ok]) / esc.D}
     # dientes: la piel de delante de los dientes en reposo (un rayo hacia +Z no los corta)
     if esc.fn_dientes:
         V0 = V_dientes
@@ -1352,7 +1507,9 @@ def medir_escena(ruta, rapido=False, imagenes=None):
         raise RuntimeError("la escena no tiene el rig construido: " + ruta)
     esc = leer_escena(c, cmds, om)
     t_leer = time.time() - t0
+    datos = c.datos()
     info = {"escena": ruta, "nombre": os.path.splitext(os.path.basename(ruta))[0], "D": _r(esc.D),
+            "plantilla": datos.get("plantilla"), "medida_version": VERSION,
             "vertices": int(esc.topo.n), "caras_piel": int(len(esc.topo.indices)),
             "regiones": {nombre: int(((esc.topo.region_v == k) & esc.topo.en_piel).sum())
                          for k, nombre in enumerate(REGIONES)},
@@ -1363,7 +1520,12 @@ def medir_escena(ruta, rapido=False, imagenes=None):
                          "detras_en_reposo": esc.dientes["detras_en_reposo"]} if esc.dientes else None),
             "labios": ({"sup": int(len(esc.labios[0])), "inf": int(len(esc.labios[1])),
                         "cruce_reposo_D": _r(max(float(esc.labios[2].max()), 0.0) / esc.D)} if esc.labios else None),
-            "mallas": c.mallas(), "modulos": c.datos().get("modulos")}
+            "parpados": {lado: {"borde": int(len(p["borde"])), "arriba": p["n_arriba"],
+                                "fuera_reposo_D": [_r(float(p["fuera_reposo_D"].min())),
+                                                   _r(float(np.median(p["fuera_reposo_D"]))),
+                                                   _r(float(p["fuera_reposo_D"].max()))]}
+                         for lado, p in esc.parpados.items()},
+            "mallas": c.mallas(), "modulos": datos.get("modulos")}
     # pesos
     if cmds.objExists(nombres.SKIN):
         tabla = rig_maya.leer_pesos(nombres.SKIN, esc.nombre_cabeza)
@@ -1400,7 +1562,8 @@ def medir_escena(ruta, rapido=False, imagenes=None):
                                   and (cero["picos"]["max"] or 0.0) < 1e-6 and cero["dobleces"]["n"] == 0
                                   and abs(cero["estiramiento"]["max"] - 1.0) < 1e-6
                                   and abs(cero["estiramiento"]["min"] - 1.0) < 1e-6 and abs(cero["area_pct"]) < 1e-6
-                                  and all(p["n"] == 0 and not p["max_D"] for p in cero["penetracion"].values()))
+                                  and all(p["n"] == 0 and not p["max_D"] for p in cero["penetracion"].values())
+                                  and all(not d["max_D"] for d in cero.get("parpado_despegado", {}).values()))
     info["resumen"] = resumir(medidas)
     info["resumen"]["por_tipo"] = {
         tipo: _r(np.mean([m["nota"] or 0.0 for m in medidas.values() if m["tipo"] == tipo]))
@@ -1491,20 +1654,24 @@ def tabla(info, n=12):
     res = info["resumen"]
     lineas.append("== {}  ({} poses, {} s, {} ms por pose)  D = {}".format(
         info["nombre"], res["poses"], info["tiempo_s"]["total"], info["tiempo_s"]["por_pose_ms"], info["D"]))
-    lineas.append("  nota media {} · 10 peores {} · peor {}   por tipo: {}   reposo a cero: {}".format(
-        res["nota"], res["nota_10_peores"], res["nota_max"],
+    lineas.append("  nota media {} (v2 {}) · 10 peores {} · peor {}   por tipo: {}   reposo a cero: {}".format(
+        res["nota"], res.get("nota_v2"), res["nota_10_peores"], res["nota_max"],
         ", ".join("{} {}".format(k, v) for k, v in res["por_tipo"].items()), "sí" if info["reposo_da_cero"] else "NO"))
+    lineas.append("  párpado despegado (>{} D) en {} poses".format(
+        TOL_DESPEGADO, (res.get("parpado_despegado") or {}).get("poses", 0)))
     filas = [("pose", "nota", "vuel", "dobl", "picos", "pmax", "r>1.6", "r<.55", "rmax", "ojo%D", "dien%D",
-              "lab%D", "área%")]
+              "lab%D", "desp%D", "área%")]
     peores = sorted(info["poses"].items(), key=lambda kv: -(kv[1]["nota"] or 0.0))[:n]
     for nombre, m in peores:
         pen = m["penetracion"]
         ojo = max([v["max_D"] for k, v in pen.items() if k.startswith("ojo")] or [0.0])
+        desp = max([d.get("max_D") or 0.0 for d in m.get("parpado_despegado", {}).values()] or [0.0])
         filas.append((nombre[:44], str(m["nota"]), str(m["vueltas"]["n"]), str(m["dobleces"]["n"]),
                       str(m["picos"]["n"]), str(m["picos"]["max"]), str(m["estiramiento"]["n_largas"]),
                       str(m["estiramiento"]["n_cortas"]), str(m["estiramiento"]["max"]),
                       str(_r(100 * (ojo or 0.0), 3)), str(_r(100 * (pen.get("dientes", {}).get("max_D") or 0.0), 3)),
-                      str(_r(100 * (pen.get("labios", {}).get("max_D") or 0.0), 3)), str(m["area_pct"])))
+                      str(_r(100 * (pen.get("labios", {}).get("max_D") or 0.0), 3)), str(_r(100 * desp, 3)),
+                      str(m["area_pct"])))
     anchos = [max(len(f[k]) for f in filas) for k in range(len(filas[0]))]
     for f in filas:
         lineas.append("  " + "  ".join(f[k].ljust(anchos[k]) for k in range(len(f))))
@@ -1519,7 +1686,8 @@ def tabla(info, n=12):
         lineas.append("  reposo del rig frente al modelo: nota {} · vueltas {} · picos {} (máx {}) · r máx {} · "
                       "r mín {}".format(rm["nota"], rm["vueltas"]["n"], rm["picos"]["n"], rm["picos"]["max"],
                                         rm["estiramiento"]["max"], rm["estiramiento"]["min"]))
-    for clave in ("vueltas", "picos", "pen_ojo_D", "pen_dientes_D", "cruce_labios_D", "aristas_largas"):
+    for clave in ("vueltas", "picos", "pen_ojo_D", "pen_dientes_D", "cruce_labios_D", "aristas_largas",
+                  "parpado_despegado_D"):
         filas_c = res["peores"].get(clave) or []
         if filas_c:
             lineas.append("  peores por {}: {}".format(clave, ", ".join("{} ({})".format(a, b) for a, b in filas_c)))

@@ -1,5 +1,6 @@
 """Medidas de la ronda 3 de herramientas/medir_deformaciones.py sobre mallas diminutas (sin Maya): el ojo deformado
-(su centro y lo que se mete la piel con el squash); y las opciones de prueba_cabezas y comparar_medidas."""
+(su centro y lo que se mete la piel con el squash) y el párpado despegado; y las opciones de prueba_cabezas y
+comparar_medidas."""
 
 import importlib.util
 import math
@@ -151,6 +152,107 @@ class OjoDeformado(unittest.TestCase):
         m = md.medir_pose(esc, P, {"L": (md.centro_afin(self.V0, V, self.c0), V)})
         self.assertLess(m["penetracion"]["ojo_L"]["max_D"], 1e-3)
         self.assertEqual(m["penetracion"]["ojo_L"]["n"], 0)
+
+
+class ParpadoDespegado(unittest.TestCase):
+    def setUp(self):
+        self.V0, self.T = esfera(1.0, 48, 96)
+        self.c0 = np.zeros(3)
+        x = np.linspace(-0.5, 0.5, 20)
+        arriba = np.stack([x, np.full(20, 0.35), np.zeros(20)], 1)
+        abajo = np.stack([x, np.full(20, -0.3), np.zeros(20)], 1)
+        d = np.concatenate([arriba, abajo])
+        d[:, 2] = np.sqrt(1.0 - (d[:, :2] ** 2).sum(1))
+        self.borde = d * 1.01                            # el borde (20 arriba, 20 abajo), a un 1 % del ojo
+        self.idx = np.arange(len(self.borde))
+        self.base0 = np.linalg.norm(self.borde, axis=1)
+
+    def despegado(self, P, V):
+        c, M = md.deformacion_ojo(self.V0, V, self.c0)
+        return md.despegado_parpado(P, self.idx, c, M, self.base0)
+
+    def test_reposo_y_giro_dan_cero(self):
+        self.assertLess(np.abs(self.despegado(self.borde, self.V0)).max(), 1e-12)
+        G = giro_y(-15.0).T  # todo gira junto (la cabeza)
+        self.assertLess(np.abs(self.despegado(self.borde @ G, self.V0 @ G)).max(), 1e-9)
+
+    def test_squash_y_tamano_con_el_parpado_dan_cero(self):
+        for M in (np.diag([1.2, 0.6, 1.2]), np.eye(3) * 1.8):
+            self.assertLess(np.abs(self.despegado(self.borde @ M, self.V0 @ M)).max(), 1e-9)
+
+    def test_el_ojo_gira_debajo_no_cuenta(self):
+        V0 = self.V0.copy()                              # un ojo con córnea (un bulto delante)
+        delante = V0[:, 2] > 0.8
+        V0[delante] *= 1.15
+        self.V0 = V0
+        G = giro_y(30.0).T                               # mira a un lado; los párpados no se mueven
+        np.testing.assert_allclose(self.despegado(self.borde, V0 @ G), 0.0, atol=1e-9)
+        rho, lejos = md.corte_ojo(self.borde, self.idx, self.c0, V0 @ G, self.T)
+        rho0, lejos0 = md.corte_ojo(self.borde, self.idx, self.c0, V0, self.T)
+        self.assertGreater(np.nanmax(lejos0 - lejos), 0.05)  # con la malla del ojo sí cambiaría
+
+    def test_se_despega(self):
+        P = self.borde.copy()
+        P[:10] *= 1.05 / 1.01        # diez vértices se separan un 4 % del radio más que en reposo
+        d = self.despegado(P, self.V0)
+        np.testing.assert_allclose(d[:10], 0.04, atol=1e-9)
+        self.assertLess(np.abs(d[10:]).max(), 1e-12)
+        P[10] *= 0.99 / 1.01         # uno se pega (y se mete): negativo, no es despegarse
+        self.assertLess(self.despegado(P, self.V0)[10], 0.0)
+        P = self.borde.copy()        # el ojo se encoge a la mitad y los párpados se quedan: se despegan
+        d = self.despegado(P, self.V0 * 0.5)
+        np.testing.assert_allclose(d, 0.5 * self.base0, atol=1e-9)
+
+    def test_ojo_cerrado_no_cuenta(self):
+        abierto = md.ojo_abierto(self.borde, self.idx, 20, self.c0, 3.0)
+        self.assertTrue(abierto.all())
+        P = self.borde.copy()
+        P[:20] = P[20:] + np.array([0.0, 0.01, 0.0])     # los dos bordes juntos (cerrado): menos de 1°
+        self.assertFalse(md.ojo_abierto(P, self.idx, 20, self.c0, 3.0).any())
+        P[:20] = P[20:] - np.array([0.0, 0.05, 0.0])     # cruzados (el de arriba por debajo)
+        self.assertFalse(md.ojo_abierto(P, self.idx, 20, self.c0, 3.0).any())
+        P = self.borde.copy()                            # cerrado solo en la mitad de la izquierda
+        P[:10] = P[20:30] + np.array([0.0, 0.01, 0.0])
+        abierto = md.ojo_abierto(P, self.idx, 20, self.c0, 3.0)
+        self.assertFalse(abierto[:10].any())
+        self.assertTrue(abierto[10:20].all())
+        self.assertFalse(abierto[20:30].any())
+        self.assertTrue(abierto[30:].all())
+
+    def test_lejos_de_las_esquinas(self):
+        P = np.array([[x, 0.0, 0.0] for x in np.linspace(0.0, 1.0, 11)])
+        m = md.lejos_de_las_esquinas(P, np.arange(11), [0, 10], 0.15)
+        self.assertEqual(m.tolist(), [False, False, True, True, True, True, True, True, True, False, False])
+        m = md.lejos_de_las_esquinas(P, np.arange(11), [10, 0], 0.15)  # las esquinas al revés: lo mismo
+        self.assertEqual(m.tolist(), [False, False, True, True, True, True, True, True, True, False, False])
+        self.assertTrue(md.lejos_de_las_esquinas(P, np.arange(11), [], 0.15).all())
+
+    def test_en_medir_pose_y_nota(self):
+        piel, caras = rejilla(4, 4, 0.5, z=3.0, desde=(-0.75, -0.75))
+        R = np.concatenate([piel, self.borde])
+        esc = md.Escena(caras, [True] * len(caras), R, 1.0, [0] * len(R))
+        borde = np.arange(len(piel), len(R))
+        esc.ojos["L"] = {"candidatos": np.zeros(0, dtype=np.int64), "T": self.T, "radio": 1.0,
+                         "hondura_reposo": np.zeros(0), "frac_reposo": np.zeros(0), "c0": self.c0, "V0": self.V0}
+        esc.parpados["L"] = {"borde": borde, "n_arriba": 20, "base_reposo": self.base0}
+        ojos = {"L": (self.c0, self.V0)}
+        cero = md.medir_pose(esc, R, ojos)
+        self.assertEqual(cero["parpado_despegado"]["L"]["max_D"], 0.0)
+        self.assertEqual(cero["nota"], 0.0)
+        P = R.copy()
+        P[borde[:5]] *= 1.04 / 1.01
+        m = md.medir_pose(esc, P, ojos)
+        d = m["parpado_despegado"]["L"]
+        self.assertAlmostEqual(d["max_D"], 0.03, delta=4e-3)
+        self.assertEqual(d["n"], 5)
+        self.assertEqual(d["peores"][0]["parpado"], "arriba")
+        self.assertGreater(d["media_D"], 0.0)
+        self.assertAlmostEqual(m["nota"] - m["nota_v2"],
+                               min(md.PESO_DESPEGADO * (d["max_D"] - md.DESPEGADO_INVISIBLE), 10.0), places=3)
+        self.assertEqual(d["cerrado"], 0)
+        G = giro_y(25.0).T           # el ojo mira a un lado (con M o sin ella): nada
+        for ojos in ({"L": (self.c0, self.V0 @ G)}, {"L": (self.c0, self.V0 @ G, G.T)}):
+            self.assertEqual(md.medir_pose(esc, R, ojos)["parpado_despegado"]["L"]["max_D"], 0.0)
 
 
 class Comparar(unittest.TestCase):
