@@ -211,6 +211,16 @@ class EnArco(unittest.TestCase):
         self.assertEqual(pesos.mezcla_parpados(tabla, "R"), [0.0, 0.0, 0.0, 1.0])
         self.assertEqual(pesos.mezcla_parpados({pesos.CABEZA: [1.0]}, "L"), [])
 
+    def test_pesos_de_antes_de_cualquier_ojo_valen_para_los_dos(self):
+        # el respaldo de un rig de antes con pesos de párpado solo en un ojo: los dos lados siguen lineales (antes,
+        # el que se conectaba primero, sin pesos de antes, escribía «en arco» y el otro se iba con él)
+        solo_r = {pesos.CABEZA: [1.0, 0.7, 1.0], pesos.parpado("L", "sup"): [0.0, 0.0, 0.0],
+                  pesos.parpado("R", "inf"): [0.0, 0.3, 0.0]}
+        self.assertTrue(pesos.parpados_de_antes(solo_r, 3))
+        self.assertFalse(pesos.parpados_de_antes(solo_r, 4))  # de otra malla: no cuentan
+        self.assertFalse(pesos.parpados_de_antes({pesos.CABEZA: [1.0, 1.0, 1.0]}, 3))
+        self.assertFalse(pesos.parpados_de_antes({}, 3))
+
     def test_la_cuerda_mete_la_piel_en_el_ojo(self):
         # por qué hace falta: a medias, el skin lineal acerca la piel al centro del ojo (y el arco no)
         p = (0.0, -0.3, 1.0)  # piel de debajo del ojo, a 1,04 radios del centro

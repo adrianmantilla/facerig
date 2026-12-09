@@ -849,15 +849,10 @@ def _conectar_ojo(lado, jo, jc, pos, cierres=None):
 _EN_ARCO = "parpados_en_arco"  # atributo del nodo de datos: el rig ya llevaba los párpados en arco
 
 
-def _con_pesos_de_antes(lado, n):
-    """¿Los pesos de los párpados de ese lado vienen de un rig de antes (``leer_respaldo``, de esta misma malla
-    de ``n`` vértices: ``construir`` los pone en lugar de los calculados)?"""
-    previo = (leer_respaldo() or {}).get("pesos") or {}
-    for cual in ("sup", "inf"):
-        valores = previo.get(pesos.parpado(lado, cual)) or []
-        if len(valores) == n and any(v > 0.0 for v in valores):
-            return True
-    return False
+def _con_pesos_de_antes(n):
+    """¿Los pesos de los párpados (de cualquiera de los dos ojos) vienen de un rig de antes (``leer_respaldo``, de
+    esta misma malla de ``n`` vértices: ``construir`` los pone en lugar de los calculados)?"""
+    return pesos.parpados_de_antes((leer_respaldo() or {}).get("pesos") or {}, n)
 
 
 def _parpados_en_arco(lado, skin=nombres.SKIN):
@@ -879,7 +874,7 @@ def _parpados_en_arco(lado, skin=nombres.SKIN):
     nodo = nombres.DATOS
     antes = cmds.objExists(nodo) and cmds.attributeQuery(_EN_ARCO, node=nodo, exists=True) and \
         cmds.getAttr(nodo + "." + _EN_ARCO)
-    en_arco = bool(antes) or not _con_pesos_de_antes(lado, len(next(iter(tabla.values()), [])))
+    en_arco = bool(antes) or not _con_pesos_de_antes(len(next(iter(tabla.values()), [])))
     if cmds.objExists(nodo):
         if not cmds.attributeQuery(_EN_ARCO, node=nodo, exists=True):
             cmds.addAttr(nodo, longName=_EN_ARCO, attributeType="bool")

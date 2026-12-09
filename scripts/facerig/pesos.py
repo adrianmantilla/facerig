@@ -529,6 +529,19 @@ def mezcla_parpados(tabla, lado):
     return [1.0 if any(c[i] > 0.0 for c in columnas) else 0.0 for i in range(len(columnas[0]))]
 
 
+def parpados_de_antes(previo, n):
+    """¿Trae ``previo`` (``{influencia: [peso por vértice]}``: los pesos de un rig de antes) pesos de los párpados
+    de alguno de los dos ojos para una malla de ``n`` vértices? Para los dos lados a la vez
+    (``rig_maya._parpados_en_arco``): si se mirara cada lado por su cuenta, el primero que se conecta escribe el
+    atributo del nodo de datos y decide por el otro, que podía quedarse en arco con los pesos pintados de antes."""
+    for lado in ("L", "R"):
+        for cual in ("sup", "inf"):
+            valores = previo.get(parpado(lado, cual)) or []
+            if len(valores) == n and any(v > 0.0 for v in valores):
+                return True
+    return False
+
+
 # tamaño del ojo (cartoon): la piel de alrededor deja de crecer con el ojo entre estas distancias a su
 # centro (en r)
 TAMANO_OJO_ALCANCE = (2.0, 3.0)
