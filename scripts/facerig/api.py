@@ -107,31 +107,20 @@ class Controlador(object):
 
     def detectar(self):
         """Reconoce las piezas entre lo que se ve de lo seleccionado (o de toda la escena) y las guarda todas, con
-        sus partes: las que no aparecen quedan vacías. Se respeta lo asignado a mano que sigue en la escena (y se
-        avisa si se ha reconocido otra malla) y, con una selección, lo que quedaba fuera de ella; si lo seleccionado
-        cabe dentro de la cabeza que ya había, se reconoce junto a ella. Pone o quita el módulo de la lengua según
-        haya lengua. Devuelve ``{pieza: nombre}`` con lo reconocido."""
+        sus partes. Mirando toda la escena, las que no aparecen quedan vacías; con una selección solo cambia lo que
+        se reconoce en ella (si lo seleccionado cabe dentro de la cabeza que ya había, se reconoce junto a ella: unos
+        dientes o unos ojos nuevos sustituyen a los de antes). Se respeta lo asignado a mano que sigue en la escena
+        (y se avisa si se ha reconocido otra malla). Pone o quita el módulo de la lengua según haya lengua. Devuelve
+        ``{pieza: nombre}`` con lo reconocido."""
         seleccion = cmds.ls(selection=True, long=True) or []
         datos = self.datos()
         previas = {k: deteccion_maya.sigue(datos["mallas"].get(k)) for k in deteccion.PIEZAS}
         reconocidas, partes, vistas = deteccion_maya.reconocer(seleccion, previas["cabeza"])
         a_mano = [k for k in datos["a_mano"] if k in deteccion.PIEZAS]
-        final = {k: reconocidas.get(k) for k in deteccion.PIEZAS}
-        conservadas, avisos = [], []
-        for k in deteccion.PIEZAS:
-            previa = previas[k]
-            if not previa or previa == final[k] or not (k in a_mano or (vistas is not None and previa not in vistas)):
-                continue
-            if final[k] and k in a_mano:
-                avisos.append((k, previa, final[k]))
-            for otra in deteccion.PIEZAS:  # lo reconocido con esa malla le deja el sitio
-                if otra != k and final[otra] == previa and {k, otra} != {"dientes_sup", "dientes_inf"}:
-                    final[otra] = None
-            final[k] = previa
-            conservadas.append(k)
+        final, conservadas, avisos = deteccion.combinar(reconocidas, previas, a_mano, vistas)
         for k in deteccion.PIEZAS:
             deteccion_maya.poner(datos, k, final[k])
-        if conservadas:
+        if conservadas or vistas is not None:  # las partes, en toda la escena: pueden no estar seleccionadas
             partes = deteccion_maya.buscar_partes({k: v for k, v in final.items() if v})
         deteccion_maya.poner_partes(datos, partes)
         datos["a_mano"] = [k for k in a_mano if final[k] and final[k] == previas[k]]

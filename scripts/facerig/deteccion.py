@@ -727,3 +727,44 @@ def buscar_partes(mallas, piezas, rayo=None, forma=None):
 def clasificar(mallas, rayo=None, forma=None):
     """``mallas`` es ``{nombre: (caja, vertices)}``. Devuelve ``{pieza: nombre}`` con lo reconocido."""
     return reconocer(mallas, rayo, forma).piezas
+
+
+def _dos_dientes(a, b):
+    return {a, b} == {"dientes_sup", "dientes_inf"}
+
+
+def combinar(reconocidas, previas, a_mano=(), vistas=None):
+    """Lo que queda de cada pieza al volver a reconocer: ``(final, conservadas, avisos)``, con ``{pieza: malla o
+    None}``, las piezas que se quedan como estaban aunque no se hayan reconocido así y ``[(pieza, la que se queda,
+    la reconocida)]`` de lo asignado a mano que ahora se reconocería distinto.
+
+    ``reconocidas`` y ``previas`` son ``{pieza: malla}``: lo reconocido ahora y lo que había y sigue en la escena.
+    ``vistas`` son las mallas seleccionadas que se han mirado, o None si se ha mirado toda la escena.
+
+    - Lo asignado a mano (``a_mano``) se queda, y lo reconocido con esa malla le deja el sitio.
+    - Mirando toda la escena manda lo reconocido: lo que no aparece queda vacío.
+    - Con una selección solo cambia lo que se ha reconocido en ella; una pieza que no se ha reconocido se queda como
+      estaba, salvo que su malla se haya reconocido ahora como otra pieza.
+
+    Los dientes de arriba y de abajo pueden ser la misma malla (las dos arcadas juntas)."""
+    final = {k: reconocidas.get(k) for k in PIEZAS}
+    conservadas, avisos = [], []
+    for k in PIEZAS:  # primero lo asignado a mano: puede quitar el sitio a lo reconocido
+        previa = previas.get(k)
+        if not previa or previa == final[k] or k not in a_mano:
+            continue
+        if final[k]:
+            avisos.append((k, previa, final[k]))
+        for otra in PIEZAS:
+            if otra != k and final[otra] == previa and not _dos_dientes(k, otra):
+                final[otra] = None
+        final[k] = previa
+        conservadas.append(k)
+    if vistas is not None:  # con una selección, lo que no se ha reconocido se queda como estaba
+        for k in PIEZAS:
+            previa = previas.get(k)
+            if not previa or final[k] or any(final[o] == previa for o in PIEZAS if o != k and not _dos_dientes(k, o)):
+                continue
+            final[k] = previa
+            conservadas.append(k)
+    return final, conservadas, avisos

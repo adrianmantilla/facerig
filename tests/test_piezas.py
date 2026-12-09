@@ -495,6 +495,56 @@ class Partes(unittest.TestCase):
         self.assertEqual(partes, {"ojo_L": ["iris"], "dientes_sup": ["encia"]})
 
 
+class Combinar(unittest.TestCase):
+    """Lo que queda de cada pieza al volver a reconocer (``deteccion.combinar``)."""
+
+    ANTES = {"cabeza": "cara", "ojo_L": "ojoL", "ojo_R": "ojoR", "dientes_sup": "arriba", "dientes_inf": "abajo",
+             "lengua": "lengua"}
+
+    def _final(self, reconocidas, a_mano=(), vistas=None, previas=None):
+        final, conservadas, avisos = deteccion.combinar(reconocidas, previas or self.ANTES, a_mano, vistas)
+        return {k: v for k, v in final.items() if v}, sorted(conservadas), avisos
+
+    def test_toda_la_escena_manda_lo_reconocido(self):
+        final, conservadas, avisos = self._final({"cabeza": "cara", "ojo_L": "ojoL", "ojo_R": "ojoR"})
+        self.assertEqual(final, {"cabeza": "cara", "ojo_L": "ojoL", "ojo_R": "ojoR"})
+        self.assertEqual((conservadas, avisos), ([], []))
+
+    def test_seleccion_con_un_ojo_no_lo_quita(self):
+        final, conservadas, _ = self._final({"cabeza": "cara"}, vistas={"ojoL"})
+        self.assertEqual(final, self.ANTES)
+        self.assertEqual(conservadas, ["dientes_inf", "dientes_sup", "lengua", "ojo_L", "ojo_R"])
+
+    def test_seleccion_con_dientes_nuevos_los_pone(self):
+        nuevos = {"cabeza": "cara", "dientes_sup": "arriba2", "dientes_inf": "abajo2"}
+        final, _, _ = self._final(nuevos, vistas={"arriba2", "abajo2"})
+        self.assertEqual(final, dict(self.ANTES, dientes_sup="arriba2", dientes_inf="abajo2"))
+
+    def test_seleccion_malla_reconocida_como_otra_pieza(self):
+        final, _, _ = self._final({"cabeza": "cara", "lengua": "abajo"}, vistas={"abajo"})
+        self.assertNotIn("dientes_inf", final)
+        self.assertEqual(final["lengua"], "abajo")
+
+    def test_seleccion_dientes_juntos(self):
+        antes = dict(self.ANTES, dientes_sup="juntos", dientes_inf="juntos")
+        final, _, _ = self._final({"cabeza": "cara", "dientes_sup": "juntos"}, vistas={"juntos"}, previas=antes)
+        self.assertEqual((final["dientes_sup"], final["dientes_inf"]), ("juntos", "juntos"))
+
+    def test_a_mano_se_queda_y_avisa(self):
+        final, conservadas, avisos = self._final({"cabeza": "cara", "lengua": "otra"}, a_mano=["lengua"])
+        self.assertEqual(final["lengua"], "lengua")
+        self.assertEqual(conservadas, ["lengua"])
+        self.assertEqual(avisos, [("lengua", "lengua", "otra")])
+
+    def test_a_mano_quita_el_sitio_a_lo_reconocido(self):
+        antes = dict(self.ANTES, lengua="abajo")
+        reconocidas = {"cabeza": "cara", "dientes_sup": "arriba", "dientes_inf": "abajo", "lengua": "lengua"}
+        for vistas in (None, {"arriba", "abajo"}):
+            final, _, _ = self._final(reconocidas, a_mano=["lengua"], vistas=vistas, previas=antes)
+            self.assertEqual(final["lengua"], "abajo")
+            self.assertNotIn("dientes_inf", final)
+
+
 class Geometria(unittest.TestCase):
     def test_trozos(self):
         caras = [[0, 1, 2], [2, 3, 4], [5, 6, 7], [9, 8]]
