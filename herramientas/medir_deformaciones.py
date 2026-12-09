@@ -52,7 +52,10 @@ a propósito) y comparando con el reposo del rig. D es la distancia vertical ojo
 * desplazamiento: lo más que se mueve cada región, en D (para ver poses que casi no mueven nada o que explotan).
 * párpado despegado (``parpado_despegado``, por ojo): lo que el borde de los párpados (los dos bordes de
   ``zonas.Mapa.ojos`` que en reposo tienen el ojo detrás, sin lo que queda a menos de 15 % del ancho del ojo de una
-  esquina, ``ESQUINA_OJO``) se aleja del centro del ojo más que en reposo, medido en el espacio del ojo en reposo
+  esquina, ``ESQUINA_OJO``; el borde de cada párpado tiene que pasar a menos de 0,25 radios del ojo de su guía,
+  ``GUIA_PARPADO``: si no, se toma el del otro ojo en espejo y, si la malla no es simétrica, ese ojo no se mide,
+  ``bordes_parpados``, y la información de la escena lo dice en ``parpados.<lado>.borde_de``) se aleja del centro
+  del ojo más que en reposo, medido en el espacio del ojo en reposo
   (``despegado_parpado``: se deshace la parte lineal de la deformación del ojo, así que no cuenta que el ojo gire
   —ni que la córnea se vaya de debajo del párpado al mirar a un lado—, se escale con sus párpados o se estire con
   «estirar»), en D. Deslizar por encima del ojo (girar alrededor de su centro) no despega; levantarse hacia fuera
@@ -195,6 +198,8 @@ ACCESORIO_PEGADO = 0.1       # accesorio: si cruza la piel, lo que en reposo est
 ACCESORIO_RAIZ = 0.02        # accesorio: la deriva, en lo que en reposo está a menos de esto de la piel (en D)
 OJO_ABIERTO = 3.0            # párpado despegado: solo donde los párpados se separan más de esto (grados)
 ESQUINA_OJO = 0.15           # párpado despegado: sin lo que queda tan cerca de una esquina (de 0 a 1 a lo ancho)
+GUIA_PARPADO = 0.25          # párpado despegado: el borde de cada párpado pasa así de cerca de su guía (radios del ojo)
+ESPEJO_PARPADO = 0.005       # ... si no, el del otro ojo en espejo, si cada vértice tiene uno así de cerca (en D)
 GRADIENTE = 10.0             # pesos: salto por arista / largo, en 1/D
 GIRO_OREJA = 30.0            # grados para los giros libres de las orejas
 DETRAS = 0.05                # interior: lo que en reposo queda así de detrás de los dientes (en D)
@@ -753,6 +758,61 @@ def lejos_de_las_esquinas(P, borde, esquinas, margen):
     return (u > margen) & (u < 1.0 - margen)
 
 
+def lejos_de_la_guia(P, borde, guia):
+    """Lo que le falta al borde de un párpado (vértices ``borde`` de ``P``) para pasar por su guía (la posición de
+    ``<lado>_parpado_sup`` o ``_inf``): la distancia de la guía a su vértice más cercano. 0 sin guía o sin borde (no
+    se puede comprobar)."""
+    borde = np.asarray(borde, dtype=np.int64)
+    if guia is None or not len(borde):
+        return 0.0
+    return float(np.linalg.norm(P[borde] - np.asarray(guia, dtype=float)[None, :], axis=1).min())
+
+
+def en_espejo(P, indices, tol):
+    """Los vértices de ``P`` en espejo (``x → -x``) de ``indices``, en el mismo orden, o None si a alguno no le queda
+    ninguno a menos de ``tol`` (la malla no es simétrica ahí)."""
+    indices = np.asarray(indices, dtype=np.int64)
+    salida = np.zeros(len(indices), dtype=np.int64)
+    for k, q in enumerate(P[indices] * np.array([-1.0, 1.0, 1.0])):
+        d = np.linalg.norm(P - q[None, :], axis=1)
+        salida[k] = int(np.argmin(d))
+        if d[salida[k]] > tol:
+            return None
+    return salida
+
+
+def bordes_parpados(P, ojos_mapa, guias, radios, tol_espejo):
+    """``{lado: (arriba, abajo, esquinas, de_donde)}``: el borde de los párpados de cada ojo para el párpado despegado.
+    ``ojos_mapa``: ``{lado: (arriba, abajo, esquinas)}`` (``zonas.Mapa.ojos``); ``guias``: las posiciones de las guías
+    (``<lado>_parpado_sup`` / ``_inf``); ``radios``: el radio de cada ojo; ``P``: los puntos del mapa.
+
+    El borde de un párpado vale si pasa a menos de ``GUIA_PARPADO`` radios del ojo de su guía (``lejos_de_la_guia``):
+    el mapa a veces da un pliegue o la cara de dentro del párpado en vez del filo, y entonces el párpado nunca llega al
+    de abajo al cerrar y lo que se despega es otra cosa. Si los dos párpados valen, ``de_donde`` es «mapa»; si no, el
+    del otro ojo en espejo (``en_espejo``, con ``tol_espejo``), si allí vale y en espejo pasa por las guías de este ojo
+    («espejo»); si tampoco, «lejos de la guía», sin vértices: ese ojo no se mide."""
+    def lejos(lado, cual, borde):
+        return lejos_de_la_guia(P, borde, guias.get(lado + "_parpado_" + cual)) / max(radios.get(lado) or 0.0, 1e-12)
+
+    def valen(lado, arriba, abajo):
+        return lejos(lado, "sup", arriba) <= GUIA_PARPADO and lejos(lado, "inf", abajo) <= GUIA_PARPADO
+
+    salida = {}
+    for lado, (arriba, abajo, esquinas) in sorted(ojos_mapa.items()):
+        if valen(lado, arriba, abajo):
+            salida[lado] = (list(arriba), list(abajo), list(esquinas or []), "mapa")
+    for lado, (arriba, abajo, esquinas) in sorted(ojos_mapa.items()):
+        if lado in salida:
+            continue
+        otro = salida.get("R" if lado == "L" else "L")
+        espejo = [en_espejo(P, parte, tol_espejo) for parte in otro[:3]] if otro and otro[3] == "mapa" else [None]
+        if all(e is not None for e in espejo) and valen(lado, espejo[0], espejo[1]):
+            salida[lado] = tuple(e.tolist() for e in espejo) + ("espejo",)
+        else:
+            salida[lado] = ([], [], list(esquinas or []), "lejos de la guía")
+    return salida
+
+
 def despegado_parpado(P, borde, centro, M, base_reposo):
     """Lo que se separa del ojo cada vértice ``borde`` (del borde de los párpados) en la pose más que en reposo, en el
     espacio del ojo en reposo: ``e - base_reposo`` con ``e = |M⁻¹ · (P - centro)|`` (``centro`` y ``M``, la parte
@@ -1282,6 +1342,7 @@ class Escena(object):
         self.dientes = None      # {"candidatos", "T", "hondura_reposo"}
         self.labios = None       # (sup, inf, cruce en reposo)
         self.parpados = {}       # lado -> {"borde", "n_arriba", "base_reposo"} (necesita el ojo en ``ojos``)
+        self.bordes_parpado = {}  # lado -> de dónde sale el borde de sus párpados (``bordes_parpados``)
         self.rendija = None      # {"sup", "inf", "d0", "tramo", "x"} y, con dientes, la rejilla de frente
         self.accesorios = []     # [{"nombre", "muestras", "cercanos", "ancla", "bar", "s0", "cerca", "raiz", ...}]
         self.T_piel = None       # triángulos de la piel (para los accesorios)
@@ -1795,11 +1856,18 @@ def leer_escena(c, cmds, om):
         esc.ojos[lado] = {"candidatos": cand, "T": T, "radio": radio, "hondura_reposo": h0,
                           "frac_reposo": fraccion_ojo(R, cand, c0, V0, T, radio_max), "c0": c0, "V0": V0}
         esc.fn_ojos[lado] = (fo, joint if cmds.objExists(joint) else None, c0)
-        # el borde de los párpados (sin las esquinas) que en reposo tiene el ojo detrás
-        if mapa is not None and lado in mapa.ojos:
-            arriba, abajo, esquinas = mapa.ojos[lado]
+    # el borde de los párpados (sin las esquinas) que en reposo tiene el ojo detrás: el del mapa si pasa por las guías
+    # de los párpados; si no, el del otro ojo en espejo (``bordes_parpados``)
+    esc.bordes_parpado = {}
+    if mapa is not None:
+        de_ojos = {lado: b for lado, b in mapa.ojos.items() if lado in esc.ojos}
+        radios = {lado: o["radio"] for lado, o in esc.ojos.items()}
+        for lado, (arriba, abajo, esquinas, de_donde) in bordes_parpados(base, de_ojos, pos, radios,
+                                                                        ESPEJO_PARPADO * D).items():
+            esc.bordes_parpado[lado] = de_donde
+            o = esc.ojos[lado]
             borde = np.array(list(arriba) + list(abajo), dtype=np.int64)
-            rho0, lejos0 = corte_ojo(R, borde, c0, V0, T)
+            rho0, lejos0 = corte_ojo(R, borde, o["c0"], o["V0"], o["T"])
             ok = np.isfinite(lejos0) & (lejos0 > 1e-12) & lejos_de_las_esquinas(base, borde, esquinas, ESQUINA_OJO)
             if ok.any():
                 esc.parpados[lado] = {"borde": borde[ok], "n_arriba": int(ok[:len(arriba)].sum()),
@@ -2005,6 +2073,23 @@ def deshacer(c, cmds, antes):
         cmds.setAttr(attr, v)
 
 
+def _info_parpados(esc):
+    """Por ojo, el borde de los párpados que se mide: cuántos vértices (y del de arriba), lo que están fuera del ojo en
+    reposo (mínimo, mediana y máximo, en D) y de dónde sale (``borde_de``: «mapa», «espejo» o «lejos de la guía», ver
+    ``bordes_parpados``; el último, sin vértices: ese ojo no se mide)."""
+    salida = {}
+    for lado in sorted(set(esc.parpados) | set(esc.bordes_parpado)):
+        p = esc.parpados.get(lado)
+        salida[lado] = {"borde": int(len(p["borde"])) if p else 0, "arriba": p["n_arriba"] if p else 0}
+        if p:
+            salida[lado]["fuera_reposo_D"] = [_r(float(p["fuera_reposo_D"].min())),
+                                              _r(float(np.median(p["fuera_reposo_D"]))),
+                                              _r(float(p["fuera_reposo_D"].max()))]
+        if lado in esc.bordes_parpado:
+            salida[lado]["borde_de"] = esc.bordes_parpado[lado]
+    return salida
+
+
 def medir_escena(ruta, rapido=False, imagenes=None):
     from maya import cmds
     import maya.api.OpenMaya as om
@@ -2034,11 +2119,7 @@ def medir_escena(ruta, rapido=False, imagenes=None):
                          "detras_en_reposo": esc.dientes["detras_en_reposo"]} if esc.dientes else None),
             "labios": ({"sup": int(len(esc.labios[0])), "inf": int(len(esc.labios[1])),
                         "cruce_reposo_D": _r(max(float(esc.labios[2].max()), 0.0) / esc.D)} if esc.labios else None),
-            "parpados": {lado: {"borde": int(len(p["borde"])), "arriba": p["n_arriba"],
-                                "fuera_reposo_D": [_r(float(p["fuera_reposo_D"].min())),
-                                                   _r(float(np.median(p["fuera_reposo_D"]))),
-                                                   _r(float(p["fuera_reposo_D"].max()))]}
-                         for lado, p in esc.parpados.items()},
+            "parpados": _info_parpados(esc),
             "rendija": ({"parejas": int(len(esc.rendija["sup"])), "con_dientes": esc.rendija["T_dientes"] is not None,
                          "dientes_vistos_en_reposo_px": int(esc.rendija["vistos_reposo"].sum())
                          if esc.rendija["T_dientes"] is not None else 0} if esc.rendija else None),

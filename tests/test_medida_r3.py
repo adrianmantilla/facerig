@@ -296,6 +296,84 @@ class ParpadoDespegado(unittest.TestCase):
             self.assertEqual(md.medir_pose(esc, R, ojos)["parpado_despegado"]["L"]["max_D"], 0.0)
 
 
+def arco_ojo(centro, grados, xs, radio=1.0):
+    """Puntos a ``grados`` por encima (negativo: por debajo) del centro del ojo, visto de lado, en cada ``x``
+    (relativa al centro)."""
+    a = math.radians(grados)
+    return np.array([[centro[0] + x, centro[1] + radio * math.sin(a), centro[2] + radio * math.cos(a)] for x in xs])
+
+
+class BordesParpados(unittest.TestCase):
+    """El borde de los párpados que se mide: el del mapa si pasa por las guías; si no (el mapa dio un pliegue o la cara
+    de dentro del párpado, como el ojo derecho de CHICO_REALISTA), el del otro ojo en espejo."""
+
+    def setUp(self):
+        xs = np.linspace(-0.6, 0.6, 5)
+        self.piezas, P = {}, []
+        for lado, cx in (("L", 2.0), ("R", -2.0)):
+            c = (cx, 0.0, 0.0)
+            for nombre, grados, x in (("filo", 22.0, xs), ("pliegue", 40.0, xs), ("abajo", -34.0, xs),
+                                      ("esquinas", 0.0, np.array([-0.9, 0.9]))):
+                desde = sum(len(p) for p in P)
+                P.append(arco_ojo(c, grados, x * (1 if lado == "L" else -1)))
+                self.piezas[lado, nombre] = list(range(desde, desde + len(P[-1])))
+        self.P = np.concatenate(P)
+        self.guias = {}
+        for lado in ("L", "R"):
+            self.guias[lado + "_parpado_sup"] = self.P[self.piezas[lado, "filo"][2]]
+            self.guias[lado + "_parpado_inf"] = self.P[self.piezas[lado, "abajo"][2]]
+        self.radios = {"L": 1.0, "R": 1.0}
+
+    def mapa(self, de_arriba_R="pliegue"):
+        return {lado: (self.piezas[lado, "filo" if lado == "L" else de_arriba_R], self.piezas[lado, "abajo"],
+                       self.piezas[lado, "esquinas"]) for lado in ("L", "R")}
+
+    def test_lejos_de_la_guia_y_espejo(self):
+        filo, pliegue = self.piezas["R", "filo"], self.piezas["R", "pliegue"]
+        self.assertAlmostEqual(md.lejos_de_la_guia(self.P, filo, self.guias["R_parpado_sup"]), 0.0)
+        lejos = md.lejos_de_la_guia(self.P, pliegue, self.guias["R_parpado_sup"])
+        self.assertAlmostEqual(lejos, 2.0 * math.sin(math.radians(9.0)), places=9)  # 18° más arriba, en el radio 1
+        self.assertEqual(md.lejos_de_la_guia(self.P, pliegue, None), 0.0)     # sin guía no se comprueba
+        self.assertEqual(md.en_espejo(self.P, self.piezas["L", "filo"], 1e-6).tolist(), filo)
+        P = self.P.copy()
+        P[filo[1]] += [0.0, 0.05, 0.0]                                          # la malla no es simétrica ahí
+        self.assertIsNone(md.en_espejo(P, self.piezas["L", "filo"], 1e-3))
+
+    def test_el_borde_lejos_de_la_guia_se_cambia_por_el_otro_en_espejo(self):
+        b = md.bordes_parpados(self.P, self.mapa(), self.guias, self.radios, 1e-6)
+        self.assertEqual(b["L"], (self.piezas["L", "filo"], self.piezas["L", "abajo"], self.piezas["L", "esquinas"],
+                                  "mapa"))
+        self.assertEqual(b["R"], (self.piezas["R", "filo"], self.piezas["R", "abajo"], self.piezas["R", "esquinas"],
+                                  "espejo"))
+        # con el filo en el mapa, el del mapa; sin guías no se puede comprobar: el del mapa
+        self.assertEqual(md.bordes_parpados(self.P, self.mapa("filo"), self.guias, self.radios, 1e-6)["R"][3], "mapa")
+        sin = md.bordes_parpados(self.P, self.mapa(), {}, self.radios, 1e-6)
+        self.assertEqual((sin["R"][0], sin["R"][3]), (self.piezas["R", "pliegue"], "mapa"))
+        # sin un otro ojo que valga, o con la malla que no es simétrica: ese ojo no se mide
+        P = self.P.copy()
+        P[self.piezas["R", "filo"]] += [0.0, 0.0, 0.02]
+        for b in (md.bordes_parpados(self.P, {"R": self.mapa()["R"]}, self.guias, self.radios, 1e-6),
+                  md.bordes_parpados(P, self.mapa(), self.guias, self.radios, 1e-3)):
+            self.assertEqual(b["R"][:2] + b["R"][3:], ([], [], "lejos de la guía"))
+        # una guía algo movida (el usuario la puso a mano) no cambia el borde
+        guias = dict(self.guias, L_parpado_sup=self.guias["L_parpado_sup"] + np.array([0.0, 0.1, 0.05]))
+        self.assertEqual(md.bordes_parpados(self.P, self.mapa(), guias, self.radios, 1e-6)["L"][3], "mapa")
+
+    def test_cierra_con_el_borde_en_espejo(self):
+        # el ojo derecho parpadea: los dos párpados giran hasta juntarse a -8°. Con el pliegue del mapa no llega nunca
+        # (se queda 18° por encima, «abierto»); con el filo en espejo, cerrado
+        P = self.P.copy()
+        for lado, cx in (("L", 2.0), ("R", -2.0)):
+            for nombre, grados in (("filo", -8.0), ("pliegue", 10.0), ("abajo", -8.5)):
+                xs = self.P[self.piezas[lado, nombre], 0] - cx
+                P[self.piezas[lado, nombre]] = arco_ojo((cx, 0.0, 0.0), grados, xs)
+        centro = np.array([-2.0, 0.0, 0.0])
+        b = md.bordes_parpados(self.P, self.mapa(), self.guias, self.radios, 1e-6)["R"]
+        mapa_R = self.mapa()["R"]
+        self.assertTrue(md.ojo_abierto(P, mapa_R[0] + mapa_R[1], len(mapa_R[0]), centro).all())
+        self.assertFalse(md.ojo_abierto(P, b[0] + b[1], len(b[0]), centro).any())
+
+
 class BocaCerrada(unittest.TestCase):
     def test_cerradas_y_abiertas(self):
         cerrada = md.boca_cerrada
