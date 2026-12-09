@@ -15,9 +15,18 @@ poses con la boca cerrada la abren más de 0,005 D (``poses_rendija``) o dejan v
 caras dadas la vuelta, sumadas en todas las poses (``acc_vueltas``); «-» también si el FaceRig de una tanda no une
 accesorios (``"accesorios": None``: no se midieron).
 
-La nota: si una de las dos tandas es de antes de la ronda 3 (sus poses no tienen ``nota_v2``), se compara su ``nota``
-con la ``nota_v2`` de la otra (la nota de antes, sin el párpado despegado ni la rendija; el ojo sí se mide ya con el
-ojo deformado); si las dos son nuevas, la ``nota`` entera. Lo dice al principio de cada cabeza.
+Medidas de la ronda 4 (versión 4 de la herramienta; si las dos tandas las tienen; si no, «-»): lo más alto que se ve
+el ojo de frente en una pose que lo cierra (``ojo_sin_cerrar``, en D) y cuántas poses lo dejan ver más de 0,0025 D
+(``poses_sin_cerrar``), el ángulo más abierto del lagrimal con el ojo cerrado (``lagrimal``, grados), cuántas poses
+con la boca abierta tapan los dientes de abajo en el centro y los dejan ver a los lados (``poses_huecos``) y en
+cuántas la punta de la lengua pasa por encima de los incisivos de abajo (``poses_lengua``). Estas no van en la nota.
+
+La nota: se compara en la versión de la herramienta más vieja de las dos tandas. Si una es de antes de la ronda 3
+(sus poses no tienen ``nota_v2``), su ``nota`` con la ``nota_v2`` de la otra (sin el párpado despegado ni la
+rendija; el ojo sí se mide ya con el ojo deformado); si una es de la ronda 3 y la otra de la 4 (``nota_v3``), su
+``nota`` con la ``nota_v3`` de la otra (y el párpado despegado de la versión 3, ``max_v3_D``); si las dos son de la
+misma versión, la ``nota`` entera. ``--nivel 3`` (o 2) compara en esa versión aunque las dos sean más nuevas. Lo
+dice al principio de cada cabeza.
 """
 
 import json
@@ -25,6 +34,7 @@ import sys
 
 CAMPOS_PEN = (("ojo", ("ojo_L", "ojo_R")), ("dientes", ("dientes",)), ("labios", ("labios",)))
 TOL_RENDIJA = 0.005
+TOL_CIERRE = 0.0025
 
 
 def clave(nombre):
@@ -58,13 +68,29 @@ def es_nueva(info):
     return any("nota_v2" in m for m in (info.get("poses") or {}).values())
 
 
-def campos_nota(antes, despues):
-    """Qué nota se compara de cada tanda: ``("nota", "nota")`` si las dos son nuevas o las dos de antes; si una es de
-    antes, la ``nota_v2`` de la nueva (``es_nueva``)."""
-    a, b = es_nueva(antes), es_nueva(despues)
-    if a == b:
-        return "nota", "nota"
-    return ("nota_v2", "nota") if a else ("nota", "nota_v2")
+def version_de(info):
+    """La versión de la herramienta de una tanda: 4 (sus poses tienen ``nota_v3``), 3 (``nota_v2``) o 2."""
+    poses = (info.get("poses") or {}).values()
+    if any("nota_v3" in m for m in poses):
+        return 4
+    return 3 if es_nueva(info) else 2
+
+
+def campo_de(version, nivel):
+    """El campo de la nota de una tanda de ``version`` comparada en ``nivel``: la ``nota`` en su versión y, en una
+    más vieja, la de esa versión (``nota_v3``, ``nota_v2``)."""
+    if nivel >= version:
+        return "nota"
+    return "nota_v3" if nivel == 3 else "nota_v2"
+
+
+def campos_nota(antes, despues, nivel=None):
+    """Qué nota se compara de cada tanda: la de la versión más vieja de las dos (``version_de``; o ``nivel``, si es
+    más vieja): ``("nota", "nota")`` si las dos son de esa versión; si no, la ``nota_v3`` o la ``nota_v2`` de la más
+    nueva."""
+    va, vb = version_de(antes), version_de(despues)
+    n = min(va, vb) if nivel is None else min(va, vb, nivel)
+    return campo_de(va, n), campo_de(vb, n)
 
 
 def _max(valores):
@@ -72,8 +98,12 @@ def _max(valores):
     return max(valores) if valores else None
 
 
-def resumen(info, poses, campo="nota"):
+def resumen(info, poses, campo="nota", nivel=None):
+    """Lo que se compara de una tanda en las ``poses`` (ver el principio). ``nivel``: la versión en la que se compara
+    (None: la suya); en la 3, el párpado despegado de la versión 3 (``max_v3_D``) y sin las medidas de la 4."""
     ps = info["poses"]
+    version = version_de(info)
+    nivel = version if nivel is None else min(nivel, version)
 
     def nota(p):
         m = ps[p]
@@ -84,13 +114,24 @@ def resumen(info, poses, campo="nota"):
     nueva = es_nueva(info)
     acc = nueva and info.get("accesorios") is not None  # None: el FaceRig de la escena no une accesorios
     cerradas = [ps[p]["rendija_labios"] for p in poses if (ps[p].get("rendija_labios") or {}).get("cerrada")]
+    desp = "max_v3_D" if nivel == 3 else "max_D"
+    v4 = nivel >= 4
+    cierres = [c for p in poses for c in (ps[p].get("cierre_ojo") or {}).values()]
     r = {
         "D": info.get("D"),
         "nota": sum(notas) / len(notas) if notas else 0.0,
         "peores10": sum(notas[:10]) / max(min(len(notas), 10), 1),
         "peor": (peor, nota(peor) if peor else 0.0),
-        "despegado": _max([d.get("max_D") or 0.0 for p in poses
+        "despegado": _max([d.get(desp, d.get("max_D")) or 0.0 for p in poses
                            for d in (ps[p].get("parpado_despegado") or {}).values()] + ([0.0] if nueva else [])),
+        "ojo_sin_cerrar": _max([c.get("alto_D") or 0.0 for c in cierres] + [0.0]) if v4 else None,
+        "poses_sin_cerrar": sum(1 for p in poses if any((c.get("alto_D") or 0.0) > TOL_CIERRE
+                                                        for c in (ps[p].get("cierre_ojo") or {}).values()))
+        if v4 else None,
+        "lagrimal": _max([c.get("angulo") or 0.0 for p in poses for c in (ps[p].get("lagrimal") or {}).values()]
+                         + [0.0]) if v4 else None,
+        "poses_huecos": sum(1 for p in poses if (ps[p].get("dientes_inf") or {}).get("huecos")) if v4 else None,
+        "poses_lengua": sum(1 for p in poses if (ps[p].get("lengua") or {}).get("pasa")) if v4 else None,
         "rendija": _max([c.get("max_D") or 0.0 for c in cerradas] + ([0.0] if nueva else [])),
         "poses_rendija": sum(1 for c in cerradas if (c.get("max_D") or 0.0) > TOL_RENDIJA) if nueva else None,
         "poses_dientes": sum(1 for c in cerradas if c.get("dientes_visibles")) if nueva else None,
@@ -130,6 +171,11 @@ def main(argv):
         k = argv.index("--poses")
         n_poses = int(argv[k + 1])
         del argv[k:k + 2]
+    nivel = None
+    if "--nivel" in argv:
+        k = argv.index("--nivel")
+        nivel = int(argv[k + 1])
+        del argv[k:k + 2]
     a, d = argv.index("--antes"), argv.index("--despues")
     antes = cargar(argv[a + 1:d] if a < d else argv[a + 1:])
     despues = cargar(argv[d + 1:] if d > a else argv[d + 1:a])
@@ -139,13 +185,15 @@ def main(argv):
         print("Solo en una de las dos tandas:", ", ".join(solo))
     totales = {"antes": {}, "despues": {}}
     filas = ("nota", "peores10", "vueltas", "poses_con_vueltas", "picos", "dobleces", "pen_ojo", "pen_dientes",
-             "pen_labios", "despegado", "rendija", "poses_rendija", "poses_dientes", "acc_deriva", "acc_vueltas",
+             "pen_labios", "despegado", "rendija", "poses_rendija", "poses_dientes", "ojo_sin_cerrar",
+             "poses_sin_cerrar", "lagrimal", "poses_huecos", "poses_lengua", "acc_deriva", "acc_vueltas",
              "calientes", "mas_de_4", "reposo")
     for k in comunes:
         A, B = antes[k], despues[k]
         poses = [p for p in A["poses"] if p in B["poses"]]
-        ca, cb = campos_nota(A, B)
-        ra, rb = resumen(A, poses, ca), resumen(B, poses, cb)
+        ca, cb = campos_nota(A, B, nivel)
+        n = min(version_de(A), version_de(B), nivel or 4)
+        ra, rb = resumen(A, poses, ca, n), resumen(B, poses, cb, n)
         print("\n== {}  ({} poses comunes; D {} → {}; nota {} → {}{})".format(
             k, len(poses), fmt(ra["D"], 4), fmt(rb["D"], 4), ca, cb,
             "; plantilla {} → {}".format(A.get("plantilla") or "?", B.get("plantilla") or "?")
