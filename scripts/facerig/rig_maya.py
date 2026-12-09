@@ -843,6 +843,58 @@ def _conectar_ojo(lado, jo, jc, pos, cierres=None):
             cmds.setAttr(m + ".input2", factor * recorrido)
             cmds.connectAttr(m + ".output", "{}.input1D[{}]".format(nodo, indice))
     _tope_cierre(p, ctrl, rev, sup, inf, recorrido, lado, cierres)
+    _parpados_en_arco(lado)
+
+
+_EN_ARCO = "parpados_en_arco"  # atributo del nodo de datos: el rig ya llevaba los párpados en arco
+
+
+def _con_pesos_de_antes(n):
+    """¿Los pesos de los párpados (de cualquiera de los dos ojos) vienen de un rig de antes (``leer_respaldo``, de
+    esta misma malla de ``n`` vértices: ``construir`` los pone en lugar de los calculados)?"""
+    return pesos.parpados_de_antes((leer_respaldo() or {}).get("pesos") or {}, n)
+
+
+def _parpados_en_arco(lado, skin=nombres.SKIN):
+    """Los párpados giran la piel alrededor del centro del ojo. Con el skin lineal, la piel que va a medias con un
+    párpado y con la cabeza se mueve por la cuerda del giro, más cerca del centro: junto al borde se mete en el ojo
+    al cerrarlo (el de abajo, cuando cierra él solo todo el ojo, gira unos 70°; a medias, la cuerda acerca la piel
+    hasta un 18 %). Esa piel va con dual quaternion: el skin en «weight blended», con ``blendWeights`` 1 donde
+    pesan los párpados de ese lado (``pesos.mezcla_parpados``), gira por el arco, a la misma distancia del centro.
+    Donde no pesan, los dos dan lo mismo: el resto de la cara sigue lineal.
+
+    Con los pesos de un rig de antes que no iba en arco (pintados o no, no se distingue), todo sigue lineal: lo
+    pintado se pintó viéndolo así (en O5, en arco, el parpadeo dobla más el párpado). El nodo de datos guarda si
+    el rig va en arco (``_EN_ARCO``) para que al reconstruirlo siga igual. Devuelve cuántos vértices van en arco."""
+    geometria = cmds.ls(cmds.skinCluster(skin, query=True, geometry=True) or [], long=True) \
+        if cmds.objExists(skin) else []
+    if not geometria:
+        return 0
+    tabla = leer_pesos(skin, geometria[0])
+    nodo = nombres.DATOS
+    antes = cmds.objExists(nodo) and cmds.attributeQuery(_EN_ARCO, node=nodo, exists=True) and \
+        cmds.getAttr(nodo + "." + _EN_ARCO)
+    en_arco = bool(antes) or not _con_pesos_de_antes(len(next(iter(tabla.values()), [])))
+    if cmds.objExists(nodo):
+        if not cmds.attributeQuery(_EN_ARCO, node=nodo, exists=True):
+            cmds.addAttr(nodo, longName=_EN_ARCO, attributeType="bool")
+        cmds.setAttr(nodo + "." + _EN_ARCO, en_arco)
+    if not en_arco:
+        return 0
+    mezcla = pesos.mezcla_parpados(tabla, lado)
+    indices = [i for i, b in enumerate(mezcla) if b > 0.0]
+    if not indices:
+        return 0
+    sel = om.MSelectionList()
+    sel.add(skin)
+    fn = oma.MFnSkinCluster(sel.getDependNode(0))
+    comp = om.MFnSingleIndexedComponent()
+    obj = comp.create(om.MFn.kMeshVertComponent)
+    comp.addElements(indices)
+    fn.setBlendWeights(malla_maya.dag(malla_maya.forma_de(geometria[0])), obj,
+                       om.MDoubleArray([mezcla[i] for i in indices]))
+    cmds.setAttr(skin + ".skinningMethod", 2)
+    return len(indices)
 
 
 def _tope_cierre(p, ctrl, rev, sup, inf, recorrido, lado, cierres=None):

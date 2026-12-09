@@ -18,7 +18,8 @@ from facerig import controles, nombres, pesos, plantillas
 # «X:labio_sup» / «X:labio_inf», el tramo del labio entre el centro y la comisura de ese lado;
 # «O:comisura», la guía del otro lado (para formas laterales que tiran de los dos lados)
 # radios y delta en unidades de D; normal = empuje a lo largo de la normal (en D)
-# mascara: None, "sup" (por encima de la línea de la boca) o "inf"
+# mascara: None, "sup" (por encima de la línea de la boca) o "inf"; en las cejas, "tramo": la interior, la media y
+#   la exterior se reparten la ceja en lugar de solaparse (``_tramo_ceja``)
 # desplazar: mover el centro de la zona (en D) respecto a la guía
 # fuera_mandibula: solo mueve lo que no va con la mandíbula (peso de la mandíbula 0 = mueve del todo)
 # encoger: estrecha la boca hacia su eje (lo que entra la comisura, en D). Cada punto se mueve en X en proporción
@@ -65,14 +66,22 @@ FORMAS = (
         C("aleta", (0.22, 0.20, 0.22), (0.0, 0.07, 0.01)),
         C("ceja_int", (0.25, 0.20, 0.25), (0.0, -0.04, 0.0)))),
     # cejas
-    Forma("ceja_int_subir", True, "cejas", "cejas", (C("ceja_int", (0.28, 0.25, 0.30), (0.0, 0.10, 0.0)),)),
-    Forma("ceja_med_subir", True, "cejas", "cejas", (C("ceja_med", (0.30, 0.25, 0.30), (0.0, 0.10, 0.0)),)),
-    Forma("ceja_ext_subir", True, "cejas", "cejas", (C("ceja_ext", (0.28, 0.25, 0.30), (0.0, 0.09, 0.0)),)),
+    # subir y bajar cada tramo (el control de la ceja entera sube los tres a la vez: juntos suben toda la ceja lo
+    # mismo, ``_tramo_ceja``)
+    Forma("ceja_int_subir", True, "cejas", "cejas", (
+        C("ceja_int", (0.28, 0.25, 0.30), (0.0, 0.10, 0.0), mascara="tramo"),)),
+    Forma("ceja_med_subir", True, "cejas", "cejas", (
+        C("ceja_med", (0.30, 0.25, 0.30), (0.0, 0.10, 0.0), mascara="tramo"),)),
+    Forma("ceja_ext_subir", True, "cejas", "cejas", (
+        C("ceja_ext", (0.28, 0.25, 0.30), (0.0, 0.09, 0.0), mascara="tramo"),)),
     Forma("ceja_bajar", True, "cejas", "cejas", (C("ceja_med", (0.60, 0.25, 0.40), (0.0, -0.08, 0.01)),)),
     # bajar cada tramo por separado (enfado: la punta de dentro baja y la de fuera no)
-    Forma("ceja_int_bajar", True, "cejas", "cejas", (C("ceja_int", (0.28, 0.25, 0.30), (-0.015, -0.08, 0.01)),)),
-    Forma("ceja_med_bajar", True, "cejas", "cejas", (C("ceja_med", (0.30, 0.25, 0.30), (0.0, -0.08, 0.01)),)),
-    Forma("ceja_ext_bajar", True, "cejas", "cejas", (C("ceja_ext", (0.28, 0.25, 0.30), (0.0, -0.07, 0.0)),)),
+    Forma("ceja_int_bajar", True, "cejas", "cejas", (
+        C("ceja_int", (0.28, 0.25, 0.30), (-0.015, -0.08, 0.01), mascara="tramo"),)),
+    Forma("ceja_med_bajar", True, "cejas", "cejas", (
+        C("ceja_med", (0.30, 0.25, 0.30), (0.0, -0.08, 0.01), mascara="tramo"),)),
+    Forma("ceja_ext_bajar", True, "cejas", "cejas", (
+        C("ceja_ext", (0.28, 0.25, 0.30), (0.0, -0.07, 0.0), mascara="tramo"),)),
     Forma("ceja_juntar", True, "cejas", "cejas", (C("ceja_int", (0.35, 0.25, 0.30), (-0.07, -0.02, 0.01)),)),
     # boca (centro)
     # fruncir: las comisuras entran encogiendo la boca hacia su eje (si entraran cada una con su elipse, en las
@@ -352,10 +361,90 @@ def _lejos_del_borde(i, p, mapa, y_boca, banda):
     return _suave(0.0, banda, d)
 
 
+# los tres tramos de cada ceja, de dentro a fuera
+CEJA_TRAMOS = ("ceja_int", "ceja_med", "ceja_ext")
+# lo menos que tarda (en D) el paso de un tramo de la ceja al de al lado (``reparto_ceja``), lo mismo que el radio
+# en X de los tramos. Con las guías muy juntas, de una a otra el paso era muy brusco: un tramo solo (o uno que sube
+# y el de al lado que no) hacía picos en la piel (N1, con las guías a 0,16 D: en el llanto, con el de dentro arriba,
+# de 0,12 a 0,46 % de picos) y en O2 alguna cara del revés. Con las guías así de juntas, un tramo solo ya no llega
+# entero a su guía: en N1 (a 0,14 y 0,15 D en X, que es lo que cuenta aquí) los de las puntas llegan a 0,84 y 0,86 y
+# el del medio solo a 0,70 (su control solo sube o baja el centro de la ceja un 70 % de lo de antes); en N3, a 0,92
+PASO_CEJA = 0.28
+
+
+def _paso_ceja(ts, j, t, paso):
+    """El paso suave del tramo ``j`` de la ceja al ``j + 1`` en ``t``: 0 antes, 1 después; de una guía a la otra
+    o, si están más juntas que ``paso``, a lo largo de ``paso`` alrededor del punto medio."""
+    medio = 0.5 * (ts[j] + ts[j + 1])
+    mitad = max(0.5 * (ts[j + 1] - ts[j]), 0.5 * paso)
+    return _suave(medio - mitad, medio + mitad, t)
+
+
+def reparto_ceja(ts, k, t, paso=0.0):
+    """Lo que le toca al tramo ``k`` de la ceja (0 el de dentro, 2 el de fuera) en ``t`` (la x hacia fuera), con
+    las guías en ``ts`` (en orden): lo que le llega del paso del de antes menos lo que se lleva el paso al de
+    después (``_paso_ceja``), así que los tres siempre suman 1. Con las guías a más de ``paso``, 1 en su guía y 0
+    en las de al lado; más juntas, el paso más largo empieza antes y acaba después de ellas (en su guía, algo
+    menos de 1). Más allá de las guías de las puntas, el de esa punta sigue entero."""
+    entra = _paso_ceja(ts, k - 1, t, paso) if k > 0 else 1.0
+    sale = _paso_ceja(ts, k, t, paso) if k < len(ts) - 1 else 0.0
+    return entra - sale
+
+
+def _tramo_ceja(comp, lado, puntos, pos, med, salida):
+    """Componente de un tramo de la ceja (``mascara="tramo"``). Cada tramo era una elipse alrededor de su guía y,
+    con el control de la ceja entera, que sube los tres a la vez, entre dos guías se sumaban: cuanto más juntas
+    las guías (en D), más subía la ceja ahí (en N3 y O1, con las guías a 0,24 D, hasta 1,4 veces lo de una sola, y
+    la piel de encima se doblaba; en N1, a 0,16 D, hasta 1,7). Ahora, a lo largo de la ceja, se reparte con los
+    otros dos (``reparto_ceja``, con un paso de al menos ``PASO_CEJA``): solo, sube su tramo, entero en su guía y
+    nada en las de al lado; los tres juntos, toda la ceja lo mismo. Las puntas caen con el radio en X de la
+    componente; arriba, abajo y en Z, con los suyos alrededor de la ceja a esa altura (las guías repartidas igual,
+    también más allá de las de las puntas: con el paso más largo que la distancia entre guías, en la guía de la punta
+    el reparto aún no es solo suyo, y saltar ahí a su altura cortaba la forma en una línea; en N1, junto a la de
+    fuera, que está 0,9 cm más atrás que la del medio, un 16 % de lo que sube, con un pico en la piel).
+    Devuelve False (para hacerla como una elipse) si las guías no están en orden de dentro a fuera."""
+    if comp.centro not in CEJA_TRAMOS:
+        return False
+    D = med["D"]
+    s = nombres.SIGNO[lado] or 1.0
+    centros = [_centro(comp._replace(centro=c), lado, pos, med) for c in CEJA_TRAMOS]
+    ts = [s * c[0] for c in centros]
+    if not ts[0] < ts[1] < ts[2]:
+        return False
+    k = CEJA_TRAMOS.index(comp.centro)
+    paso = PASO_CEJA * D
+    rx, ry, rz = (r * D for r in comp.radios)
+    dx, dy, dz = comp.delta[0] * D * s, comp.delta[1] * D, comp.delta[2] * D
+    for i, p in enumerate(puntos):
+        t = s * p[0]
+        h = reparto_ceja(ts, k, t, paso)
+        if h <= 0.0:
+            continue
+        ux = (ts[0] - t) / rx if t < ts[0] else ((t - ts[2]) / rx if t > ts[2] else 0.0)
+        partes = [reparto_ceja(ts, j, t, paso) for j in range(3)]
+        cy = sum(f * c[1] for f, c in zip(partes, centros))
+        cz = sum(f * c[2] for f, c in zip(partes, centros))
+        q = ux * ux + ((p[1] - cy) / ry) ** 2 + ((p[2] - cz) / rz) ** 2
+        if q >= 1.0:
+            continue
+        w = h * (1.0 - q) ** 2
+        d = salida.get(i)
+        if d is None:
+            d = salida[i] = [0.0, 0.0, 0.0]
+        d[0] += dx * w
+        d[1] += dy * w
+        d[2] += dz * w
+    return True
+
+
 def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None):
     if comp.encoger:
         _encoger(comp, puntos, pos, med, salida)
         return
+    if comp.mascara == "tramo":
+        if _tramo_ceja(comp, lado, puntos, pos, med, salida):
+            return
+        comp = comp._replace(mascara=None)  # guías de la ceja desordenadas: la elipse de siempre
     D = med["D"]
     cx, cy, cz = _centro(comp, lado, pos, med)
     rx, ry, rz = (r * D for r in comp.radios)
