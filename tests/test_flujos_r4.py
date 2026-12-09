@@ -16,6 +16,7 @@
 Sin Maya: lo de Maya hecho a mano.
 """
 
+import contextlib
 import json
 import os
 import shutil
@@ -515,6 +516,7 @@ class EspejarPesos(unittest.TestCase):
                 mock.patch.object(api.Controlador, "_cabeza", lambda self: "cab"), \
                 mock.patch.object(api.Controlador, "_boca_comprobada", lambda self: bocas.pop(0)), \
                 mock.patch.object(api.rig_maya, "leer_pesos", lambda skin_, malla: skin["pesos"]), \
+                mock.patch.object(api.rig_maya, "_cara_en_reposo", contextlib.nullcontext), \
                 mock.patch.object(api.malla_maya, "puntos_base", lambda m: puntos), \
                 mock.patch.object(api.rig_maya, "poner_pesos", ll("poner")), \
                 mock.patch.object(api.Controlador, "_rehacer_de_los_pesos", ll("rehacer")):

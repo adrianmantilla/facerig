@@ -1067,20 +1067,23 @@ class Controlador(object):
         return next((r for r in res if r.clave.startswith("rig_boca")), None)
 
     def _pesos_mas_cercanos(self, cabeza, desde):
-        """Los pesos del espejo de Maya (``copySkinWeights``: el punto más cercano) con las formas apagadas: sobre la
-        malla en reposo, sin los labios juntos de cerrar_labios. Deja el skin con ellos; las formas, como estaban."""
+        """Los pesos del espejo de Maya (``copySkinWeights``: el punto más cercano) sobre la malla en reposo: con la
+        cara en reposo (``rig_maya._cara_en_reposo``; en otra pose, el punto más cercano se buscaba en la cara posada
+        y el espejo cambiaba con la pose) y las formas apagadas (sin los labios juntos de cerrar_labios). Deja el skin
+        con ellos; las formas y la pose, como estaban."""
         envolvente = nombres.BLENDSHAPE + ".envelope"
         antes = cmds.getAttr(envolvente) if cmds.objExists(nombres.BLENDSHAPE) else None
-        try:
-            if antes is not None:
-                cmds.setAttr(envolvente, 0.0)
-            cmds.copySkinWeights(sourceSkin=nombres.SKIN, destinationSkin=nombres.SKIN, mirrorMode="YZ",
-                                 mirrorInverse=(desde == "R"), surfaceAssociation="closestPoint",
-                                 influenceAssociation=["label", "closestJoint"], normalize=True)
-            return rig_maya.leer_pesos(nombres.SKIN, cabeza)
-        finally:
-            if antes is not None:
-                cmds.setAttr(envolvente, antes)
+        with rig_maya._cara_en_reposo():
+            try:
+                if antes is not None:
+                    cmds.setAttr(envolvente, 0.0)
+                cmds.copySkinWeights(sourceSkin=nombres.SKIN, destinationSkin=nombres.SKIN, mirrorMode="YZ",
+                                     mirrorInverse=(desde == "R"), surfaceAssociation="closestPoint",
+                                     influenceAssociation=["label", "closestJoint"], normalize=True)
+                return rig_maya.leer_pesos(nombres.SKIN, cabeza)
+            finally:
+                if antes is not None:
+                    cmds.setAttr(envolvente, antes)
 
     @_un_paso
     def espejar_pesos(self, desde="L"):
