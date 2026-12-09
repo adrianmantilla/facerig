@@ -54,11 +54,31 @@ def normales(cabeza, desplegar=True):
         malla_maya.escribir(t, m)
 
 
+_CANALES = [a + e for a in ("translate", "rotate", "scale") for e in ("", "X", "Y", "Z")]
+
+
+def _movida(t):
+    """¿Mueve algo que no es una curva de animación (una restricción, una expresión...) la posición, el giro o la
+    escala de ``t``? Eso no se puede congelar (``malla_maya.soltar_animacion`` da error)."""
+    for canal in _CANALES:
+        for fuente in cmds.listConnections(t + "." + canal, source=True, destination=False) or []:
+            if not cmds.nodeType(fuente).startswith("animCurve"):
+                return True
+    return False
+
+
+def _con_skin(t):
+    forma = malla_maya.forma_de(t)
+    return bool(forma and cmds.ls(cmds.listHistory(forma, pruneDagObjects=True) or [], type="skinCluster"))
+
+
 def escala(piezas, altura=ALTURA):
     """Escala desde el origen las piezas (la primera, la cabeza) para que la cabeza mida ``altura``, y con ellas
     lo que se ve pegado a la cabeza sin ser una pieza (pestañas, cejas, pelo, córneas, restos...), para que no se
-    quede atrás: de eso se guarda antes una copia (``malla_maya.respaldo``) y se avisa de qué es. Cada malla se
-    escala una vez, aunque sea dos piezas o cuelgue de otra que se escala. Devuelve el factor."""
+    quede atrás: de eso se guarda antes una copia (``malla_maya.respaldo``) y se avisa de qué es. Lo pegado que
+    mueve otra cosa (una restricción, un skin...) no se toca, y se avisa. Cada malla se escala una vez, aunque sea
+    dos piezas o cuelgue de otra que se escala. Si una pieza está conectada, da error antes de tocar nada.
+    Devuelve el factor."""
     (_, y0, _), (_, y1, _) = malla_maya.caja(piezas[0])
     f = altura / max(y1 - y0, 1e-6)
     propias = []
@@ -67,13 +87,17 @@ def escala(piezas, altura=ALTURA):
             largo = cmds.ls(malla_maya.transform_de(p), long=True)[0]
             if largo not in propias:
                 propias.append(largo)
-    extras = deteccion_maya.cerca_de(piezas[0], 1.2, excluir=propias)
+    extras, atadas = [], []
+    for e in deteccion_maya.cerca_de(piezas[0], 1.2, excluir=propias):
+        (atadas if _movida(e) or _con_skin(e) else extras).append(e)
+    todas = propias + extras
+    escalar = [t for t in todas if not any(t.startswith(otra + "|") for otra in todas)]  # si no, va con la de encima
+    for t in escalar:  # antes de tocar nada: que no se quede la cabeza escalada y lo demás no
+        if t in propias and _movida(t):
+            raise ErrorFaceRig("error_pieza_conectada", nombre=t.split("|")[-1])
     for e in extras:
         malla_maya.respaldo(e)
-    todas = propias + extras
-    for t in todas:
-        if any(t.startswith(otra + "|") for otra in todas):  # ya va con la de encima
-            continue
+    for t in escalar:
         malla_maya.soltar_animacion(t)
         cmds.scale(f, f, f, t, pivot=(0, 0, 0), relative=True)
         cmds.makeIdentity(t, apply=True, translate=True, rotate=True, scale=True, normal=0)
@@ -81,6 +105,9 @@ def escala(piezas, altura=ALTURA):
     if extras:
         cmds.warning("FaceRig: " + i18n.t("aviso_escala_extras", n=len(extras),
                                           mallas=", ".join(e.split("|")[-1] for e in extras)))
+    if atadas:
+        cmds.warning("FaceRig: " + i18n.t("aviso_escala_atadas", n=len(atadas),
+                                          mallas=", ".join(e.split("|")[-1] for e in atadas)))
     return f
 
 
