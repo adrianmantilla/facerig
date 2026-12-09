@@ -160,6 +160,15 @@ class BocaAbierta(unittest.TestCase):
             _abrir(esc, piezas, 15, bajar=0.3)
             self.assertEqual(esc.reconocer().piezas, piezas, grados)
 
+    def test_lengua_con_nombre_levantada(self):
+        """Con la boca abierta y la lengua levantada hacia el paladar (pasa de la mordida), la que se llama lengua sigue
+        siendo la lengua."""
+        for subir in (3.0, 3.5):
+            esc, piezas = _escena(True)
+            _abrir(esc, piezas, 20, bajar=0.4)
+            esc.mallas[piezas["lengua"]] = Movida(esc.mallas[piezas["lengua"]], d=(0.0, subir, 0.0))
+            self.assertEqual(esc.reconocer().piezas, piezas, subir)
+
     def test_solo_una_arcada_con_la_mandibula_girada(self):
         """Sin los de arriba, la arcada de abajo girada no se parte en dos (ni la encía con los dientes de delante es
         otra arcada): son los de abajo, con o sin nombre."""

@@ -1083,14 +1083,16 @@ def _dientes(esc, boca, candidatas):
 
 def _lengua(esc, boca, lenguas, mordida, ancho_abajo):
     """La lengua, de las que pueden serlo (``_es_lengua``): más estrecha que la arcada de abajo y sin pasar de la
-    mordida. Si hay varias, la que se llama lengua y luego la mayor."""
+    mordida, salvo la que se llama lengua (con la boca abierta, levantada hacia el paladar, pasa de la mordida). Si
+    hay varias, la que se llama lengua y luego la mayor."""
     salida = []
     for n in lenguas:
         m = esc.mallas[n]
         con_nombre = m.llamada(_NOMBRES["lengua"])
         if ancho_abajo and not con_nombre and m.tam[0] >= LENGUA_ARCADA * ancho_abajo:
             continue
-        if mordida is not None and (m.centro[1] > mordida + LENGUA_MORDIDA * boca.D or m.caja[0][1] >= mordida):
+        if mordida is not None and not con_nombre and (m.centro[1] > mordida + LENGUA_MORDIDA * boca.D or
+                                                       m.caja[0][1] >= mordida):
             continue
         salida.append((not con_nombre, -m.volumen, n))
     return min(salida)[2] if salida else None
