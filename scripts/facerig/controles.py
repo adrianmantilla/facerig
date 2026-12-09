@@ -290,8 +290,10 @@ def peso_forma(suma, n=1):
 # todo (de 1 con la boca cerrada hasta esto, en línea). «Atrás» solo deja el labio de abajo delante de los dientes
 # de arriba, y con la boca abierta ya no los toca (sin aflojarlo, abierta a 0,3 y atrás, CHICA_CARTOON y
 # CABEZA_3D_C empeoraban 0,4 de nota en la simulación); de lado, la comisura sigue a la mandíbula también con la
-# boca abierta, pero lo que baja y adelanta el labio de abajo ya sobra (del todo, abierta y de lado empeoraban 0,2)
-AFLOJAR_AL_ABRIR = {"mandibula_atras_corr": 0.0, "mandibula_lado_corr": 0.5}
+# boca abierta, pero lo que adelanta el labio de abajo sobra en parte (del todo, abierta y de lado empeoraban 0,2;
+# sin nada, CHICO_CARTOON y CABEZA_A_TEXT, hasta 0,6) y lo que baja su borde para no pasar por encima del de
+# arriba, del todo: abiertos, los labios no se tocan (con la mitad, CABEZA_HUMANA_HOMBRE empeoraba 0,2)
+AFLOJAR_AL_ABRIR = {"mandibula_atras_corr": 0.0, "mandibula_lado_corr": 0.5, "mandibula_lado_labios_corr": 0.0}
 
 
 def aflojar_al_abrir(forma):
@@ -350,6 +352,7 @@ def conductores(formas_presentes):
         tabla[f("comisura_dentro")] = [(c("comisura"), TZ, -1.0)]
         tabla[f("comisura_fuera")] = [(c("comisura"), TZ, 1.0)]
         tabla[f("mandibula_lado_corr")] = [("C_mandibula_CTRL", TX, s)]
+        tabla[f("mandibula_lado_labios_corr")] = [("C_mandibula_CTRL", TX, s)]
     for a in ATRIBUTOS_BOCA:
         tabla[a] = [("C_boca_CTRL", a, 1.0)]
     tabla["cerrar_labios"] = [("C_boca_CTRL", "cerrar_labios", 1.0)]

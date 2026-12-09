@@ -334,6 +334,8 @@
  "forma_mandibula_atras_corr": "Correctivo mandíbula atrás",
  "forma_mandibula_lado_corr_L": "Correctivo mandíbula a un lado · izq.",
  "forma_mandibula_lado_corr_R": "Correctivo mandíbula a un lado · der.",
+ "forma_mandibula_lado_labios_corr_L": "Correctivo mandíbula a un lado (labios) · izq.",
+ "forma_mandibula_lado_labios_corr_R": "Correctivo mandíbula a un lado (labios) · der.",
  "forma_cerrar_labios": "Cerrar labios",
  "sec_pesos": "Pesos",
  "pesos_ayuda": "Los pesos iniciales van por regiones. Retócalos con la herramienta de pintar de Maya.",

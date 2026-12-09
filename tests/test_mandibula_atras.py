@@ -59,9 +59,15 @@ class _Cara(object):
         """Z de lo de delante de los dientes de arriba de prueba en ``x``."""
         return sintetica.sobre(x, self.y_boca)[2] - HOLGURA * self.D
 
-    def forma(self, nombre):
-        ind, ds = formas.generar(nombre, self.puntos, self.pos, None, self.med, self.dientes, self.zonas)
-        return dict(zip(ind, ds))
+    def forma(self, *nombres):
+        """Los deltas de esas formas, sumados."""
+        suma = {}
+        for nombre in nombres:
+            ind, ds = formas.generar(nombre, self.puntos, self.pos, None, self.med, self.dientes, self.zonas)
+            for i, d in zip(ind, ds):
+                s = suma.get(i, (0.0, 0.0, 0.0))
+                suma[i] = tuple(s[k] + d[k] for k in range(3))
+        return suma
 
     def posar(self, tx=0.0, tz=0.0, deltas=None):
         """La cara en reposo con la mandíbula movida (como el skin: cada vértice, lo que la sigue) y, antes del
@@ -171,17 +177,48 @@ class Atras(unittest.TestCase):
 
 
 class Lado(unittest.TestCase):
-    """mandibula_lado_corr: con la mandíbula a un lado del todo, el labio de abajo no se mete en los dientes de
-    arriba ni su borde pasa por encima del de arriba; la comisura de ese lado la sigue y la otra se queda."""
+    """mandibula_lado_corr y mandibula_lado_labios_corr: con la mandíbula a un lado del todo, el labio de abajo no
+    se mete en los dientes de arriba ni su borde pasa por encima del de arriba; la comisura de ese lado la sigue y la
+    otra se queda."""
 
     @classmethod
     def setUpClass(cls):
         cls.cara = _Cara(curva=0.06)
-        cls.L = cls.cara.forma("mandibula_lado_corr_L")
-        cls.R = cls.cara.forma("mandibula_lado_corr_R")
+        cls.L = cls.cara.forma("mandibula_lado_corr_L", "mandibula_lado_labios_corr_L")
+        cls.R = cls.cara.forma("mandibula_lado_corr_R", "mandibula_lado_labios_corr_R")
         # la boca curvada hacia abajo: el borde de abajo pasa por encima del de arriba por la otra comisura
         cls.triste = _Cara(curva=-0.06)
-        cls.triste_L = cls.triste.forma("mandibula_lado_corr_L")
+        cls.triste_L = cls.triste.forma("mandibula_lado_corr_L", "mandibula_lado_labios_corr_L")
+
+    def test_en_dos_partes(self):
+        # lo que sigue la comisura y adelanta el labio no baja nada; lo de los labios solo baja; juntas, el
+        # correctivo entero
+        c = self.cara
+        mueve, labios = c.forma("mandibula_lado_corr_L"), c.forma("mandibula_lado_labios_corr_L")
+        self.assertTrue(mueve and labios)
+        for d in mueve.values():
+            self.assertEqual(d[1], 0.0)
+        for d in labios.values():
+            self.assertEqual((d[0], d[2]), (0.0, 0.0))
+            self.assertLess(d[1], 0.0)
+        entero = {}
+        formas._mandibula_movida([list(p) for p in c.puntos], c.pos, c.med, entero, c.zonas, c.dientes, tx=1.0)
+        for i in set(entero) | set(self.L):
+            for k in range(3):
+                self.assertAlmostEqual(entero.get(i, (0.0, 0.0, 0.0))[k], self.L.get(i, (0.0, 0.0, 0.0))[k], places=6)
+
+    def test_sin_mapa_de_la_boca(self):
+        # sin mapa de la boca no se sabe dónde está cada borde: se suponen en la línea de la boca, así que de lado no
+        # se cruzan y el de abajo solo baja el margen (por debajo de la línea)
+        pts, pos = sintetica.puntos(), sintetica.guias()
+        med = dict(plantillas.medidas(pos))
+        ind, ds = formas.generar("mandibula_lado_labios_corr_L", pts, pos, None, med)
+        self.assertTrue(ind)
+        for i, d in zip(ind, ds):
+            self.assertEqual((d[0], d[2]), (0.0, 0.0))
+            self.assertLess(d[1], 0.0)
+            self.assertGreaterEqual(d[1], -formas.MARGEN_LABIOS * med["D"] - 1e-9)
+            self.assertLess(pts[i][1], med["y_boca"] + 0.05 * med["D"])
 
     def test_no_cruza_los_labios(self):
         c = self.cara
@@ -264,8 +301,9 @@ class Conductores(unittest.TestCase):
     def test_canales_de_la_mandibula(self):
         cond = controles.conductores(formas.lista(cerrar_labios=True))
         self.assertEqual(cond["mandibula_atras_corr"], [("C_mandibula_CTRL", controles.TZ, -1.0)])
-        self.assertEqual(cond["mandibula_lado_corr_L"], [("C_mandibula_CTRL", controles.TX, 1.0)])
-        self.assertEqual(cond["mandibula_lado_corr_R"], [("C_mandibula_CTRL", controles.TX, -1.0)])
+        for base in ("mandibula_lado_corr", "mandibula_lado_labios_corr"):
+            self.assertEqual(cond[base + "_L"], [("C_mandibula_CTRL", controles.TX, 1.0)])
+            self.assertEqual(cond[base + "_R"], [("C_mandibula_CTRL", controles.TX, -1.0)])
 
     def test_en_reposo_y_hacia_delante_no_hacen_nada(self):
         # un conductor: el peso es el canal por su factor recortado a 0..1
@@ -278,13 +316,16 @@ class Conductores(unittest.TestCase):
     def test_van_con_la_mandibula(self):
         self.assertIn("mandibula_atras_corr", formas.lista(["mandibula"]))
         self.assertIn("mandibula_lado_corr_L", formas.lista(["mandibula"]))
+        self.assertIn("mandibula_lado_labios_corr_R", formas.lista(["mandibula"]))
         self.assertNotIn("mandibula_atras_corr", formas.lista(["boca"]))
 
     def test_se_aflojan_al_abrir(self):
         # atrás: con la boca abierta el labio de abajo ya no toca los dientes de arriba (se apaga del todo); de
-        # lado, la comisura sigue a la mandíbula también abierta (se queda la mitad)
+        # lado, la comisura sigue a la mandíbula también abierta (se queda la mitad), y los labios ya no se tocan
+        # (lo que baja el de abajo se apaga del todo)
         for forma, abierta in (("mandibula_atras_corr", 0.0), ("mandibula_lado_corr_L", 0.5),
-                               ("mandibula_lado_corr_R", 0.5)):
+                               ("mandibula_lado_corr_R", 0.5), ("mandibula_lado_labios_corr_L", 0.0),
+                               ("mandibula_lado_labios_corr_R", 0.0)):
             self.assertEqual(controles.aflojar_al_abrir(forma), abierta)
             self.assertEqual(controles.factor_al_abrir(forma, 0.0), 1.0)
             self.assertEqual(controles.factor_al_abrir(forma, controles.CIERRE_MANDIBULA), 1.0)

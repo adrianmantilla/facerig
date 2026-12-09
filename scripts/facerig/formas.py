@@ -123,10 +123,12 @@ FORMAS = (
     Forma("boca_cerrada_corr", False, "boca", "mandibula", ()),
     # correctivos de la mandíbula atrás (translateZ < 0) y de lado (translateX, hacia ese lado): los dientes de
     # arriba no se mueven, así que el labio de abajo no se mete en ellos ni pasa por encima del de arriba; de
-    # lado, la comisura hacia la que va la mandíbula la sigue y la otra se queda (especiales: _mandibula_movida;
-    # se aflojan al abrir la boca: controles.AFLOJAR_AL_ABRIR)
+    # lado, la comisura hacia la que va la mandíbula la sigue y la otra se queda. De lado van en dos: lo que
+    # sigue la comisura y adelanta el labio, y lo que baja su borde (los labios, que solo se tocan con la boca
+    # cerrada). Especiales: _mandibula_movida; se aflojan al abrir la boca: controles.AFLOJAR_AL_ABRIR
     Forma("mandibula_atras_corr", False, "boca", "mandibula", ()),
     Forma("mandibula_lado_corr", True, "boca", "mandibula", ()),
+    Forma("mandibula_lado_labios_corr", True, "boca", "mandibula", ()),
     # labios por tramos (izquierda y derecha; el del centro mueve el labio entero)
     Forma("labio_sup_tramo_arriba", True, "boca", "boca", (
         C("X:labio_sup", (0.22, 0.20, 0.30), (0.0, 0.075, 0.015), mascara="sup"),)),
@@ -570,7 +572,10 @@ def generar(nombre, puntos, pos, normales=None, med=None, dientes=None, zonas=No
     elif forma.base == "mandibula_atras_corr":
         _mandibula_movida(puntos, pos, med, salida, zonas, dientes, tz=-1.0)
     elif forma.base == "mandibula_lado_corr":
-        _mandibula_movida(puntos, pos, med, salida, zonas, dientes, tx=nombres.SIGNO[lado])
+        _mandibula_movida(puntos, pos, med, salida, zonas, dientes, tx=nombres.SIGNO[lado],
+                          partes=("arrastre", "adelante"))
+    elif forma.base == "mandibula_lado_labios_corr":
+        _mandibula_movida(puntos, pos, med, salida, zonas, dientes, tx=nombres.SIGNO[lado], partes=("baja",))
     else:
         lados = (lado,) if forma.lateral else None
         for comp in forma.componentes:
@@ -781,22 +786,21 @@ def _y_en_x(borde, x):
     return y0 + t * (y1 - y0), a, b
 
 
-def _labio_de_abajo(reposo, total, lleva, mapa, cx, D, indices, de_abajo, tope):
-    """De lado: lo que baja cada vértice (``{i: cantidad}``) para que el borde del labio de abajo no pase por encima
-    del de arriba (más de lo que ya lo hacía en reposo), con MARGEN_LABIOS.
+def _perfil_labio(reposo, total, lleva, mapa, cx, D):
+    """De lado: lo que baja cada vértice del borde del labio de abajo para no pasar por encima del de arriba (más de lo
+    que ya lo hacía en reposo), con MARGEN_LABIOS: ``[(x, cantidad, y, z, vértice)]`` ordenado por x.
 
     Con la mandíbula a t del todo, cada vértice va t de camino de ``reposo`` a donde lo deja la mandíbula (lo que la
     sigue, ``total``, por lo que la mandíbula lo lleva, ``lleva``) y el correctivo pesa t: cada vértice del borde de
     abajo baja lo más que le falte por unidad de t en PASOS_LABIOS puntos del camino (si solo se mira al final, los
     labios se cruzan por el camino). Se mira dónde cae cada vértice de un borde en el otro (entre las comisuras).
-    Lo que baja llega poco a lo largo del borde (REPARTO_BORDE: más bajaría lo que ya queda por debajo del de
-    arriba y abriría la boca) y, hacia dentro del labio de abajo, lo del borde en su x, menos cuanto más lejos
-    (REPARTO_LABIOS); nunca más de ``tope(i)``."""
+    A lo largo del borde llega poco (REPARTO_BORDE): más bajaría lo que ya queda por debajo del de arriba y
+    abriría la boca."""
     b_sup, b_inf, _ = mapa.boca
     b_sup = [v for v in b_sup if v in total]
     b_inf = [v for v in b_inf if v in total]
     if not b_sup or not b_inf:
-        return {}
+        return []
 
     def x_en(v, t):
         return reposo[v][0] + t * total[v] * lleva[v][0]
@@ -822,7 +826,6 @@ def _labio_de_abajo(reposo, total, lleva, mapa, cx, D, indices, de_abajo, tope):
             f = (c - ya.get(clave, 0.0)) / t + margen
             for v in abajo:
                 falta[v] = max(falta[v], f)
-    # a lo largo del borde, poco
     radio = REPARTO_BORDE * D
     perfil = []
     for v in b_inf:
@@ -832,10 +835,24 @@ def _labio_de_abajo(reposo, total, lleva, mapa, cx, D, indices, de_abajo, tope):
             if falta[u] > f and q < 1.0:
                 f = max(f, falta[u] * (1.0 - q) ** 2)
         perfil.append((reposo[v][0], f, reposo[v][1], reposo[v][2], v))
-    perfil.sort()
-    borde = {e[4]: e[1] for e in perfil}
-    # hacia dentro del labio de abajo, lo del borde en su x (más allá de una punta, lo de la punta), menos cuanto más
-    # lejos
+    return sorted(perfil)
+
+
+def _labio_de_abajo(reposo, total, lleva, mapa, cx, D, indices, de_abajo, tope, linea=()):
+    """De lado: lo que baja cada vértice (``{i: cantidad}``) para que el borde del labio de abajo no pase por encima
+    del de arriba: el borde, lo que le falta (``_perfil_labio``); hacia dentro del labio de abajo, lo del borde en su
+    x (más allá de una punta, lo de la punta), menos cuanto más lejos (REPARTO_LABIOS); nunca más de ``tope(i)``.
+
+    Sin mapa de la boca, los dos bordes se suponen en la línea de la boca (``linea``: sus puntos ``(x, y, z)`` de
+    comisura a comisura): de lado no se cruzan, y el de abajo solo baja el margen."""
+    if mapa is None:
+        margen = MARGEN_LABIOS * D
+        perfil = sorted((x, margen if abs(x) < 0.85 * cx else 0.0, y, z, None) for x, y, z in linea)
+    else:
+        perfil = _perfil_labio(reposo, total, lleva, mapa, cx, D)
+    if not perfil:
+        return {}
+    borde = {e[4]: e[1] for e in perfil if e[4] is not None}
     r2 = (REPARTO_LABIOS * D) ** 2
     salida = {}
     for i in indices:
@@ -861,8 +878,11 @@ def _labio_de_abajo(reposo, total, lleva, mapa, cx, D, indices, de_abajo, tope):
     return salida
 
 
-def _mandibula_movida(puntos, pos, med, salida, zonas=None, dientes=None, tx=0.0, tz=0.0):
-    """Correctivo de la mandíbula atrás (translateZ = ``tz`` < 0) o de lado (translateX = ``tx``), del todo.
+def _mandibula_movida(puntos, pos, med, salida, zonas=None, dientes=None, tx=0.0, tz=0.0,
+                      partes=("arrastre", "adelante", "baja")):
+    """Correctivo de la mandíbula atrás (translateZ = ``tz`` < 0) o de lado (translateX = ``tx``), del todo: de sus
+    ``partes``, lo que sigue la comisura («arrastre»), lo que se adelanta el labio («adelante») y lo que baja
+    («baja»); se suman.
 
     La mandíbula se lleva el labio de abajo y los dientes de arriba se quedan: atrás, el labio se mete en ellos;
     de lado, se mete por la comisura hacia la que va la mandíbula y su borde pasa por encima del de arriba. Cada
@@ -954,7 +974,7 @@ def _mandibula_movida(puntos, pos, med, salida, zonas=None, dientes=None, tx=0.0
     else:
         arriba = dientes.de_arriba(y_corte)
     adelante = {}
-    for i in indices:
+    for i in (indices if "adelante" in partes else ()):
         if total[i] <= 1e-4 or i in dientes.interiores:
             continue
         r, q = reposo[i], movido[i]
@@ -978,9 +998,16 @@ def _mandibula_movida(puntos, pos, med, salida, zonas=None, dientes=None, tx=0.0
     adelante = _repartir(adelante, indices, reposo, REPARTO_DIENTES * D, tope)
     # de lado: el borde de abajo no pasa por encima del de arriba (más de lo que ya lo hacía en reposo)
     baja = {}
-    if mapa is not None and tx != 0.0:
-        baja = _labio_de_abajo(reposo, total, lleva, mapa, cx, D, indices, de_abajo, tope)
+    if tx != 0.0 and "baja" in partes:
+        linea = ()
+        if mapa is None:  # sin mapa de la boca, la línea de la boca por las guías (como los dientes supuestos)
+            li, com = pos["C_labio_inf"], pos["L_comisura"]
+            linea = [(x, y_boca, li[2] + (com[2] - li[2]) * (x / cx) ** 2)
+                     for x in (cx * (k / 20.0 - 1.0) for k in range(41))]
+        baja = _labio_de_abajo(reposo, total, lleva, mapa, cx, D, indices, de_abajo, tope, linea)
 
+    if "arrastre" not in partes:  # sigue contando para dónde queda cada vértice, pero no se mueve con esta forma
+        arrastre = {}
     for i in set(adelante) | set(baja) | set(arrastre):
         m = arrastre.get(i, 0.0)
         d = lleva[i]
