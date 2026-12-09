@@ -1,7 +1,9 @@
 """Lo que une las partes de FaceRig, sin Maya (o con lo de Maya hecho a mano): la boca del mapa a la altura de los
-dientes y una sola lista de caras de piel y la plantilla de las escenas de antes."""
+dientes y una sola lista de caras de piel, la plantilla de las escenas de antes y las formas que FaceRig rehace solo
+(ni se exportan ni se importan)."""
 
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -9,7 +11,7 @@ from unittest import mock
 
 import cara_malla
 import sintetica
-from facerig import api, escena, plantillas, reparar, zonas
+from facerig import api, escena, formas, formas_maya, plantillas, reparar, rig_maya, zonas
 from facerig.ajustes import Ajustes
 
 OJOS = cara_malla.ojos()
@@ -138,6 +140,41 @@ class EscenasDeAntes(unittest.TestCase):
         datos = self._colocar({"plantilla": "realista", "plantilla_elegida": False, "mallas": {"cabeza": "cabeza"}})
         self.assertEqual(datos["plantilla"], "cartoon")
         self.assertFalse(datos["plantilla_elegida"])
+
+
+class FormasAutomaticas(unittest.TestCase):
+    """Las formas que FaceRig rehace solo no son del usuario: ni se exportan ni se importan."""
+
+    AUTOMATICAS = ([formas.nombre_pegar(b) for b in range(1, formas.N_PEGAR + 1)]
+                   + [rig_maya._RENDIJA.format(cual, lado) for lado in "LR" for cual in ("sup", "inf")]
+                   + [rig_maya._TAMANO_OJO.format(lado) for lado in "LR"])
+
+    def test_cuales_son(self):
+        for n in self.AUTOMATICAS:
+            self.assertTrue(formas_maya.automatica(n), n)
+        for n in formas.lista(cerrar_labios=True):  # las que se esculpen (las del panel)
+            self.assertFalse(formas_maya.automatica(n), n)
+
+    def test_exportar_e_importar(self):
+        carpeta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        ruta = os.path.join(carpeta, "formas.json")
+        suyas = ["sonrisa_L", "boca_cerrada_corr", "cerrar_labios"]
+        todas = {n: ([1, 2], [(0.1, 0.0, 0.0), (0.0, 0.2, 0.0)]) for n in suyas + self.AUTOMATICAS}
+        with mock.patch.object(formas_maya, "leer_todas", lambda bs=None: todas):
+            self.assertEqual(formas_maya.exportar(ruta, 10), len(suyas))
+        with open(ruta, encoding="utf-8") as f:
+            self.assertEqual(sorted(json.load(f)["formas"]), sorted(suyas))
+        # un archivo de antes con las automáticas: solo se cargan las del usuario
+        with open(ruta, "w", encoding="utf-8") as f:
+            json.dump({"facerig_formas": 1, "vertices": 10,
+                       "formas": {n: {"i": [1], "d": [[0.0, 0.3, 0.0]]} for n in todas}}, f)
+        escritas = []
+        with mock.patch.object(formas_maya, "alias", lambda bs=None: {n: i for i, n in enumerate(todas)}), \
+                mock.patch.object(formas_maya, "escribir", lambda n, i, d, bs=None: escritas.append(n)):
+            cargadas = formas_maya.importar(ruta, 10)
+        self.assertEqual(sorted(cargadas), sorted(suyas))
+        self.assertEqual(sorted(escritas), sorted(suyas))
 
 
 if __name__ == "__main__":

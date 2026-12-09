@@ -10,6 +10,11 @@ from facerig.errores import ErrorFaceRig
 
 ITEM = 6000  # peso 1.0 de un target
 
+# Formas que FaceRig rehace solo, que no son del usuario (no se esculpen ni se guardan con «Exportar formas»): las
+# franjas de los labios pegajosos (``formas.nombre_pegar``), las que cierran la rendija del ojo cerrado y la piel que
+# crece con el ojo (cartoon). Se llaman como las pone ``rig_maya.construir``.
+AUTOMATICAS = re.compile(r"(pegar_labios_\d+|rendija_(sup|inf)_[LR]|tamano_ojo_[LR])$")
+
 
 def existe():
     return cmds.objExists(nombres.BLENDSHAPE)
@@ -163,10 +168,17 @@ def leer_todas(bs=nombres.BLENDSHAPE):
     return {n: leer(n, bs) for n in alias(bs)}
 
 
+def automatica(nombre):
+    """La forma la rehace FaceRig solo (``AUTOMATICAS``): no es trabajo del usuario."""
+    return AUTOMATICAS.match(nombre) is not None
+
+
 def exportar(ruta, n_vertices, bs=nombres.BLENDSHAPE):
+    """Guarda en ``ruta`` las formas del usuario (sin las que FaceRig rehace solo: ``automatica``). Devuelve
+    cuántas."""
     datos = {"facerig_formas": 1, "vertices": n_vertices, "formas": {}}
     for n, (indices, deltas) in leer_todas(bs).items():
-        if n.startswith("pegar_labios_"):  # se rehacen solas al construir
+        if automatica(n):  # se rehacen solas al construir (y con la autocomprobación)
             continue
         datos["formas"][n] = {"i": indices, "d": [[round(c, 6) for c in d] for d in deltas]}
     with open(ruta, "w", encoding="utf-8") as f:
@@ -175,7 +187,9 @@ def exportar(ruta, n_vertices, bs=nombres.BLENDSHAPE):
 
 
 def importar(ruta, n_vertices, bs=nombres.BLENDSHAPE):
-    """Carga en los targets del mismo nombre las formas de un archivo exportado. Devuelve los nombres cargados."""
+    """Carga en los targets del mismo nombre las formas de un archivo exportado. Devuelve los nombres cargados. Las
+    que FaceRig rehace solo (``automatica``; los archivos de antes pueden traerlas) no se cargan: no son del
+    usuario y se quedan como las hizo el rig."""
     try:
         with open(ruta, encoding="utf-8") as f:
             datos = json.load(f)
@@ -186,7 +200,7 @@ def importar(ruta, n_vertices, bs=nombres.BLENDSHAPE):
     existentes = alias(bs)
     cargadas = []
     for n, f in datos.get("formas", {}).items():
-        if n in existentes:
+        if n in existentes and not automatica(n):
             escribir(n, f["i"], [tuple(d) for d in f["d"]], bs)
             cargadas.append(n)
     return cargadas
