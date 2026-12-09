@@ -46,6 +46,10 @@ def C(centro, radios, delta=(0.0, 0.0, 0.0), normal=0.0, mascara=None, desplazar
 
 # encoger: la boca se estrecha como mucho hasta el 40 % de su ancho (k ≤ 0,6)
 ENCOGER_MAX = 0.6
+# arco: lo que sale hacia delante la boca al estrecharse cae hacia atrás hasta aquí (en D, por detrás de las
+# comisuras), mucho más despacio que lo que entra en X. Sin caída, todo lo que estaba a la altura de la boca iba hacia
+# delante, también la nuca (en N1, 0,084 D con la U) y el fondo del saco de la boca
+ARCO_FONDO = 1.0
 # apretar: el borde de los labios no se mueve y lo que está a esta distancia (en D, por la piel) se mueve del todo
 BANDA_APRETAR = 0.1
 
@@ -301,8 +305,10 @@ def _encoger(comp, puntos, pos, med, salida, zonas=None):
 
     Con ``arco``, cada punto sigue además el arco de la boca (una parábola con la flecha de :func:`_arco_boca`):
     sale hacia delante ``arco`` veces lo que el arco sube de x a x·(1 - k·W); por fuera de las comisuras, lo de la
-    comisura, cada vez menos. Ese empuje cae solo con X e Y, no hacia atrás: lo de detrás (la mejilla que se curva
-    hacia atrás, el saco de la boca) va hacia delante igual que lo de delante, y no se estira de delante a atrás."""
+    comisura, cada vez menos. Hacia atrás, ese empuje cae mucho más despacio que lo que entra en X (hasta
+    ``ARCO_FONDO`` por detrás de las comisuras): lo de detrás (la mejilla que se curva hacia atrás, el saco de la
+    boca) va hacia delante casi como lo de delante, y no se estira de delante a atrás; la nuca y las orejas, a la
+    altura de la boca, no se mueven."""
     D = med["D"]
     izq, der = pos["L_comisura"], pos["R_comisura"]
     x0 = (izq[0] + der[0]) / 2.0
@@ -312,6 +318,7 @@ def _encoger(comp, puntos, pos, med, salida, zonas=None):
     cy = (izq[1] + der[1]) / 2.0 + comp.desplazar[1] * D
     cz = (izq[2] + der[2]) / 2.0 + comp.desplazar[2] * D
     rx, ry, rz = (r * D for r in comp.radios)
+    fondo = ARCO_FONDO * D
     for i, p in enumerate(puntos):
         x = p[0] - x0
         ux = max(abs(x) - media, 0.0) / rx
@@ -319,9 +326,10 @@ def _encoger(comp, puntos, pos, med, salida, zonas=None):
         q_xy = ux * ux + uy * uy
         if q_xy >= 1.0:
             continue
-        uz = min(p[2] - cz, 0.0) / rz
-        q = q_xy + uz * uz
-        if q >= 1.0 and not a:
+        detras = min(p[2] - cz, 0.0)
+        q = q_xy + (detras / rz) ** 2
+        q_arco = q_xy + (detras / fondo) ** 2 if a else 1.0
+        if q >= 1.0 and q_arco >= 1.0:
             continue
         d = salida.get(i)
         if d is None:
@@ -329,8 +337,8 @@ def _encoger(comp, puntos, pos, med, salida, zonas=None):
         xc = min(abs(x), media)
         if q < 1.0:
             d[0] -= k * math.copysign(xc, x) * (1.0 - q) ** 2
-        if a:
-            w = (1.0 - q_xy) ** 2
+        if q_arco < 1.0:
+            w = (1.0 - q_arco) ** 2
             d[2] += a * xc * xc * k * w * (2.0 - k * w)  # el arco en x·(1 - k·W) menos en x
 
 

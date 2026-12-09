@@ -249,15 +249,30 @@ class BocaEnArco(unittest.TestCase):
             if abs(self.m.puntos[i][0]) < 1e-9:  # en el centro, nada
                 self.assertEqual(d[2], 0.0)
 
-    def test_lo_de_detras_sale_igual(self):
-        # sin caída hacia atrás: la mejilla que se curva hacia atrás (y el saco de la boca) va como la de delante
+    def test_lo_de_detras_sale_casi_igual(self):
+        # hacia atrás cae mucho más despacio que en X: la mejilla que se curva hacia atrás (y el saco de la boca) va
+        # casi como la de delante
         x, y = 0.8 * cara_malla.MEDIA_BOCA, cara_malla.Y_BOCA + 0.2
         z = self.pos["L_comisura"][2]
         puntos = [(x, y, z + 0.1), (x, y, z - 0.4 * self.med["D"])]
         salida = self._encoger(0.6, puntos)
         self.assertGreater(salida[0][2], 0.0)
-        self.assertAlmostEqual(salida[1][2], salida[0][2], places=12)
-        self.assertLess(abs(salida[1][0]), abs(salida[0][0]))  # en X sí cae (como siempre)
+        self.assertLess(salida[1][2], salida[0][2])
+        self.assertGreater(salida[1][2], 0.6 * salida[0][2])
+        self.assertLess(abs(salida[1][0]), abs(salida[0][0]))  # en X cae antes (como siempre)
+
+    def test_la_nuca_no_se_mueve(self):
+        # a la altura de la boca, lo que está muy por detrás (la nuca, las orejas) no va hacia delante con el arco
+        D = self.med["D"]
+        x, y = 1.5 * cara_malla.MEDIA_BOCA, cara_malla.Y_BOCA
+        z = self.pos["L_comisura"][2]
+        puntos = [(x, y, z), (x, y, z - 0.5 * formas.ARCO_FONDO * D), (x, y, z - formas.ARCO_FONDO * D),
+                  (x, y, z - 2.0 * D)]
+        salida = self._encoger(0.6, puntos)
+        self.assertGreater(salida[0][2], salida[1][2])
+        self.assertGreater(salida[1][2], 0.0)
+        for i in (2, 3):
+            self.assertEqual(list(salida.get(i, (0.0, 0.0, 0.0))), [0.0, 0.0, 0.0])
 
     def test_la_x_sigue_en_orden(self):
         p = self.m.puntos
