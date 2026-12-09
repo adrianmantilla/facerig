@@ -31,6 +31,24 @@ CERCA_DIENTES = 0.1
 # mide 0,5-0,7 D; un desgarro o un agujero pequeño, mucho menos
 ANCHO_BOCA = 0.3
 
+# --- sitio y giro de la cabeza, por su plano de simetría (``reparar.plano_propio``) ---
+# vértices con pareja exacta en espejo para que la topología cuente como simétrica
+SIMETRIA_MINIMA = 0.98
+# girada o inclinada más que esto (grados): no se endereza sola, es un error
+GIRO_MAXIMO = 10.0
+# centrada y recta: su plano de simetría a menos de tanto de X = 0 (en anchos) y girado menos de tanto (grados). Solo
+# así se propone «simetria» (cortar en X = 0 y reflejar), nunca para arreglar de paso una cabeza movida
+CENTRADA_X = 0.02
+CENTRADA_GIRO = 2.0
+# ... y aunque lo esté, si llevarla a su plano le da más vértices con pareja exacta que esto (fracción), se centra
+MEJORA_CENTRAR = 0.05
+# unos ojos sin reconocer (``ojos_sueltos``) solo dicen hacia dónde mira la cara si quedan así de lejos del centro de
+# la cabeza a lo hondo (en fondos de su caja): unos pendientes, a la altura de las orejas, no dicen nada
+FONDO_OJOS = 0.2
+# sin ojos, la cara mira hacia atrás si detrás del centro hay al menos tantos bordes grandes (párpados, boca) y delante
+# ninguno
+BORDES_DETRAS = 2
+
 
 def _medir(pts):
     n = float(len(pts))
@@ -224,19 +242,44 @@ def revisar(datos):
     (x0, y0, z0), (x1, y1, z1) = datos["caja"]
     alto, ancho = y1 - y0, x1 - x0
     centro_x = (x0 + x1) / 2.0
-    res.append(_r("chk_centrada", BIEN) if abs(centro_x) < 0.02 * ancho
-               else _r("chk_centrada", AVISO, None, x=round(centro_x, 2)))
+    sitio = estado_plano(datos)
+    plano = datos.get("plano") or {}
+    if sitio in (None, "dudosa"):  # sin plano propio, por su caja
+        res.append(_r("chk_centrada", BIEN) if abs(centro_x) < CENTRADA_X * ancho
+                   else _r("chk_centrada", AVISO, None, x=round(centro_x, 2), grados=0.0))
+    elif sitio == "centrada":
+        res.append(_r("chk_centrada", BIEN))
+    else:  # movida o girada: «centrar» la lleva a su sitio con todas sus piezas, sin cambiar su forma
+        res.append(_r("chk_centrada", AVISO, "centrar" if sitio == "centrar" else None, x=round(plano["x"], 2),
+                      grados=round(plano["giro"], 1)))
     res.append(_r("chk_escala", BIEN, alto=round(alto, 1)) if 8.0 <= alto <= 90.0
                else _r("chk_escala", AVISO, "escala", alto=round(alto, 1)))
+    # con hombros o brazos y un torso debajo: la cabeza va unida al cuerpo (escalarla, sus proporciones y el rig
+    # serían los de todo el cuerpo)
+    if datos.get("cuerpo"):
+        res.append(_r("chk_cuerpo", ERROR, alto=round(alto, 1)))
+    if datos.get("otras_cabezas"):  # si la que se usa no está en el centro, puede que la buena sea la otra
+        otra = {"cabeza": datos.get("nombre_cabeza", ""), "lista": ", ".join(datos["otras_cabezas"])}
+        if sitio in ("centrar", "girada") or abs(centro_x) >= CENTRADA_X * ancho:
+            res.append(_r("chk_otra_cabeza", ERROR, **otra))
+        else:
+            res.append(_r("chk_otra_cabeza", AVISO, **otra))
 
     res += _medidas(datos)
     ojos = datos.get("ojos") or {}
+    zc = (z0 + z1) / 2.0
     if not ojos:
         res.append(_r("chk_ojos", AVISO))
+        mira = _mira_sin_ojos(datos, sitio)
+        if mira is not None:
+            res.append(_r("chk_orientacion", ERROR, grados=mira))
     else:
-        zc = (z0 + z1) / 2.0
         delante = all(c[2] > zc for c, _ in ojos.values())
-        res.append(_r("chk_orientacion", BIEN) if delante else _r("chk_orientacion", ERROR))
+        if delante and sitio != "girada":
+            res.append(_r("chk_orientacion", BIEN))
+        else:
+            res.append(_r("chk_orientacion", ERROR, grados=round(plano["giro"]) if delante
+                          else _angulo_frente(ojos, datos["caja"])))
         res.append(_r("chk_ojos", BIEN, n=len(ojos)))
         tapados = [lado for lado, n in (datos.get("ojos_tapados") or {}).items() if n]
         if tapados:
@@ -260,8 +303,18 @@ def revisar(datos):
                        else _r("chk_parpados", AVISO, None, lados=", ".join(sin)))
 
     sim = datos.get("simetria", 0.0)
-    res.append(_r("chk_simetria", BIEN, pct=round(sim * 100, 1)) if sim >= 0.98
-               else _r("chk_simetria", AVISO, "simetria", pct=round(sim * 100, 1)))
+    if sitio in ("centrar", "girada"):  # movida o girada: la simetría que cuenta es la de su plano
+        sim = plano["simetria"]
+    # «simetria» corta en X = 0: solo con la cabeza centrada y recta (si no, se centra antes). Si su forma no se
+    # refleja en ningún plano («dudosa»), por su caja y la línea de sus ojos (o de unos sin reconocer)
+    if sitio == "dudosa":
+        giro = _giro_ojos(ojos or datos.get("ojos_sueltos"))
+        recta = abs(centro_x) < CENTRADA_X * ancho and (giro is None or giro < CENTRADA_GIRO)
+    else:
+        recta = sitio in (None, "centrada")
+    arreglo = "simetria" if recta else None
+    res.append(_r("chk_simetria", BIEN, pct=round(sim * 100, 1)) if sim >= SIMETRIA_MINIMA
+               else _r("chk_simetria", AVISO, arreglo, pct=round(sim * 100, 1)))
     caras = datos.get("caras", 0)
     res.append(_r("chk_densidad", BIEN, caras=caras) if 2000 <= caras <= 40000
                else _r("chk_densidad", AVISO, caras=caras))
@@ -296,6 +349,64 @@ def revisar(datos):
     return res
 
 
+def estado_plano(datos):
+    """Dónde está la cabeza según su plano de simetría (``datos["plano"]``, de ``reparar.plano_propio``):
+    ``"centrada"``; ``"centrar"`` (movida, o girada o inclinada hasta GIRO_MAXIMO: «centrar» la lleva a su sitio sin
+    cambiar su forma); ``"girada"`` (más girada o inclinada); ``"dudosa"`` (no hay un plano en el que su forma se
+    refleje); None sin plano (``malla_maya.datos`` solo lo busca si su topología no es simétrica en X = 0)."""
+    plano = datos.get("plano")
+    if not plano:
+        return None
+    if not plano.get("fiable", True):
+        return "dudosa"
+    if plano["giro"] > GIRO_MAXIMO:
+        return "girada"
+    (x0, _, _), (x1, _, _) = datos["caja"]
+    movida = abs(plano["x"]) >= CENTRADA_X * max(x1 - x0, 1e-6) or plano["giro"] >= CENTRADA_GIRO
+    mejor = plano["simetria"] - datos.get("simetria", 0.0) >= MEJORA_CENTRAR
+    return "centrar" if movida or mejor else "centrada"
+
+
+def _giro_ojos(ojos):
+    """Lo que se aparta de X la línea entre los dos ojos (grados), o None sin los dos."""
+    if not ojos or "L" not in ojos or "R" not in ojos:
+        return None
+    (cl, _), (cr, _) = ojos["L"], ojos["R"]
+    d = (cl[0] - cr[0], cl[1] - cr[1], cl[2] - cr[2])
+    largo = math.sqrt(d[0] ** 2 + d[1] ** 2 + d[2] ** 2)
+    return math.degrees(math.acos(max(-1.0, min(1.0, abs(d[0]) / largo)))) if largo > 1e-12 else None
+
+
+def _angulo_frente(ojos, caja):
+    """Hacia dónde mira la cara por sus ojos, visto desde arriba: grados desde +Z (0 de frente, 90 de lado, 180 de
+    espaldas)."""
+    (x0, _, z0), (x1, _, z1) = caja
+    mx = sum(c[0] for c, _ in ojos.values()) / len(ojos) - (x0 + x1) / 2.0
+    mz = sum(c[2] for c, _ in ojos.values()) / len(ojos) - (z0 + z1) / 2.0
+    return int(round(math.degrees(math.atan2(abs(mx), mz))))
+
+
+def _mira_sin_ojos(datos, sitio):
+    """Sin ojos reconocidos: cuánto se aparta la cara de +Z (grados) si se sabe que no mira hacia allí, o None. Por su
+    plano (``sitio`` ``"girada"``), por unos ojos sin reconocer (``ojos_sueltos``: la cabeza girada no deja reconocerlos)
+    que quedan detrás o por los bordes grandes (párpados, boca: ``bordes_lados``, ``(delante, detrás)``) si están todos
+    detrás."""
+    if sitio == "girada":
+        return round(datos["plano"]["giro"])
+    (x0, y0, z0), (x1, y1, z1) = datos["caja"]
+    sueltos = datos.get("ojos_sueltos") or {}
+    if len(sueltos) == 2:
+        mz = sum(c[2] for c, _ in sueltos.values()) / 2.0 - (z0 + z1) / 2.0
+        if abs(mz) >= FONDO_OJOS * max(z1 - z0, 1e-6):
+            angulo = _angulo_frente(sueltos, datos["caja"])
+            return angulo if angulo > GIRO_MAXIMO else None
+        return None
+    delante, detras = datos.get("bordes_lados") or (0, 0)
+    if detras >= BORDES_DETRAS and not delante:
+        return 180
+    return None
+
+
 def _boca_lejos_de_los_dientes(boca, y_dientes, ojos):
     """Cuánto queda el borde de la boca (en D) de la altura del hueco entre los incisivos, si es más de
     ``CERCA_DIENTES``; si no, o si no se sabe, None."""
@@ -325,6 +436,14 @@ def _medidas(datos):
         return []
     (x0, _, _), (x1, _, _) = datos["caja"]
     ancho = max(x1 - x0, 1e-6)
+    # el lado de cada ojo, respecto a X = 0 o, con la cabeza movida o girada, a su plano de simetría
+    plano = datos.get("plano") if estado_plano(datos) in ("centrar", "girada") else None
+
+    def lado(c):
+        if plano is None:
+            return c[0]
+        n, d = plano["normal"], plano["d"]
+        return c[0] * n[0] + c[1] * n[1] + c[2] * n[2] - d
     malas = []
     for pieza, caja in sorted(piezas.items()):
         (a0, b0, c0), (a1, b1, c1) = caja
@@ -333,7 +452,7 @@ def _medidas(datos):
         tope = 2 * MAX_RADIO_OJO if pieza.startswith("ojo") else MAX_PIEZA_BOCA
         if mayor > tope * ancho or not _dentro_de(centro, datos["caja"]):
             malas.append(pieza)
-        elif pieza == "ojo_L" and centro[0] < 0 or pieza == "ojo_R" and centro[0] > 0:
+        elif pieza == "ojo_L" and lado(centro) < 0 or pieza == "ojo_R" and lado(centro) > 0:
             malas.append(pieza)
     if malas:
         return [_r("chk_medidas", ERROR, None, lista=", ".join(malas))]
@@ -341,8 +460,8 @@ def _medidas(datos):
 
 
 # en qué orden se arreglan (lo de antes deja la malla lista para lo de después)
-ORDEN_ARREGLOS = ("reiniciar", "formas", "historial", "congelar", "pivote", "escala", "normales", "abrir_ojos",
-                  "agujeros", "simetria", "ojos", "labios", "boca", "uv")
+ORDEN_ARREGLOS = ("reiniciar", "formas", "historial", "congelar", "pivote", "centrar", "escala", "normales",
+                  "abrir_ojos", "agujeros", "simetria", "ojos", "labios", "boca", "uv")
 
 
 def pendientes(resultados):
