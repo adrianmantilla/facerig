@@ -13,14 +13,19 @@ CEJA = ("ceja_bajar", "ceja_juntar", "ceja_int_bajar", "ceja_med_bajar", "ceja_e
 
 
 def _cara(bajar_cejas=0.0):
-    """Cara de prueba con las guías de las cejas ``bajar_cejas`` más abajo (con 0,5 quedan a 0,7-1 del borde del
-    ojo, como en las cabezas cartoon: sin la máscara, sus formas mueven el borde)."""
+    """Cara de prueba con las guías de las cejas ``bajar_cejas`` más abajo de donde las pone la plantilla con
+    ceja_alto D sobre el párpado (con 0,5 quedan a 0,7-1 del borde del ojo, como en las cabezas cartoon: sin la
+    máscara, sus formas mueven el borde). Sin perfiles de la cabeza, la plantilla las sube a ``plantillas.altura_ceja``,
+    que con los ojos grandes de la cabeza sintética pasa de ceja_alto D: eso también se baja."""
     m = cara_malla.cara()
     pos = dict(cara_malla.guias())
+    med = plantillas.medidas(cara_malla.guias())
+    if bajar_cejas:
+        prop = plantillas.PLANTILLAS["realista"]
+        bajar_cejas += plantillas.altura_ceja(prop, med["D"], cara_malla.ojos()["L"][1]) - prop["ceja_alto"] * med["D"]
     for k, (x, y, z) in list(pos.items()):
         if "_ceja_" in k:
             pos[k] = (x, y - bajar_cejas, z)
-    med = plantillas.medidas(cara_malla.guias())
     mapa = zonas.Mapa(m, cara_malla.ojos())
     return m, pos, med, mapa
 
