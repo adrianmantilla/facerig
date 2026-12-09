@@ -492,8 +492,8 @@ def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None, pare
                 continue
             w = (1.0 - q) ** 2
         else:
-            t, otro = par
-            partes[i] = [peso(p) * (1.0 - t / 2.0), peso(otro) * t / 2.0]
+            t, otro = par[0], par[1]
+            partes[i] = [peso(par[2] if len(par) > 2 else p) * (1.0 - t / 2.0), peso(otro) * t / 2.0]
             w = partes[i][0] + partes[i][1]
             if w <= 0.0:
                 del partes[i]
@@ -515,7 +515,10 @@ def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None, pare
     suaves = suaves_par = {}
     if empuje:
         hacia = _hacia_fuera(normales, pesos_)
-        suaves = _normales_suaves(puntos, normales, [i for i, _ in pesos_], RADIO_NORMALES * D, hacia)
+        donde = None  # lo suyo, donde se mide (``propio`` de la pareja, si lo hay)
+        if any(len(parejas[i]) > 2 for i in partes):
+            donde = {i: (parejas[i][2] if i in partes and len(parejas[i]) > 2 else puntos[i]) for i, _ in pesos_}
+        suaves = _normales_suaves(puntos, normales, [i for i, _ in pesos_], RADIO_NORMALES * D, hacia, donde)
         if partes:
             suaves_par = _normales_suaves(puntos, normales, list(partes), RADIO_NORMALES * D, hacia,
                                           {i: parejas[i][1] for i in partes})
@@ -537,61 +540,147 @@ def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None, pare
 
 
 # junto al borde de los labios (hasta aquí, en D, por la piel), lo que mueven las componentes de los dos labios a
-# la vez se iguala con lo que moverían en la pareja del punto en el otro labio (del todo en el borde)
+# la vez se iguala con lo que moverían en la pareja del punto en el otro labio (del todo donde se tocan)
 BANDA_PAREJA = 0.12
+# en reposo, el borde de un labio que queda por delante del borde del otro más de esto (en D) no se apoya en ese
+# borde sino en la piel del otro labio: lo que corta su vertical, si queda a menos de ALTO_APOYO (en D)
+DELANTE_APOYO = 0.005
+ALTO_APOYO = 0.05
 
 
 def _parejas(puntos, med, zonas=None):
     """``{i: (t, pareja)}`` de los puntos de junto al borde de los labios: ``pareja`` es el punto que le toca
-    en el otro labio (el mismo, movido lo que separa en su X el borde de su labio del borde del otro) y ``t``
-    cuánto se iguala con ella (1 en el borde, 0 a ``BANDA_PAREJA`` por la piel). Vacío sin el borde de la boca.
+    en el otro labio y ``t`` cuánto se iguala con ella (1 donde se tocan, 0 a ``BANDA_PAREJA`` de ahí por la piel).
+    Los que quedan escondidos detrás del otro labio llevan además dónde se mide lo suyo: ``(t, pareja, propio)``.
+    Vacío sin el borde de la boca.
 
     Las componentes que mueven los dos labios a la vez (la comisura, la boca entera, la mejilla, el mentón)
     caen con la distancia a su guía. Si el modelo tiene la boca entreabierta, el borde de arriba y el de abajo
     quedan a distinta distancia de la guía (y aun con la boca cerrada, junto a las comisuras el de arriba suele
     quedar más adelante), así que se moverían distinto; en reposo «Cerrar labios» los junta, y uno pasaría por
-    encima del otro. Con la media de lo que hace la componente en el punto y en su pareja, los dos bordes se mueven
-    igual y siguen juntos; un poco más allá del borde, cada punto vuelve a lo suyo."""
+    encima del otro. Con la media de lo que hace la componente en el punto y en su pareja, los dos labios se mueven
+    igual donde se tocan y siguen juntos; un poco más allá, cada punto vuelve a lo suyo.
+
+    Dónde se tocan (:func:`_contactos`): si en reposo el borde de un labio queda por delante del borde del otro (lo
+    normal es que el de arriba tape el borde del de abajo), se apoya en la piel del otro labio, no en su borde. La
+    pareja del borde de delante es ese apoyo, y lo que queda escondido detrás en el otro labio (de su borde hasta el
+    apoyo) se mueve entero como el contacto; desde el apoyo, poco a poco, vuelve a lo suyo. Igualando con el borde
+    escondido, el de delante se separaba de la piel en la que se apoya y se abría una rendija (con los dientes
+    detrás) al bajar la boca, subir las comisuras o sonreír con la boca cerrada."""
     mapa = zonas.lados.mapa if zonas is not None and zonas.con_boca() else None
     if mapa is None or not mapa.boca:
         return {}
     guardado = getattr(zonas, "_parejas", None)
     if guardado is not None and guardado[0] is puntos and guardado[1] == med["D"]:
         return guardado[2]
-    arriba, abajo, esquinas = mapa.boca
-    bordes = [sorted((puntos[v][0], puntos[v][1], puntos[v][2]) for v in list(arco) + list(esquinas))
-              for arco in (arriba, abajo)]
     banda = BANDA_PAREJA * med["D"]
-    salida = {}
-    for i, p in enumerate(puntos):
+    cerca = {}
+    for i in range(len(puntos)):
         d = mapa.borde_boca(i)
         lado = mapa.lado_boca(i) if d is not None and d < banda else None
-        if not lado:  # lejos del borde, sin lado o justo en la línea (las comisuras)
-            continue
-        (ya, za), (yb, zb) = (_en_x(borde, p[0]) for borde in bordes)
-        s = 1.0 if lado < 0.0 else -1.0  # del labio de arriba al de abajo, o al revés
-        salida[i] = (1.0 - _suave(0.0, banda, d), (p[0], p[1] + s * (yb - ya), p[2] + s * (zb - za)))
+        if lado:  # (lejos del borde, sin lado o justo en la línea, como las comisuras: nada)
+            cerca[i] = (d, lado)
+    contactos = _contactos(puntos, med, zonas, cerca)
+    salida = {}
+    for i, (d, lado) in cerca.items():
+        p = puntos[i]
+        ys, zs, ds, yi, zi, di = _en_x(contactos, p[0])
+        (ym, zm, dm), (yo, zo) = ((ys, zs, ds), (yi, zi)) if lado < 0.0 else ((yi, zi, di), (ys, zs))
+        if d < dm:  # escondido detrás del borde del otro labio: como el contacto
+            salida[i] = (1.0, (p[0], yo, zo), (p[0], ym, zm))
+        else:
+            salida[i] = (1.0 - _suave(0.0, banda, d - dm), (p[0], p[1] + yo - ym, p[2] + zo - zm))
     zonas._parejas = (puntos, med["D"], salida)
     return salida
 
 
-def _en_x(borde, x):
-    """``(y, z)`` de un borde ``[(x, y, z)]`` ordenado por x, en ``x`` (más allá de sus puntas, el de la
-    punta)."""
-    if x <= borde[0][0]:
-        return borde[0][1], borde[0][2]
-    if x >= borde[-1][0]:
-        return borde[-1][1], borde[-1][2]
-    lo, hi = 0, len(borde) - 1
+def _contactos(puntos, med, zonas, cerca):
+    """``[(x, ys, zs, ds, yi, zi, di)]`` ordenado por x (en las X de los vértices de los dos bordes de la boca):
+    dónde se tocan en reposo los dos labios, en el sitio del modelo, ``(ys, zs)`` en el de arriba y ``(yi, zi)``
+    en el de abajo, y a qué distancia por la piel de su borde queda cada uno (0 en el borde).
+
+    Normalmente, los dos bordes (en reposo «Cerrar labios» los lleva a la misma altura). Si uno queda por delante
+    del otro más de ``DELANTE_APOYO``, en su lugar el del otro labio es donde se apoya el de delante: con los labios
+    juntos, lo que corta en la piel de ese labio la vertical por su (x, z), a menos de ``ALTO_APOYO``. ``cerca``:
+    ``{i: (distancia al borde, lado)}`` de los vértices de junto al borde (ver :func:`_parejas`)."""
+    mapa = zonas.lados.mapa
+    arriba, abajo, esquinas = mapa.boca
+    D = med["D"]
+    cerrar = {}
+    _cerrar_labios(puntos, med, cerrar, zonas)
+
+    def junto(v):  # el vértice con los labios juntos
+        c = cerrar.get(v)
+        p = puntos[v]
+        return (p[0], p[1] + c[1], p[2] + c[2]) if c is not None else tuple(p)
+
+    # (x, y, z, y con los labios juntos) de cada borde
+    bordes = [sorted(tuple(puntos[v][:3]) + (junto(v)[1],) for v in list(arco) + list(esquinas))
+              for arco in (arriba, abajo)]
+    tris = ([], [])  # los triángulos de la piel de junto al borde de cada labio (arriba, abajo)
+    for cara in mapa.caras_piel:
+        lados = [cerca[v][1] if v in cerca else 0.0 for v in cara]
+        if all(s < 0.0 for s in lados) or all(s > 0.0 for s in lados):
+            tris[lados[0] > 0.0].extend((cara[0], cara[k], cara[k + 1]) for k in range(1, len(cara) - 1))
+    juntos = {v: junto(v) for t in tris[0] + tris[1] for v in t}
+    salida = []
+    for x in sorted({puntos[v][0] for v in list(arriba) + list(abajo) + list(esquinas)}):
+        (ys, zs, js), (yi, zi, ji) = _en_x(bordes[0], x), _en_x(bordes[1], x)
+        fila = [x, ys, zs, 0.0, yi, zi, 0.0]
+        if zs - zi > DELANTE_APOYO * D:  # el de arriba por delante: se apoya en la piel del de abajo
+            apoyo = _apoyo((x, js, zs), tris[1], juntos, puntos, cerca, ALTO_APOYO * D)
+            if apoyo is not None:
+                fila[4:7] = apoyo
+        elif zi - zs > DELANTE_APOYO * D:  # el de abajo por delante: en la del de arriba
+            apoyo = _apoyo((x, ji, zi), tris[0], juntos, puntos, cerca, ALTO_APOYO * D)
+            if apoyo is not None:
+                fila[1:4] = apoyo
+        salida.append(tuple(fila))
+    return salida
+
+
+def _apoyo(r, tris, juntos, puntos, cerca, alto):
+    """``(y, z, d)`` en el sitio del modelo del punto de los triángulos ``tris`` que, con los labios juntos
+    (``juntos``: ``{v: punto}``), corta la vertical por el (x, z) de ``r``, el más cercano en altura a ``r`` (a
+    menos de ``alto``), y su distancia por la piel al borde de su labio (``cerca``); None si no hay."""
+    mejor = None
+    for tri in tris:
+        A, B, C = (juntos[v] for v in tri)
+        det = (B[0] - A[0]) * (C[2] - A[2]) - (C[0] - A[0]) * (B[2] - A[2])
+        if abs(det) < 1e-12:
+            continue
+        u = ((r[0] - A[0]) * (C[2] - A[2]) - (C[0] - A[0]) * (r[2] - A[2])) / det
+        v = ((B[0] - A[0]) * (r[2] - A[2]) - (r[0] - A[0]) * (B[2] - A[2])) / det
+        if u < -1e-6 or v < -1e-6 or u + v > 1.0 + 1e-6:
+            continue
+        w = (1.0 - u - v, u, v)
+        dy = abs(w[0] * A[1] + w[1] * B[1] + w[2] * C[1] - r[1])
+        if dy < alto and (mejor is None or dy < mejor[0]):
+            mejor = (dy, tri, w)
+    if mejor is None:
+        return None
+    _, tri, w = mejor
+    return tuple(sum(w[k] * valor(tri[k]) for k in range(3))
+                 for valor in (lambda v: puntos[v][1], lambda v: puntos[v][2], lambda v: cerca[v][0]))
+
+
+def _en_x(tabla, x):
+    """Los valores de una tabla ``[(x, ...)]`` ordenada por x, en ``x``, interpolados (más allá de sus puntas, los
+    de la punta): de un borde ``[(x, y, z)]``, ``(y, z)``."""
+    if x <= tabla[0][0]:
+        return tuple(tabla[0][1:])
+    if x >= tabla[-1][0]:
+        return tuple(tabla[-1][1:])
+    lo, hi = 0, len(tabla) - 1
     while hi - lo > 1:
         mid = (lo + hi) // 2
-        if borde[mid][0] <= x:
+        if tabla[mid][0] <= x:
             lo = mid
         else:
             hi = mid
-    a, b = borde[lo], borde[hi]
+    a, b = tabla[lo], tabla[hi]
     t = (x - a[0]) / (b[0] - a[0]) if b[0] > a[0] else 0.0
-    return a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])
+    return tuple(a[k] + t * (b[k] - a[k]) for k in range(1, len(a)))
 
 
 def _cerrar_labios(puntos, med, salida, zonas=None):
