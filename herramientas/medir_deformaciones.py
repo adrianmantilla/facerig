@@ -32,8 +32,13 @@ a propósito) y comparando con el reposo del rig. D es la distancia vertical ojo
   (``PICO``).
 * penetraciones (lo que ya estaba así en reposo no cuenta):
   (a) ojo: piel de alrededor del ojo (a menos de 2 radios del centro y no muy por detrás) que se mete en el globo.
-  Se mide con un rayo desde el centro del ojo (su joint) hasta la piel: la superficie de fuera del ojo, con la
-  córnea; cuenta si entra más de 1 % del radio del ojo (``TOL_OJO``);
+  Se mide con un rayo desde el centro del ojo hasta la piel: la superficie de fuera del ojo, con la córnea; cuenta
+  si entra más de 1 % del radio del ojo (``TOL_OJO``). El centro del ojo en cada pose es adonde lleva la deformación
+  del ojo su centro de reposo (el joint): el ajuste afín de la malla del ojo de reposo a la pose
+  (``deformacion_ojo``; el squash de «estirar» deforma el ojo pero no mueve su joint). Lo que ya se metía en reposo
+  se descuenta en proporción a lo largo del rayo (``hondura_ojo_nueva``): si el ojo y la piel se estiran juntos,
+  no cuenta. (Hasta la versión 2 se medía desde el joint y se descontaba en largo: con «estirar» salían
+  penetraciones de 0,7 a 0,95 D que no existen.) Solo cuenta la piel a menos del radio máximo del ojo;
   (b) dientes: piel que en reposo estaba delante de los dientes (un rayo desde el vértice hacia +Z, hacia donde
   mira la cara, no los corta) y en la pose queda detrás o dentro: lo más lejano que corta el rayo, si pasa de
   0,5 % de D (``TOL_DIENTES``);
@@ -527,6 +532,90 @@ def cruce_labios(P, sup, inf):
     return np.where(fuera, 0.0, y_inf - P[sup, 1])
 
 
+# --- ojos deformados -----------------------------------------------------------------------------------
+
+def deformacion_ojo(V0, V1, c0, n_max=3000):
+    """``(centro, M)``: el ajuste afín (por mínimos cuadrados) que lleva los puntos del ojo en reposo ``V0`` a los de la
+    pose ``V1`` (``p1 ≈ M · p0 + t``): adónde lleva el centro de reposo ``c0`` y su parte lineal ``M`` (3×3). Es exacto
+    si el ojo entero se mueve, gira (alrededor de su joint: da el joint), se escala (el tamaño del ojo) o se estira (el
+    squash de «estirar», casi afín en lo que ocupa un ojo). Con menos de 4 puntos, o todos en un plano, mueve ``c0`` lo
+    que se mueve su centro y ``M`` es la identidad."""
+    V0 = np.asarray(V0, dtype=float).reshape(-1, 3)
+    V1 = np.asarray(V1, dtype=float).reshape(-1, 3)
+    c0 = np.asarray(c0, dtype=float)
+    if len(V0) > n_max:
+        k = np.linspace(0, len(V0) - 1, n_max).astype(np.int64)
+        V0, V1 = V0[k], V1[k]
+    if not len(V0):
+        return c0.copy(), np.eye(3)
+    m0, m1 = V0.mean(0), V1.mean(0)
+    if len(V0) < 4:
+        return c0 + (m1 - m0), np.eye(3)
+    X = V0 - m0
+    sv = np.linalg.svd(X, compute_uv=False)
+    if sv[-1] <= 1e-9 * max(sv[0], 1e-300):
+        return c0 + (m1 - m0), np.eye(3)
+    A = np.linalg.lstsq(X, V1 - m1, rcond=None)[0]
+    return m1 + (c0 - m0) @ A, A.T
+
+
+def centro_afin(V0, V1, c0, n_max=3000):
+    """Adónde lleva la deformación del ojo su centro de reposo ``c0`` (``deformacion_ojo``)."""
+    return deformacion_ojo(V0, V1, c0, n_max)[0]
+
+
+def corte_ojo(P, idx, centro, V, T):
+    """``(rho, lejos)`` de los vértices ``idx`` de ``P``: su distancia al centro del ojo y la de la superficie de fuera
+    del ojo (puntos ``V``, triángulos ``T``) en su dirección: lo más lejano que corta el rayo desde el centro (con la
+    córnea; si el ojo tiene capas por dentro, no cuentan). ``lejos`` es NaN si el rayo no corta el ojo."""
+    idx = np.asarray(idx, dtype=np.int64)
+    centro = np.asarray(centro, dtype=float)
+    v = P[idx] - centro[None, :]
+    rho = np.linalg.norm(v, axis=1)
+    lejos = np.full(len(idx), np.nan)
+    ok = rho > 1e-12
+    if ok.any():
+        lejos[ok] = rayos_desde(centro, v[ok] / rho[ok, None], V, T)
+    return rho, lejos
+
+
+def fraccion_ojo(P, idx, centro, V, T, radio_max=np.inf):
+    """Lo que se mete cada vértice ``idx`` en el ojo en proporción a la superficie en su dirección:
+    ``(lejos - rho) / lejos`` (``corte_ojo``; positivo = dentro, negativo = fuera). 0 si está más lejos que
+    ``radio_max`` del centro o el rayo no corta el ojo. Una proporción a lo largo de un rayo no cambia si el ojo y la
+    piel se estiran juntos (afín): es lo que se compara con el reposo."""
+    salida = np.zeros(len(idx))
+    idx = np.asarray(idx, dtype=np.int64)
+    cerca = np.nonzero(np.linalg.norm(P[idx] - np.asarray(centro, dtype=float)[None, :], axis=1) < radio_max)[0]
+    if not len(cerca):
+        return salida
+    rho, lejos = corte_ojo(P, idx[cerca], centro, V, T)
+    ok = np.isfinite(lejos) & (lejos > 1e-12)
+    salida[cerca[ok]] = (lejos[ok] - rho[ok]) / lejos[ok]
+    return salida
+
+
+def hondura_ojo_nueva(P, candidatos, centro, V, T, radio_max, frac_reposo):
+    """Lo que se mete cada vértice ``candidatos`` de la piel en el ojo en la pose (centro y puntos del ojo deformado)
+    más allá de lo que ya se metía en reposo: ``lejos - rho - max(frac_reposo, 0) · lejos`` (``corte_ojo``;
+    ``frac_reposo``: ``fraccion_ojo`` en reposo). En proporción, lo de reposo sigue igual si el ojo y la piel se
+    estiran juntos; si solo se mueven o giran, es lo de siempre (la hondura menos la de reposo). Positivo = se mete
+    más que en reposo; 0 donde no puede estar dentro (más lejos que ``radio_max``) o el rayo no corta el ojo."""
+    salida = np.zeros(len(candidatos))
+    if not len(candidatos):
+        return salida
+    candidatos = np.asarray(candidatos, dtype=np.int64)
+    cerca = np.nonzero(np.linalg.norm(P[candidatos] - np.asarray(centro, dtype=float)[None, :], axis=1)
+                       < radio_max)[0]
+    if not len(cerca):
+        return salida
+    rho, lejos = corte_ojo(P, candidatos[cerca], centro, V, T)
+    ok = np.isfinite(lejos)
+    base = np.maximum(np.asarray(frac_reposo, dtype=float)[cerca], 0.0)
+    salida[cerca[ok]] = lejos[ok] - rho[ok] - base[ok] * lejos[ok]
+    return salida
+
+
 # --- pesos (sin Maya) ------------------------------------------------------------------------------
 
 def gradientes_pesos(W, R, aristas, D):
@@ -735,7 +824,7 @@ class Escena(object):
         self.Av0 = areas_vertices(self.A0, self.topo)
         self.ref = largo_medio(self.R, self.topo)
         self.prep_picos = preparar_picos(self.R, self.topo, self.ref)
-        self.ojos = {}           # lado -> {"candidatos", "T", "radio", "hondura_reposo"}
+        self.ojos = {}           # lado -> {"candidatos", "T", "radio", "hondura_reposo", "frac_reposo"}
         self.dientes = None      # {"candidatos", "T", "hondura_reposo"}
         self.labios = None       # (sup, inf, cruce en reposo)
         self._mascaras()
@@ -776,10 +865,10 @@ class Escena(object):
 def medir_pose(esc, P, ojos=None, dientes=None, n_peores=N_PEORES):
     """Todas las medidas de una pose (``P``: puntos de la cabeza en el mundo, en el orden de la malla).
 
-    ``ojos``: ``{lado: (centro, puntos del ojo)}`` en la pose; ``dientes``: puntos de los dientes en la pose (o
-    None). Devuelve un diccionario con las medidas (ver el principio), sus peores elementos y la nota. Las medidas
-    principales y la nota no cuentan la región «interior» (la boca y las cuencas por dentro, si el modelo las
-    tiene), que sale aparte en ``regiones``."""
+    ``ojos``: ``{lado: (centro, puntos del ojo)}`` en la pose (el centro del ojo deformado: ``deformacion_ojo``);
+    ``dientes``: puntos de los dientes en la pose (o None). Devuelve un diccionario con las medidas (ver el
+    principio), sus peores elementos y la nota. Las medidas principales y la nota no cuentan la región «interior»
+    (la boca y las cuencas por dentro, si el modelo las tiene), que sale aparte en ``regiones``."""
     topo, R, D = esc.topo, esc.R, esc.D
     P = np.asarray(P, dtype=float)
     reg_v, reg_c = topo.region_v, topo.region_c
@@ -849,11 +938,13 @@ def medir_pose(esc, P, ojos=None, dientes=None, n_peores=N_PEORES):
     for lado, datos in sorted(esc.ojos.items()):
         if not ojos or lado not in ojos:
             continue
-        centro, V = ojos[lado]
+        centro, V = ojos[lado][:2]
         cand = datos["candidatos"]
         radio_max = float(np.linalg.norm(V - np.asarray(centro)[None, :], axis=1).max()) * 1.001
-        h = hondura_ojo(P, cand, centro, V, datos["T"], radio_max)
-        nueva = h - np.maximum(datos["hondura_reposo"], 0.0)
+        if datos.get("frac_reposo") is None:  # lo de reposo solo en largo (escenas de antes, a mano)
+            nueva = hondura_ojo(P, cand, centro, V, datos["T"], radio_max) - np.maximum(datos["hondura_reposo"], 0.0)
+        else:
+            nueva = hondura_ojo_nueva(P, cand, centro, V, datos["T"], radio_max, datos["frac_reposo"])
         malas = nueva > TOL_OJO * datos["radio"]
         pen["ojo_" + lado] = _penetracion(esc, cand, nueva, malas, n_peores, radio=datos["radio"])
     if pen:
@@ -1100,7 +1191,8 @@ def leer_escena(c, cmds, om):
     esc.pos = pos
     esc.med = med
     esc.fn = fn
-    # ojos: piel cerca de cada ojo, triángulos del ojo y cuánto se mete ya en reposo
+    # ojos: piel cerca de cada ojo, triángulos del ojo y cuánto se mete ya en reposo (en largo y en proporción). El
+    # centro en reposo es el joint del ojo; en cada pose, adonde lo lleva la deformación del ojo (``centro_afin``)
     esc.fn_ojos = {}
     for lado, (o, centro, radio) in ojos.items():
         joint = nombres.joint(lado, "ojo")
@@ -1114,7 +1206,8 @@ def leer_escena(c, cmds, om):
         V0 = _puntos(fo, om)
         radio_max = float(np.linalg.norm(V0 - c0[None, :], axis=1).max()) * 1.001
         h0 = hondura_ojo(R, cand, c0, V0, T, radio_max)
-        esc.ojos[lado] = {"candidatos": cand, "T": T, "radio": radio, "hondura_reposo": h0}
+        esc.ojos[lado] = {"candidatos": cand, "T": T, "radio": radio, "hondura_reposo": h0,
+                          "frac_reposo": fraccion_ojo(R, cand, c0, V0, T, radio_max), "c0": c0, "V0": V0}
         esc.fn_ojos[lado] = (fo, joint if cmds.objExists(joint) else None, c0)
     # dientes: la piel de delante de los dientes en reposo (un rayo hacia +Z no los corta)
     if esc.fn_dientes:
@@ -1143,12 +1236,16 @@ def leer_escena(c, cmds, om):
 
 
 def leer_pose(esc, cmds, om):
-    """Puntos de la cabeza, de los ojos (con su centro) y de los dientes en la pose actual."""
+    """Puntos de la cabeza, de los ojos (``(centro, puntos, M)``: adonde lleva la deformación del ojo el centro de
+    reposo y su parte lineal, ``deformacion_ojo``; el joint no va con el squash de «estirar») y de los dientes en la
+    pose actual."""
     P = _puntos(esc.fn, om)
     ojos = {}
     for lado, (fo, joint, c0) in esc.fn_ojos.items():
-        centro = np.array(cmds.xform(joint, q=True, ws=True, t=True)) if joint else c0
-        ojos[lado] = (centro, _puntos(fo, om))
+        V = _puntos(fo, om)
+        datos = esc.ojos.get(lado) or {}
+        centro, M = deformacion_ojo(datos["V0"], V, c0) if "V0" in datos else (c0, np.eye(3))
+        ojos[lado] = (centro, V, M)
     dientes = np.concatenate([_puntos(f, om) for f in esc.fn_dientes]) if esc.fn_dientes else None
     return P, ojos, dientes
 

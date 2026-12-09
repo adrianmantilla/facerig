@@ -1,5 +1,5 @@
-"""Herramientas de la ronda 3 sin Maya: las opciones de prueba_cabezas y comparar_medidas (las medidas nuevas y
-nota_v2 frente a los archivos de antes)."""
+"""Medidas de la ronda 3 de herramientas/medir_deformaciones.py sobre mallas diminutas (sin Maya): el ojo deformado
+(su centro y lo que se mete la piel con el squash); y las opciones de prueba_cabezas y comparar_medidas."""
 
 import importlib.util
 import math
@@ -61,6 +61,96 @@ def direcciones(n, z_min=0.3):
     d = rng.normal(size=(4 * n, 3))
     d /= np.linalg.norm(d, axis=1)[:, None]
     return d[d[:, 2] > z_min][:n]
+
+
+class CentroAfin(unittest.TestCase):
+    def setUp(self):
+        self.V0, _ = esfera(0.5, 8, 16, centro=(1.0, 2.0, 3.0))
+        self.c0 = np.array([1.0, 2.0, 3.0])
+
+    def test_giro_alrededor_del_centro_da_el_centro(self):
+        V1 = (self.V0 - self.c0) @ giro_y(25.0).T + self.c0
+        np.testing.assert_allclose(md.centro_afin(self.V0, V1, self.c0), self.c0, atol=1e-9)
+
+    def test_mover_escalar_y_estirar(self):
+        M = np.array([[1.3, 0.1, 0.0], [0.0, 0.6, 0.2], [0.05, 0.0, 0.9]])
+        t = np.array([0.4, -1.0, 2.0])
+        V1 = self.V0 @ M + t
+        np.testing.assert_allclose(md.centro_afin(self.V0, V1, self.c0), self.c0 @ M + t, atol=1e-9)
+
+    def test_quieto_y_pocos_puntos(self):
+        np.testing.assert_allclose(md.centro_afin(self.V0, self.V0, self.c0), self.c0, atol=1e-12)
+        V0 = self.V0[:3]
+        np.testing.assert_allclose(md.centro_afin(V0, V0 + 1.0, self.c0), self.c0 + 1.0)
+        plano = self.V0.copy()
+        plano[:, 2] = 0.0  # todos en un plano: solo se mueve con su centro
+        np.testing.assert_allclose(md.centro_afin(plano, plano + 2.0, self.c0), self.c0 + 2.0)
+
+
+class OjoDeformado(unittest.TestCase):
+    """La piel junto al ojo, que en reposo se mete un 2 % del radio, y el squash de «estirar» (afín): con el centro
+    del joint (quieto) salía una penetración falsa; con el del ojo deformado y lo de reposo en proporción, no."""
+
+    def setUp(self):
+        self.V0, self.T = esfera(1.0, 48, 96)  # fina: las caras planas quedan a menos de 0,1 % de la esfera
+        self.c0 = np.zeros(3)
+        d = direcciones(60)
+        self.R = np.concatenate([d * 0.98, d * 1.2])   # 60 dentro (2 %) y 60 fuera
+        self.cand = np.arange(len(self.R))
+        self.radio_max = 1.001
+        self.frac0 = md.fraccion_ojo(self.R, self.cand, self.c0, self.V0, self.T, self.radio_max)
+        h0 = md.hondura_ojo(self.R, self.cand, self.c0, self.V0, self.T, self.radio_max)
+        self.h0 = h0
+
+    def _pose(self, M, t):
+        return self.R @ M + t, self.V0 @ M + t
+
+    def test_fraccion_en_reposo(self):
+        np.testing.assert_allclose(self.frac0[:60], 0.02, atol=2e-3)
+        self.assertTrue((self.frac0[60:] == 0.0).all())  # más lejos que radio_max: ni se mira
+
+    def test_squash_sin_penetracion_falsa(self):
+        M = np.diag([1.25, 0.55, 1.25])
+        t = np.array([0.0, -0.8, 0.3])                   # el squash también lo mueve: el joint se queda atrás
+        P, V = self._pose(M, t)
+        centro = md.centro_afin(self.V0, V, self.c0)
+        radio_max = float(np.linalg.norm(V - centro, axis=1).max()) * 1.001
+        nueva = md.hondura_ojo_nueva(P, self.cand, centro, V, self.T, radio_max, self.frac0)
+        self.assertLess(nueva.max(), 1e-3)
+        # lo de antes: el joint quieto y lo de reposo en largo
+        vieja = md.hondura_ojo(P, self.cand, self.c0, V, self.T, radio_max * 2) - np.maximum(self.h0, 0.0)
+        self.assertGreater(vieja.max(), 0.2)
+
+    def test_giro_es_lo_de_siempre(self):
+        M = giro_y(20.0).T
+        P, V = self._pose(M, np.zeros(3))
+        centro = md.centro_afin(self.V0, V, self.c0)
+        nueva = md.hondura_ojo_nueva(P, self.cand, centro, V, self.T, self.radio_max, self.frac0)
+        vieja = md.hondura_ojo(P, self.cand, centro, V, self.T, self.radio_max) - np.maximum(self.h0, 0.0)
+        np.testing.assert_allclose(nueva, np.where(np.abs(vieja) > 0, vieja, 0.0), atol=2e-3)
+        self.assertLess(np.abs(nueva).max(), 2e-3)
+
+    def test_piel_que_se_mete_de_verdad(self):
+        P = self.R.copy()
+        P[3] *= 0.93 / 0.98                              # entra un 5 % más del radio
+        nueva = md.hondura_ojo_nueva(P, self.cand, self.c0, self.V0, self.T, self.radio_max, self.frac0)
+        self.assertAlmostEqual(nueva[3], 0.05, delta=4e-3)
+        self.assertEqual(int(np.argmax(nueva)), 3)
+
+    def test_en_medir_pose(self):
+        """Con el squash en toda la cabeza (piel y ojo), la nota no lleva penetración del ojo."""
+        piel, caras = rejilla(4, 4, 0.5, z=3.0, desde=(-0.75, -0.75))
+        R = np.concatenate([piel, self.R])
+        esc = md.Escena(caras, [True] * len(caras), R, 1.0, [0] * len(R))
+        cand = np.arange(len(piel), len(R))
+        esc.ojos["L"] = {"candidatos": cand, "T": self.T, "radio": 1.0,
+                         "hondura_reposo": md.hondura_ojo(R, cand, self.c0, self.V0, self.T, self.radio_max),
+                         "frac_reposo": md.fraccion_ojo(R, cand, self.c0, self.V0, self.T, self.radio_max)}
+        M = np.diag([1.25, 0.55, 1.25])
+        P, V = R @ M, self.V0 @ M
+        m = md.medir_pose(esc, P, {"L": (md.centro_afin(self.V0, V, self.c0), V)})
+        self.assertLess(m["penetracion"]["ojo_L"]["max_D"], 1e-3)
+        self.assertEqual(m["penetracion"]["ojo_L"]["n"], 0)
 
 
 class Comparar(unittest.TestCase):
