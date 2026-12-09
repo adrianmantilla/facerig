@@ -9,6 +9,7 @@ malla (caja de la cabeza, ojos, bordes de párpados y boca, punta de la nariz, l
 Lo que no se sabe se deduce con las proporciones de la plantilla (realista o cartoon).
 """
 
+import math
 from collections import namedtuple
 
 from facerig import nombres
@@ -572,31 +573,43 @@ def parpados_de_abertura(abertura, ojo):
             "inf": (x, y_inf, z_inf if z_inf is not None else ojo[2])}
 
 
-# Plantilla que sugiere la cabeza (``sugerir_plantilla``): cartoon si los ojos son grandes y anchos respecto a D
-SUGERIR_OJO = 0.185         # radio del ojo / D
-SUGERIR_ABERTURA = 0.325    # ancho de la abertura del ojo vista de frente / D
-SUGERIR_DUDA = 0.01         # a menos de esto del límite, se pregunta
+# Plantilla que sugiere la cabeza (``sugerir_plantilla``): cartoon si los ojos son grandes respecto a D, con el radio
+# del ojo y el ancho de su abertura vista de frente juntos en un índice (la media geométrica de los dos, cada uno
+# respecto a su valor en el límite): 1 en el límite. Con las dos medidas por separado, cada una con su límite, una
+# cabeza que pasaba por poco una de ellas quedaba en el aire. Medidas como en el panel (con «Arreglar todo» antes):
+# CHICO REALISTA 0,163 y 0,302 D (índice 0,872), CABEZA_HUMANA_HOMBRE 0,188 y 0,320 (0,965), CHICO_CARTOON 0,200
+# y 0,360 (1,055), DEMO 0,232 y 0,360 (1,137), CHICA_CARTOON 0,243 y 0,389 (1,207), CABEZA_3D_C 0,277 y 0,429 (1,355).
+SUGERIR_OJO = 0.192         # radio del ojo / D en el límite
+SUGERIR_ABERTURA = 0.337    # ancho de la abertura del ojo vista de frente / D en el límite
+# Si el logaritmo del índice queda más cerca de 0 que SUGERIR_DUDA, se pregunta. Ruido de la medida (la misma cabeza
+# escalada, movida o inclinada, con «Arreglar todo» como en el panel): escalarla o moverla no cambia el índice (menos
+# de 1e-6); inclinarla 4° hacia delante o hacia atrás lo cambia hasta 0,041 (la D es vertical: cambia con la
+# inclinación, el ojo no). La duda es más ancha que eso, así que inclinada así una respuesta que no es dudosa no pasa
+# a ser la otra. El límite deja a CHICO_CARTOON fuera de la duda (0,054) y a CABEZA_HUMANA_HOMBRE dentro (-0,035,
+# que sigue saliendo realista): de las dos cabezas, la de menos margen es la que pregunta.
+SUGERIR_DUDA = 0.042
+
+
+def indice_ojo(r_D, abertura_D):
+    """Índice de ojo grande (``sugerir_plantilla``): 1 en el límite entre realista y cartoon; más, cartoon."""
+    return math.sqrt((r_D / SUGERIR_OJO) * (abertura_D / SUGERIR_ABERTURA))
 
 
 def sugerir_plantilla(radio_ojo, abertura, D):
-    """Plantilla que parece la cabeza: ``{"plantilla", "r_D", "abertura_D", "dudosa"}`` o None sin ojo o sin D.
+    """Plantilla que parece la cabeza: ``{"plantilla", "r_D", "abertura_D", "indice", "dudosa"}`` o None sin ojo,
+    sin abertura o sin D.
 
-    Cartoon si el radio del ojo es al menos ``SUGERIR_OJO`` D y la abertura del ojo vista de frente (de esquina a
-    esquina) al menos ``SUGERIR_ABERTURA`` D; si no, realista. Es dudosa (mejor preguntar) si alguna de las dos
-    medidas queda a menos de ``SUGERIR_DUDA`` de su límite y moverla eso cambiaría la respuesta (si la otra medida
-    ya deja claro que es realista, no hace falta preguntar).
+    Cartoon si el índice de ojo grande (``indice_ojo``: radio del ojo / D y ancho de la abertura del ojo vista de
+    frente, de esquina a esquina, / D) es al menos 1; si no, realista. Es dudosa (mejor preguntar) si su logaritmo
+    queda a menos de ``SUGERIR_DUDA`` de 0: más cerca del límite que el ruido de la medida.
     """
     if not radio_ojo or not abertura or not D or D <= 0.0:
         return None
     r_D, a_D = radio_ojo / D, abertura / D
-    margen_r, margen_a = r_D - SUGERIR_OJO, a_D - SUGERIR_ABERTURA
-    cartoon = margen_r >= 0.0 and margen_a >= 0.0
-    if cartoon:
-        dudosa = min(margen_r, margen_a) < SUGERIR_DUDA
-    else:  # realista seguro si alguna queda claramente por debajo
-        dudosa = not (margen_r <= -SUGERIR_DUDA or margen_a <= -SUGERIR_DUDA)
-    return {"plantilla": "cartoon" if cartoon else "realista", "r_D": round(r_D, 3), "abertura_D": round(a_D, 3),
-            "dudosa": dudosa}
+    indice = indice_ojo(r_D, a_D)
+    margen = math.log(indice)
+    return {"plantilla": "cartoon" if margen >= 0.0 else "realista", "r_D": round(r_D, 3),
+            "abertura_D": round(a_D, 3), "indice": round(indice, 3), "dudosa": abs(margen) < SUGERIR_DUDA}
 
 
 def medidas(pos):

@@ -143,11 +143,12 @@ class Abertura(unittest.TestCase):
 
 
 class Sugerencia(unittest.TestCase):
-    # radio del ojo / D y abertura / D de las 8 cabezas de prueba (con su D real)
-    CABEZAS = {"N1": (0.164, 0.304, "realista", False), "O2": (0.207, 0.321, "realista", True),
-               "N2": (0.188, 0.329, "cartoon", True), "O5": (0.203, 0.365, "cartoon", False),
-               "O3": (0.235, 0.365, "cartoon", False), "N3": (0.245, 0.391, "cartoon", False),
-               "O4": (0.283, 0.439, "cartoon", False)}
+    # radio del ojo / D y abertura / D de las 8 cabezas de prueba (con su D real), medidos como en el panel (con
+    # «Arreglar todo» antes); O1 y O5 son las mallas de N3 y N2
+    CABEZAS = {"N1": (0.163, 0.302, "realista", False), "O2": (0.188, 0.320, "realista", True),
+               "N2": (0.200, 0.360, "cartoon", False), "O5": (0.200, 0.360, "cartoon", False),
+               "O3": (0.232, 0.360, "cartoon", False), "N3": (0.243, 0.389, "cartoon", False),
+               "O4": (0.277, 0.429, "cartoon", False)}
 
     def test_las_ocho(self):
         for nombre, (r, a, plantilla, dudosa) in self.CABEZAS.items():
