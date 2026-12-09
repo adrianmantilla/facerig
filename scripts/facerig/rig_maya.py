@@ -864,14 +864,17 @@ def _rigido(t, puntos, distancias, alto, caras, medidos=None):
     """¿Es rígido el accesorio ``t`` (``accesorios.rigido``: unas gafas, un sombrero, un cigarro)? ``puntos``: sus
     vértices en reposo (del mundo); ``distancias``: las de ellos a la piel; ``alto``: el de la cabeza; ``caras``: las
     suyas (``_caras``). Lo que está delante de un ojo (``accesorios.delante_de_un_ojo``: unas lentes, una montura) o
-    entre los dientes (``_en_la_boca``: un diente suelto), también. Con ``medidos`` (como en ``_medir``) se guarda: lo
-    preguntan sus pesos y sus formas."""
+    entre los dientes (``_en_la_boca``: un diente suelto), también; lo que toca la piel por encima y por debajo de la
+    línea de la boca (``accesorios.cruza_la_boca``, con ``_y_boca``: una barba gruesa), no. Con ``medidos`` (como en
+    ``_medir``) se guarda: lo preguntan sus pesos y sus formas."""
     clave = ("rigido", t)
     if medidos is not None and clave in medidos:
         return medidos[clave]
     rigido = reglas_accesorios.rigido(t, distancias, alto, len(deteccion.trozos(caras)),
                                       reglas_accesorios.delante_de_un_ojo(puntos, caras, _ojos_reposo(medidos)),
-                                      bool(_en_la_boca(t, puntos, medidos)))
+                                      bool(_en_la_boca(t, puntos, medidos)),
+                                      reglas_accesorios.cruza_la_boca([p[1] for p in puntos], distancias, alto,
+                                                                      _y_boca(medidos)))
     if medidos is not None:
         medidos[clave] = rigido
     return rigido

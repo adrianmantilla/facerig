@@ -33,6 +33,10 @@ RIGIDOS = ("gafas", "glasses", "eyeglasses", "sunglasses", "spectacles", "lente"
 
 CERCA_BLANDO = 0.03         # sin nombre, blando si al menos PEGADO_BLANDO de sus vértices están a menos de esto de la
 PEGADO_BLANDO = 0.25        # piel (o si tiene muchos trozos: pelo, pestañas); unas gafas o un cigarro, mucho menos
+CRUZA_BOCA = 0.04           # y blando, aunque abulte, si lo que toca la piel llega a más de esto de la línea de la boca
+CRUZA_PARTE = 0.1           # por arriba y por abajo, con al menos esta parte de ello a cada lado: una barba gruesa
+                            # (de las mejillas al mentón) se dobla al abrir la boca; un cigarro solo toca los labios
+                            # (a 0,02)
 DELANTE_OJO = (0.3, 4.0)    # y rígido si está delante de un ojo, lejos de él (entre 1 + tanto y tantos radios de su
                             # centro hacia delante: unas lentes de prueba, a 1,68; un brillo, a menos de 1,2, es una
                             # parte del ojo; unas pestañas, a menos de 1,2): si lo tapa (el rayo hacia delante desde su
@@ -61,23 +65,42 @@ DIMINUTO = 0.05             # ... y no mide más de esto (O2: tripo_part_9, 4 v�
 DIMINUTOS_UNO_A_UNO = 3     # con más, un solo aviso para todos (pestañas sueltas, pecas: seguramente queridos)
 
 
-def rigido(nombre, distancias, alto, n_trozos=1, delante_ojo=False, boca=False):
+def rigido(nombre, distancias, alto, n_trozos=1, delante_ojo=False, boca=False, cruza_boca=False):
     """¿Es rígido el accesorio ``nombre``? Por su nombre (BLANDOS o RIGIDOS; si dice las dos cosas, blando) o, sin él,
     por dónde está y cómo se apoya en la piel: lo que está delante de un ojo, lejos de él (``delante_ojo``, de
     ``delante_de_un_ojo``: unas lentes, una montura, una visera) o dentro de la boca, entre los dientes (``boca``, de
     ``en_la_boca``: un diente suelto), es rígido; uno de muchos trozos (más de ``deteccion.MUCHOS_TROZOS``: pelo,
-    pestañas) es blando, y si no, lo es si al menos PEGADO_BLANDO de sus vértices están a menos de
-    CERCA_BLANDO·``alto`` de la piel (``distancias``, la de cada vértice): unas cejas o una barba van pegadas a ella;
-    unas gafas, un sombrero o un cigarro solo la tocan en un sitio."""
+    pestañas) o que toca la piel por encima y por debajo de la boca (``cruza_boca``, de ``cruza_la_boca``: una barba
+    gruesa, de las mejillas al mentón) es blando, y si no, lo es si al menos PEGADO_BLANDO de sus vértices están a
+    menos de CERCA_BLANDO·``alto`` de la piel (``distancias``, la de cada vértice): unas cejas o una barba van pegadas
+    a ella; unas gafas, un sombrero o un cigarro solo la tocan en un sitio."""
     palabras = deteccion.palabras(nombre)
     if deteccion._es_palabra(palabras, BLANDOS):
         return False
     if deteccion._es_palabra(palabras, RIGIDOS) or delante_ojo or boca:
         return True
-    if n_trozos > deteccion.MUCHOS_TROZOS or not distancias:
+    if n_trozos > deteccion.MUCHOS_TROZOS or not distancias or cruza_boca:
         return False
     cerca = CERCA_BLANDO * alto
     return sum(1 for d in distancias if d <= cerca) < PEGADO_BLANDO * len(distancias)
+
+
+def cruza_la_boca(alturas, distancias, alto, y_boca):
+    """¿Toca la piel un accesorio por encima y por debajo de la línea de la boca (``y_boca``), lejos de ella? Lo que la
+    toca (sus vértices a menos de TOCA_PIEL·``alto``; ``alturas``, la Y del mundo de cada uno, y ``distancias``, la de
+    cada uno a la piel) tiene que llegar a más de CRUZA_BOCA·``alto`` de la línea por los dos lados, con al menos
+    CRUZA_PARTE de ello a cada uno: una barba gruesa sin nombre toca las mejillas (la cabeza) y el mentón (la
+    mandíbula), y con un solo peso, el de una o el de la otra, se despegaría de la piel al abrir la boca; un cigarro
+    solo toca los labios y unas gafas o un sombrero, la cabeza. Sin ``y_boca``, no."""
+    if y_boca is None:
+        return False
+    toca = [y for y, d in zip(alturas, distancias) if d <= TOCA_PIEL * alto]
+    if not toca:
+        return False
+    margen = CRUZA_BOCA * alto
+    arriba = sum(1 for y in toca if y >= y_boca + margen)
+    abajo = sum(1 for y in toca if y <= y_boca - margen)
+    return min(arriba, abajo) >= max(CRUZA_PARTE * len(toca), 1)
 
 
 def _hacia_delante(o, a, b, c):

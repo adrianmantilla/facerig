@@ -1,5 +1,6 @@
 """Revisión de los accesorios (ronda 4): rehacer las formas de los accesorios (``rig_maya.formas_accesorios``) es un
-solo paso de deshacer, también si algo falla a medias. Sin Maya: lo de Maya hecho a mano."""
+solo paso de deshacer, también si algo falla a medias, y una barba gruesa sin nombre no es rígida
+(``accesorios.cruza_la_boca``). Sin Maya: lo de Maya hecho a mano."""
 
 import unittest
 from unittest import mock
@@ -78,6 +79,60 @@ class FormasDeUnaVez(unittest.TestCase):
                 mock.patch.object(rig_maya.malla_maya, "es_malla", lambda n: True):
             self.assertEqual(rig_maya.formas_accesorios("cab", []), [])
         self.assertEqual(cmds.ordenes, [])
+
+
+class BarbaGruesa(unittest.TestCase):
+    """Una barba gruesa sin nombre (un casquete pegado a la piel por su borde: en N2, el 23 % de sus vértices a menos
+    de 0,03 del alto) no es rígida: con un solo peso, el de la cabeza, el mentón se le salía al abrir la boca (10,7 %
+    del alto), y en v3 la seguía (0,9 %)."""
+    ALTO = 30.0
+    Y_BOCA = 10.0
+
+    def _barba(self):
+        # el borde, pegado a la piel: 4 en las mejillas (por encima de la boca) y 5 en el mentón (por debajo); el
+        # resto, abombado lejos de ella (9 de 40 cerca: menos de accesorios.PEGADO_BLANDO)
+        alturas = [10.0 + 0.1 * self.ALTO] * 4 + [10.0 - 0.2 * self.ALTO] * 5 + [10.0 - 0.1 * self.ALTO] * 31
+        distancias = [0.0] * 9 + [0.09 * self.ALTO] * 31
+        return alturas, distancias
+
+    def test_cruza_la_boca(self):
+        from facerig import accesorios
+        alturas, distancias = self._barba()
+        self.assertTrue(accesorios.cruza_la_boca(alturas, distancias, self.ALTO, self.Y_BOCA))
+        # sin la línea de la boca, nada que decir
+        self.assertFalse(accesorios.cruza_la_boca(alturas, distancias, self.ALTO, None))
+        # un cigarro: toca los dos labios, junto a la línea (a 0,02 del alto)
+        labios = [10.0 + 0.02 * self.ALTO, 10.0 - 0.02 * self.ALTO, 10.0 + 0.5 * self.ALTO]
+        self.assertFalse(accesorios.cruza_la_boca(labios, [0.0, 0.0, 0.3 * self.ALTO], self.ALTO, self.Y_BOCA))
+        # un sombrero, unas gafas: solo por encima
+        self.assertFalse(accesorios.cruza_la_boca([10.0 + 0.3 * self.ALTO] * 5, [0.0] * 5, self.ALTO, self.Y_BOCA))
+        # lo que no toca la piel no cuenta (unos pendientes)
+        self.assertFalse(accesorios.cruza_la_boca(alturas, [0.05 * self.ALTO] * len(alturas), self.ALTO,
+                                                  self.Y_BOCA))
+        # un pelo largo que roza el cuello con un solo vértice de 40: no
+        pelo = [10.0 + 0.3 * self.ALTO] * 39 + [10.0 - 0.15 * self.ALTO]
+        self.assertFalse(accesorios.cruza_la_boca(pelo, [0.0] * 40, self.ALTO, self.Y_BOCA))
+
+    def test_no_es_rigida(self):
+        from facerig import accesorios
+        alturas, distancias = self._barba()
+        self.assertTrue(accesorios.rigido("polySurface7", distancias, self.ALTO))  # por cómo se apoya, sí
+        self.assertFalse(accesorios.rigido("polySurface7", distancias, self.ALTO, cruza_boca=True))
+        # el nombre, delante de un ojo o entre los dientes, mandan
+        self.assertTrue(accesorios.rigido("casco", distancias, self.ALTO, cruza_boca=True))
+        self.assertTrue(accesorios.rigido("polySurface7", distancias, self.ALTO, boca=True, cruza_boca=True))
+        self.assertTrue(accesorios.rigido("polySurface7", distancias, self.ALTO, delante_ojo=True, cruza_boca=True))
+
+    def test_en_el_rig(self):
+        alturas, distancias = self._barba()
+        puntos = [(0.0, y, 0.0) for y in alturas]
+        caras = [[i, i + 1, i + 2] for i in range(len(puntos) - 2)]  # un solo trozo
+        with mock.patch.object(rig_maya, "_ojos_reposo", lambda medidos=None: []), \
+                mock.patch.object(rig_maya, "_en_la_boca", lambda t, puntos, medidos=None: None):
+            with mock.patch.object(rig_maya, "_y_boca", lambda medidos=None: self.Y_BOCA):
+                self.assertFalse(rig_maya._rigido("|polySurface7", puntos, distancias, self.ALTO, caras, {}))
+            with mock.patch.object(rig_maya, "_y_boca", lambda medidos=None: None):  # sin guías, como antes
+                self.assertTrue(rig_maya._rigido("|polySurface7", puntos, distancias, self.ALTO, caras, {}))
 
 
 if __name__ == "__main__":
