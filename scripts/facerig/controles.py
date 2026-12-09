@@ -46,6 +46,13 @@ RADIO_RETOQUE = {"labio_sup": 0.16, "labio_inf": 0.16, "comisura": 0.16, "ceja_i
 GIRO_BOCA = 30.0              # grados de rotateZ del control de toda la boca para girarla del todo
 GIRO_CEJA = 30.0              # grados de rotateZ del control de la ceja para inclinarla del todo
 
+# Canales con forma hacia un solo lado (rangos del control izquierdo; el derecho, en X, al revés: rango_del_lado).
+# Hacia el otro no hay forma (la ceja hacia fuera, la comisura hacia dentro, la mejilla chupada): con el rango
+# entero, la mitad del recorrido no movía nada (ni 0,01 D) y el animador arrastraba el control sin ver nada.
+CEJA_TX = (-1.0, 0.0)         # solo juntar (hacia dentro): ceja_juntar
+COMISURA_TX = (0.0, 1.0)      # solo hacia fuera: estirar
+MEJILLA_TZ = (0.0, 1.0)       # solo hinchar
+
 ANGULO_MANDIBULA = 25.0       # grados con el control a -1
 CIERRE_MANDIBULA = 0.2        # lo que el control de la mandíbula sube por encima del reposo (cerrar más, apretar)
 AVANCE_APERTURA = 0.3         # en D: al abrir, la mandíbula también se adelanta (el cóndilo resbala)
@@ -148,6 +155,14 @@ def _desplazado(p, d, D):
     return (p[0] + d[0] * D, p[1] + d[1] * D, p[2] + d[2] * D)
 
 
+def rango_del_lado(rango, lado, canal):
+    """Rango de ``canal`` en el control del ``lado`` a partir del del izquierdo: en X, el derecho va al revés
+    (los controles de la derecha no se escalan en negativo: ver ``poses.en_espejo``)."""
+    if canal == TX and nombres.SIGNO.get(lado, 1.0) < 0.0:
+        return (-rango[1], -rango[0])
+    return rango
+
+
 def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
     """Lista de controles para un rig. Cada uno es un diccionario con:
 
@@ -172,11 +187,13 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
         d["flechas"] = flechas(d)
         salida.append(d)
 
-    def por_lados(base, zona, tipo, guia, desplazar, tamano, **kw):
+    def por_lados(base, zona, tipo, guia, desplazar, tamano, canales=None, **kw):
+        """Los dos controles de ``base``; ``canales``, los del izquierdo (en el derecho, X al revés)."""
         for lado in nombres.LADOS:
             p = pos[nombres.con_lado(lado, guia)]
             d = (desplazar[0] * nombres.SIGNO[lado], desplazar[1], desplazar[2])
-            nuevo(nombres.control(lado, base), lado, zona, tipo, _desplazado(p, d, D), tamano, **kw)
+            propios = {canal: rango_del_lado(r, lado, canal) for canal, r in (canales or {}).items()}
+            nuevo(nombres.control(lado, base), lado, zona, tipo, _desplazado(p, d, D), tamano, canales=propios, **kw)
 
     cuello = pos["C_cuello"]
     nuevo("C_cabeza_CTRL", "C", "cabeza", "circulo_y", cuello, (1.6 * D, 1.6 * D), sigue=None, unidad=1.0)
@@ -219,14 +236,14 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
     if "cejas" in modulos:
         # girarla (rotateZ) la inclina: la punta de fuera sube y la de dentro baja, o al revés
         por_lados("ceja", "cejas", "ceja", "ceja_med", (0.0, 0.16, 0.12), (0.55 * D, 0.14 * D),
-                  canales={TY: (-1.0, 1.0), TX: (-1.0, 1.0), RZ: (-GIRO_CEJA, GIRO_CEJA)})
+                  canales={TY: (-1.0, 1.0), TX: CEJA_TX, RZ: (-GIRO_CEJA, GIRO_CEJA)})
         for sub in ("ceja_int", "ceja_med", "ceja_ext"):
             por_lados(sub, "cejas", "pildora_v", sub, (0.0, 0.0, 0.08), (0.09 * D, 0.09 * D),
                       canales={TY: (-1.0, 1.0)})
 
     if "boca" in modulos:
         por_lados("comisura", "boca", "circulo", "comisura", (0.03, 0.0, 0.1), (0.11 * D, 0.11 * D), sigue="medio",
-                  canales={TX: (-1.0, 1.0), TY: (-1.0, 1.0), TZ: (-1.0, 1.0)})
+                  canales={TX: COMISURA_TX, TY: (-1.0, 1.0), TZ: (-1.0, 1.0)})
         nuevo("C_labio_sup_CTRL", "C", "boca", "labio_sup", _desplazado(pos["C_labio_sup"], (0, 0.04, 0.12), D),
               (0.22 * D, 0.06 * D), canales={TY: (-1.0, 1.0), TZ: (-1.0, 1.0)})
         nuevo("C_labio_inf_CTRL", "C", "boca", "arco_u", _desplazado(pos["C_labio_inf"], (0, -0.04, 0.12), D),
@@ -256,7 +273,7 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
 
     if "mejillas" in modulos:
         por_lados("mejilla", "mejillas", "circulo", "mejilla", (0.03, 0.0, 0.1), (0.14 * D, 0.14 * D),
-                  canales={TY: (-1.0, 1.0), TZ: (-0.2, 1.0)})
+                  canales={TY: (-1.0, 1.0), TZ: MEJILLA_TZ})
         nuevo("C_nariz_CTRL", "C", "mejillas", "triangulo", _desplazado(pos["C_nariz"], (0, -0.05, 0.12), D),
               (0.09 * D, 0.075 * D), canales={TY: (0.0, 1.0), TX: (-1.0, 1.0)})
         por_lados("aleta", "mejillas", "circulo", "aleta", (0.04, 0.0, 0.08), (0.06 * D, 0.06 * D),

@@ -8,6 +8,8 @@
   forma lateral), en lugar de con la caída de una elipse, que juntaba el estirón en el centro de los labios. Lo que
   sube la sonrisa llega menos al centro de los labios (con la boca abierta, el labio de abajo tapaba en el centro
   los dientes de abajo que se veían a los lados).
+* Los canales con forma hacia un solo lado (ceja TX, comisura TX, mejilla TZ) solo van hacia ese lado: con el rango
+  entero, la mitad del recorrido no movía nada.
 * Hinchar no mueve la boca (``fuera_boca``): el carrillo se hincha por fuera de la comisura. Antes la zona llegaba a
   la comisura y la sacaba 0,12 D: la boca se ensanchaba (y, con la sonrisa o estirar, se estiraba).
 """
@@ -15,7 +17,7 @@
 import math
 import unittest
 
-from facerig import controles, formas, pesos, plantillas
+from facerig import controles, formas, nombres, pesos, plantillas, poses
 
 import cara_malla
 import sintetica
@@ -287,3 +289,73 @@ class CarrilloSinMoverLaBoca(unittest.TestCase):
                  if sum((p[k] - comisura[k]) ** 2 for k in range(3)) ** 0.5 < 0.06 * med["D"]]
         self.assertTrue(cerca)
         self.assertGreater(max(salida.get(i, (0.0, 0.0, 0.0))[0] for i in cerca), 0.05 * med["D"])
+
+
+class RecorridoSinMitadMuerta(unittest.TestCase):
+    """Ceja TX, comisura TX y mejilla TZ: cada lado solo tiene el medio recorrido que mueve alguna forma."""
+
+    TODOS = ["mandibula", "ojos", "cejas", "boca", "mejillas", "lengua"]
+    CANALES = (("ceja", controles.TX), ("comisura", controles.TX), ("mejilla", controles.TZ))
+
+    def setUp(self):
+        pos = sintetica.guias()
+        self.defs = {d["nombre"]: d for d in controles.definir(pos, plantillas.medidas(pos), self.TODOS)}
+        self.cond = controles.conductores(formas.lista(self.TODOS, cerrar_labios=True))
+
+    def _mueve(self, control, canal, valor):
+        """Las formas que pone a más de 0 ``control.canal`` = ``valor`` (con lo demás en reposo)."""
+        return [f for f, entradas in self.cond.items()
+                if controles.peso_forma(sum(k * valor for c, ch, k in entradas if (c, ch) == (control, canal))) > 0.0]
+
+    def test_rangos(self):
+        esperado = {("L", "ceja"): (-1.0, 0.0), ("R", "ceja"): (0.0, 1.0), ("L", "comisura"): (0.0, 1.0),
+                    ("R", "comisura"): (-1.0, 0.0), ("L", "mejilla"): (0.0, 1.0), ("R", "mejilla"): (0.0, 1.0)}
+        for (lado, base), rango in esperado.items():
+            canal = dict(self.CANALES)[base]
+            self.assertEqual(self.defs[nombres.control(lado, base)]["canales"][canal], rango, (lado, base))
+
+    def test_todo_el_recorrido_mueve_algo(self):
+        for base, canal in self.CANALES:
+            for lado in nombres.LADOS:
+                control = nombres.control(lado, base)
+                mn, mx = self.defs[control]["canales"][canal]
+                self.assertEqual(min(abs(mn), abs(mx)), 0.0, control)  # el reposo en un extremo
+                for k in range(1, 11):  # de un poco fuera del reposo al tope
+                    valor = (mn if abs(mn) > abs(mx) else mx) * k / 10.0
+                    self.assertTrue(self._mueve(control, canal, valor), (control, canal, valor))
+
+    def test_los_otros_canales_como_antes(self):
+        """Lo demás de esos controles sigue con su rango entero (las formas van hacia los dos lados)."""
+        for lado in nombres.LADOS:
+            self.assertEqual(self.defs[nombres.control(lado, "comisura")]["canales"][controles.TY], (-1.0, 1.0))
+            self.assertEqual(self.defs[nombres.control(lado, "comisura")]["canales"][controles.TZ], (-1.0, 1.0))
+            self.assertEqual(self.defs[nombres.control(lado, "ceja")]["canales"][controles.TY], (-1.0, 1.0))
+            self.assertEqual(self.defs[nombres.control(lado, "mejilla")]["canales"][controles.TY], (-1.0, 1.0))
+            self.assertEqual(self.defs[nombres.control(lado, "aleta")]["canales"][controles.TX], (-1.0, 1.0))
+
+    def test_poses_y_espejo_dentro(self):
+        """Las poses de la biblioteca caben en los rangos nuevos, y el espejo (el panel con simetría, «espejar
+        pose») lleva cualquier valor de un lado a uno que cabe en el otro."""
+        for nombre, pose in poses.INCLUIDAS.items():
+            for clave, valor in pose.items():
+                control, canal = clave.split(".")
+                rango = self.defs.get(control, {}).get("canales", {}).get(canal)
+                if rango:
+                    self.assertTrue(rango[0] - 1e-9 <= valor <= rango[1] + 1e-9, (nombre, clave, valor, rango))
+        for base, canal in self.CANALES:
+            izq = self.defs[nombres.control("L", base)]["canales"][canal]
+            der = self.defs[nombres.control("R", base)]["canales"][canal]
+            self.assertEqual(tuple(sorted(poses.en_espejo(canal, v) for v in izq)), der, base)
+
+    def test_flechas_hacia_donde_se_mueve(self):
+        self.assertNotIn("-x", self.defs["L_comisura_CTRL"]["flechas"])
+        self.assertIn("+x", self.defs["L_comisura_CTRL"]["flechas"])
+        self.assertIn("-x", self.defs["R_comisura_CTRL"]["flechas"])
+        self.assertNotIn("+x", self.defs["R_comisura_CTRL"]["flechas"])
+        self.assertEqual(controles.rango_del_lado((-1.0, 0.5), "R", controles.TX), (-0.5, 1.0))
+        self.assertEqual(controles.rango_del_lado((-1.0, 0.5), "R", controles.TZ), (-1.0, 0.5))
+        self.assertEqual(controles.rango_del_lado((-1.0, 0.5), "L", controles.TX), (-1.0, 0.5))
+
+
+if __name__ == "__main__":
+    unittest.main()
