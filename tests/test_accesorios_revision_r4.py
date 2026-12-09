@@ -135,5 +135,49 @@ class BarbaGruesa(unittest.TestCase):
                 self.assertTrue(rig_maya._rigido("|polySurface7", puntos, distancias, self.ALTO, caras, {}))
 
 
+class _CmdsSkins(object):
+    """Lo de ``maya.cmds`` que mira ``_accesorios_unidos``: skins con su malla, sus influencias y su marca."""
+
+    def __init__(self, skins, marcados=()):
+        self.skins, self.marcados = skins, set(marcados)
+
+    def ls(self, patron, type=None, long=False):
+        if long:
+            return ["|" + patron]
+        return sorted(self.skins)
+
+    def skinCluster(self, skin, query=False, geometry=False, influence=False):
+        return self.skins[skin][0] if geometry else self.skins[skin][1]
+
+    def attributeQuery(self, atributo, node=None, exists=False):
+        return atributo == rig_maya.MARCA_ACCESORIO and node in self.marcados
+
+
+class DientesRenombradosSinUUID(unittest.TestCase):
+    """Un rig de antes (sin los UUID de las piezas ni la marca de los accesorios) con los dientes renombrados después
+    de construir: sus skins, con solo la cabeza o la mandíbula, pasaban por los de un accesorio (en N2 y N3, las dos
+    arcadas), y comprobar les copiaba los pesos de la piel. Se llaman como las piezas al construir."""
+    SKINS = {"frn_PELO_skin": (["PELOShape"], ["C_cabeza_jnt", "L_parpadoSup_jnt"]),
+             "frn_DENTADURA_SUP_skin": (["arriba_nuevoShape"], ["C_cabeza_jnt"]),
+             "frn_DENTADURA_INF_skin": (["abajo_nuevoShape"], ["C_mandibula_jnt"]),
+             "frn_encia_skin": (["encia_nuevaShape"], ["C_cabeza_jnt"]),
+             "frn_DENTADURA_INF_skin1": (["otro|DENTADURA_INFShape"], ["C_cabeza_jnt"])}  # un accesorio tocayo
+
+    def _unidos(self, marcados=()):
+        guardados = {"mallas": {"cabeza": "cab", "dientes_sup": "DENTADURA_SUP", "dientes_inf": "|g|DENTADURA_INF"},
+                     "partes": {"dientes_sup": ["encia"]}}
+        with mock.patch.object(rig_maya, "cmds", _CmdsSkins(self.SKINS, marcados)), \
+                mock.patch.object(rig_maya.malla_maya, "transform_de", lambda forma: forma[:-len("Shape")]), \
+                mock.patch("facerig.deteccion_maya.resolver", lambda datos: datos), \
+                mock.patch("facerig.deteccion_maya.no_accesorios", lambda datos: set()):  # no se encuentran
+            return sorted(rig_maya._accesorios_unidos(guardados))
+
+    def test_por_el_nombre_de_su_skin(self):
+        self.assertEqual(self._unidos(), ["|PELO", "|otro|DENTADURA_INF"])
+
+    def test_con_marcas_mandan_ellas(self):
+        self.assertEqual(self._unidos(["frn_PELO_skin"]), ["|PELO"])
+
+
 if __name__ == "__main__":
     unittest.main()

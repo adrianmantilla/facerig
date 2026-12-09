@@ -660,8 +660,8 @@ class Marca(unittest.TestCase):
         self.assertEqual(self._unidos(["frn_pelo_skin", "frn_gafas_skin"]), ["|gafas", "|pelo"])
 
     def test_rig_de_antes_sin_marcas(self):
-        # sin marcas, como antes: los dientes renombrados (sin UUID) se tomarían por un accesorio
-        self.assertEqual(self._unidos([]), ["|dientes_arriba", "|gafas", "|pelo"])
+        # sin marcas: los dientes renombrados (sin UUID) se reconocen por el nombre de su skin, el de construir
+        self.assertEqual(self._unidos([]), ["|gafas", "|pelo"])
 
 
 class PesosDelRig(unittest.TestCase):

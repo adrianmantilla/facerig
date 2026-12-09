@@ -967,17 +967,24 @@ def _accesorios_unidos(datos):
     aunque ya no estén en la lista (quitados a mano después de construir). Si algún skin lleva la marca de los
     accesorios (``MARCA_ACCESORIO``, desde que se pone al unirlos), solo cuentan los marcados: unos dientes
     renombrados después de construir nunca se toman por un accesorio. En un rig de antes, sin marcas, se miran las
-    piezas y sus partes con sus nombres de hoy (``deteccion_maya.resolver``, sin tocar ``datos``) y las influencias:
-    un skin con alguna que un accesorio no lleva (``influencias_accesorio``: el de un ojo, el de la lengua) no es de
-    un accesorio."""
+    piezas y sus partes con sus nombres de hoy (``deteccion_maya.resolver``, sin tocar ``datos``), el nombre de su
+    skin y las influencias: el skin de una pieza o de una parte se llama como ella al construir (``_skin_fijo``), y en
+    una escena sin los UUID de las piezas unos dientes renombrados después solo se reconocen por él; un skin con
+    alguna influencia que un accesorio no lleva (``influencias_accesorio``: el de un ojo, el de la lengua) tampoco es
+    de un accesorio."""
     from facerig import deteccion_maya
     fuera = deteccion_maya.no_accesorios(deteccion_maya.resolver(json.loads(json.dumps(datos))))
     unidos = []
     skins = cmds.ls("frn_*", type="skinCluster")
     marcados = [s for s in skins if cmds.attributeQuery(MARCA_ACCESORIO, node=s, exists=True)]
+    de_piezas = set()
+    if not marcados:  # los nombres de los datos, los de construir (sin resolver)
+        nombres_ = [n for n in (datos.get("mallas") or {}).values() if n]
+        nombres_ += [n for lista in (datos.get("partes") or {}).values() for n in lista if n]
+        de_piezas = {"frn_" + n.split("|")[-1] + "_skin" for n in nombres_}
     for skin in marcados or skins:
         influencias = cmds.skinCluster(skin, query=True, influence=True) or []
-        if not marcados and len(influencias_accesorio(influencias)) < len(influencias):
+        if not marcados and (skin in de_piezas or len(influencias_accesorio(influencias)) < len(influencias)):
             continue
         for forma in cmds.skinCluster(skin, query=True, geometry=True) or []:
             t = cmds.ls(malla_maya.transform_de(forma), long=True)[0]
