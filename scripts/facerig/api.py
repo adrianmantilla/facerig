@@ -86,6 +86,12 @@ class Controlador(object):
     def mallas(self):
         return dict(self.datos()["mallas"])
 
+    def piezas_en_escena(self):
+        """Las piezas cuya malla sigue en la escena (sus claves, en el orden de ``deteccion.PIEZAS``), para listarlas:
+        los datos de una escena de antes pueden nombrar mallas que ya no están, hasta que se olvidan (``reiniciar``)."""
+        mallas = self.datos()["mallas"]
+        return [k for k in deteccion.PIEZAS if malla_maya.es_malla(mallas.get(k))]
+
     def asignar(self, clave, nombre=None):
         """Pone la malla seleccionada (o ``nombre``) como ``clave`` (cabeza, ojo_L...). Queda como asignada a mano:
         «Reconocer piezas» la respeta mientras siga en la escena. Se vuelven a buscar las partes de las piezas, y si
@@ -93,7 +99,9 @@ class Controlador(object):
         los de una cabeza mal reconocida no son los de esta). Con ``clave`` «accesorios», añade lo seleccionado a los
         accesorios (``_anadir_accesorios``). Con el rig hecho solo se pueden cambiar los accesorios
         (``_piezas_sin_rig``). Si el nodo lleva más mallas, la pieza es la seleccionada (o la primera) y las demás
-        pasan a su propio nodo, con copia antes (``deteccion_maya.una_malla``), y se avisa."""
+        pasan a su propio nodo, con copia antes (``deteccion_maya.una_malla``), y se avisa. Si a un ojo se le asigna
+        una malla con los dos (``deteccion.con_los_dos_ojos``), también se avisa: el rig la giraría entera con el
+        joint de ese ojo."""
         if clave == "accesorios":
             return self._anadir_accesorios(nombre)
         self._piezas_sin_rig()
@@ -108,12 +116,16 @@ class Controlador(object):
             raise ErrorFaceRig("error_malla_vacia", nombre=nombre)
         datos = self.datos()
         separadas = {}
+        juntos = False
         if clave == "union":
             datos["mallas"][clave] = nombre
         else:
             forma = cmds.ls(malla_maya.forma_de(nombre), long=True)[0]
             separadas = deteccion_maya.una_malla(forma)
             nombre = deteccion_maya.poner(datos, clave, malla_maya.transform_de(forma))
+            if clave in ("ojo_L", "ojo_R"):
+                leida = malla_maya.leer_mundo(malla_maya.transform_de(forma))
+                juntos = deteccion.con_los_dos_ojos(leida.puntos, leida.caras)
             if clave not in datos["a_mano"]:
                 datos["a_mano"].append(clave)
             self._buscar_partes(datos)
@@ -127,6 +139,9 @@ class Controlador(object):
         transform = cmds.ls(malla_maya.transform_de(forma), long=True)[0] if separadas else None
         for texto in avisos_mallas([], [(None, transform, n) for _, n in sorted(separadas.items())]):
             cmds.warning("FaceRig: " + texto)
+        if juntos:
+            cmds.warning("FaceRig: " + t("aviso_ojo_con_los_dos", nombre=nombre.split("|")[-1],
+                                         pieza=t("pieza_" + clave).lower()))
         return nombre
 
     def quitar(self, clave):
@@ -280,7 +295,8 @@ class Controlador(object):
 
         Con el rig hecho no cambia nada (``_piezas_sin_rig``). Cada pieza queda como la única malla de su nodo: las
         demás mallas de ese nodo (otra pieza, una parte o una malla de más) pasan a uno propio, con copia antes
-        (``deteccion_maya.elegir``), y se avisa, como de los nodos de malla vacíos, que no se miran."""
+        (``deteccion_maya.elegir``), y se avisa, como de los nodos de malla vacíos, que no se miran. Una malla con los
+        dos ojos se parte en dos, también con copia antes y aviso, y otra con algo de los dos (sus córneas), igual."""
         self._avisos_piezas = []  # si falla, que no queden los de la vez anterior
         seleccion = cmds.ls(selection=True, long=True) or []
         datos = self.datos()
@@ -308,7 +324,8 @@ class Controlador(object):
         elif not final["lengua"] and "lengua" in datos["modulos"]:
             datos["modulos"].remove("lengua")
         escena.escribir(datos)
-        self._avisos_piezas = avisos_mallas(vacias, separadas) + avisos_deteccion(reconocidas, final, avisos)
+        self._avisos_piezas = avisos_mallas(vacias, separadas) + avisos_deteccion(reconocidas, final, avisos,
+                                                                                  datos.get("partes"))
         for texto in self._avisos_piezas:
             cmds.warning("FaceRig: " + texto)
         return {k: datos["mallas"][k] for k in deteccion.PIEZAS if final[k] and final[k] == reconocidas.get(k)}
@@ -445,35 +462,50 @@ class Controlador(object):
     def _arreglar_formas(self, mallas):
         """«Arreglar» las formas de más de las piezas (``malla_maya.formas_sobrantes``) sin perder nada: antes se guarda
         una copia de la pieza como estaba (``malla_maya.respaldo``); las intermedias que no mueven nada se borran y las
-        que son mallas (otra pieza, a veces) pasan a su propio nodo (``deteccion_maya.separar``), y se avisa.
+        demás (mallas, otra pieza a veces, o curvas, localizadores...) pasan a su propio nodo
+        (``deteccion_maya.separar``), y se avisa, de las mallas y de lo que no lo es por separado. Si al nodo lo mueve
+        otra cosa (una restricción, una expresión o una animación: ``deteccion_maya.separable``), no se toca, ni se
+        guarda la copia (separadas, se quedarían quietas), y se avisa.
 
         Si el nodo era a la vez varias piezas (en una escena de antes, las dos arcadas como dos formas del mismo nodo:
         los dientes de arriba y los de abajo eran ese nodo), las piezas se vuelven a reconocer entre él y los nodos
         nuevos (``detectar`` con ellos seleccionados): si no, las dos seguirían en un nodo con una sola arcada, y la
-        otra se quedaría fuera del rig."""
+        otra se quedaría fuera del rig.
+
+        Devuelve los nodos con formas que no se han separado porque los mueve otra cosa."""
         piezas_de = {}
         for clave, m in self.datos()["mallas"].items():
             if clave != "union" and m and malla_maya.es_malla(m):
                 piezas_de.setdefault(cmds.ls(malla_maya.transform_de(m), long=True)[0], []).append(clave)
-        separadas, otra_vez = [], []
+        separadas, otras, otra_vez, quietos = [], [], [], []
         for m in mallas:
             sobrantes = malla_maya.formas_sobrantes(m)
             if not sobrantes:
                 continue
-            malla_maya.respaldo(m)
+            nodo = cmds.ls(malla_maya.transform_de(m), long=True)[0]
             intermedias = [f for f in sobrantes if cmds.getAttr(f + ".intermediateObject")]
+            if len(intermedias) < len(sobrantes) and not deteccion_maya.separable(nodo):
+                quietos.append(nodo)
+                cmds.warning("FaceRig: " + t("aviso_formas_movido", nombre=nodo.split("|")[-1]))
+                continue
+            malla_maya.respaldo(m)
             if intermedias:
                 cmds.delete(intermedias)
-            nuevas = [deteccion_maya.separar(f) for f in sobrantes if f not in intermedias]
-            separadas += nuevas
-            nodo = cmds.ls(malla_maya.transform_de(m), long=True)[0]
+            resto = [(f, malla_maya.es_malla(f)) for f in sobrantes if f not in intermedias]
+            nuevas = [(deteccion_maya.separar(f), es_malla) for f, es_malla in resto]
+            nuevas = [(n, es_malla) for n, es_malla in nuevas if n]
+            separadas += [n for n, es_malla in nuevas if es_malla]
+            otras += [n for n, es_malla in nuevas if not es_malla]
             if nuevas and len(piezas_de.get(nodo, [])) > 1:
-                otra_vez += [nodo] + nuevas
+                otra_vez += [nodo] + [n for n, _ in nuevas]
                 cmds.warning("FaceRig: " + t("aviso_formas_varias_piezas", nombre=nodo.split("|")[-1],
                                              piezas=" y ".join(t("pieza_" + k).lower() for k in piezas_de[nodo])))
         if separadas:
             cmds.warning("FaceRig: " + t("aviso_formas_separadas", n=len(separadas),
                                          mallas=", ".join(s.split("|")[-1] for s in separadas)))
+        if otras:
+            cmds.warning("FaceRig: " + t("aviso_formas_otras_separadas", n=len(otras),
+                                         formas=", ".join(s.split("|")[-1] for s in otras)))
         if otra_vez:
             antes = cmds.ls(selection=True, long=True) or []
             cmds.select(otra_vez, replace=True)
@@ -485,6 +517,7 @@ class Controlador(object):
                     cmds.select(antes, replace=True)
                 else:
                     cmds.select(clear=True)
+        return quietos
 
     def arreglar(self, que):
         """Hace uno de los arreglos que propone ``revisar`` (``Resultado.arreglo``)."""
@@ -742,7 +775,8 @@ class Controlador(object):
         falla y el rig no se puede hacer. «Reconocer piezas», «Usar selección» y «Arreglar» las formas de más ya lo
         dejan así, pero no una escena guardada antes (las dos arcadas como dos formas del mismo nodo) ni una malla
         añadida después: se arregla como con «Arreglar» (``_arreglar_formas``: con copia antes y aviso; si el nodo
-        era varias piezas, se vuelven a reconocer)."""
+        era varias piezas, se vuelven a reconocer). Si no se ha podido (al nodo lo mueve otra cosa), error: sin él,
+        el skin fallaría con un error de Maya."""
         varias = []
         for clave, malla in sorted(self.datos().get("mallas", {}).items()):
             if clave not in deteccion.PIEZAS or not malla or not malla_maya.es_malla(malla):
@@ -751,8 +785,9 @@ class Controlador(object):
             mallas = cmds.listRelatives(nodo, shapes=True, type="mesh", noIntermediate=True, fullPath=True) or []
             if len(mallas) > 1 and nodo not in varias:
                 varias.append(nodo)
-        if varias:
-            self._arreglar_formas(varias)
+        quietos = self._arreglar_formas(varias) if varias else None
+        if quietos:
+            raise ErrorFaceRig("error_pieza_varias_mallas", nombre=quietos[0].split("|")[-1])
 
     def _quitar_restos(self):
         """Antes de construir, sin el rig: quita los restos de un rig que no se quitó entero (``rig_maya.restos``: las
@@ -1196,26 +1231,40 @@ class Controlador(object):
 def avisos_mallas(vacias, separadas):
     """Los avisos de «Reconocer piezas» (textos) sobre las mallas: los nodos de malla vacíos (sin vértices), que no
     se han podido mirar (``vacias``, sus formas), y lo que ha pasado del nodo de una pieza a uno propio
-    (``separadas``: ``[(pieza o None, nodo de antes, nodo nuevo)]``, de ``deteccion_maya.elegir``): otra pieza o una
-    malla que no es ninguna (None)."""
+    (``separadas``: ``[(qué, nodo de antes, nodo nuevo)]``, de ``deteccion_maya.elegir``): otra pieza, una malla que
+    no es ninguna (None), la malla de los dos ojos («ojos», partida en dos) o una parte de los dos («partes_ojos»: las
+    córneas de los dos en una malla, partida también). Sin nodo nuevo (None), lo que no se ha podido separar: lo mueve
+    otra cosa o, lo de los ojos, no se puede partir sin perder algo."""
     salida = []
     if vacias:
         nombres_ = sorted({v.split("|")[-2] if v.count("|") > 1 else v.split("|")[-1] for v in vacias})
         salida.append(t("aviso_mallas_vacias", n=len(nombres_),
                         mallas=", ".join(nombres_[:10]) + (", …" if len(nombres_) > 10 else "")))
     for pieza, antes, nuevo in separadas:
-        if pieza:
-            salida.append(t("aviso_pieza_separada", pieza=t("pieza_" + pieza), nombre=antes.split("|")[-1],
+        nombre = antes.split("|")[-1]
+        if pieza == "ojos":
+            salida.append(t("aviso_ojos_separados", nombre=nombre, nuevo=nuevo.split("|")[-1]) if nuevo else
+                          t("aviso_ojos_juntos", nombre=nombre))
+        elif pieza == "partes_ojos":
+            salida.append(t("aviso_partes_ojos_separadas", nombre=nombre, nuevo=nuevo.split("|")[-1]) if nuevo else
+                          t("aviso_partes_ojos_juntas", nombre=nombre))
+        elif not nuevo:
+            salida.append(t("aviso_pieza_no_separada", pieza=t("pieza_" + pieza), nombre=nombre) if pieza else
+                          t("aviso_malla_no_separada", nombre=nombre))
+        elif pieza:
+            salida.append(t("aviso_pieza_separada", pieza=t("pieza_" + pieza), nombre=nombre,
                             nuevo=nuevo.split("|")[-1]))
         else:
-            salida.append(t("aviso_malla_separada", nombre=antes.split("|")[-1], nuevo=nuevo.split("|")[-1]))
+            salida.append(t("aviso_malla_separada", nombre=nombre, nuevo=nuevo.split("|")[-1]))
     return salida
 
 
-def avisos_deteccion(reconocidas, final, avisos):
+def avisos_deteccion(reconocidas, final, avisos, partes=None):
     """Los avisos de «Reconocer piezas» (textos), de lo que da ``deteccion.combinar`` (``final`` y ``avisos``) con
     lo reconocido (``reconocidas``): cada pieza asignada a mano que se queda aunque se haya reconocido otra malla y
-    cada pieza que se queda vacía porque la malla en la que se ha reconocido es la de otra asignada a mano."""
+    cada pieza que se queda vacía porque la malla en la que se ha reconocido es la de otra asignada a mano. Y, con las
+    partes (``partes``: ``{pieza: [mallas]}``), si con los dientes van mallas sueltas (más de las dos encías): cada
+    una se mueve de una pieza con su arcada, y conviene saber cuáles son por si alguna no es de la que parece."""
     salida = [t("aviso_pieza_a_mano", pieza=t("pieza_" + k), nombre=previa.split("|")[-1], otra=otra.split("|")[-1])
               for k, previa, otra in avisos]
     for k in deteccion.PIEZAS:
@@ -1227,6 +1276,9 @@ def avisos_deteccion(reconocidas, final, avisos):
                 salida.append(t("aviso_pieza_vaciada", pieza=t("pieza_" + k), nombre=malla.split("|")[-1],
                                 otra=t("pieza_" + duena)))
                 break
+    sueltos = [len((partes or {}).get(k) or []) for k in ("dientes_sup", "dientes_inf")]
+    if sum(sueltos) > 2:
+        salida.append(t("aviso_dientes_sueltos", n=sum(sueltos), sup=sueltos[0], inf=sueltos[1]))
     return salida
 
 
