@@ -1136,6 +1136,131 @@ def plano_propio(puntos, ojos=None, tolerancia=None, caras=None):
     return dict(valor)
 
 
+# --- lo que dice el resto de la escena -------------------------------------------------------------
+
+# unos ojos sin reconocer: lado menor / lado mayor de su caja como poco, radio (en lados mayores de la caja de la
+# cabeza; con el cuerpo unido, la caja es mucho mayor que la cabeza) y radio del menor / radio del mayor
+REDONDEZ_SUELTO = 0.7
+RADIOS_SUELTO = (0.005, 0.15)
+PAREJA_SUELTO = 0.6
+
+
+def _centro_caja(caja):
+    (x0, y0, z0), (x1, y1, z1) = caja
+    return ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (z0 + z1) / 2.0)
+
+
+def _dentro(p, caja):
+    return all(caja[0][k] <= p[k] <= caja[1][k] for k in range(3))
+
+
+def ojos_sueltos(caja, cajas, sin=()):
+    """La pareja de mallas de ``cajas`` (``{nombre: caja}``: las que se ven y no son piezas) que más parece los dos ojos
+    de la cabeza de ``caja`` aunque esté girada (y por eso no se hayan reconocido): redondas, de tamaño parecido,
+    dentro de la cabeza, sin tocarse y con el plano entre ellas pasando cerca del centro de la cabeza (en una cabeza
+    simétrica, su plano de simetría). Gana la de más volumen. ``{"L": (centro, radio), "R": (centro, radio)}`` (L, la
+    de más X) o None. Sin las mallas de ``sin``."""
+    tam = max(caja[1][k] - caja[0][k] for k in range(3))
+    centro = _centro_caja(caja)
+    candidatas = []
+    for nombre in sorted(cajas):
+        if nombre in sin:
+            continue
+        c = cajas[nombre]
+        lados = sorted(c[1][k] - c[0][k] for k in range(3))
+        if lados[2] <= 0 or lados[0] < REDONDEZ_SUELTO * lados[2]:
+            continue
+        r = lados[2] / 2.0
+        p = _centro_caja(c)
+        if RADIOS_SUELTO[0] * tam <= r <= RADIOS_SUELTO[1] * tam and _dentro(p, caja):
+            candidatas.append((r, p, nombre))
+    mejor = None
+    for i, (ra, pa, na) in enumerate(candidatas):
+        for rb, pb, nb in candidatas[i + 1:]:
+            if min(ra, rb) < PAREJA_SUELTO * max(ra, rb):
+                continue
+            d = (pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2])
+            sep = math.sqrt(d[0] ** 2 + d[1] ** 2 + d[2] ** 2)
+            if sep < 2.0 * max(ra, rb) or sep > 0.6 * tam:
+                continue
+            u = (d[0] / sep, d[1] / sep, d[2] / sep)
+            medio = ((pa[0] + pb[0]) / 2.0, (pa[1] + pb[1]) / 2.0, (pa[2] + pb[2]) / 2.0)
+            if abs(_punto_plano((centro[0] - medio[0], centro[1] - medio[1], centro[2] - medio[2]), u)) > 0.1 * tam:
+                continue
+            volumen = ra ** 3 + rb ** 3
+            if mejor is None or volumen > mejor[0]:
+                mejor = (volumen, (pa, ra), (pb, rb))
+    if mejor is None:
+        return None
+    a, b = mejor[1], mejor[2]
+    return {"L": a, "R": b} if a[0][0] >= b[0][0] else {"L": b, "R": a}
+
+
+def otras_cabezas(caja, vertices, mallas, ojos=()):
+    """Las mallas de ``mallas`` (``{nombre: (caja, vértices)}``, las que se ven sin las piezas) que parecen otra
+    cabeza completa además de la de ``caja`` (con ``vertices``): una copia encima, en su sitio (una LOD: los mismos
+    vértices, o casi, y la misma caja, o casi), o una cabeza aparte de su tamaño, con al menos la mitad de sus vértices
+    y con sus propios ojos dentro (una pareja de mallas redondas, ``ojos_sueltos``, que no son los de la cabeza:
+    ``ojos``, sus nombres). Por nombre."""
+    tam = [max(caja[1][k] - caja[0][k], 1e-9) for k in range(3)]
+    centro = _centro_caja(caja)
+    cajas = {n: c for n, (c, _) in mallas.items()}
+    salida = []
+    for nombre in sorted(mallas):
+        c, n = mallas[nombre]
+        lados = [c[1][k] - c[0][k] for k in range(3)]
+        p = _centro_caja(c)
+        if all(abs(lados[k] / tam[k] - 1.0) <= 0.05 and abs(p[k] - centro[k]) <= 0.05 * tam[k] for k in range(3)):
+            if abs(n - vertices) <= 0.1 * vertices:  # encima, en su sitio
+                salida.append(nombre)
+            continue
+        if n < 0.5 * vertices or not all(0.7 <= lados[k] / tam[k] <= 1.45 for k in range(3)):
+            continue
+        if _dentro(p, caja):  # el pelo, un gorro: van sobre la cabeza
+            continue
+        dentro = {o: cc for o, cc in cajas.items() if o != nombre and o not in ojos and _dentro(_centro_caja(cc), c)}
+        if ojos_sueltos(c, dentro):
+            salida.append(nombre)
+    return salida
+
+
+# --- cabeza unida al cuerpo ------------------------------------------------------------------------
+
+# por debajo de la cabeza, algo más ancho que ella tanto (hombros, brazos): es un cuerpo
+ANCHO_CUERPO = 1.25
+
+
+def parece_cuerpo(puntos, rodajas=40):
+    """¿Es una cabeza unida a un cuerpo? Se corta en rodajas a lo alto: la cabeza es lo más ancho del tercio de arriba;
+    por debajo de su parte más estrecha (el cuello) hay algo ``ANCHO_CUERPO`` veces más ancho que ella (hombros,
+    torso, brazos). Una cabeza con cuello, aunque sea largo, no lo tiene."""
+    if len(puntos) < 10:
+        return False
+    ys = [p[1] for p in puntos]
+    y0, y1 = min(ys), max(ys)
+    paso = max((y1 - y0) / rodajas, 1e-9)
+    minimo, maximo = [None] * rodajas, [None] * rodajas
+    for x, y, _ in puntos:
+        k = min(int((y - y0) / paso), rodajas - 1)
+        if minimo[k] is None or x < minimo[k]:
+            minimo[k] = x
+        if maximo[k] is None or x > maximo[k]:
+            maximo[k] = x
+    anchos = [(maximo[k] - minimo[k]) if minimo[k] is not None else None for k in range(rodajas)]
+    arriba = [a for a in anchos[2 * rodajas // 3:] if a is not None]
+    if not arriba:
+        return False
+    cabeza = max(arriba)
+    # el cuello: la rodaja más estrecha por debajo de la parte más ancha de la cabeza
+    k_cabeza = max(range(2 * rodajas // 3, rodajas), key=lambda k: anchos[k] if anchos[k] is not None else -1.0)
+    debajo = [k for k in range(k_cabeza) if anchos[k] is not None]
+    if not debajo:
+        return False
+    k_cuello = min(debajo, key=lambda k: anchos[k])
+    resto = [anchos[k] for k in range(k_cuello) if anchos[k] is not None]
+    return bool(resto) and max(resto) > ANCHO_CUERPO * cabeza
+
+
 def transformacion_centrar(plano, centro):
     """La transformación rígida que deja ``plano`` (``(normal, d)``, normal hacia +X) en X = 0: el giro más pequeño
     que lleva la normal a X, alrededor del punto del plano más cercano a ``centro`` (la cabeza se endereza donde está),
