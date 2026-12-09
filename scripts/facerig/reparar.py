@@ -1226,14 +1226,24 @@ def otras_cabezas(caja, vertices, mallas, ojos=()):
 
 # --- cabeza unida al cuerpo ------------------------------------------------------------------------
 
-# por debajo de la cabeza, algo más ancho que ella tanto (hombros, brazos): es un cuerpo
+# por debajo del cuello, algo más ancho que la cabeza tanto (hombros, brazos) y más alto que tanto lo que queda por
+# encima del cuello: es un cuerpo. En las cabezas de prueba, lo de debajo del cuello mide como mucho 1,5 veces el
+# ancho de la cabeza (los hombros de CABEZA_3D_C) y 0,45 veces su alto (el pecho de CHICO_REALISTA); con un busto de
+# hasta media altura de cabeza por debajo de la barbilla, 1,15 veces; con un torso, 3,8 veces o más
 ANCHO_CUERPO = 1.25
+ALTO_CUERPO = 1.5
+# la cabeza acaba (empieza el cuello) donde se estrecha por debajo de tanto su parte más ancha, y el cuello donde,
+# más abajo, vuelve a ensancharse tanto
+CUELLO = 0.8
+ENSANCHA = 1.15
 
 
-def parece_cuerpo(puntos, rodajas=40):
-    """¿Es una cabeza unida a un cuerpo? Se corta en rodajas a lo alto: la cabeza es lo más ancho del tercio de arriba;
-    por debajo de su parte más estrecha (el cuello) hay algo ``ANCHO_CUERPO`` veces más ancho que ella (hombros,
-    torso, brazos). Una cabeza con cuello, aunque sea largo, no lo tiene."""
+def parece_cuerpo(puntos, rodajas=120):
+    """¿Es una cabeza unida a un cuerpo? Se corta en rodajas a lo alto y se baja desde arriba: la cabeza crece hasta su
+    parte más ancha, se estrecha (``CUELLO``) y el cuello es lo más estrecho antes de que vuelva a ensancharse
+    (``ENSANCHA``). Es un cuerpo si lo que queda por debajo del cuello es más ancho que la cabeza ``ANCHO_CUERPO``
+    veces (hombros, brazos) y más alto que ``ALTO_CUERPO`` veces lo que queda por encima. Una cabeza con cuello,
+    aunque sea largo, o un busto con los hombros, no lo es."""
     if len(puntos) < 10:
         return False
     ys = [p[1] for p in puntos]
@@ -1246,19 +1256,33 @@ def parece_cuerpo(puntos, rodajas=40):
             minimo[k] = x
         if maximo[k] is None or x > maximo[k]:
             maximo[k] = x
-    anchos = [(maximo[k] - minimo[k]) if minimo[k] is not None else None for k in range(rodajas)]
-    arriba = [a for a in anchos[2 * rodajas // 3:] if a is not None]
-    if not arriba:
+    brutos = [(maximo[k] - minimo[k]) if minimo[k] is not None else None for k in range(rodajas)]
+    # en una rodaja más fina que lo que hay entre vértices puede no caer el de más fuera: lo más ancho de las de
+    # alrededor, hasta esa distancia
+    s = max(1, int(math.ceil(2.0 * espaciado(puntos, muestra=100) / paso)))
+    anchos = []
+    for k in range(rodajas):
+        cerca = [a for a in brutos[max(0, k - s):k + s + 1] if a is not None]
+        anchos.append(max(cerca) if cerca else None)
+    cabeza, cuello = 0.0, None
+    for k in range(rodajas - 1, -1, -1):  # de arriba abajo
+        a = anchos[k]
+        if a is None:
+            continue
+        if cuello is None:
+            if a > cabeza:
+                cabeza = a
+            elif a < CUELLO * cabeza:
+                cuello = k
+        elif a < anchos[cuello]:
+            cuello = k
+        elif a > ENSANCHA * anchos[cuello]:
+            break
+    if cuello is None:
         return False
-    cabeza = max(arriba)
-    # el cuello: la rodaja más estrecha por debajo de la parte más ancha de la cabeza
-    k_cabeza = max(range(2 * rodajas // 3, rodajas), key=lambda k: anchos[k] if anchos[k] is not None else -1.0)
-    debajo = [k for k in range(k_cabeza) if anchos[k] is not None]
-    if not debajo:
-        return False
-    k_cuello = min(debajo, key=lambda k: anchos[k])
-    resto = [anchos[k] for k in range(k_cuello) if anchos[k] is not None]
-    return bool(resto) and max(resto) > ANCHO_CUERPO * cabeza
+    debajo = [a for a in anchos[:cuello] if a is not None]
+    alto_debajo, alto_encima = cuello * paso, y1 - y0 - cuello * paso
+    return bool(debajo) and max(debajo) > ANCHO_CUERPO * cabeza and alto_debajo > ALTO_CUERPO * alto_encima
 
 
 def transformacion_centrar(plano, centro):
