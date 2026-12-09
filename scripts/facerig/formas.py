@@ -914,8 +914,15 @@ def _mandibula_movida(puntos, pos, med, salida, zonas=None, dientes=None, tx=0.0
     for i, d in junta.items():
         p = reposo[i]
         reposo[i] = (p[0] + d[0], p[1] + d[1], p[2] + d[2])
-    indices = [i for i, p in enumerate(reposo)
-               if p[2] > z_boca - 0.6 * D and abs(p[1] - y_boca) < 0.7 * D and abs(p[0]) < 1.8 * cx]
+    # los vértices de cerca de la boca: la caja llega hasta donde llega cada caída alrededor de las comisuras (lo
+    # que arrastra una, lo que ancla la otra y lo que se reparte desde los labios); si no, en las bocas estrechas
+    # (media boca de menos de 0,56 D) la forma se cortaba de golpe en el borde de la caja, en la mejilla
+    alcance = max(RADIO_ARRASTRE, RADIO_ANCLA, REPARTO_DIENTES, REPARTO_LABIOS) * D
+    comisuras = [pos[nombres.con_lado(lado, "comisura")] for lado in nombres.LADOS]
+    x_max = max([1.8 * cx] + [abs(c[0]) + alcance for c in comisuras])
+    y_max = max([0.7 * D] + [abs(c[1] - y_boca) + alcance for c in comisuras])
+    z_min = min([z_boca - 0.6 * D] + [c[2] - alcance for c in comisuras])
+    indices = [i for i, p in enumerate(reposo) if p[2] > z_min and abs(p[1] - y_boca) < y_max and abs(p[0]) < x_max]
     sigue = _sigue_mandibula(puntos, indices, pos, med, zonas.mandibula if zonas is not None else None, lados)
     w = {i: min(max(sigue[i], 0.0), 1.0) for i in indices}
     # la mandíbula: giro alrededor del eje vertical por su pivote y hacia atrás

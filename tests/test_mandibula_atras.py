@@ -296,6 +296,49 @@ class Lado(unittest.TestCase):
             self.assertAlmostEqual(d[2], e[2], places=6)
 
 
+class Estrecha(unittest.TestCase):
+    """Con la boca estrecha, lo que arrastra la comisura hacia la que va la mandíbula y lo que ancla la otra llegan
+    hasta su radio entero: la forma no se corta de golpe en el borde de la zona de alrededor de la boca (en la
+    mejilla quedaba un escalón)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.pts = sintetica.puntos(96, 128)
+        pos = dict(sintetica.guias())
+        for lado, s in (("L", 1.0), ("R", -1.0)):  # media boca de 0,24 D (la de la cabeza de prueba, 0,48 D)
+            pos[lado + "_comisura"] = sintetica.sobre(1.2 * s, 8.5)
+        cls.pos = pos
+        cls.med = dict(plantillas.medidas(pos))
+        cls.D = cls.med["D"]
+        ind, ds = formas.generar("mandibula_lado_corr_L", cls.pts, pos, None, cls.med)
+        cls.forma = dict(zip(ind, ds))
+        cls.w = formas._sigue_mandibula(cls.pts, range(len(cls.pts)), pos, cls.med)
+
+    def _dentro(self, centro, radio, hasta=0.9):
+        r2 = (radio * self.D) ** 2
+        for i, p in enumerate(self.pts):
+            if sum((p[k] - centro[k]) ** 2 for k in range(3)) < hasta * r2:
+                yield i, p
+
+    def test_la_comisura_de_ese_lado_arrastra_hasta_su_radio(self):
+        c = self.pos["L_comisura"]
+        lejos = [i for i, p in self._dentro(c, formas.RADIO_ARRASTRE)
+                 if self.w[i] < 1e-3 and abs(p[0]) > 1.8 * c[0]]
+        self.assertGreater(len(lejos), 5)  # la prueba tiene sentido: hay mejilla más allá de la caja de antes
+        for i in lejos:
+            self.assertTrue(i in self.forma, "vértice {} sin arrastrar".format(i))
+            self.assertGreater(self.forma[i][0], 0.0)  # hacia donde va la mandíbula
+
+    def test_la_otra_ancla_hasta_su_radio(self):
+        c = self.pos["R_comisura"]
+        lejos = [i for i, p in self._dentro(c, formas.RADIO_ANCLA)
+                 if self.w[i] > 0.05 and abs(p[0]) > 1.8 * abs(c[0])]
+        self.assertTrue(lejos)
+        for i in lejos:
+            self.assertTrue(i in self.forma, "vértice {} sin anclar".format(i))
+            self.assertLess(self.forma[i][0], 0.0)  # deshace parte de lo que la mandíbula la lleva
+
+
 class Conductores(unittest.TestCase):
 
     def test_canales_de_la_mandibula(self):
