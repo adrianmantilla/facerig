@@ -659,13 +659,25 @@ class LoQueSaleDeLosPesos(unittest.TestCase):
                                        ("pone", "frn_pelo_skin.bindPreMatrix[2]", [2.0] * 16, "matrix")])
 
     def test_espejar_rehace(self):
+        # por las parejas de espejo de la malla en reposo (con todas exactas, sin copySkinWeights) y desde R: el
+        # vértice de la izquierda toma los de su pareja con las influencias cambiadas de lado
         ll = _Llamadas()
+        puntos = [(1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
+        tabla = {"C_cabeza_jnt": [0.2, 0.6, 1.0], "L_parpado_sup_jnt": [0.8, 0.0, 0.0],
+                 "R_parpado_sup_jnt": [0.0, 0.4, 0.0]}
         with mock.patch.object(api.cmds, "objExists", lambda n: True, create=True), \
-                mock.patch.object(api.cmds, "copySkinWeights", ll("espejo"), create=True), \
+                mock.patch.object(api.cmds, "copySkinWeights", ll("copySkinWeights"), create=True), \
+                mock.patch.object(api.Controlador, "_cabeza", lambda self: "cab"), \
+                mock.patch.object(api.Controlador, "_boca_comprobada", lambda self: None), \
+                mock.patch.object(api.rig_maya, "leer_pesos", lambda skin, malla: tabla), \
+                mock.patch.object(api.malla_maya, "puntos_base", lambda m: puntos), \
+                mock.patch.object(api.rig_maya, "poner_pesos", ll("poner")), \
                 mock.patch.object(api.Controlador, "_rehacer_de_los_pesos", ll("rehacer")):
-            self.c.espejar_pesos("R")
-        self.assertEqual(ll.nombres(), ["espejo", "rehacer"])
-        self.assertTrue(ll.lista[0][2]["mirrorInverse"])
+            r = self.c.espejar_pesos("R")
+        self.assertEqual(ll.nombres(), ["poner", "rehacer"])
+        self.assertEqual(ll.lista[0][1][2], {"C_cabeza_jnt": [0.6, 0.6, 1.0], "L_parpado_sup_jnt": [0.4, 0.0, 0.0],
+                                            "R_parpado_sup_jnt": [0.0, 0.4, 0.0]})
+        self.assertEqual(r, {"vertices": 1, "sin_pareja": 0, "boca": [None, None], "boca_peor": False})
 
     def test_rehacer_con_las_guias_del_rig(self):
         ll = _Llamadas()

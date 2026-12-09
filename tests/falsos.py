@@ -219,6 +219,7 @@ class ControladorFalso(object):
 
     def espejar_pesos(self, desde="L"):
         self._apuntar("espejo_pesos", desde)
+        return getattr(self, "espejo", {"vertices": 12, "sin_pareja": 0, "boca": [2.0, 2.0], "boca_peor": False})
 
     def restablecer_pesos(self):
         self._apuntar("pesos_iniciales")

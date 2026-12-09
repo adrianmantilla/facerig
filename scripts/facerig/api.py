@@ -12,8 +12,8 @@ import os
 from maya import cmds, mel
 
 from facerig import (animacion_maya, autocomprobar, comprobaciones, controles, deshacer_maya, deteccion, deteccion_maya,
-                     escena, espacio_maya, formas, formas_maya, guias_maya, malla_maya, nombres, pesos, plantillas,
-                     poses, reparar_maya, rig_maya)
+                     escena, espacio_maya, espejo, formas, formas_maya, guias_maya, malla_maya, nombres, pesos,
+                     pesos_pintados, plantillas, poses, reparar_maya, rig_maya)
 from facerig.errores import ErrorFaceRig
 from facerig.i18n import t
 
@@ -34,6 +34,17 @@ def _sin_arreglos_con_rig(resultados):
     """Los resultados de ``revisar`` con el rig hecho: sin los arreglos que cambian la malla (no se pueden hacer con el
     rig: ``error_arreglar_con_rig``), salvo las UV."""
     return [r if r.arreglo in (None, "uv") else r._replace(arreglo=None) for r in resultados]
+
+
+def _boca_peor(antes, despues):
+    """¿Ha empeorado la boca entre dos comprobaciones del rig (``comprobaciones.Resultado`` de ``rig_boca``, o None)?
+    De bien a aviso, o el labio de arriba baja un 1 % de D más, o el de abajo sigue un 5 % menos a la mandíbula."""
+    if antes is None or despues is None:
+        return False
+    if antes.estado == comprobaciones.BIEN and despues.estado != comprobaciones.BIEN:
+        return True
+    a, d = antes.valores, despues.valores
+    return d.get("baja", 0.0) - a.get("baja", 0.0) > 1.0 or a.get("sigue", 0) - d.get("sigue", 0) > 5
 
 
 def _modulo_de_plantilla(datos):
@@ -1024,15 +1035,62 @@ class Controlador(object):
         return rig_maya.rehacer_de_los_pesos(cabeza, rig_maya.mapa_cabeza(datos["mallas"], cabeza),
                                              self._guias_del_rig(datos, False))
 
+    def _boca_comprobada(self):
+        """El resultado de la boca (``rig_boca``) de una comprobación del rig sin corregir nada, o None."""
+        try:
+            res = self.comprobar_rig(corregir=False)
+        except Exception:  # noqa: BLE001 - sin medir, no se compara
+            return None
+        return next((r for r in res if r.clave.startswith("rig_boca")), None)
+
+    def _pesos_mas_cercanos(self, cabeza, desde):
+        """Los pesos del espejo de Maya (``copySkinWeights``: el punto más cercano) con las formas apagadas: sobre la
+        malla en reposo, sin los labios juntos de cerrar_labios. Deja el skin con ellos; las formas, como estaban."""
+        envolvente = nombres.BLENDSHAPE + ".envelope"
+        antes = cmds.getAttr(envolvente) if cmds.objExists(nombres.BLENDSHAPE) else None
+        try:
+            if antes is not None:
+                cmds.setAttr(envolvente, 0.0)
+            cmds.copySkinWeights(sourceSkin=nombres.SKIN, destinationSkin=nombres.SKIN, mirrorMode="YZ",
+                                 mirrorInverse=(desde == "R"), surfaceAssociation="closestPoint",
+                                 influenceAssociation=["label", "closestJoint"], normalize=True)
+            return rig_maya.leer_pesos(nombres.SKIN, cabeza)
+        finally:
+            if antes is not None:
+                cmds.setAttr(envolvente, antes)
+
     @_un_paso
     def espejar_pesos(self, desde="L"):
-        """Copia los pesos de un lado al otro y rehace lo que sale de ellos (``_rehacer_de_los_pesos``)."""
+        """Copia los pesos de un lado al otro y rehace lo que sale de ellos (``_rehacer_de_los_pesos``). Vértice a
+        vértice, por las parejas de espejo de la cabeza en reposo (``pesos_pintados.espejar``, como el espejo de las
+        formas): con el rig hecho los labios están juntos en reposo, y buscar el punto más cercano en la cara deformada
+        daba a una comisura los pesos del labio contrario. Los vértices sin pareja exacta toman los del punto más
+        cercano en la malla en reposo (``_pesos_mas_cercanos``). Comprueba la boca antes y después (sin corregir nada).
+        Un solo paso de deshacer. Devuelve ``{"vertices": cuántos cambian, "sin_pareja": cuántos no tienen pareja
+        exacta, "boca": [antes, después] (``baja`` de la boca, o None), "boca_peor": si ha empeorado
+        (``_boca_peor``)}``."""
         if not cmds.objExists(nombres.SKIN):
             raise ErrorFaceRig("error_sin_rig")
-        cmds.copySkinWeights(sourceSkin=nombres.SKIN, destinationSkin=nombres.SKIN, mirrorMode="YZ",
-                             mirrorInverse=(desde == "R"), surfaceAssociation="closestPoint",
-                             influenceAssociation=["label", "closestJoint"], normalize=True)
+        cabeza = self._cabeza()
+        antes = self._boca_comprobada()
+        tabla = rig_maya.leer_pesos(nombres.SKIN, cabeza)
+        puntos = malla_maya.puntos_base(cabeza)
+        parejas, _ = espejo.mapa(puntos)
+        tolerancia = max(max(abs(p[0]) for p in puntos), 1e-6) * 2e-3  # la de espejo.mapa
+        exactas = pesos_pintados.parejas_exactas(puntos, parejas, tolerancia)
+        lado = (lambda x: x < -tolerancia) if desde == "L" else (lambda x: x > tolerancia)
+        cercanos = None
+        if any(lado(p[0]) and not ok for p, ok in zip(puntos, exactas)):
+            cercanos = self._pesos_mas_cercanos(cabeza, desde)
+        nueva, cambiados, sin_pareja = pesos_pintados.espejar(tabla, puntos, parejas, exactas, nombres.espejo, desde,
+                                                              tolerancia, cercanos)
+        rig_maya.poner_pesos(nombres.SKIN, cabeza, nueva)
         self._rehacer_de_los_pesos()
+        despues = self._boca_comprobada()
+        return {"vertices": len(cambiados), "sin_pareja": len(sin_pareja),
+                "boca": [round(r.valores["baja"], 1) if r and r.valores.get("baja") is not None else None
+                         for r in (antes, despues)],
+                "boca_peor": _boca_peor(antes, despues)}
 
     @_un_paso
     def restablecer_pesos(self):

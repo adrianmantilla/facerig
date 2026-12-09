@@ -1377,9 +1377,17 @@ class PanelFaceRig(QtWidgets.QWidget):
             self.combo_influencia.setCurrentIndex(i)
 
     def _espejo_pesos(self):
-        self.hacer(self.c.espejar_pesos, "L")
-        if not self.fallo:
-            self.avisar(t("pesos_espejados"))
+        r = self.hacer(self.c.espejar_pesos, "L")
+        if self.fallo:
+            return
+        r = r or {}
+        if r.get("boca_peor"):  # lo comprueba el controlador antes y después: que no pase sin decirlo
+            antes, despues = (r.get("boca") or [None, None])[:2]
+            self.avisar(t("pesos_espejados_boca_peor", antes=antes if antes is not None else "-",
+                          despues=despues if despues is not None else "-"), "aviso")
+        else:
+            self.avisar(t("pesos_espejados", n=r.get("vertices", 0)))
+        self._refrescar_ajustar()
 
     def _restablecer_pesos(self):
         if self._pregunta("restablecer_pesos", "restablecer_pesos_seguro"):

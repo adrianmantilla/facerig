@@ -5,6 +5,8 @@
 * Mensajes de Restablecer forma y Quitar animación.
 * Ctrl+Z: un paso por acción, los pesos escritos por OpenMaya se deshacen y las poses de medir no se graban.
 * Escenas de antes: los ids de las piezas se apuntan al abrirlas; la cabeza que falta, por su nombre.
+* Espejo de pesos por las parejas de espejo de la cabeza en reposo (no por el punto más cercano en la cara
+  deformada, con los labios juntos), y aviso si la boca empeora.
 
 Sin Maya: lo de Maya hecho a mano.
 """
@@ -20,7 +22,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6 import QtWidgets  # noqa: E402
 
-from facerig import api, comprobaciones, deshacer_maya, rig_maya  # noqa: E402
+from facerig import api, comprobaciones, deshacer_maya, nombres, pesos_pintados, rig_maya  # noqa: E402
 from facerig.ajustes import Ajustes  # noqa: E402
 from facerig.errores import ErrorFaceRig  # noqa: E402
 from facerig.i18n import t  # noqa: E402
@@ -362,6 +364,165 @@ class CabezaQueFalta(unittest.TestCase):
                 self.assertEqual(self.c.al_abrir(), esperado)
             self.assertEqual(len(llamadas), 1 if hay else 0)
             self.assertFalse(estado["modificada"])  # apuntar los ids no da la escena por cambiada
+
+
+# --- A · espejo de pesos por parejas ----------------------------------------------------------------------------
+
+
+class EspejoPorParejas(unittest.TestCase):
+    """``pesos_pintados.espejar``: cada vértice del otro lado toma los de su pareja con las influencias cambiadas de
+    lado; los del centro y los del lado de partida no cambian."""
+
+    PUNTOS = [(1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (2.0, 0.5, 0.0), (-2.0, 0.5, 0.01)]
+
+    def test_parejas_exactas(self):
+        parejas = [1, 0, 2, 4, 3]
+        self.assertEqual(pesos_pintados.parejas_exactas(self.PUNTOS, parejas, 0.001), [True, True, True, False, False])
+        self.assertEqual(pesos_pintados.parejas_exactas(self.PUNTOS, parejas, 0.1), [True] * 5)
+        self.assertEqual(pesos_pintados.parejas_exactas(self.PUNTOS[:1], [-1], 0.1), [False])
+
+    def test_de_izquierda_a_derecha(self):
+        tabla = {"C_cabeza_jnt": [0.1, 0.9, 1.0, 0.3, 1.0], "L_retoque_comisura_jnt": [0.9, 0.0, 0.0, 0.7, 0.0],
+                 "R_retoque_comisura_jnt": [0.0, 0.1, 0.0, 0.0, 0.0]}
+        parejas = [1, 0, 2, 4, 3]
+        exactas = [True, True, True, True, True]
+        nueva, cambiados, sin_pareja = pesos_pintados.espejar(tabla, self.PUNTOS, parejas, exactas, nombres.espejo,
+                                                              "L", 0.001)
+        # los de -X toman los de su pareja de +X: la comisura L pasa a la R
+        self.assertEqual([round(x, 6) for x in nueva["C_cabeza_jnt"]], [0.1, 0.1, 1.0, 0.3, 0.3])
+        self.assertEqual([round(x, 6) for x in nueva["R_retoque_comisura_jnt"]], [0.0, 0.9, 0.0, 0.0, 0.7])
+        self.assertEqual([round(x, 6) for x in nueva["L_retoque_comisura_jnt"]], [0.9, 0.0, 0.0, 0.7, 0.0])
+        self.assertEqual((cambiados, sin_pareja), ([1, 4], []))
+        self.assertEqual(tabla["C_cabeza_jnt"][1], 0.9)  # no cambia la de entrada
+        # desde R, al revés
+        nueva, cambiados, _ = pesos_pintados.espejar(tabla, self.PUNTOS, parejas, exactas, nombres.espejo, "R", 0.001)
+        self.assertEqual([round(x, 6) for x in nueva["L_retoque_comisura_jnt"]], [0.1, 0.0, 0.0, 0.0, 0.0])
+        self.assertEqual(cambiados, [0, 3])
+
+    def test_sin_pareja_exacta_toma_los_cercanos(self):
+        tabla = {"C_cabeza_jnt": [0.2, 1.0, 1.0, 0.5, 1.0], "L_ojo_jnt": [0.8, 0.0, 0.0, 0.5, 0.0],
+                 "R_ojo_jnt": [0.0, 0.0, 0.0, 0.0, 0.0]}
+        cercanos = {"C_cabeza_jnt": [0.2, 0.25, 1.0, 0.5, 0.6], "L_ojo_jnt": [0.8, 0.0, 0.0, 0.5, 0.0],
+                    "R_ojo_jnt": [0.0, 0.75, 0.0, 0.0, 0.4]}
+        exactas = [True, True, True, False, False]
+        nueva, cambiados, sin_pareja = pesos_pintados.espejar(tabla, self.PUNTOS, [1, 0, 2, 4, 3], exactas,
+                                                              nombres.espejo, "L", 0.001, cercanos)
+        self.assertEqual(sin_pareja, [4])
+        self.assertEqual([round(nueva[k][4], 6) for k in ("C_cabeza_jnt", "R_ojo_jnt")], [0.6, 0.4])
+        self.assertEqual([round(nueva[k][1], 6) for k in ("C_cabeza_jnt", "R_ojo_jnt")], [0.2, 0.8])
+        self.assertEqual(cambiados, [1, 4])
+        # sin la tabla de los cercanos, la pareja aproximada
+        nueva, _, _ = pesos_pintados.espejar(tabla, self.PUNTOS, [1, 0, 2, 4, 3], exactas, nombres.espejo, "L", 0.001)
+        self.assertEqual([round(nueva[k][4], 6) for k in ("C_cabeza_jnt", "R_ojo_jnt")], [0.5, 0.5])
+
+    def test_influencia_sin_espejo_y_suma_uno(self):
+        # la del otro lado no está en el skin: lo suyo se reparte entre las demás
+        tabla = {"C_cabeza_jnt": [0.4, 1.0], "L_oreja1_jnt": [0.6, 0.0]}
+        nueva, _, _ = pesos_pintados.espejar(tabla, [(1.0, 0.0, 0.0), (-1.0, 0.0, 0.0)], [1, 0], [True, True],
+                                             nombres.espejo, "L", 0.001)
+        self.assertEqual(nueva, {"C_cabeza_jnt": [0.4, 1.0], "L_oreja1_jnt": [0.6, 0.0]})
+        tabla = {"C_cabeza_jnt": [0.4, 0.7], "L_oreja1_jnt": [0.5, 0.0], "R_oreja1_jnt": [0.1, 0.3]}
+        nueva, _, _ = pesos_pintados.espejar(tabla, [(1.0, 0.0, 0.0), (-1.0, 0.0, 0.0)], [1, 0], [True, True],
+                                             nombres.espejo, "L", 0.001)
+        self.assertAlmostEqual(sum(col[1] for col in nueva.values()), 1.0)
+        self.assertEqual([round(nueva[k][1], 6) for k in ("C_cabeza_jnt", "L_oreja1_jnt", "R_oreja1_jnt")],
+                         [0.4, 0.1, 0.5])
+
+
+class EspejarPesos(unittest.TestCase):
+    """``api.espejar_pesos``: por parejas sobre la malla en reposo; los que no tienen pareja exacta, por el punto más
+    cercano con las formas apagadas (y la envolvente vuelve aunque falle); comprueba la boca antes y después."""
+
+    def setUp(self):
+        self.c, carpeta = _controlador()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+
+    def _espejar(self, puntos, tabla, bocas=(None, None), copiar=None, copiados=None):
+        """``copiados``: los pesos que deja copySkinWeights (los del punto más cercano)."""
+        ll = _Llamadas()
+        atributos = {nombres.BLENDSHAPE + ".envelope": 1.0}
+        bocas = list(bocas)
+        skin = {"pesos": tabla}
+
+        def set_attr(plug, valor):
+            ll.lista.append(("envolvente", (valor,), {}))
+            atributos[plug] = valor
+
+        def copiar_(**kwargs):
+            ll.lista.append(("copySkinWeights", (atributos[nombres.BLENDSHAPE + ".envelope"],), kwargs))
+            if copiar:
+                raise copiar
+            skin["pesos"] = copiados or tabla
+
+        with mock.patch.object(api.cmds, "objExists", lambda n: True, create=True), \
+                mock.patch.object(api.cmds, "getAttr", lambda plug: atributos[plug], create=True), \
+                mock.patch.object(api.cmds, "setAttr", set_attr, create=True), \
+                mock.patch.object(api.cmds, "copySkinWeights", copiar_, create=True), \
+                mock.patch.object(api.Controlador, "_cabeza", lambda self: "cab"), \
+                mock.patch.object(api.Controlador, "_boca_comprobada", lambda self: bocas.pop(0)), \
+                mock.patch.object(api.rig_maya, "leer_pesos", lambda skin_, malla: skin["pesos"]), \
+                mock.patch.object(api.malla_maya, "puntos_base", lambda m: puntos), \
+                mock.patch.object(api.rig_maya, "poner_pesos", ll("poner")), \
+                mock.patch.object(api.Controlador, "_rehacer_de_los_pesos", ll("rehacer")):
+            try:
+                r = self.c.espejar_pesos("L")
+            except Exception as error:  # noqa: BLE001
+                r = error
+        return r, ll, atributos
+
+    def test_sin_pareja_por_el_mas_cercano_en_reposo(self):
+        puntos = [(1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (-2.0, 0.3, 0.0)]
+        tabla = {"C_cabeza_jnt": [0.5, 1.0, 0.2, 1.0], "L_x_jnt": [0.5, 0.0, 0.8, 0.0], "R_x_jnt": [0.0] * 4}
+        copiados = {"C_cabeza_jnt": [0.5, 0.5, 0.2, 0.3], "L_x_jnt": [0.5, 0.0, 0.8, 0.0],
+                    "R_x_jnt": [0.0, 0.5, 0.0, 0.7]}
+        r, ll, atributos = self._espejar(puntos, tabla, copiados=copiados)
+        # el vértice 3 no tiene pareja exacta: copySkinWeights con las formas apagadas, y las formas vuelven
+        self.assertEqual(ll.nombres(), ["envolvente", "copySkinWeights", "envolvente", "poner", "rehacer"])
+        self.assertEqual(ll.lista[1][1], (0.0,))
+        self.assertEqual(ll.lista[1][2]["surfaceAssociation"], "closestPoint")
+        self.assertEqual(atributos[nombres.BLENDSHAPE + ".envelope"], 1.0)
+        self.assertEqual((r["vertices"], r["sin_pareja"]), (2, 1))
+        nueva = ll.lista[3][1][2]  # el 1, por su pareja; el 3, el más cercano en reposo
+        self.assertEqual([round(nueva["R_x_jnt"][i], 6) for i in (1, 3)], [0.5, 0.7])
+        # si copySkinWeights falla, la envolvente vuelve igual y no se escribe nada
+        r, ll, atributos = self._espejar(puntos, tabla, copiar=RuntimeError("no"))
+        self.assertIsInstance(r, RuntimeError)
+        self.assertEqual(atributos[nombres.BLENDSHAPE + ".envelope"], 1.0)
+        self.assertNotIn("poner", ll.nombres())
+
+    def test_avisa_si_la_boca_empeora(self):
+        puntos = [(1.0, 0.0, 0.0), (-1.0, 0.0, 0.0)]
+        tabla = {"C_cabeza_jnt": [0.5, 1.0], "L_x_jnt": [0.5, 0.0], "R_x_jnt": [0.0, 0.0]}
+        bien = comprobaciones.Resultado("rig_boca", "bien", {"baja": 2.4, "sigue": 97, "n": 4}, None)
+        aviso = comprobaciones.Resultado("rig_boca", "aviso", {"baja": 14.2, "sigue": 97, "n": 4}, None)
+        r, ll, _ = self._espejar(puntos, tabla, bocas=(bien, aviso))
+        self.assertEqual(ll.nombres(), ["poner", "rehacer"])  # todas con pareja exacta: sin copySkinWeights
+        self.assertEqual((r["boca"], r["boca_peor"]), ([2.4, 14.2], True))
+        r, _, _ = self._espejar(puntos, tabla, bocas=(bien, bien))
+        self.assertFalse(r["boca_peor"])
+
+    def test_boca_peor(self):
+        r = comprobaciones.Resultado
+        self.assertFalse(api._boca_peor(None, r("rig_boca", "aviso", {}, None)))
+        self.assertTrue(api._boca_peor(r("rig_boca", "bien", {"baja": 1.0}, None), r("rig_boca", "aviso", {}, None)))
+        self.assertTrue(api._boca_peor(r("rig_boca", "aviso", {"baja": 5.0}, None),
+                                       r("rig_boca", "aviso", {"baja": 6.5}, None)))
+        self.assertTrue(api._boca_peor(r("rig_boca", "aviso", {"sigue": 90}, None),
+                                       r("rig_boca", "aviso", {"sigue": 80}, None)))
+        self.assertFalse(api._boca_peor(r("rig_boca", "bien", {"baja": 1.0, "sigue": 97}, None),
+                                        r("rig_boca", "bien", {"baja": 1.5, "sigue": 95}, None)))
+
+
+class PanelEspejo(_PanelBase, unittest.TestCase):
+    """Espejo de pesos: dice cuántos vértices cambian y avisa si la boca empeora."""
+
+    def test_mensajes_espejo(self):
+        self.c.construir()
+        self.p._espejo_pesos()
+        self.assertEqual(self.p.mensaje.text(), t("pesos_espejados", n=12))
+        self.c.espejo = {"vertices": 30, "sin_pareja": 0, "boca": [2.4, 14.2], "boca_peor": True}
+        self.p._espejo_pesos()
+        self.assertEqual(self.p.mensaje.text(), t("pesos_espejados_boca_peor", antes=2.4, despues=14.2))
 
 
 if __name__ == "__main__":
