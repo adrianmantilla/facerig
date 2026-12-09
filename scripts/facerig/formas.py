@@ -69,6 +69,8 @@ FORMAS = (
     Forma("ceja_ext_bajar", True, "cejas", "cejas", (C("ceja_ext", (0.28, 0.25, 0.30), (0.0, -0.07, 0.0)),)),
     Forma("ceja_juntar", True, "cejas", "cejas", (C("ceja_int", (0.35, 0.25, 0.30), (-0.07, -0.02, 0.01)),)),
     # boca (centro)
+    # fruncir: las comisuras entran encogiendo la boca hacia su eje (si entraran cada una con su elipse, en las
+    # bocas estrechas los puntos del centro pasarían al otro lado y el labio se doblaría)
     Forma("fruncir_O", False, "boca", "boca", (
         C("C:boca", (0.40, 0.35, 0.40), encoger=0.12),
         C("comisura", (0.40, 0.35, 0.40), (0.0, 0.0, 0.04)),
@@ -270,6 +272,62 @@ def _encoger(comp, puntos, pos, med, salida):
         d[0] -= k * math.copysign(min(abs(x), media), x) * (1.0 - q) ** 2
 
 
+# las formas que empujan por la normal usan la media de las normales hasta este radio (en D): en un pliegue
+# cóncavo (el nasolabial) las normales de cada lado se cruzan y, sin promediar, la piel se mete en el pliegue
+RADIO_NORMALES = 0.1
+
+
+def _normales_suaves(puntos, normales, indices, radio, hacia=None):
+    """``{i: vector}`` de los vértices ``indices``: la media de las normales de alrededor (hasta ``radio``, con
+    caída suave). Con ``hacia`` (la dirección hacia fuera de la zona), las que miran hacia dentro (el interior
+    de la boca o de la nariz) cuentan menos. Las dos paredes de un pliegue cuentan igual, así que la media sale
+    hacia fuera. No se normaliza: donde las normales se anulan (dentro de un agujero) el empuje se acorta en vez
+    de saltar de una dirección a otra entre vecinos."""
+    if not indices:
+        return {}
+    caja = [min(puntos[i][k] for i in indices) - radio for k in range(3)]
+    caja += [max(puntos[i][k] for i in indices) + radio for k in range(3)]
+    rejilla = {}
+    for j, q in enumerate(puntos):
+        if all(caja[k] <= q[k] <= caja[k + 3] for k in range(3)):
+            clave = (int(math.floor(q[0] / radio)), int(math.floor(q[1] / radio)), int(math.floor(q[2] / radio)))
+            rejilla.setdefault(clave, []).append(j)
+    r2max = radio * radio
+    salida = {}
+    for i in indices:
+        p, n = puntos[i], normales[i]
+        cx, cy, cz = (int(math.floor(p[k] / radio)) for k in range(3))
+        sx = sy = sz = total = 0.0
+        for a in (cx - 1, cx, cx + 1):
+            for b in (cy - 1, cy, cy + 1):
+                for c in (cz - 1, cz, cz + 1):
+                    for j in rejilla.get((a, b, c), ()):
+                        q = puntos[j]
+                        r2 = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2
+                        if r2 >= r2max:
+                            continue
+                        m = normales[j]
+                        w = (1.0 - r2 / r2max) ** 2
+                        if hacia is not None:
+                            w *= (1.0 + m[0] * hacia[0] + m[1] * hacia[1] + m[2] * hacia[2]) / 2.0
+                        sx += m[0] * w
+                        sy += m[1] * w
+                        sz += m[2] * w
+                        total += w
+        salida[i] = (sx / total, sy / total, sz / total) if total > 1e-12 else (0.0, 0.0, 0.0)
+    return salida
+
+
+def _hacia_fuera(normales, pesos_):
+    """Dirección media (normalizada) de las normales de una zona, pesadas con ``pesos_`` [(i, w)]; None si se
+    anulan."""
+    sx = sum(normales[i][0] * w for i, w in pesos_)
+    sy = sum(normales[i][1] * w for i, w in pesos_)
+    sz = sum(normales[i][2] * w for i, w in pesos_)
+    largo = math.sqrt(sx * sx + sy * sy + sz * sz)
+    return (sx / largo, sy / largo, sz / largo) if largo > 1e-9 else None
+
+
 def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None):
     if comp.encoger:
         _encoger(comp, puntos, pos, med, salida)
@@ -279,8 +337,9 @@ def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None):
     rx, ry, rz = (r * D for r in comp.radios)
     s = nombres.SIGNO[lado] or 1.0
     dx, dy, dz = comp.delta[0] * D * s, comp.delta[1] * D, comp.delta[2] * D
-    empuje = comp.normal * D
+    empuje = comp.normal * D if normales is not None else 0.0
     y_boca = med["y_boca"]
+    pesos_ = []
     for i, p in enumerate(puntos):
         ux, uy, uz = (p[0] - cx) / rx, (p[1] - cy) / ry, (p[2] - cz) / rz
         q = ux * ux + uy * uy + uz * uz
@@ -299,14 +358,20 @@ def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None):
                 w *= 1.0 - zonas.mandibula[i]
             else:
                 w *= 1.0 - pesos.peso_mandibula(p, pos, med)
+        pesos_.append((i, w))
+    suaves = {}
+    if empuje:
+        suaves = _normales_suaves(puntos, normales, [i for i, _ in pesos_], RADIO_NORMALES * D,
+                                  _hacia_fuera(normales, pesos_))
+    for i, w in pesos_:
         d = salida.get(i)
         if d is None:
             d = salida[i] = [0.0, 0.0, 0.0]
         d[0] += dx * w
         d[1] += dy * w
         d[2] += dz * w
-        if empuje and normales is not None:
-            n = normales[i]
+        if empuje:
+            n = suaves[i]
             d[0] += n[0] * empuje * w
             d[1] += n[1] * empuje * w
             d[2] += n[2] * empuje * w

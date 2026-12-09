@@ -100,5 +100,43 @@ class Encoger(unittest.TestCase):
             self.assertFalse(any(c.centro == "comisura" and c.delta[0] < 0.0 for c in forma.componentes), nombre)
 
 
+class NormalesSuaves(unittest.TestCase):
+    """El empuje por la normal (hinchar) va con la media de las normales de alrededor."""
+
+    def _valle(self):
+        # un valle en V a lo largo de X (z = |y|): las normales de las dos paredes se cruzan
+        puntos, normales = [], []
+        r = 1.0 / math.sqrt(2.0)
+        for i in range(-10, 11):
+            for j in range(-12, 13):
+                y = j * 0.025
+                puntos.append((i * 0.025, y, abs(y)))
+                normales.append((0.0, 0.0, 1.0) if j == 0 else (0.0, -r if j > 0 else r, r))
+        return puntos, normales
+
+    def test_en_un_pliegue_la_media_mira_hacia_fuera(self):
+        puntos, normales = self._valle()
+        indices = [i for i, p in enumerate(puntos) if abs(p[1]) <= 0.03 and abs(p[0]) <= 0.1]
+        suaves = formas._normales_suaves(puntos, normales, indices, 0.1, (0.0, 0.0, 1.0))
+        for i in indices:
+            n = suaves[i]
+            self.assertGreater(n[2], 0.6)
+            self.assertLess(abs(n[1]), 0.35)  # sin promediar, 0,71 hacia la otra pared
+
+    def test_lo_de_dentro_cuenta_menos(self):
+        puntos = [(0.0, 0.0, 0.0), (0.02, 0.0, 0.0), (0.0, 0.02, -0.01)]
+        normales = [(0.0, 0.0, 1.0), (0.0, 0.0, 1.0), (0.0, 0.0, -1.0)]
+        suaves = formas._normales_suaves(puntos, normales, [0], 0.1, (0.0, 0.0, 1.0))
+        self.assertGreater(suaves[0][2], 0.9)
+        # sin dirección de referencia, las de dentro restan
+        sin = formas._normales_suaves(puntos, normales, [0], 0.1)
+        self.assertLess(sin[0][2], suaves[0][2])
+
+    def test_hinchar_sin_normales_no_falla(self):
+        pos = sintetica.guias()
+        indices, deltas = formas.generar("hinchar_L", sintetica.puntos(), pos, None, plantillas.medidas(pos))
+        self.assertEqual(len(indices), len(deltas))
+
+
 if __name__ == "__main__":
     unittest.main()
