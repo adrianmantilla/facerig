@@ -6,7 +6,7 @@ mueven las piezas. Antes de cambiar una malla se guarda una copia oculta en ``no
 
 from maya import cmds
 
-from facerig import labios as labios_, malla_maya, reparar
+from facerig import deteccion_maya, i18n, labios as labios_, malla_maya, reparar
 from facerig.errores import ErrorFaceRig
 
 # altura a la que «Arreglar» deja una cabeza de escala rara (cm)
@@ -55,15 +55,32 @@ def normales(cabeza, desplegar=True):
 
 
 def escala(piezas, altura=ALTURA):
-    """Escala todas las piezas desde el origen para que la cabeza mida ``altura``. Devuelve el factor."""
+    """Escala desde el origen las piezas (la primera, la cabeza) para que la cabeza mida ``altura``, y con ellas
+    lo que se ve pegado a la cabeza sin ser una pieza (pestañas, cejas, pelo, córneas, restos...), para que no se
+    quede atrás: de eso se guarda antes una copia (``malla_maya.respaldo``) y se avisa de qué es. Cada malla se
+    escala una vez, aunque sea dos piezas o cuelgue de otra que se escala. Devuelve el factor."""
     (_, y0, _), (_, y1, _) = malla_maya.caja(piezas[0])
     f = altura / max(y1 - y0, 1e-6)
+    propias = []
     for p in piezas:
-        t = malla_maya.transform_de(p)
+        if malla_maya.es_malla(p):
+            largo = cmds.ls(malla_maya.transform_de(p), long=True)[0]
+            if largo not in propias:
+                propias.append(largo)
+    extras = deteccion_maya.cerca_de(piezas[0], 1.2, excluir=propias)
+    for e in extras:
+        malla_maya.respaldo(e)
+    todas = propias + extras
+    for t in todas:
+        if any(t.startswith(otra + "|") for otra in todas):  # ya va con la de encima
+            continue
         malla_maya.soltar_animacion(t)
         cmds.scale(f, f, f, t, pivot=(0, 0, 0), relative=True)
         cmds.makeIdentity(t, apply=True, translate=True, rotate=True, scale=True, normal=0)
         cmds.xform(t, worldSpace=True, pivots=(0, 0, 0))
+    if extras:
+        cmds.warning("FaceRig: " + i18n.t("aviso_escala_extras", n=len(extras),
+                                          mallas=", ".join(e.split("|")[-1] for e in extras)))
     return f
 
 
