@@ -58,34 +58,60 @@ def _joint(nombre, posicion, padre, radio):
 
 
 def _cadena_lengua(pos, padre, radio):
-    """Los cuatro joints de la lengua, de la raíz a la punta, orientados a lo largo: Z hacia la punta, Y hacia arriba
-    y X de lado (su control sube y baja la punta en X, la lleva de lado en Y y la gira sobre sí misma en Z, también
-    con la lengua inclinada). Cuelgan de ``LENGUA_GRP``, dentro de ``padre`` (la mandíbula) y en un punto de la
-    lengua (``controles.LENGUA_GIRA_EN``): al abrir la boca, la lengua gira alrededor de él menos de lo que gira la
-    mandíbula (``_lengua_al_abrir``)."""
+    """Los joints de la lengua con control, de la raíz hacia la punta (en ``controles.LENGUA_TRAMOS``), y uno más
+    en la punta, sin control, al que apunta el último (así el último control dobla el último tramo, en vez de girar
+    la punta sobre sí misma). Orientados a lo largo: Z hacia la punta, Y hacia arriba y X de lado (su control sube y
+    baja la punta en X, la lleva de lado en Y y la gira sobre sí misma en Z, también con la lengua inclinada).
+    Cuelgan de ``LENGUA_GRP``, dentro de ``padre`` (la mandíbula) y en un punto de la lengua
+    (``controles.LENGUA_GIRA_EN``): al abrir la boca, la parte de atrás gira alrededor de él menos de lo que gira la
+    mandíbula (``_lengua_al_abrir``). Devuelve los joints con control; el de la punta cuelga del último."""
     a, b = pos["C_lengua_raiz"], pos["C_lengua_punta"]
+
+    def en(t):
+        return tuple(a[k] + (b[k] - a[k]) * t for k in range(3))
+
     grupo = cmds.createNode("transform", name=LENGUA_GRP, parent=padre)
-    cmds.xform(grupo, worldSpace=True, translation=[a[k] + (b[k] - a[k]) * controles.LENGUA_GIRA_EN for k in range(3)])
+    cmds.xform(grupo, worldSpace=True, translation=en(controles.LENGUA_GIRA_EN))
     cadena = []
-    for i in range(4):
-        t = i / 3.0
-        p = tuple(a[k] + (b[k] - a[k]) * t for k in range(3))
-        cadena.append(_joint("C_lengua{:02d}_jnt".format(i + 1), p, cadena[-1] if cadena else grupo, radio))
+    for i, t in enumerate(controles.LENGUA_TRAMOS):
+        cadena.append(_joint("C_lengua{:02d}_jnt".format(i + 1), en(t), cadena[-1] if cadena else grupo, radio))
+    fin = _joint(cadena[-1].replace("_jnt", "Fin_jnt"), en(1.0), cadena[-1], radio * 0.7)
     if math.dist(a, b) > 1e-6:
         cmds.joint(cadena[0], edit=True, orientJoint="zyx", secondaryAxisOrient="yup", children=True,
                    zeroScaleOrient=True)
-        cmds.setAttr(cadena[-1] + ".jointOrient", 0.0, 0.0, 0.0)  # la punta, como el anterior
+        cmds.setAttr(fin + ".jointOrient", 0.0, 0.0, 0.0)  # la punta, como el anterior
     return cadena
 
 
-def _lengua_al_abrir(jm):
-    """Al abrir la boca, la lengua gira solo ``controles.LENGUA_SIGUE`` de lo que gira la mandíbula: su grupo
-    (``LENGUA_GRP``, en la mandíbula) vuelve a girar el resto, al revés. Girando toda, la parte de atrás de la lengua
-    subía hacia el paladar."""
+def _lengua_al_abrir(jm, lengua_j):
+    """Al abrir la boca, la parte de atrás de la lengua gira solo ``controles.LENGUA_SIGUE`` de lo que gira la
+    mandíbula: su grupo (``LENGUA_GRP``, en la mandíbula) vuelve a girar el resto, al revés, alrededor de
+    ``controles.LENGUA_GIRA_EN``. Girando toda, la parte de atrás de la lengua subía hacia el paladar. Lo de delante
+    de ese punto sigue a la mandíbula del todo: el joint que está en él deshace ese giro (en su orientación, por
+    fuera de lo que gira su control) y su control también (un grupo entre su desfase y él), así que la punta se queda
+    detrás de los dientes de abajo como en reposo y los controles siguen sobre sus joints."""
     vuelta = _nodo("multDoubleLinear", "lengua_abrir_mdl")
     cmds.connectAttr(jm + ".rotateX", vuelta + ".input1")
     cmds.setAttr(vuelta + ".input2", controles.LENGUA_SIGUE - 1.0)
     cmds.connectAttr(vuelta + ".output", LENGUA_GRP + ".rotateX")
+    if controles.LENGUA_GIRA_EN not in controles.LENGUA_TRAMOS:
+        return
+    k = controles.LENGUA_TRAMOS.index(controles.LENGUA_GIRA_EN)
+    # la cadena es recta en reposo: el joint tiene la orientación de su padre (jointOrient 0) y su X, de lado, es la
+    # del grupo (o la contraria, si la lengua mira hacia atrás)
+    x_joint = cmds.xform(lengua_j[k], q=True, worldSpace=True, matrix=True)[:3]
+    x_grupo = cmds.xform(LENGUA_GRP, q=True, worldSpace=True, matrix=True)[:3]
+    signo = 1.0 if sum(a * b for a, b in zip(x_joint, x_grupo)) >= 0.0 else -1.0
+    deshace = _nodo("multDoubleLinear", "lengua_abrir_delante_mdl")
+    cmds.connectAttr(jm + ".rotateX", deshace + ".input1")
+    cmds.setAttr(deshace + ".input2", signo * (1.0 - controles.LENGUA_SIGUE))
+    cmds.connectAttr(deshace + ".output", lengua_j[k] + ".jointOrientX")
+    ctrl = "C_lengua{:02d}_CTRL".format(k + 1)
+    if cmds.objExists(ctrl):
+        padre = cmds.listRelatives(ctrl, parent=True)[0]
+        g = cmds.createNode("transform", name=ctrl + "_ABRE", parent=padre)
+        cmds.parent(ctrl, g, relative=True)
+        cmds.connectAttr(deshace + ".output", g + ".rotateX")
 
 
 def _etiquetar(j):
@@ -308,7 +334,9 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
                 s = cmds.skinCluster(lengua_j, malla_maya.transform_de(lengua_m), toSelectedBones=True,
                                      name="frn_lengua_skin", maximumInfluences=2)[0]
                 lp = malla_maya.puntos(lengua_m)
-                cad = pesos.pesos_cadena(lp, [cmds.xform(j, q=True, ws=True, t=True) for j in lengua_j])
+                fin = cmds.listRelatives(lengua_j[-1], children=True, type="joint") or []  # la punta, sin peso
+                cad = pesos.pesos_cadena(lp, [cmds.xform(j, q=True, ws=True, t=True) for j in lengua_j],
+                                         punta=cmds.xform(fin[0], q=True, ws=True, t=True) if fin else None)
                 poner_pesos(s, lengua_m, {j: cad[i] for i, j in enumerate(lengua_j)})
             else:
                 _skin_fijo(lengua_m, jm or jc)
@@ -337,7 +365,7 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         for i, j in enumerate(lengua_j):
             cmds.connectAttr("C_lengua{:02d}_CTRL.rotate".format(i + 1), j + ".rotate")
         if lengua_j and jm:
-            _lengua_al_abrir(jm)
+            _lengua_al_abrir(jm, lengua_j)
         for lado, (j1, j2) in orejas_j.items():
             cmds.connectAttr(nombres.control(lado, "oreja") + ".rotate", j1 + ".rotate")
             cmds.connectAttr(nombres.control(lado, "oreja_punta") + ".rotate", j2 + ".rotate")
@@ -2051,7 +2079,8 @@ def _conectar_forma(bs, forma_, conductores, suelta=None):
     """Peso de la forma = suma de sus conductores, como ``controles.peso_forma``: de 0 a 1 con un conductor;
     con varios, pasa de 1 sin esquina hasta 1 + SATURACION. Las que se aflojan al abrir la boca (los correctivos
     de la mandíbula atrás y de lado), por ``controles.factor_al_abrir``; las que solo hacen algo con la mandíbula
-    cerrada más allá del reposo, por ``controles.factor_al_cerrar``. Con ``suelta`` (apertura de la
+    cerrada más allá del reposo, por ``controles.factor_al_cerrar``; y las que solo con la boca abierta (el
+    correctivo de la sonrisa), por ``controles.factor_solo_al_abrir``. Con ``suelta`` (apertura de la
     mandíbula, en unidades del control), la forma se apaga al abrir la boca hasta esa apertura, y nunca en menos de
     ``formas.SUELTA_MINIMA``, con la curva de ``formas.curva_suelta``: así «Cerrar labios» junta los labios en reposo
     y los deja como están modelados con la boca abierta, sin tirón del labio de arriba aunque el hueco del modelo sea
@@ -2116,6 +2145,19 @@ def _conectar_forma(bs, forma_, conductores, suelta=None):
         cmds.connectAttr(peso, cerrada + ".input1")
         cmds.connectAttr(rv + ".outValue", cerrada + ".input2")
         peso = cerrada + ".output"
+    if controles.solo_al_abrir(forma_):  # × de 0 cerrada a 1 abierta del todo, en línea (sin mandíbula, nada)
+        if not cmds.objExists("C_mandibula_CTRL"):
+            return
+        abre = _nodo("multDoubleLinear", forma_ + "_abierta_mdl")
+        cmds.connectAttr("C_mandibula_CTRL.translateY", abre + ".input1")
+        cmds.setAttr(abre + ".input2", -1.0)
+        cl_abre = _nodo("clamp", forma_ + "_abierta_clamp")
+        cmds.setAttr(cl_abre + ".maxR", 1.0)
+        cmds.connectAttr(abre + ".output", cl_abre + ".inputR")
+        abierta = _nodo("multDoubleLinear", forma_ + "_abierta_peso_mdl")
+        cmds.connectAttr(peso, abierta + ".input1")
+        cmds.connectAttr(cl_abre + ".outputR", abierta + ".input2")
+        peso = abierta + ".output"
     if not suelta:
         cmds.connectAttr(peso, formas_maya.peso(forma_, bs))
         return

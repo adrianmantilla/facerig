@@ -110,7 +110,8 @@ class LabiosJuntos(unittest.TestCase):
     def test_en_el_borde_los_dos_labios_se_mueven_igual(self):
         arriba, abajo, _ = self.mapa.boca
         de_abajo = {round(self.m.puntos[v][0], 6): v for v in abajo}
-        for nombre in ("sonrisa_L", "tristeza_L", "hinchar_L", "boca_girar_L"):
+        # (hinchar ya no mueve los labios: ver test_sonrisa_lengua_r4)
+        for nombre in ("sonrisa_L", "tristeza_L", "estirar_L", "boca_girar_L"):
             d = _deltas(nombre, self.m, self.pos, self.med, self.zonas, self.normales)
             comparados = 0
             for v in arriba:

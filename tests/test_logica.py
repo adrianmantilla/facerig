@@ -225,7 +225,7 @@ class Controles(unittest.TestCase):
 
     def test_formas_y_flechas(self):
         defs = {d["nombre"]: d for d in self.defs}
-        self.assertEqual(sorted(defs["L_comisura_CTRL"]["flechas"]), ["+x", "+y", "-x", "-y", "z"])
+        self.assertEqual(sorted(defs["L_comisura_CTRL"]["flechas"]), ["+x", "+y", "-y", "z"])  # X: solo estirar
         self.assertEqual(sorted(defs["C_mandibula_CTRL"]["flechas"]), ["+x", "-x", "-y"])  # abrir es bajar
         self.assertIn("z", defs["L_mejilla_CTRL"]["flechas"])                                 # hinchar: hacia delante
         for n in ("L_ceja_int_CTRL", "C_labio_sup_CTRL", "C_nariz_CTRL", "C_boca_CTRL"):

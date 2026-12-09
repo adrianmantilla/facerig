@@ -87,11 +87,13 @@ _EMOCIONES = {
 }
 
 # Más emociones (de hojas de expresiones de personajes): risa con los ojos apretados, gritos, dientes, puchero...
+# En la risa el labio de abajo baja (-0,4): se ven los dientes de abajo de lado a lado (con -0,2, en el centro los
+# tapaba y solo se veían a los lados)
 _EMOCIONES.update({
     "risa": _p(L_comisura_CTRL__translateY=1.0, L_comisura_CTRL__translateX=0.4, L_mejilla_CTRL__translateY=0.9,
                L_parpado_CTRL__apretar=0.7, L_parpado_inf_CTRL__translateY=0.4, L_ceja_CTRL__translateY=0.3,
                L_ceja_int_CTRL__translateY=0.4, C_mandibula_CTRL__translateY=-0.45, C_labio_sup_CTRL__translateY=0.4,
-               C_labio_inf_CTRL__translateY=-0.2, L_aleta_CTRL__translateX=0.3),
+               C_labio_inf_CTRL__translateY=-0.4, L_aleta_CTRL__translateX=0.3),
     "grito": _p(C_mandibula_CTRL__translateY=-0.9, L_comisura_CTRL__translateX=0.6, L_comisura_CTRL__translateY=-0.2,
                 L_ceja_CTRL__translateY=-0.6, L_ceja_CTRL__translateX=-0.7, L_ceja_CTRL__rotateZ=15.0,
                 L_parpado_CTRL__translateY=0.3, C_labio_sup_CTRL__translateY=0.6, C_labio_inf_CTRL__translateY=-0.4,

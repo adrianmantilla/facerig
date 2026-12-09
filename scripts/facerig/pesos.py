@@ -1078,21 +1078,34 @@ def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=Fals
     return salida
 
 
-def pesos_cadena(puntos, posiciones):
-    """Reparte cada vértice entre los dos joints de la cadena más cercanos a lo largo de ella (lengua)."""
+def pesos_cadena(puntos, posiciones, punta=None):
+    """Reparte cada vértice entre los dos joints de la cadena (lengua) entre los que cae a lo largo de ella, en
+    línea (1 en un joint, 0 en el de al lado); lo de antes del primero va con el primero y lo de después del último,
+    con el último. ``posiciones``: las de los joints que llevan peso, en orden. ``punta``: el final de la cadena, si
+    no lleva peso (el joint de la punta, sin control): el eje va hasta ella y lo que queda entre el último joint y
+    la punta va entero con el último (así su control dobla ese tramo). Devuelve los pesos de cada joint."""
     n = len(posiciones)
     salida = [[0.0] * len(puntos) for _ in range(n)]
     if n == 1:
         salida[0] = [1.0] * len(puntos)
         return salida
-    a, b = posiciones[0], posiciones[-1]
+    a, b = posiciones[0], punta if punta is not None else posiciones[-1]
     eje = [b[i] - a[i] for i in range(3)]
     largo2 = sum(c * c for c in eje) or 1.0
+
+    def en(p):  # dónde cae a lo largo del eje (0 en el primer joint, 1 al final)
+        return sum((p[k] - a[k]) * eje[k] for k in range(3)) / largo2
+
+    ts = [en(p) for p in posiciones]
     for i, p in enumerate(puntos):
-        t = sum((p[k] - a[k]) * eje[k] for k in range(3)) / largo2
-        t = min(max(t, 0.0), 1.0) * (n - 1)
-        j = min(int(t), n - 2)
-        f = t - j
-        salida[j][i] = 1.0 - f
-        salida[j + 1][i] = f
+        t = en(p)
+        j = bisect.bisect_right(ts, t) - 1
+        if j < 0:
+            salida[0][i] = 1.0
+        elif j >= n - 1:
+            salida[n - 1][i] = 1.0
+        else:
+            f = (t - ts[j]) / max(ts[j + 1] - ts[j], 1e-12)
+            salida[j][i] = 1.0 - f
+            salida[j + 1][i] = f
     return salida
