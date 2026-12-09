@@ -323,12 +323,12 @@ def reconocer(seleccion=None, cabeza=None):
 def elegir(piezas, partes):
     """Los transforms (ruta larga) de lo reconocido por formas (``reconocer``): ``(piezas, partes, separadas)``.
 
-    Una pieza que es una de varias formas de un transform pasa a ser su primera forma, la que mira FaceRig
-    (``malla_maya.forma_de``). Si un transform lleva varias piezas (las dos arcadas como dos formas del mismo nodo), una
-    se queda en él (``_la_que_queda``) y las demás pasan a un transform propio (``separar``, que antes guarda una
-    copia): ``separadas`` es ``[(pieza, transform de antes, transform nuevo)]``. Así cada pieza es una malla, como la
-    quieren los arreglos y el rig. Las partes que están en el transform de una pieza o de otra parte no cuentan: van
-    con él."""
+    Cada pieza tiene que ser la única malla de su transform: un skin no se puede hacer en un nodo con dos (construir
+    falla a medias) y los arreglos miran la primera. Si un transform lleva varias piezas (las dos arcadas como dos
+    formas del mismo nodo), una se queda en él (``_la_que_queda``); las demás formas de malla del nodo (otras piezas,
+    partes o mallas de más, como una copia del ojo ×4) pasan a un transform propio (``una_malla``, con copia antes).
+    ``separadas`` es ``[(pieza o None, transform de antes, transform nuevo)]``. Las partes van al transform en el que
+    quedan; las que siguen en el transform de una pieza o de otra parte no cuentan: van con él."""
     padres = {}
 
     def transform(forma):
@@ -341,29 +341,36 @@ def elegir(piezas, partes):
         forma = piezas.get(p)
         if forma and forma not in por_transform.setdefault(transform(forma), []):
             por_transform[transform(forma)].append(forma)
-    nuevos = {}
+    nuevos, antes = {}, {}
     for t, formas in sorted(por_transform.items()):
         primera = (cmds.ls(malla_maya.forma_de(t), long=True) or [None])[0]
-        queda = _la_que_queda(t, formas, primera)
-        for forma in formas:
-            if forma != queda:
-                nuevos[forma] = separar(forma)
-        if primera != queda:
-            cmds.reorder(queda, front=True)
+        for forma, nuevo in una_malla(_la_que_queda(t, formas, primera)).items():
+            nuevos[forma], antes[forma] = nuevo, t
     salida = {p: nuevos.get(forma) or transform(forma) for p, forma in sorted(piezas.items())}
-    separadas = [(p, transform(forma), nuevos[forma]) for p, forma in sorted(piezas.items()) if forma in nuevos]
+    separadas = [(p, antes[forma], nuevos[forma]) for p, forma in sorted(piezas.items()) if forma in nuevos]
+    separadas += [(None, antes[f], nuevos[f]) for f in sorted(nuevos) if f not in set(piezas.values())]
     usados = set(salida.values())
     salida_partes = {}
     for p, formas in sorted(partes.items()):
         lista = []
         for forma in formas:
-            t = transform(forma)
+            t = nuevos.get(forma) or transform(forma)
             if t not in usados:
                 lista.append(t)
                 usados.add(t)
         if lista:
             salida_partes[p] = lista
     return salida, salida_partes, separadas
+
+
+def una_malla(forma):
+    """Deja ``forma`` (ruta larga) como la única malla de su transform, la que mira FaceRig (``malla_maya.forma_de``):
+    las demás formas de malla que no son intermedias (se vean o no) pasan cada una a un transform propio
+    (``separar``, que antes guarda una copia). Devuelve ``{forma separada: transform nuevo}``."""
+    t = cmds.listRelatives(forma, parent=True, fullPath=True)[0]
+    otras = [f for f in cmds.listRelatives(t, shapes=True, type="mesh", noIntermediate=True, fullPath=True) or []
+             if f != forma]
+    return {f: separar(f) for f in sorted(otras)}
 
 
 def _sin_shape(forma):

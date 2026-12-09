@@ -62,6 +62,7 @@
  "aviso_pieza_a_mano": "{pieza}: se queda {nombre}, que asignaste a mano (se ha reconocido {otra}). Para usar lo reconocido, quítala con × y vuelve a reconocer las piezas.",
  "aviso_pieza_vaciada": "{pieza}: se queda vacía, porque se ha reconocido en {nombre}, que asignaste a mano como {otra}. Si te equivocaste, quita {otra} con × y vuelve a reconocer las piezas; si no, asígnale a {pieza} su malla a mano.",
  "aviso_pieza_separada": "{pieza}: era una forma más del nodo {nombre}, junto a otra pieza; ha pasado a su propio nodo, {nuevo}, para que cada pieza sea una malla. Hay una copia de {nombre} como estaba en originales_facerig_GRP.",
+ "aviso_malla_separada": "{nombre} llevaba otra malla en el mismo nodo: ha pasado a su propio nodo, {nuevo}, porque para hacer el rig cada pieza tiene que ser una sola malla. Hay una copia de {nombre} como estaba en originales_facerig_GRP.",
  "aviso_mallas_vacias": "No se han mirado {n} nodos de malla vacíos (sin vértices): {mallas}. No pueden ser piezas; bórralos si no los usas.",
  "aviso_escala_extras": "Con la cabeza se han escalado también {n} mallas que van pegadas a ella: {mallas}. Hay una copia de cada una en originales_facerig_GRP.",
  "aviso_escala_atadas": "No se han escalado con la cabeza {n} mallas pegadas a ella que mueve otra cosa (una restricción, una expresión o un skin): {mallas}. Escálalas tú si hace falta.",

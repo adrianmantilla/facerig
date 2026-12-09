@@ -65,7 +65,8 @@ class Controlador(object):
         la malla era un accesorio deja de serlo; con otra cabeza, también los accesorios (si no se han tocado a mano:
         los de una cabeza mal reconocida no son los de esta). Con ``clave`` «accesorios», añade lo seleccionado a los
         accesorios (``_anadir_accesorios``). Con el rig hecho solo se pueden cambiar los accesorios
-        (``_piezas_sin_rig``)."""
+        (``_piezas_sin_rig``). Si el nodo lleva más mallas, la pieza es la seleccionada (o la primera) y las demás
+        pasan a su propio nodo, con copia antes (``deteccion_maya.una_malla``), y se avisa."""
         if clave == "accesorios":
             return self._anadir_accesorios(nombre)
         self._piezas_sin_rig()
@@ -79,10 +80,13 @@ class Controlador(object):
         if clave != "union" and deteccion_maya.vacia(nombre):
             raise ErrorFaceRig("error_malla_vacia", nombre=nombre)
         datos = self.datos()
+        separadas = {}
         if clave == "union":
             datos["mallas"][clave] = nombre
         else:
-            nombre = deteccion_maya.poner(datos, clave, malla_maya.transform_de(nombre))
+            forma = cmds.ls(malla_maya.forma_de(nombre), long=True)[0]
+            separadas = deteccion_maya.una_malla(forma)
+            nombre = deteccion_maya.poner(datos, clave, malla_maya.transform_de(forma))
             if clave not in datos["a_mano"]:
                 datos["a_mano"].append(clave)
             self._buscar_partes(datos)
@@ -93,6 +97,9 @@ class Controlador(object):
         if clave == "lengua" and "lengua" not in datos["modulos"]:
             datos["modulos"].append("lengua")
         escena.escribir(datos)
+        transform = cmds.ls(malla_maya.transform_de(forma), long=True)[0] if separadas else None
+        for texto in avisos_mallas([], [(None, transform, n) for _, n in sorted(separadas.items())]):
+            cmds.warning("FaceRig: " + texto)
         return nombre
 
     def quitar(self, clave):
@@ -244,8 +251,9 @@ class Controlador(object):
         malla: ``avisos_piezas``). Pone o quita el módulo de la lengua según haya lengua. Con las piezas, los
         accesorios (``_reconocer_accesorios``). Devuelve ``{pieza: nombre}`` con lo reconocido.
 
-        Con el rig hecho no cambia nada (``_piezas_sin_rig``). Una pieza que es una forma más del nodo de otra pasa a
-        su propio nodo (``deteccion_maya.elegir``), y se avisa, como de los nodos de malla vacíos, que no se miran."""
+        Con el rig hecho no cambia nada (``_piezas_sin_rig``). Cada pieza queda como la única malla de su nodo: las
+        demás mallas de ese nodo (otra pieza, una parte o una malla de más) pasan a uno propio, con copia antes
+        (``deteccion_maya.elegir``), y se avisa, como de los nodos de malla vacíos, que no se miran."""
         self._avisos_piezas = []  # si falla, que no queden los de la vez anterior
         seleccion = cmds.ls(selection=True, long=True) or []
         datos = self.datos()
@@ -280,8 +288,8 @@ class Controlador(object):
 
     def avisos_piezas(self):
         """Los avisos del último «Reconocer piezas» (textos): los nodos de malla vacíos que no se han mirado, las
-        piezas que han pasado a su propio nodo, lo asignado a mano que se queda aunque se haya reconocido otra malla, y
-        las piezas que se quedan vacías porque su malla es la de otra asignada a mano."""
+        piezas y las mallas que han pasado a su propio nodo, lo asignado a mano que se queda aunque se haya reconocido
+        otra malla, y las piezas que se quedan vacías porque su malla es la de otra asignada a mano."""
         return list(self._avisos_piezas)
 
     def cambiar(self, **cambios):
@@ -991,16 +999,20 @@ class Controlador(object):
 
 def avisos_mallas(vacias, separadas):
     """Los avisos de «Reconocer piezas» (textos) sobre las mallas: los nodos de malla vacíos (sin vértices), que no
-    se han podido mirar (``vacias``, sus formas), y las piezas que eran una forma más del nodo de otra y han pasado a
-    uno propio (``separadas``: ``[(pieza, nodo de antes, nodo nuevo)]``, de ``deteccion_maya.elegir``)."""
+    se han podido mirar (``vacias``, sus formas), y lo que ha pasado del nodo de una pieza a uno propio
+    (``separadas``: ``[(pieza o None, nodo de antes, nodo nuevo)]``, de ``deteccion_maya.elegir``): otra pieza o una
+    malla que no es ninguna (None)."""
     salida = []
     if vacias:
         nombres_ = sorted({v.split("|")[-2] if v.count("|") > 1 else v.split("|")[-1] for v in vacias})
         salida.append(t("aviso_mallas_vacias", n=len(nombres_),
                         mallas=", ".join(nombres_[:10]) + (", …" if len(nombres_) > 10 else "")))
     for pieza, antes, nuevo in separadas:
-        salida.append(t("aviso_pieza_separada", pieza=t("pieza_" + pieza), nombre=antes.split("|")[-1],
-                        nuevo=nuevo.split("|")[-1]))
+        if pieza:
+            salida.append(t("aviso_pieza_separada", pieza=t("pieza_" + pieza), nombre=antes.split("|")[-1],
+                            nuevo=nuevo.split("|")[-1]))
+        else:
+            salida.append(t("aviso_malla_separada", nombre=antes.split("|")[-1], nuevo=nuevo.split("|")[-1]))
     return salida
 
 

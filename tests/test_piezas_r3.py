@@ -344,38 +344,46 @@ class NodosDeMallaVacios(unittest.TestCase):
 
 
 class DosPiezasEnUnNodo(unittest.TestCase):
-    """``deteccion_maya.elegir``: de las formas reconocidas a los transforms, separando las piezas que comparten
-    nodo."""
+    """``deteccion_maya.elegir``: de las formas reconocidas a los transforms; cada pieza queda como la única malla de
+    su nodo (si no, el skin del rig no se puede hacer)."""
 
-    def _elegir(self, piezas, partes, primeras):
+    def _elegir(self, piezas, partes, formas):
+        """``formas``: las formas de malla de cada transform, en orden (la primera es la que mira FaceRig)."""
         _, dm = _maya()
         hechos = []
 
         def separar(forma):
             hechos.append(("separar", forma))
-            return "|" + forma.split("|")[-1].replace("Shape", "")
+            return "|" + dm._sin_shape(forma)
 
-        with mock.patch.object(dm.cmds, "listRelatives", lambda n, **k: [n.rsplit("|", 1)[0]], create=True), \
+        def relativos(n, **k):
+            return list(formas.get(n, [])) if k.get("shapes") else [n.rsplit("|", 1)[0]]
+
+        with mock.patch.object(dm.cmds, "listRelatives", relativos, create=True), \
                 mock.patch.object(dm.cmds, "ls", lambda n, **k: [n] if n else [], create=True), \
-                mock.patch.object(dm.cmds, "reorder", lambda n, **k: hechos.append(("reorder", n)), create=True), \
-                mock.patch.object(dm.malla_maya, "forma_de", lambda t: primeras[t]), \
+                mock.patch.object(dm.malla_maya, "forma_de", lambda t: (formas.get(t) or [None])[0]), \
                 mock.patch.object(dm, "separar", separar):
             return dm.elegir(piezas, partes) + (hechos,)
 
     def test_las_dos_arcadas_en_un_nodo(self):
+        """La de abajo pasa a su nodo; la encía de abajo, que estaba en el mismo, también, y sigue siendo su parte."""
         piezas = {"cabeza": "|cabeza|cabezaShape", "dientes_sup": "|DENTADURA_SUP|DENTADURA_SUPShape",
                   "dientes_inf": "|DENTADURA_SUP|DENTADURA_INFShape"}
-        primeras = {"|cabeza": "|cabeza|cabezaShape", "|DENTADURA_SUP": "|DENTADURA_SUP|DENTADURA_SUPShape"}
+        formas = {"|cabeza": ["|cabeza|cabezaShape"], "|iris_L": ["|iris_L|iris_LShape"],
+                  "|DENTADURA_SUP": ["|DENTADURA_SUP|DENTADURA_SUPShape", "|DENTADURA_SUP|DENTADURA_INFShape",
+                                     "|DENTADURA_SUP|encia_infShape"]}
         salida, partes, separadas, hechos = self._elegir(
-            piezas, {"dientes_inf": ["|DENTADURA_SUP|encia_infShape"], "ojo_L": ["|iris_L|iris_LShape"]}, primeras)
+            piezas, {"dientes_inf": ["|DENTADURA_SUP|encia_infShape"], "ojo_L": ["|iris_L|iris_LShape"]}, formas)
         self.assertEqual(salida, {"cabeza": "|cabeza", "dientes_sup": "|DENTADURA_SUP", "dientes_inf": "|DENTADURA_INF"})
-        self.assertEqual(separadas, [("dientes_inf", "|DENTADURA_SUP", "|DENTADURA_INF")])
-        self.assertEqual(hechos, [("separar", "|DENTADURA_SUP|DENTADURA_INFShape")])
-        self.assertEqual(partes, {"ojo_L": ["|iris_L"]})  # la encía va en el nodo de los de arriba: no cuenta
+        self.assertEqual(separadas, [("dientes_inf", "|DENTADURA_SUP", "|DENTADURA_INF"),
+                                     (None, "|DENTADURA_SUP", "|encia_inf")])
+        self.assertEqual(hechos, [("separar", "|DENTADURA_SUP|DENTADURA_INFShape"),
+                                  ("separar", "|DENTADURA_SUP|encia_infShape")])
+        self.assertEqual(partes, {"dientes_inf": ["|encia_inf"], "ojo_L": ["|iris_L"]})
 
     def test_se_queda_la_que_ya_era_la_primera(self):
         piezas = {"dientes_sup": "|D|supShape", "dientes_inf": "|D|infShape"}
-        salida, _, separadas, hechos = self._elegir(piezas, {}, {"|D": "|D|infShape"})
+        salida, _, separadas, hechos = self._elegir(piezas, {}, {"|D": ["|D|infShape", "|D|supShape"]})
         self.assertEqual(salida, {"dientes_sup": "|sup", "dientes_inf": "|D"})
         self.assertEqual(hechos, [("separar", "|D|supShape")])
 
@@ -383,12 +391,11 @@ class DosPiezasEnUnNodo(unittest.TestCase):
         """Aunque no sea la primera forma: así ningún nodo se queda con el nombre de otra pieza."""
         piezas = {"dientes_sup": "|DENTADURA_SUP|DENTADURA_SUPShape",
                   "dientes_inf": "|DENTADURA_SUP|DENTADURA_INFShape"}
-        salida, _, separadas, hechos = self._elegir(piezas, {},
-                                                    {"|DENTADURA_SUP": "|DENTADURA_SUP|DENTADURA_INFShape"})
+        salida, _, separadas, hechos = self._elegir(
+            piezas, {}, {"|DENTADURA_SUP": ["|DENTADURA_SUP|DENTADURA_INFShape", "|DENTADURA_SUP|DENTADURA_SUPShape"]})
         self.assertEqual(salida, {"dientes_sup": "|DENTADURA_SUP", "dientes_inf": "|DENTADURA_INF"})
         self.assertEqual(separadas, [("dientes_inf", "|DENTADURA_SUP", "|DENTADURA_INF")])
-        self.assertEqual(hechos, [("separar", "|DENTADURA_SUP|DENTADURA_INFShape"),
-                                  ("reorder", "|DENTADURA_SUP|DENTADURA_SUPShape")])
+        self.assertEqual(hechos, [("separar", "|DENTADURA_SUP|DENTADURA_INFShape")])
 
     def test_nombre_del_nodo_nuevo(self):
         _, dm = _maya()
@@ -396,14 +403,61 @@ class DosPiezasEnUnNodo(unittest.TestCase):
         self.assertEqual(dm._sin_shape("|cara|DENTADURA_INFShape1"), "DENTADURA_INF1")
         self.assertEqual(dm._sin_shape("|cara|polySurface3"), "polySurface3_malla")
 
-    def test_dientes_juntos_y_una_pieza_con_otra_forma(self):
-        """Las dos arcadas en una misma forma no se separan; una pieza que no es la primera forma de su nodo pasa a
-        serlo (como antes)."""
+    def test_dientes_juntos_y_una_malla_de_mas(self):
+        """Las dos arcadas en una misma forma no se separan; una malla de más en el nodo de una pieza (aunque sea la
+        primera) pasa a su nodo."""
         piezas = {"dientes_sup": "|D|DShape", "dientes_inf": "|D|DShape", "lengua": "|L|lenguaShape"}
-        salida, _, separadas, hechos = self._elegir(piezas, {}, {"|D": "|D|DShape", "|L": "|L|restoShape"})
+        salida, _, separadas, hechos = self._elegir(piezas, {}, {"|D": ["|D|DShape"],
+                                                                 "|L": ["|L|restoShape", "|L|lenguaShape"]})
         self.assertEqual(salida, {"dientes_sup": "|D", "dientes_inf": "|D", "lengua": "|L"})
-        self.assertEqual(separadas, [])
-        self.assertEqual(hechos, [("reorder", "|L|lenguaShape")])
+        self.assertEqual(separadas, [(None, "|L", "|resto")])
+        self.assertEqual(hechos, [("separar", "|L|restoShape")])
+
+    def test_copia_del_ojo_en_su_nodo(self):
+        """Una copia ×4 del ojo como primera forma de su nodo (CHICO REALISTA_SOLO_UV): se queda el ojo."""
+        salida, partes, separadas, hechos = self._elegir({"ojo_L": "|OJO|OJOShape"}, {},
+                                                         {"|OJO": ["|OJO|OJOShape1", "|OJO|OJOShape"]})
+        self.assertEqual(salida, {"ojo_L": "|OJO"})
+        self.assertEqual(separadas, [(None, "|OJO", "|OJO1")])
+        self.assertEqual(partes, {})
+
+
+class UsarSeleccion(unittest.TestCase):
+    def test_deja_una_malla_en_el_nodo(self):
+        """«Usar selección» con un nodo de dos mallas: la pieza es la primera y la otra pasa a su nodo, con aviso."""
+        from facerig.ajustes import Ajustes
+        from facerig.i18n import t
+        api, dm = _maya()
+        carpeta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        c = api.Controlador(Ajustes(carpeta))
+        datos = {"mallas": {}, "a_mano": [], "modulos": []}
+        avisos, separadas = [], []
+
+        def una_malla(forma):
+            separadas.append(forma)
+            return {"|D|infShape": "|inf"}
+
+        def poner(d, clave, nodo):
+            d["mallas"][clave] = nodo.split("|")[-1]
+            return d["mallas"][clave]
+
+        with mock.patch.object(api.Controlador, "construido", lambda c: False), \
+                mock.patch.object(api.Controlador, "datos", lambda c: datos), \
+                mock.patch.object(api.Controlador, "_buscar_partes", lambda c, d: None), \
+                mock.patch.object(api.Controlador, "_accesorios_sin_piezas", lambda c, d: None), \
+                mock.patch.object(api.malla_maya, "es_malla", lambda n: True), \
+                mock.patch.object(api.malla_maya, "forma_de", lambda n: "|D|supShape"), \
+                mock.patch.object(api.malla_maya, "transform_de", lambda n: n.rsplit("|", 1)[0]), \
+                mock.patch.object(dm, "vacia", lambda n: False), mock.patch.object(dm, "una_malla", una_malla), \
+                mock.patch.object(dm, "poner", poner), \
+                mock.patch.object(api.cmds, "ls", lambda n, **k: [n], create=True), \
+                mock.patch.object(api.cmds, "warning", avisos.append, create=True), \
+                mock.patch.object(api.escena, "escribir", lambda d: None):
+            self.assertEqual(c.asignar("dientes_sup", "D"), "D")
+        self.assertEqual(separadas, ["|D|supShape"])
+        self.assertEqual(datos["mallas"], {"dientes_sup": "D"})
+        self.assertEqual(avisos, ["FaceRig: " + t("aviso_malla_separada", nombre="D", nuevo="inf")])
 
 
 class ConElRigHecho(unittest.TestCase):
@@ -458,10 +512,12 @@ class Avisos(unittest.TestCase):
         from facerig.i18n import t
         api, _ = _maya()
         avisos = api.avisos_mallas(["|malla_vacia|malla_vaciaShape", "|polySurface1|polySurfaceShape1"],
-                                   [("dientes_inf", "|cara|DENTADURA_SUP", "|cara|DENTADURA_INF")])
+                                   [("dientes_inf", "|cara|DENTADURA_SUP", "|cara|DENTADURA_INF"),
+                                    (None, "|cara|OJO", "|cara|OJO1")])
         self.assertEqual(avisos, [t("aviso_mallas_vacias", n=2, mallas="malla_vacia, polySurface1"),
                                   t("aviso_pieza_separada", pieza=t("pieza_dientes_inf"), nombre="DENTADURA_SUP",
-                                    nuevo="DENTADURA_INF")])
+                                    nuevo="DENTADURA_INF"),
+                                  t("aviso_malla_separada", nombre="OJO", nuevo="OJO1")])
         self.assertEqual(api.avisos_mallas([], []), [])
         muchas = api.avisos_mallas(["|v{0}|v{0}Shape".format(i) for i in range(30)], [])
         self.assertIn("…", muchas[0])
