@@ -134,9 +134,12 @@ CEJA_PLIEGUE = 0.04         # en D: un pliegue del párpado (la piel baja al men
 CEJA_PLIEGUE_HASTA = 0.3    # en D sobre el borde del párpado: más arriba ya no hay pliegue del párpado
 # en D: la ceja de la plantilla vale si ahí la piel sale como mucho esto menos que el arco. En las cabezas de prueba
 # (como en el panel) las que se quedan están como mucho 0,049 D detrás (la de dentro de CHICO_REALISTA) y las que
-# suben, al menos 0,063 (la de dentro de CHICO_CARTOON): a medio camino. Se mide de frente: inclinar la cabeza 4°
-# hacia delante o atrás mueve la de dentro hasta 0,044 D y en esas dos y en CABEZA_HUMANA_HOMBRE la cambia de lado;
-# la de en medio y la de fuera, como mucho 0,019 y 0,006 D, sin cambiarlas
+# suben, al menos 0,063 (la de dentro de CHICO_CARTOON): a medio camino. Se mide de frente, así que depende de lo
+# derecha que esté la cabeza: inclinada 4° hacia delante o hacia atrás, lo que queda detrás la de dentro y la de en
+# medio cambia hasta 0,07 D (la de fuera, 0,01); la de dentro cambia de lado en CHICO_REALISTA, CHICO_CARTOON,
+# CHICA_CARTOON, CABEZA_HUMANA_HOMBRE, CABEZA_3D_DEMO y CABEZA_3D_C, y la de en medio en CHICA_CARTOON y CABEZA_3D_C.
+# Construidas inclinadas 4° hacia atrás, CHICO_REALISTA y CABEZA_HUMANA_HOMBRE suben la de dentro al arco y quedan
+# peor que con la de la plantilla al subir las cejas (sorpresa 0,89 -> 1,27) o al bajarlas (rabia 5,2 -> 6,6)
 CEJA_HUNDIDA = 0.055
 PERFIL_CEJA = (-0.1, 1.0, 0.01)  # perfiles que mide ``guias_maya.rasgos``: de y_ojo - 0,1 D a y_ojo + 1 D, cada 0,01 D
 
