@@ -189,6 +189,55 @@ class AuditarConElRig(unittest.TestCase):
         self.assertNotIn("comisura_hundida", vistos[0])
         self.assertEqual(comprobaciones.pendientes(salida), ["uv"])
 
+    def _arreglar_todo(self, quedan, efecto):
+        """``arreglar_todo`` con ``revisar`` y ``arreglar`` hechos a mano: ``quedan`` (los arreglos pendientes) cambia
+        con ``efecto(que, quedan)`` en cada arreglo. Devuelve (lo hecho o el error, arreglos llamados, revisiones)."""
+        r = comprobaciones.Resultado
+        llamados, revisiones = [], []
+
+        def revisar(c):
+            revisiones.append(list(quedan))
+            return [r("chk_" + a, "aviso", {}, a) for a in quedan]
+
+        def arreglar(c, que):
+            llamados.append(que)
+            efecto(que, quedan)
+
+        with mock.patch.object(api.Controlador, "revisar", revisar), \
+                mock.patch.object(api.Controlador, "arreglar", arreglar):
+            try:
+                salida = self.c.arreglar_todo()
+            except ErrorFaceRig as error:
+                salida = error.clave
+        return salida, llamados, revisiones
+
+    def test_arreglar_todo_sin_nada_revisa_una_vez(self):
+        # con el rig hecho no hay arreglos que cambien la malla: antes se revisaba la cabeza una vez por cada arreglo
+        # de la lista (14 revisiones, 17 s en N1 con el rig)
+        salida, llamados, revisiones = self._arreglar_todo([], lambda que, quedan: None)
+        self.assertEqual((salida, llamados, len(revisiones)), ([], [], 1))
+
+    def test_arreglar_todo_revisa_tras_cada_arreglo(self):
+        def efecto(que, quedan):
+            quedan.remove(que)
+            if que == "simetria":  # al reflejar la mitad quedan agujeritos
+                quedan.insert(0, "agujeros")
+        salida, llamados, revisiones = self._arreglar_todo(["historial", "simetria", "uv"], efecto)
+        self.assertEqual(salida, ["historial", "simetria", "uv"])
+        self.assertEqual(llamados, ["historial", "simetria", "agujeros", "uv"])
+        self.assertEqual(revisiones, [["historial", "simetria", "uv"], ["simetria", "uv"], ["agujeros", "uv"], ["uv"],
+                                      []])
+
+    def test_arreglar_todo_sin_labios_sigue_y_avisa(self):
+        def efecto(que, quedan):
+            if que == "labios":
+                raise ErrorFaceRig("error_sin_labios")
+            quedan.remove(que)
+        salida, llamados, revisiones = self._arreglar_todo(["labios", "boca", "uv"], efecto)
+        self.assertEqual(salida, "error_sin_labios")
+        self.assertEqual(llamados, ["labios", "uv"])  # sin los labios separados, la boca no
+        self.assertEqual(len(revisiones), 3)
+
 
 class PanelAuditar(_PanelBase, unittest.TestCase):
     def test_auditar_con_el_rig(self):

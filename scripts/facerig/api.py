@@ -578,24 +578,33 @@ class Controlador(object):
 
     def arreglar_todo(self):
         """Todos los arreglos que propone ``revisar``, en orden. Devuelve los que ha hecho. Con el rig hecho,
-        ``revisar`` no propone ninguno que cambie la malla."""
+        ``revisar`` no propone ninguno que cambie la malla (solo las UV). La cabeza se revisa al empezar y otra vez
+        después de cada arreglo (puede cambiar lo que queda), no antes de cada uno de la lista: sin nada que arreglar,
+        una sola revisión."""
         hechos = []
         sin_labios = None
+        pendientes = comprobaciones.pendientes(self.revisar())
         for que in comprobaciones.ORDEN_ARREGLOS:
+            if not pendientes:
+                break
+            if que not in pendientes:
+                continue
             if que == "boca" and sin_labios is not None:  # sin separar los labios no hay por dónde entrar
                 continue
-            if que in comprobaciones.pendientes(self.revisar()):
-                try:
-                    self.arreglar(que)
-                except ErrorFaceRig as error:
-                    if error.clave != "error_sin_labios":
-                        raise
-                    sin_labios = error  # sigue con lo demás y lo dice al final
-                    continue
-                hechos.append(que)
-                # al reflejar la mitad pueden quedar agujeritos nuevos (en el centro, en los párpados)
-                if que == "simetria" and "agujeros" in comprobaciones.pendientes(self.revisar()):
-                    self.arreglar("agujeros")
+            try:
+                self.arreglar(que)
+            except ErrorFaceRig as error:
+                if error.clave != "error_sin_labios":
+                    raise
+                sin_labios = error  # sigue con lo demás y lo dice al final
+                pendientes = comprobaciones.pendientes(self.revisar())
+                continue
+            hechos.append(que)
+            pendientes = comprobaciones.pendientes(self.revisar())
+            # al reflejar la mitad pueden quedar agujeritos nuevos (en el centro, en los párpados)
+            if que == "simetria" and "agujeros" in pendientes:
+                self.arreglar("agujeros")
+                pendientes = comprobaciones.pendientes(self.revisar())
         if sin_labios is not None:
             raise sin_labios
         return hechos
