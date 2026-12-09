@@ -1,10 +1,10 @@
 """Accesorios y partes de los ojos (ronda 4): los trozos del globo partido y los brillos giran con su ojo
-(``deteccion._partes_ojo``); lo rígido (unas gafas, un sombrero, un cigarro) va entero con un solo peso, un diente suelto con su arcada, y lo
-que flota delante del ojo no parpadea (``accesorios``, ``deteccion.pesos_accesorio``); los accesorios blandos siguen a
-las formas de la cabeza (``accesorios.formas_accesorio``); lo que toca la piel aunque se salga de su caja (un sombrero
-de ala ancha, un cigarro) también es un accesorio, y se avisa de lo que no la seguirá y de los trozos diminutos
-(``deteccion_maya.accesorios``); y los skins de los accesorios llevan su marca (``rig_maya._accesorios_unidos``).
-Sin Maya: mallas hechas de puntos y caras, y lo de Maya hecho a mano."""
+(``deteccion._partes_ojo``); lo rígido (unas gafas, un sombrero, un cigarro) va entero con un solo peso, un diente
+suelto con su arcada, y lo que flota delante del ojo no parpadea (``accesorios``, ``deteccion.pesos_accesorio``); los
+accesorios blandos siguen a las formas de la cabeza (``accesorios.formas_accesorio``); lo que toca la piel aunque se
+salga de su caja (un sombrero de ala ancha, un cigarro) también es un accesorio, y se avisa de lo que no la seguirá y
+de los trozos diminutos (``deteccion_maya.accesorios``); y los skins de los accesorios llevan su marca
+(``rig_maya._accesorios_unidos``). Sin Maya: mallas hechas de puntos y caras, y lo de Maya hecho a mano."""
 
 import math
 import unittest
@@ -339,7 +339,8 @@ class EnLaBoca(unittest.TestCase):
     def test_arcadas_mal_reconocidas(self):
         # las «arcadas» reconocidas mal (dos dientes de abajo, como en N3 con las arcadas partidas): la de arriba queda
         # por debajo de la línea de la boca; cada diente, por la línea
-        mal = {"dientes_sup": ((-2.0, -1.0, -2.0), (-1.5, -0.2, -1.5)), "dientes_inf": ((1.5, -1.0, 0.5), (2.0, 0.9, 1.0))}
+        mal = {"dientes_sup": ((-2.0, -1.0, -2.0), (-1.5, -0.2, -1.5)),
+               "dientes_inf": ((1.5, -1.0, 0.5), (2.0, 0.9, 1.0))}
         abajo, arriba = ((-1.9, -0.9, -1.9), (-1.6, -0.3, -1.6)), ((1.6, 0.3, 0.6), (1.9, 0.8, 0.9))
         self.assertEqual(accesorios.en_la_boca(abajo, mal), "dientes_sup")  # sin la línea, la más cercana
         self.assertEqual(accesorios.en_la_boca(abajo, mal, y_boca=0.0), "dientes_inf")
@@ -355,7 +356,8 @@ class EnLaBoca(unittest.TestCase):
                          "dientes_sup")
 
     def test_las_dos_arcadas_en_una_malla(self):
-        una = {"dientes_sup": ((-2.0, -1.0, -2.0), (2.0, 1.0, 1.0)), "dientes_inf": ((-2.0, -1.0, -2.0), (2.0, 1.0, 1.0))}
+        caja = ((-2.0, -1.0, -2.0), (2.0, 1.0, 1.0))
+        una = {"dientes_sup": caja, "dientes_inf": caja}
         self.assertEqual(accesorios.en_la_boca(((0.0, 0.3, 0.0), (0.2, 0.8, 0.2)), una), "dientes_sup")
         self.assertEqual(accesorios.en_la_boca(((0.0, -0.8, 0.0), (0.2, -0.3, 0.2)), una), "dientes_inf")
         # con la línea de la boca, por ella
