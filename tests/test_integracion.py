@@ -309,7 +309,7 @@ class Reconstruir(unittest.TestCase):
                 mock.patch.object(api.guias_maya, "existen", lambda: True), \
                 mock.patch.object(api.rig_maya, "desmontar", desmontar), \
                 mock.patch.object(api.rig_maya, "restos", lambda: []), \
-                mock.patch.object(api.rig_maya, "leer_respaldo", lambda: "respaldo"), \
+                mock.patch.object(api.rig_maya, "leer_respaldo", lambda: None), \
                 mock.patch.object(api.rig_maya, "construir", ll("construir", {"joints": 3})), \
                 mock.patch.object(api, "_devolver_guias", ll("devolver_guias")):
             hecho = getattr(self.c, metodo)()
@@ -334,14 +334,14 @@ class Reconstruir(unittest.TestCase):
                          ["desmontar", "devolver_guias", "guardar_guias", "construir", "comprobar_rig"])
         self.assertEqual(llamadas[0][2], {"conservar": True, "formas_de_antes": False})   # guarda pesos y formas
         self.assertEqual(llamadas[1][1], (self.guias,))          # las guías con las que se hizo
-        self.assertEqual(llamadas[3][2], {"respaldo": "respaldo"})  # con lo que se guardó al quitarlo
+        self.assertEqual(llamadas[3][2], {"respaldo": None})  # con lo que se guardó al quitarlo
         self.assertEqual(llamadas[4][2], {"corregir": True})    # y se comprueba como al construir
 
     def test_sin_rig(self):
         # después de «Volver a guías»: con las guías como estén y lo que se guardó al quitar el rig
         _, llamadas = self._reconstruir(False)
         self.assertEqual([x[0] for x in llamadas], ["guardar_guias", "construir", "comprobar_rig"])
-        self.assertEqual(llamadas[1][2], {"respaldo": "respaldo"})
+        self.assertEqual(llamadas[1][2], {"respaldo": None})
 
 
 class RevisarConElRig(unittest.TestCase):

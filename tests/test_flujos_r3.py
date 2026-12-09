@@ -204,10 +204,11 @@ class Deformadores(unittest.TestCase):
             respaldo = rig_maya.respaldo_actual(datos)
         self.assertEqual(leidas, [])
         self.assertEqual(respaldo, {"pesos": None, "formas": {}, "estados": datos["formas"], "guias": None,
-                                    "hueco": 0.0, "version": None})
+                                    "hueco": 0.0, "version": None, "accesorios": []})
         todas = {"sonrisa_L": ([1], [(0.0, 1.0, 0.0)]), "sonrisa_R": ([2], [(0.0, 2.0, 0.0)])}
         with mock.patch.object(rig_maya, "_deforma", lambda nodo, malla: malla == "nueva"), \
                 mock.patch.object(rig_maya, "leer_pesos", lambda skin, malla: {"C_cabeza_jnt": [1.0]}), \
+                mock.patch.object(rig_maya, "_accesorios_pintados", lambda datos, cabeza, tabla: []), \
                 mock.patch.object(rig_maya.formas_maya, "leer_todas", lambda: todas):
             respaldo = rig_maya.respaldo_actual(datos)
         self.assertEqual(respaldo["pesos"], {"C_cabeza_jnt": [1.0]})
@@ -283,6 +284,7 @@ class Construir(unittest.TestCase):
                 mock.patch.object(api.rig_maya, "restos", lambda: [] if estado["construido"] else estado["restos"]), \
                 mock.patch.object(api.rig_maya, "desmontar", desmontar), \
                 mock.patch.object(api.rig_maya, "leer_respaldo", lambda: "respaldo"), \
+                mock.patch.object(api.rig_maya, "poner_accesorios_pintados", lambda respaldo: []), \
                 mock.patch.object(api.rig_maya, "construir", construir_):
             try:
                 hecho = getattr(self.c, metodo)()

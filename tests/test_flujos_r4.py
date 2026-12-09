@@ -11,6 +11,7 @@
   nada, lo mismo que antes.
 * Pesos iniciales: la cara se queda en su pose y, si la comprobación falla, se rehace lo que sale de los pesos.
 * Un rig de otra versión: al quitarlo se pregunta si se conservan sus formas de partida.
+* Los pesos pintados de los accesorios vuelven al construir otra vez.
 
 Sin Maya: lo de Maya hecho a mano.
 """
@@ -731,6 +732,57 @@ class PanelNormalOtraVersion(_PanelBase, unittest.TestCase):
         self.assertFalse(self.c.construido())
         self.assertEqual(preguntas, [])  # la pregunta de la otra versión ya dice que se quita el rig
         self.assertIn(("volver_a_guias", True), self.c.llamadas)
+
+
+# --- R2C-02 · accesorios pintados -------------------------------------------------------------------------------
+
+
+class AccesoriosPintados(unittest.TestCase):
+    """Los pesos pintados a mano de un accesorio se guardan al quitar el rig y vuelven al construir otra vez (después
+    de la comprobación, que los copia de la piel), si el accesorio sigue con los mismos vértices."""
+
+    def test_se_guardan_solo_los_pintados(self):
+        tabla = {"C_cabeza_jnt": [1.0, 1.0]}
+        actuales = {"|pelo": {"C_cabeza_jnt": [1.0], "C_mandibula_jnt": [0.0]},
+                    "|barba": {"C_cabeza_jnt": [0.4], "C_mandibula_jnt": [0.6]}}
+        copiados = {"|pelo": {"C_cabeza_jnt": [1.0]}, "|barba": {"C_cabeza_jnt": [1.0]}}
+        with mock.patch.object(rig_maya.malla_maya, "puntos_base", lambda m, espacio=None: [(0.0, 1.0, 0.0)]), \
+                mock.patch.object(rig_maya, "_accesorios_unidos", lambda datos: ["|pelo", "|barba"]), \
+                mock.patch.object(rig_maya, "_skin_propio", lambda t: "frn_skin"), \
+                mock.patch.object(rig_maya, "leer_pesos", lambda skin, t: actuales[t]), \
+                mock.patch.object(rig_maya, "_pesos_accesorio", lambda t, *a: copiados[t]), \
+                mock.patch.object(rig_maya.cmds, "ls", lambda t, uuid=False: ["UUID" + t], create=True):
+            salida = rig_maya._accesorios_pintados({}, "cab", tabla)
+        self.assertEqual(salida, [{"uuid": "UUID|barba", "largo": "|barba", "n": 1,
+                                   "pesos": {"C_cabeza_jnt": [0.4], "C_mandibula_jnt": [0.6]}}])
+
+    def test_van_en_el_respaldo(self):
+        datos = {"mallas": {"cabeza": "cab"}, "formas": {}}
+        with mock.patch.object(rig_maya, "_deforma", lambda nodo, malla: nodo == nombres.SKIN), \
+                mock.patch.object(rig_maya, "leer_pesos", lambda skin, malla: {"C_cabeza_jnt": [1.0]}), \
+                mock.patch.object(rig_maya, "_accesorios_pintados", lambda d, cabeza, tabla: [{"largo": "|barba"}]):
+            self.assertEqual(rig_maya.respaldo_actual(datos)["accesorios"], [{"largo": "|barba"}])
+
+    def test_vuelven_al_construir(self):
+        ll = _Llamadas()
+        respaldo = {"accesorios": [{"uuid": "U1", "largo": "|barba", "n": 1, "pesos": {"C_mandibula_jnt": [1.0]}},
+                                   {"uuid": "U2", "largo": "|pelo", "n": 5, "pesos": {"C_cabeza_jnt": [1.0]}}]}
+        cmds_ = mock.Mock()
+        cmds_.ls = lambda nombre, long=False: {"U1": ["|grupo|barba"], "U2": ["|pelo"]}.get(nombre, [])
+        cmds_.objExists = lambda n: True
+        cmds_.skinCluster = lambda skin, query=False, influence=False: ["C_cabeza_jnt"]
+        with mock.patch.object(rig_maya, "cmds", cmds_), \
+                mock.patch.object(rig_maya, "_skin_propio", lambda t: "frn_skin"), \
+                mock.patch.object(rig_maya.malla_maya, "puntos", lambda t: [(0.0, 0.0, 0.0)]), \
+                mock.patch.object(rig_maya, "_anadir_influencia", ll("anadir")), \
+                mock.patch.object(rig_maya, "poner_pesos", ll("poner")), \
+                mock.patch.object(rig_maya, "accesorios_en_arco", ll("arco")):
+            puestos = rig_maya.poner_accesorios_pintados(respaldo)
+        # la barba, renombrada (por su UUID); el pelo tiene otros vértices: se queda como lo deja la comprobación
+        self.assertEqual(puestos, ["|grupo|barba"])
+        self.assertEqual(ll.nombres(), ["anadir", "poner", "arco"])
+        self.assertEqual(ll.lista[0][1], ("frn_skin", "C_mandibula_jnt"))
+        self.assertEqual(rig_maya.poner_accesorios_pintados({}), [])
 
 
 if __name__ == "__main__":

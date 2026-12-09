@@ -1876,16 +1876,18 @@ def respaldo_actual(datos, formas_de_antes=False):
     """Pesos pintados y formas esculpidas, para volver a ponerlos tras reconstruir. Solo los del skin y el blendShape
     que deforman la cabeza de ahora: si es otra malla (cambiada con el rig hecho), no son suyos. Con los pesos van las
     guías y el hueco de la boca con los que se hizo el rig: al construir con otras guías, lo pintado va encima de los
-    pesos de las guías nuevas (``_pesos_del_respaldo``). Con ``formas_de_antes`` (un rig de otra versión,
-    ``version``, que se quiere seguir viendo igual), también las formas de partida que FaceRig no rehace solo
-    (``_de_partida_y_propia``), marcadas «anterior»: vuelven como estaban."""
+    pesos de las guías nuevas (``_pesos_del_respaldo``). Y los pesos pintados de los accesorios
+    (``_accesorios_pintados``). Con ``formas_de_antes`` (un rig de otra versión, ``version``, que se quiere seguir
+    viendo igual), también las formas de partida que FaceRig no rehace solo (``_de_partida_y_propia``), marcadas
+    «anterior»: vuelven como estaban."""
     salida = {"pesos": None, "formas": {}, "estados": dict(datos.get("formas", {})),
               "guias": datos.get("guias") or None,
               "hueco": datos.get("hueco", 0.0) if datos.get("boca") == "entreabierta" else 0.0,
-              "version": datos.get("version_rig")}
+              "version": datos.get("version_rig"), "accesorios": []}
     cabeza = datos["mallas"].get("cabeza")
     if _deforma(nombres.SKIN, cabeza):
         salida["pesos"] = leer_pesos(nombres.SKIN, cabeza)
+        salida["accesorios"] = _accesorios_pintados(datos, cabeza, salida["pesos"])
     if _deforma(nombres.BLENDSHAPE, cabeza):
         for n, (i, d) in formas_maya.leer_todas().items():
             estado = salida["estados"].get(n, "partida")
@@ -1894,6 +1896,54 @@ def respaldo_actual(datos, formas_de_antes=False):
             if estado != "partida":
                 salida["formas"][n] = {"i": list(i), "d": [list(x) for x in d]}
     return salida
+
+
+def _accesorios_pintados(datos, cabeza, tabla):
+    """Los accesorios unidos (``_accesorios_unidos``) cuyos pesos no son los que copian de la piel de la cabeza
+    (``tabla``, como ``refrescar_accesorios``): pintados a mano. ``[{"uuid", "largo", "n", "pesos"}]``, para devolverlos
+    al construir otra vez (``poner_accesorios_pintados``)."""
+    salida = []
+    try:
+        alturas = [p[1] for p in malla_maya.puntos_base(cabeza, om.MSpace.kWorld)]
+        unidos = _accesorios_unidos(datos)
+    except Exception:  # noqa: BLE001 - sin ellos se queda como antes: los accesorios copian de la piel al construir
+        return salida
+    for t in unidos:
+        skin = _skin_propio(t)
+        puntos = malla_maya.puntos_base(t, om.MSpace.kWorld) if skin else None
+        if not puntos:
+            continue
+        actuales = leer_pesos(skin, t)
+        copiados = _pesos_accesorio(t, cabeza, tabla, list(tabla), puntos, (min(alturas), max(alturas)))
+        if not _mismos_pesos(copiados, actuales):
+            salida.append({"uuid": (cmds.ls(t, uuid=True) or [""])[0], "largo": t, "n": len(puntos),
+                           "pesos": {inf: list(v) for inf, v in actuales.items() if any(x > 0.0 for x in v)}})
+    return salida
+
+
+def poner_accesorios_pintados(respaldo):
+    """Devuelve a cada accesorio pintado a mano (``_accesorios_pintados``) sus pesos, si sigue unido y tiene los mismos
+    vértices (se busca por su UUID y, si no, por su ruta), y lo que va en arco con ellos. Para después de construir y
+    comprobar (la comprobación los copia otra vez de la piel). Devuelve los que ha puesto."""
+    puestos = []
+    for a in (respaldo or {}).get("accesorios") or []:
+        t = (cmds.ls(a.get("uuid") or "", long=True) or []) if a.get("uuid") else []
+        t = t[0] if t else (a.get("largo") if a.get("largo") and cmds.objExists(a["largo"]) else None)
+        skin = _skin_propio(t) if t else None
+        if not skin or len(malla_maya.puntos(t)) != a.get("n"):
+            continue
+        tiene = set(cmds.skinCluster(skin, query=True, influence=True) or [])
+        for inf in a["pesos"]:
+            if inf not in tiene:
+                if not cmds.objExists(inf):
+                    break
+                _anadir_influencia(skin, inf)
+        else:
+            poner_pesos(skin, t, a["pesos"])
+            puestos.append(t)
+    if puestos:
+        accesorios_en_arco()
+    return puestos
 
 
 def guardar_respaldo(respaldo):

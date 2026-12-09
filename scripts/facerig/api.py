@@ -730,9 +730,9 @@ class Controlador(object):
     @_un_paso
     def construir(self):
         """Construye el rig con las guías de la escena y lo comprueba (``_comprobar_al_construir``). Con lo guardado al
-        quitar el rig (``rig_maya.leer_respaldo``): lo pintado y lo esculpido. Un solo paso de deshacer. Con el rig ya
-        hecho no toca nada (las guías de la escena van pegadas a la piel deformada: guardarlas cambiaría las del
-        rig)."""
+        quitar el rig (``rig_maya.leer_respaldo``): lo pintado, lo esculpido y los accesorios pintados. Un solo paso de
+        deshacer. Con el rig ya hecho no toca nada (las guías de la escena van pegadas a la piel deformada: guardarlas
+        cambiaría las del rig)."""
         if self.construido():
             raise ErrorFaceRig("error_ya_construido")
         if not guias_maya.existen():
@@ -752,6 +752,8 @@ class Controlador(object):
                 rig_maya.desmontar(conservar=False)  # sin un rig a medias; lo guardado al quitarlo se queda
             raise
         self._comprobar_al_construir()
+        if respaldo:  # después de comprobar, que copia otra vez de la piel los pesos de los accesorios
+            rig_maya.poner_accesorios_pintados(respaldo)
         return hecho
 
     def _una_malla_por_pieza(self):
