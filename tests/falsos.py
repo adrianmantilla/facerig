@@ -1,5 +1,7 @@
 """Controlador falso (sin Maya) con los mismos métodos que ``facerig.api.Controlador``."""
 
+import contextlib
+
 from facerig import comprobaciones, controles, formas, plantillas, poses
 from facerig.errores import ErrorFaceRig
 
@@ -24,6 +26,7 @@ class ControladorFalso(object):
         self._valores = {}
         self.seleccion = []
         self._avisos_piezas = []  # los de «Reconocer piezas» (las pruebas los ponen)
+        self.bloques = []  # los bloques de deshacer abiertos, por nombre
 
     def _apuntar(self, *args):
         self.llamadas.append(args)
@@ -40,6 +43,11 @@ class ControladorFalso(object):
 
     def construido(self):
         return self._rig
+
+    @contextlib.contextmanager
+    def bloque_deshacer(self, nombre):
+        self.bloques.append(nombre)
+        yield
 
     def hay_guias(self):
         return self._guias

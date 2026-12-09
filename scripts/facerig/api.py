@@ -5,18 +5,29 @@ métodos). Los fallos que el usuario puede arreglar salen como ``ErrorFaceRig`` 
 de texto; el panel los muestra traducidos.
 """
 
+import functools
 import json
 import os
 
 from maya import cmds, mel
 
-from facerig import (animacion_maya, autocomprobar, comprobaciones, controles, deteccion, deteccion_maya, escena,
-                     espacio_maya, formas, formas_maya, guias_maya, malla_maya, nombres, pesos, plantillas, poses,
-                     reparar_maya, rig_maya)
+from facerig import (animacion_maya, autocomprobar, comprobaciones, controles, deshacer_maya, deteccion, deteccion_maya,
+                     escena, espacio_maya, formas, formas_maya, guias_maya, malla_maya, nombres, pesos, plantillas,
+                     poses, reparar_maya, rig_maya)
 from facerig.errores import ErrorFaceRig
 from facerig.i18n import t
 
 PASOS = ("preparar", "guias", "construir", "formas", "ajustar", "probar")
+
+
+def _un_paso(metodo):
+    """El método, un solo paso de la cola de deshacer de Maya (``deshacer_maya.bloque``): un Ctrl+Z lo deshace entero,
+    sin pasar por estados a medias."""
+    @functools.wraps(metodo)
+    def envuelto(self, *args, **kwargs):
+        with deshacer_maya.bloque(metodo.__name__):
+            return metodo(self, *args, **kwargs)
+    return envuelto
 
 
 def _sin_arreglos_con_rig(resultados):
@@ -80,6 +91,11 @@ class Controlador(object):
         if not malla_maya.es_malla(cabeza):
             raise ErrorFaceRig("error_sin_cabeza")
         return cabeza
+
+    def bloque_deshacer(self, nombre):
+        """Lo que se haga dentro, un solo paso de la cola de deshacer de Maya (``deshacer_maya.bloque``): para que cada
+        acción del panel se deshaga con un Ctrl+Z."""
+        return deshacer_maya.bloque(nombre)
 
     # --- 1 · preparar ------------------------------------------------------------------------------
 
@@ -629,6 +645,7 @@ class Controlador(object):
             json.dump(datos, f, ensure_ascii=False, indent=1)
         return len(pos)
 
+    @_un_paso
     def importar_guias(self, ruta):
         """Carga guías guardadas de otra cabeza: se ajustan a la caja de esta y se pegan a la piel. Con el rig hecho no
         (como colocarlas): cambiarían las guías con las que se hizo el rig sin rehacerlo."""
@@ -680,10 +697,12 @@ class Controlador(object):
         estimadas, _ = guias_maya.estimar(self.datos()["mallas"], self.datos()["plantilla"])
         guias_maya.completar(estimadas, espejo=self.ajustes["espejo_guias"])
 
+    @_un_paso
     def construir(self):
         """Construye el rig con las guías de la escena y lo comprueba (``_comprobar_al_construir``). Con lo guardado al
-        quitar el rig (``rig_maya.leer_respaldo``): lo pintado y lo esculpido. Con el rig ya hecho no toca nada (las
-        guías de la escena van pegadas a la piel deformada: guardarlas cambiaría las del rig)."""
+        quitar el rig (``rig_maya.leer_respaldo``): lo pintado y lo esculpido. Un solo paso de deshacer. Con el rig ya
+        hecho no toca nada (las guías de la escena van pegadas a la piel deformada: guardarlas cambiaría las del
+        rig)."""
         if self.construido():
             raise ErrorFaceRig("error_ya_construido")
         if not guias_maya.existen():
@@ -738,12 +757,14 @@ class Controlador(object):
         except Exception:  # noqa: BLE001 - la comprobación no puede romper lo ya construido
             escena.cambiar(comprobacion=None)
 
+    @_un_paso
     def comprobar_rig(self, corregir=True):
         """Pone la cara en las poses de prueba (boca abierta, ojos cerrados), corrige lo que puede (con
         ``corregir``) y devuelve los resultados, como ``revisar``. También quedan guardados en la escena. Mide con las
         guías con las que se hizo el rig (las de la escena van pegadas a la piel deformada y se mueven con ella) y
         dice solo lo que el rig tiene (``_partes_del_rig``). Con ``corregir``, los accesorios copian otra vez los
-        pesos de la piel, que han podido cambiar (``rig_maya.refrescar_accesorios``)."""
+        pesos de la piel, que han podido cambiar (``rig_maya.refrescar_accesorios``). Un solo paso de deshacer (también
+        lo corregido: pesos y formas)."""
         if not self.construido():
             raise ErrorFaceRig("error_sin_rig")
         datos = self.datos()
@@ -769,6 +790,7 @@ class Controlador(object):
         """Los resultados de la última autocomprobación guardados en la escena (o [])."""
         return [comprobaciones.Resultado(c, e, v, None) for c, e, v in (self.datos().get("comprobacion") or [])]
 
+    @_un_paso
     def volver_a_guias(self):
         """Quita el rig guardando los pesos y las formas (para construir otra vez) y deja las guías donde estaban al
         construirlo: mientras está hecho, las de la piel van pegadas a la cara deformada y se mueven con ella (al
@@ -782,6 +804,7 @@ class Controlador(object):
             if guias is not None:
                 _devolver_guias(guias)
 
+    @_un_paso
     def reconstruir(self):
         """Rehace el rig conservando pesos y formas, y lo comprueba como al construir (recorrido de los párpados,
         rendija del ojo cerrado, pesos de los labios). Con el rig hecho, lo quita como «Volver a guías» (las guías
@@ -892,6 +915,7 @@ class Controlador(object):
             return guias_maya.leer(con_lengua, con_orejas)
         return {k: guias[k] for k in claves}
 
+    @_un_paso
     def restablecer_forma(self, nombre):
         """Vuelve a la forma de partida que genera el plugin: la de construir (con las guías, las normales de la cara
         en reposo y los dientes de entonces) y los pesos que tenga ahora el skin (pueden estar pintados)."""
@@ -960,7 +984,10 @@ class Controlador(object):
             uno, trabajo["id"], self._trabajo_pintar = trabajo["id"], None, None
             cmds.evalDeferred(lambda: cmds.scriptJob(exists=uno) and cmds.scriptJob(kill=uno, force=True))
             try:
-                self._rehacer_de_los_pesos()
+                # fuera de la cola de deshacer: es lo que sale de lo pintado, y Ctrl+Z tiene que deshacer la última
+                # pincelada (con él, el primer Ctrl+Z deshacía esto y la cara quedaba igual)
+                with deshacer_maya.sin_grabar():
+                    self._rehacer_de_los_pesos()
             except Exception as error:  # noqa: BLE001 - desde un scriptJob: que se vea, sin romper nada
                 cmds.warning("FaceRig: " + t("aviso_rehacer_pesos", error=str(error).strip()))
 
@@ -978,6 +1005,7 @@ class Controlador(object):
         return rig_maya.rehacer_de_los_pesos(cabeza, rig_maya.mapa_cabeza(datos["mallas"], cabeza),
                                              self._guias_del_rig(datos, False))
 
+    @_un_paso
     def espejar_pesos(self, desde="L"):
         """Copia los pesos de un lado al otro y rehace lo que sale de ellos (``_rehacer_de_los_pesos``)."""
         if not cmds.objExists(nombres.SKIN):
@@ -987,12 +1015,13 @@ class Controlador(object):
                              influenceAssociation=["label", "closestJoint"], normalize=True)
         self._rehacer_de_los_pesos()
 
+    @_un_paso
     def restablecer_pesos(self):
         """Vuelve a los pesos iniciales por regiones (los que calcula construir, con las guías de entonces) y comprueba
         el rig como al construir (``comprobar_rig``): corrige los labios y el recorrido de los párpados para esos
         pesos y rehace lo que sale de ellos (labios pegajosos, correctivos de la mandíbula, la rendija del ojo cerrado
         y los accesorios). Queda como recién construido. Los párpados van en arco, como en un rig nuevo
-        (``rig_maya.arco_con_los_pesos``), también en un rig de antes que iba lineal."""
+        (``rig_maya.arco_con_los_pesos``), también en un rig de antes que iba lineal. Un solo paso de deshacer."""
         if not cmds.objExists(nombres.SKIN):
             raise ErrorFaceRig("error_sin_rig")
         datos = self.datos()
@@ -1081,6 +1110,7 @@ class Controlador(object):
     def animacion_rango(self):
         return animacion_maya.animacion_rango()
 
+    @_un_paso
     def quitar_animacion(self):
         animacion_maya.quitar_animacion()
 

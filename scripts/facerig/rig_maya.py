@@ -13,8 +13,8 @@ import maya.api.OpenMaya as om
 import maya.api.OpenMayaAnim as oma
 from maya import cmds
 
-from facerig import (autocomprobar as autocomprobar_, controles, deteccion, escena, formas, formas_maya, guias_maya,
-                     i18n, malla_maya, nombres, pesos, plantillas, zonas)
+from facerig import (autocomprobar as autocomprobar_, controles, deshacer_maya, deteccion, escena, formas, formas_maya,
+                     guias_maya, i18n, malla_maya, nombres, pesos, plantillas, zonas)
 from facerig.errores import ErrorFaceRig
 
 PIEL = "facerig_piel_GRP"
@@ -372,8 +372,8 @@ def _normalizar(tabla, n):
                 v[i] /= total
 
 
-def poner_pesos(skin, malla, tabla):
-    """Escribe ``{influencia: [peso por vértice]}`` de golpe con MFnSkinCluster."""
+def _skin_y_malla(skin, malla):
+    """``(MFnSkinCluster, ruta de la malla, sus vértices como componente, cuántos)``."""
     sel = om.MSelectionList()
     sel.add(skin)
     fn = oma.MFnSkinCluster(sel.getDependNode(0))
@@ -382,6 +382,13 @@ def poner_pesos(skin, malla, tabla):
     comp = om.MFnSingleIndexedComponent()
     obj = comp.create(om.MFn.kMeshVertComponent)
     comp.addElements(list(range(n)))
+    return fn, d, obj, n
+
+
+def poner_pesos(skin, malla, tabla):
+    """Escribe ``{influencia: [peso por vértice]}`` de golpe con MFnSkinCluster. Con el plugin de FaceRig cargado
+    entra en la cola de deshacer (``deshacer_maya.hacer``): Ctrl+Z devuelve los pesos de antes."""
+    fn, d, obj, n = _skin_y_malla(skin, malla)
     nombres_inf = [p.partialPathName() for p in fn.influenceObjects()]
     indices = om.MIntArray()
     for p in fn.influenceObjects():
@@ -391,18 +398,20 @@ def poner_pesos(skin, malla, tabla):
     for i in range(n):
         for col in columnas:
             valores.append(col[i] if col is not None else 0.0)
-    fn.setWeights(d, obj, indices, valores, False)
+    if not deshacer_maya.se_graba():
+        fn.setWeights(d, obj, indices, valores, False)
+        return
+    viejos = fn.getWeights(d, obj, indices)
+
+    def escribir(lista):  # el skin y la malla por su nombre: Maya deshace y rehace en orden, con los de entonces
+        f, dd, o, _ = _skin_y_malla(skin, malla)
+        f.setWeights(dd, o, indices, lista, False)
+
+    deshacer_maya.hacer(lambda: escribir(valores), lambda: escribir(viejos))
 
 
 def leer_pesos(skin, malla):
-    sel = om.MSelectionList()
-    sel.add(skin)
-    fn = oma.MFnSkinCluster(sel.getDependNode(0))
-    d = malla_maya.dag(malla_maya.forma_de(malla))
-    n = om.MFnMesh(d).numVertices
-    comp = om.MFnSingleIndexedComponent()
-    obj = comp.create(om.MFn.kMeshVertComponent)
-    comp.addElements(list(range(n)))
+    fn, d, obj, n = _skin_y_malla(skin, malla)
     valores, num = fn.getWeights(d, obj)
     nombres_inf = [p.partialPathName() for p in fn.influenceObjects()]
     return {nombre: [valores[i * num + k] for i in range(n)] for k, nombre in enumerate(nombres_inf)}
@@ -449,17 +458,19 @@ def _puntos_mundo(cabeza):
 
 
 def posar_y_leer(cabeza, valores):
-    """Puntos de la cabeza (mundo) con esos valores en los controles; después los deja como estaban."""
+    """Puntos de la cabeza (mundo) con esos valores en los controles; después los deja como estaban. Sin entrar en
+    la cola de deshacer (``deshacer_maya.sin_grabar``): Ctrl+Z no enseña la cara a medias en las poses de medir."""
     antes = {}
-    try:
-        for attr, v in valores.items():
-            if cmds.objExists(attr) and cmds.getAttr(attr, settable=True):
-                antes[attr] = cmds.getAttr(attr)
+    with deshacer_maya.sin_grabar():
+        try:
+            for attr, v in valores.items():
+                if cmds.objExists(attr) and cmds.getAttr(attr, settable=True):
+                    antes[attr] = cmds.getAttr(attr)
+                    cmds.setAttr(attr, v)
+            return _puntos_mundo(cabeza)
+        finally:
+            for attr, v in antes.items():
                 cmds.setAttr(attr, v)
-        return _puntos_mundo(cabeza)
-    finally:
-        for attr, v in antes.items():
-            cmds.setAttr(attr, v)
 
 
 # nodos del párpado cuyo valor sale del recorrido (el ángulo entre las guías de los párpados)

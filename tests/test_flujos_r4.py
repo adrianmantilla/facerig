@@ -3,6 +3,7 @@
 * Con el rig hecho, Construir, Importar guías y la boca en reposo no tocan nada; Exportar guías da las del rig.
 * Con el rig hecho, Auditar solo mira.
 * Mensajes de Restablecer forma y Quitar animación.
+* Ctrl+Z: un paso por acción, los pesos escritos por OpenMaya se deshacen y las poses de medir no se graban.
 
 Sin Maya: lo de Maya hecho a mano.
 """
@@ -18,7 +19,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6 import QtWidgets  # noqa: E402
 
-from facerig import api, comprobaciones  # noqa: E402
+from facerig import api, comprobaciones, deshacer_maya, rig_maya  # noqa: E402
 from facerig.ajustes import Ajustes  # noqa: E402
 from facerig.errores import ErrorFaceRig  # noqa: E402
 from facerig.i18n import t  # noqa: E402
@@ -202,6 +203,128 @@ class PanelMensajes(_PanelBase, unittest.TestCase):
         self.assertEqual(self.p.mensaje.text(), t("forma_restablecida", forma=t("forma_sonrisa_L")))
         self.p._quitar_anim()
         self.assertEqual(self.p.mensaje.text(), t("animacion_quitada"))
+
+
+# --- I · Ctrl+Z -------------------------------------------------------------------------------------------------
+
+
+class _CmdsDeshacer(object):
+    """``undoInfo`` (bloques y grabar) y el comando del plugin, apuntados."""
+
+    def __init__(self, grabando=True, comando=True):
+        self.grabando = grabando
+        self.lista = []
+        self.deshacer = None
+        if comando:
+            self.facerigDeshacible = self._comando
+
+    def undoInfo(self, query=False, state=False, **kwargs):
+        if query:
+            return self.grabando
+        if "stateWithoutFlush" in kwargs:
+            self.grabando = kwargs["stateWithoutFlush"]
+            self.lista.append(("graba", self.grabando))
+        elif kwargs.get("openChunk"):
+            self.lista.append(("abre", kwargs.get("chunkName")))
+        elif kwargs.get("closeChunk"):
+            self.lista.append(("cierra",))
+
+    def _comando(self):
+        hacer, self.deshacer = deshacer_maya.tomar()
+        self.lista.append(("comando",))
+        hacer()
+
+
+class Deshacer(unittest.TestCase):
+    def test_hacer_con_el_comando_del_plugin(self):
+        cmds_ = _CmdsDeshacer()
+        valor = {"x": 0}
+        with mock.patch.object(deshacer_maya, "cmds", cmds_):
+            self.assertTrue(deshacer_maya.se_graba())
+            deshacer_maya.hacer(lambda: valor.update(x=1), lambda: valor.update(x=0))
+            self.assertEqual((valor["x"], cmds_.lista), (1, [("comando",)]))
+            cmds_.deshacer()  # Ctrl+Z
+            self.assertEqual(valor["x"], 0)
+        # sin el comando, o sin grabar, solo se hace
+        for cmds_ in (_CmdsDeshacer(comando=False), _CmdsDeshacer(grabando=False)):
+            with mock.patch.object(deshacer_maya, "cmds", cmds_):
+                self.assertFalse(deshacer_maya.se_graba())
+                deshacer_maya.hacer(lambda: valor.update(x=2), lambda: valor.update(x=0))
+            self.assertEqual((valor["x"], cmds_.lista), (2, []))
+        self.assertEqual(deshacer_maya._pendientes, [])
+
+    def test_bloque_y_sin_grabar_se_cierran_aunque_falle(self):
+        cmds_ = _CmdsDeshacer()
+        with mock.patch.object(deshacer_maya, "cmds", cmds_):
+            with self.assertRaises(ValueError):
+                with deshacer_maya.bloque("construir"):
+                    with deshacer_maya.sin_grabar():
+                        raise ValueError
+        self.assertEqual(cmds_.lista, [("abre", "facerig_construir"), ("graba", False), ("graba", True), ("cierra",)])
+        cmds_ = _CmdsDeshacer(grabando=False)  # sin grabar ya: no lo enciende al salir
+        with mock.patch.object(deshacer_maya, "cmds", cmds_):
+            with deshacer_maya.sin_grabar():
+                pass
+        self.assertEqual(cmds_.lista, [])
+
+    def test_un_paso_por_accion(self):
+        for nombre in ("construir", "volver_a_guias", "reconstruir", "comprobar_rig", "espejar_pesos",
+                       "restablecer_pesos", "restablecer_forma", "importar_guias", "quitar_animacion"):
+            self.assertTrue(hasattr(getattr(api.Controlador, nombre), "__wrapped__"), nombre)
+        c, carpeta = _controlador()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        cmds_ = _CmdsDeshacer()
+        with mock.patch.object(deshacer_maya, "cmds", cmds_), \
+                mock.patch.object(api.Controlador, "construido", lambda self: True):
+            with self.assertRaises(ErrorFaceRig):
+                c.construir()
+        self.assertEqual(cmds_.lista, [("abre", "facerig_construir"), ("cierra",)])
+
+    def test_posar_y_leer_sin_grabar(self):
+        cmds_ = _CmdsDeshacer()
+        puestos = []
+        rig_cmds = mock.Mock()
+        rig_cmds.objExists = lambda a: True
+        rig_cmds.getAttr = lambda a, settable=False: True if settable else 0.0
+        rig_cmds.setAttr = lambda a, v: puestos.append((a, v, cmds_.grabando))
+        with mock.patch.object(deshacer_maya, "cmds", cmds_), mock.patch.object(rig_maya, "cmds", rig_cmds), \
+                mock.patch.object(rig_maya, "_puntos_mundo", lambda cabeza: "puntos"):
+            self.assertEqual(rig_maya.posar_y_leer("cab", {"C_mandibula_CTRL.translateY": -1.0}), "puntos")
+        self.assertEqual(puestos, [("C_mandibula_CTRL.translateY", -1.0, False), ("C_mandibula_CTRL.translateY", 0.0,
+                                                                                    False)])
+        self.assertTrue(cmds_.grabando)
+
+    def test_lo_que_sale_de_lo_pintado_no_se_graba(self):
+        # al dejar de pintar, lo que se rehace no entra en la cola: el primer Ctrl+Z deshace la última pincelada
+        c, carpeta = _controlador()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        cmds_ = _CmdsDeshacer()
+        grabando = []
+        trabajos = {}
+        api_cmds = mock.Mock()
+        api_cmds.about = lambda batch=False: False
+        api_cmds.currentCtx = lambda: "selectSuperContext"
+        api_cmds.scriptJob = lambda event=None, killWithScene=False, exists=None, kill=None, force=False: (
+            trabajos.setdefault(1, event[1]) and 1 if event else (exists in trabajos if exists else None))
+        api_cmds.evalDeferred = lambda f: None
+        with mock.patch.object(deshacer_maya, "cmds", cmds_), mock.patch.object(api, "cmds", api_cmds), \
+                mock.patch.object(api.Controlador, "_rehacer_de_los_pesos", lambda self: grabando.append(
+                    cmds_.grabando)):
+            c._al_dejar_de_pintar("artAttrSkinContext")
+            trabajos[1]()
+        self.assertEqual(grabando, [False])
+        self.assertTrue(cmds_.grabando)
+
+
+class PanelDeshacer(_PanelBase, unittest.TestCase):
+    """Cada acción del panel, un bloque de deshacer."""
+
+    def test_un_bloque_de_deshacer_por_accion(self):
+        self.c.bloques = []
+        self.p.hacer(self.c.construir)
+        self.assertEqual(self.c.bloques, ["construir"])
+        self.p.hacer(lambda: None)
+        self.assertEqual(self.c.bloques[-1], "lambda")
 
 
 if __name__ == "__main__":

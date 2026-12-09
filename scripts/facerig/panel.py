@@ -3,6 +3,7 @@
 Solo habla con el controlador (``api.Controlador`` en Maya, uno falso en las pruebas).
 """
 
+import contextlib
 import os
 
 import facerig
@@ -336,14 +337,17 @@ class PanelFaceRig(QtWidgets.QWidget):
             dialogo.avisar(texto, papel)
 
     def hacer(self, funcion, *args, **kwargs):
-        """Llama al controlador y enseña el error (traducido) si lo hay. Devuelve el resultado o None."""
+        """Llama al controlador y enseña el error (traducido) si lo hay. Devuelve el resultado o None. Todo lo que
+        cambia en la escena es un solo paso de la cola de deshacer de Maya (``_bloque_deshacer``): un Ctrl+Z deshace
+        la acción entera."""
         if self._ocupado:
             return None
         self._ocupado = True
         self.fallo = False
         QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            return funcion(*args, **kwargs)
+            with self._bloque_deshacer(funcion):
+                return funcion(*args, **kwargs)
         except ErrorFaceRig as error:
             self.fallo = True
             self.avisar(t(error.clave, **error.valores), "aviso")
@@ -354,6 +358,14 @@ class PanelFaceRig(QtWidgets.QWidget):
             QtWidgets.QApplication.restoreOverrideCursor()
             self._ocupado = False
         return None
+
+    def _bloque_deshacer(self, funcion):
+        """El bloque de deshacer del controlador (``bloque_deshacer``) con el nombre de la acción; uno vacío (una
+        consulta) no deja nada en la cola."""
+        bloque = getattr(self.c, "bloque_deshacer", None)
+        if bloque is None:
+            return contextlib.nullcontext()
+        return bloque(getattr(funcion, "__name__", "accion").strip("_<>") or "accion")
 
     def _pregunta(self, clave_titulo, clave_texto, **valores):
         r = QtWidgets.QMessageBox.question(self.padre_dialogos, t(clave_titulo), t(clave_texto, **valores))
