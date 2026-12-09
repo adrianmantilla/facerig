@@ -1,5 +1,6 @@
 """Formas de la boca y de las mejillas sin Maya: las que mueven los dos labios a la vez (la comisura, la boca
-entera, la mejilla, el mentón) no los cruzan en reposo."""
+entera, la mejilla, el mentón) no los cruzan en reposo, y el mentón que sube aprieta el labio de abajo contra el de
+arriba en vez de pasarlo por encima."""
 
 import math
 import unittest
@@ -194,6 +195,29 @@ class Parejas(unittest.TestCase):
         alli = formas._normales_suaves(m.puntos, normales, [indices[5]], 0.5)
         for k in range(3):
             self.assertAlmostEqual(otra[j][k], alli[indices[5]][k])
+
+
+class MentonArriba(unittest.TestCase):
+    """menton_arriba: la barbilla sube y empuja el labio de abajo, que se aprieta contra el de arriba (en reposo
+    ya se tocan): su borde no sube, sube lo de debajo."""
+
+    def test_no_cruza_y_sube_lo_de_debajo(self):
+        m, pos, med, mapa, zonas_, normales = _cara()
+        cerrar = _deltas("cerrar_labios", m, pos, med, zonas_, normales)
+        d = _deltas("menton_arriba", m, pos, med, zonas_, normales)
+        self.assertLess(_cruce(m, mapa, med, cerrar, d), 1e-4)
+        D = med["D"]
+        debajo = [i for i in d if m.puntos[i][1] < cara_malla.Y_BOCA - 0.2 * D and abs(m.puntos[i][0]) < 0.5
+                  and (mapa.lado_boca(i) or 0.0) > 0.0]
+        self.assertTrue(debajo)
+        self.assertGreater(max(d[i][1] for i in debajo), 0.01 * D)
+
+    def test_su_componente_del_labio_aprieta(self):
+        forma, _ = formas.buscar("menton_arriba")
+        del_labio = [c for c in forma.componentes if c.mascara == "inf"]
+        self.assertEqual(len(del_labio), 1)
+        self.assertTrue(del_labio[0].apretar)
+        self.assertGreater(del_labio[0].delta[1], 0.0)
 
 
 if __name__ == "__main__":

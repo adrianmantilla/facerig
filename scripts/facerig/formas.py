@@ -146,10 +146,11 @@ FORMAS = (
     # aletas de la nariz
     Forma("aleta_abrir", True, "nariz", "mejillas", (C("aleta", (0.17, 0.15, 0.17), (0.035, 0.01, 0.0), normal=0.01),)),
     Forma("aleta_cerrar", True, "nariz", "mejillas", (C("aleta", (0.17, 0.15, 0.17), (-0.03, 0.0, 0.0)),)),
-    # mentón (puchero: la barbilla sube y se arruga, y empuja el labio de abajo)
+    # mentón (puchero: la barbilla sube y se arruga, y empuja el labio de abajo, que se aprieta contra el de
+    # arriba y sale hacia delante; su borde no sube, que en reposo los labios ya se tocan y lo cruzaría)
     Forma("menton_arriba", False, "mandibula", "mandibula", (
         C("C:menton", (0.42, 0.32, 0.35), (0.0, 0.05, 0.025), desplazar=(0.0, 0.1, 0.0)),
-        C(LI, (0.45, 0.20, 0.30), (0.0, 0.025, 0.02), mascara="inf"))),
+        C(LI, (0.45, 0.20, 0.30), (0.0, 0.025, 0.02), mascara="inf", apretar=True))),
     Forma("menton_abajo", False, "mandibula", "mandibula", (
         C("C:menton", (0.42, 0.32, 0.35), (0.0, -0.04, -0.01), desplazar=(0.0, 0.1, 0.0)),)),
     # tensión del cuello: tira de la comisura hacia abajo y marca el cuello de ese lado
