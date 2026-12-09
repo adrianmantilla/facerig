@@ -303,6 +303,46 @@ class NodosQueSeVen(unittest.TestCase):
         self.assertFalse(dm._forma_de_facerig("|personaje|cabeza|cabezaShape", respaldos))
 
 
+class NodosDeMallaVacios(unittest.TestCase):
+    """Un nodo de malla sin vértices (``createNode mesh``): OpenMaya no lo abre. No se mira y se avisa de él."""
+
+    def test_no_se_miran_y_quedan_para_avisar(self):
+        _, dm = _maya()
+        vertices = {"|cabeza|cabezaShape": 500, "|malla_vacia|malla_vaciaShape": 0}
+        with mock.patch.object(dm, "_formas_visibles", lambda *a: sorted(vertices)), \
+                mock.patch.object(dm, "_vertices", lambda f: vertices[f]), \
+                mock.patch.object(dm.cmds, "listRelatives", lambda n, **k: [n.rsplit("|", 1)[0]], create=True), \
+                mock.patch.object(dm.malla_maya, "caja", lambda f: ((0, 0, 0), (1, 1, 1))):
+            c = dm.Candidatas()
+        self.assertEqual(c.vacias, ["|malla_vacia|malla_vaciaShape"])
+        self.assertEqual(c.info, {"|cabeza": (((0, 0, 0), (1, 1, 1)), 500)})
+
+    def test_vertices_sin_geometria(self):
+        _, dm = _maya()
+
+        def no_la_abre(*_):
+            raise ValueError("object is incompatible with MFnMesh constructor")
+
+        with mock.patch.object(dm.om, "MFnMesh", no_la_abre, create=True), \
+                mock.patch.object(dm.malla_maya, "dag", lambda f: f):
+            self.assertEqual(dm._vertices("|malla_vacia|malla_vaciaShape"), 0)
+
+    def test_no_se_puede_asignar(self):
+        from facerig.ajustes import Ajustes
+        api, dm = _maya()
+        carpeta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        c = api.Controlador(Ajustes(carpeta))
+        with mock.patch.object(api.Controlador, "construido", lambda c: False), \
+                mock.patch.object(api.malla_maya, "es_malla", lambda n: True), \
+                mock.patch.object(dm, "vacia", lambda n: True), \
+                mock.patch.object(api.escena, "escribir", lambda *a: self.fail("no se guarda nada")):
+            with self.assertRaises(ErrorFaceRig) as e:
+                c.asignar("dientes_inf", "malla_vacia")
+        self.assertEqual(e.exception.clave, "error_malla_vacia")
+        self.assertEqual(e.exception.valores, {"nombre": "malla_vacia"})
+
+
 class DosPiezasEnUnNodo(unittest.TestCase):
     """``deteccion_maya.elegir``: de las formas reconocidas a los transforms, separando las piezas que comparten
     nodo."""
