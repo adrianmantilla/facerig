@@ -6,7 +6,7 @@ import random
 import unittest
 
 import cara_malla
-from facerig import autocomprobar, controles, formas, pesos, plantillas, zonas
+from facerig import autocomprobar, controles, formas, pesos, plantillas, reparar, zonas
 
 J_COM = controles.joint_retoque("L", "comisura")
 J_SUP = controles.joint_retoque("C", "labio_sup")
@@ -126,6 +126,27 @@ class Mandibula(unittest.TestCase):
             elif d < 0.15 * D:
                 self.assertIn(i, fijos)  # la del de arriba, junto al borde, no
 
+    def test_fijos_con_lo_tapado(self):
+        """Lo que queda muy por detrás de la piel junto a la boca (el saco de la propia malla) no se suaviza."""
+        m, pos, med, mapa, lados = _cara()
+        D = med["D"]
+        pedido = []
+
+        def tapados(caja, margen):
+            pedido.append((caja, margen))
+            return {len(m.puntos) + 7}
+
+        mapa.tapados = tapados
+        self.assertIn(len(m.puntos) + 7, pesos.fijos_mandibula(lados, D))
+        (x0, x1, y0, y1), margen = pedido[0]
+        cx = mapa.media_boca()
+        arriba, abajo, _ = mapa.boca
+        self.assertAlmostEqual(x1, pesos.TAPADO_X * cx)
+        self.assertAlmostEqual(x0, -x1)
+        self.assertAlmostEqual(y0, min(m.puntos[v][1] for v in abajo) - pesos.TAPADO_Y * D)
+        self.assertAlmostEqual(y1, max(m.puntos[v][1] for v in arriba) + pesos.TAPADO_Y * D)
+        self.assertAlmostEqual(margen, pesos.TAPADO_MARGEN * D)
+
     def test_sin_borde_de_la_boca(self):
         m, pos, med, _, _ = _cara()
         lados = zonas.Lados(m.puntos, pos, med)
@@ -155,6 +176,26 @@ class Mandibula(unittest.TestCase):
         borde = sorted((v for v in abajo if m.puntos[v][0] > 0.5 * cx), key=lambda v: m.puntos[v][0])
         for a, b in zip(borde, borde[1:]):
             self.assertLessEqual(w[b], w[a] + 0.02)
+
+
+class Tapados(unittest.TestCase):
+    PUNTOS = [(0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1),
+              (0.25, 0.25, 0), (0.75, 0.25, 0), (0.75, 0.75, 0), (0.25, 0.75, 0),
+              (2, 0, 0), (3, 0, 0), (3, 1, 0), (2, 1, 0)]
+    CARAS = [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 11]]
+
+    def test_lo_de_detras(self):
+        """Un cuadrado delante (z = 1) tapa a otro más pequeño detrás (z = 0); el de al lado no está tapado."""
+        mapa = zonas.Mapa(reparar.Malla(self.PUNTOS, self.CARAS))
+        self.assertEqual(mapa.tapados((-1, 4, -1, 2), 0.5), {4, 5, 6, 7})
+        self.assertEqual(mapa.tapados((-1, 4, -1, 2), 1.5), set())  # más hondo de lo que hay
+        self.assertEqual(mapa.tapados((0.5, 4, -1, 2), 0.5), {5, 6})  # solo lo de dentro de la caja
+        self.assertEqual(mapa.tapados((5, 6, 5, 6), 0.5), set())
+
+    def test_lo_de_dentro_no_tapa(self):
+        """Lo que FaceRig añade por dentro no es piel: ni tapa ni está tapado."""
+        m = reparar.Malla(self.PUNTOS, self.CARAS, etiquetas=[reparar.BOCA, None, None])
+        self.assertEqual(zonas.Mapa(m).tapados((-1, 4, -1, 2), 0.5), set())
 
 
 class Retoque(unittest.TestCase):

@@ -155,13 +155,23 @@ def suavizar(valores, grafo, fijos=(), vueltas=VUELTAS_SUAVE, paso=PASO_SUAVE):
     return w
 
 
+# junto a la boca (hasta TAPADO_X medias bocas de ancho y TAPADO_Y D por encima y por debajo de los labios), lo que
+# tiene piel delante a más de TAPADO_MARGEN D no se suaviza (None: se suaviza todo). Solo lo hondo: lo que está
+# justo detrás de los labios sí se suaviza (en algunas cabezas el peso de ahí sale a saltos)
+TAPADO_X, TAPADO_Y, TAPADO_MARGEN = 1.2, 0.2, 0.2
+
+
 def fijos_mandibula(lados, D, hasta=0.9, alcance=0.2, hasta_abajo=0.6):
     """Vértices en los que no se suaviza el peso de la mandíbula, para que el corte entre los labios siga
     seco: el borde del labio de arriba y su piel a menos de ``alcance`` D del borde (por la piel), salvo junto a
     las comisuras (más allá de ``hasta`` · media boca), y el borde del de abajo hasta ``hasta_abajo`` medias
     bocas. Más allá, el borde de abajo se suaviza con la piel de debajo: hacia la comisura la altura empieza a
     pesar en ``zonas.Lados.abajo`` y, en bocas pequeñas o con pocos vértices, un vértice del borde se quedaba con
-    mucho menos peso que sus vecinos (y la piel se daba la vuelta al mover la mandíbula de lado)."""
+    mucho menos peso que sus vecinos (y la piel se daba la vuelta al mover la mandíbula de lado).
+
+    Tampoco se suaviza lo que queda muy por detrás de la piel junto a la boca (``zonas.Mapa.tapados``): si el saco
+    de la boca es de la propia malla, su corte entre lo de arriba y lo de abajo se queda como está (suavizado, el
+    paladar bajaría con la mandíbula y lo atravesarían los dientes)."""
     mapa = lados.mapa
     if mapa is None or not mapa.boca:
         return set()
@@ -169,6 +179,10 @@ def fijos_mandibula(lados, D, hasta=0.9, alcance=0.2, hasta_abajo=0.6):
     arriba, abajo, _ = mapa.boca
     fijos = {v for v in arriba if abs(mapa.puntos[v][0]) < hasta * cx}
     fijos.update(v for v in abajo if abs(mapa.puntos[v][0]) < hasta_abajo * cx)
+    if TAPADO_MARGEN is not None and hasattr(mapa, "tapados"):
+        ys = [mapa.puntos[v][1] for v in list(arriba) + list(abajo)]
+        caja = (-TAPADO_X * cx, TAPADO_X * cx, min(ys) - TAPADO_Y * D, max(ys) + TAPADO_Y * D)
+        fijos.update(mapa.tapados(caja, TAPADO_MARGEN * D))
     for i in mapa.piel:
         if abs(mapa.puntos[i][0]) >= hasta * cx:
             continue
