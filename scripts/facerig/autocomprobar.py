@@ -8,13 +8,13 @@ acaba cada vértice y lo compara con lo que tendría que pasar:
 * Parpadeo: el párpado de arriba llega al de abajo, ni se queda corto ni se pasa.
 
 Lo que se puede corregir solo se corrige (``correcciones``): los vértices del labio que van con quien no
-deben cambian de joint, y el giro de cada párpado se ajusta a lo que le falta o le sobra. Después se vuelve a
-medir. Los labios y los párpados salen de ``zonas.Mapa`` (por la piel); sin ese borde no se comprueban.
+deben cambian de joint (también los de la capa de retoque: ``corregir_pesos``), y el giro de cada párpado se
+ajusta a lo que le falta o le sobra. Después se vuelve a medir; si no ha cambiado nada, no se insiste. Los labios y los párpados salen de ``zonas.Mapa`` (por la piel); sin ese borde no se comprueban.
 """
 
 import math
 
-from facerig import comprobaciones, controles
+from facerig import comprobaciones, controles, pesos
 
 POSES = (
     ("abrir", {"C_mandibula_CTRL.translateY": -1.0}),
@@ -143,13 +143,35 @@ def hay_que_corregir(c):
 
 
 def pasar_pesos(tabla, vertices, a, desde):
-    """Pasa a ``a`` el peso que tienen los vértices en ``desde`` (las demás influencias no cambian)."""
+    """Pasa a ``a`` el peso que tienen los vértices en ``desde`` (las demás influencias no cambian). Devuelve
+    los vértices que han cambiado de verdad (los que tenían algo en ``desde``)."""
     if a not in tabla or desde not in tabla:
-        return 0
+        return []
+    cambiados = []
     for i in vertices:
-        tabla[a][i] += tabla[desde][i]
-        tabla[desde][i] = 0.0
-    return len(vertices)
+        if tabla[desde][i] > 1e-6:
+            tabla[a][i] += tabla[desde][i]
+            tabla[desde][i] = 0.0
+            cambiados.append(i)
+    return cambiados
+
+
+def corregir_pesos(tabla, a_cabeza, a_mandibula):
+    """Corrige los pesos de los labios: a los vértices de ``a_cabeza`` (el labio de arriba que baja) les pasa a
+    la cabeza todo lo que sigue a la mandíbula, aunque sea a medias (la mandíbula y los retoques del labio de
+    abajo y de la comisura); a los de ``a_mandibula`` (el labio de abajo que se queda atrás), a la mandíbula todo
+    lo que sigue a la cabeza (la cabeza y los retoques del labio de arriba, de las cejas y de la comisura). Los
+    párpados y las orejas no se tocan. Devuelve ``(a_cabeza, a_mandibula)`` con solo los vértices que han
+    cambiado."""
+    salida = []
+    for vertices, a, sigue in ((a_cabeza, pesos.CABEZA, ("mandibula", "medio")),
+                               (a_mandibula, pesos.MANDIBULA, ("cabeza", "medio"))):
+        cambiados = set()
+        if a in tabla:
+            for desde in [k for k in tabla if k != a and pesos.sigue_a(k) in sigue]:
+                cambiados.update(pasar_pesos(tabla, vertices, a, desde))
+        salida.append(sorted(cambiados))
+    return tuple(salida)
 
 
 def resultados(medidas, corregido=None):

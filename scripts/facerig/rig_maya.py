@@ -442,19 +442,22 @@ def autocomprobar(cabeza, mapa, pos, med, corregir=True, vueltas=3):
         c = autocomprobar_.correcciones(medidas)
         if not corregir or vuelta == vueltas or not autocomprobar_.hay_que_corregir(c):
             break
+        a_cabeza, a_mandibula = [], []  # solo los vértices que cambian de verdad
         if (c["a_cabeza"] or c["a_mandibula"]) and cmds.objExists(nombres.SKIN):
             tabla = leer_pesos(nombres.SKIN, cabeza)
-            autocomprobar_.pasar_pesos(tabla, c["a_cabeza"], pesos.CABEZA, pesos.MANDIBULA)
-            autocomprobar_.pasar_pesos(tabla, c["a_mandibula"], pesos.MANDIBULA, pesos.CABEZA)
-            poner_pesos(nombres.SKIN, cabeza, tabla)
+            a_cabeza, a_mandibula = autocomprobar_.corregir_pesos(tabla, c["a_cabeza"], c["a_mandibula"])
+            if a_cabeza or a_mandibula:
+                poner_pesos(nombres.SKIN, cabeza, tabla)
         for lado, falta in c["parpados"].items():
             viejo = recorrido_parpado(lado)
             if viejo:
                 cambiar_recorrido_parpado(lado, max(viejo + falta, 5.0))
-        corregido["a_cabeza"].extend(c["a_cabeza"])
-        corregido["a_mandibula"].extend(c["a_mandibula"])
+        corregido["a_cabeza"].extend(a_cabeza)
+        corregido["a_mandibula"].extend(a_mandibula)
         for lado, falta in c["parpados"].items():
             corregido["parpados"][lado] = corregido["parpados"].get(lado, 0.0) + falta
+        if not (a_cabeza or a_mandibula or c["parpados"]):
+            break  # no se ha podido cambiar nada: volver a medir daría lo mismo
     return medidas, corregido
 
 
