@@ -60,12 +60,18 @@ ANGULO_LATERAL = 10.0
 ADELANTE_MANDIBULA = 0.12     # en D
 
 # Lengua: cadena de cuatro controles (de la raíz hacia la punta) orientados a lo largo de la lengua: rotateX sube
-# (negativo) y baja la punta, rotateY la lleva de lado y rotateZ la gira sobre sí misma. Topes de cada control, en
+# (negativo) y baja la punta, rotateY la lleva de lado y rotateZ la gira sobre sí misma. Topes de los controles, en
 # grados: con los cuatro en el tope, la punta sigue dentro de la boca (hacia arriba, hasta detrás de los dientes de
 # arriba: abierta a medias, arriba y de lado, con 12 se metía 0,03-0,05 D en ellos; hacia abajo, poco: la lengua ya
-# descansa en el suelo de la boca, pero con menos de 5 el control de la punta movía menos de 0,01 D; de lado, con 8
-# o más la punta entraba más que antes en la carne de dentro del labio de abajo, junto a la comisura)
-GIRO_LENGUA = {RX: (-10.0, 5.0), RY: (-7.0, 7.0), RZ: (-12.0, 12.0)}
+# descansa en el suelo de la boca, pero con menos de 5 el control de la punta movía menos de 0,01 D). Hacia abajo y de
+# lado, cada control solo tiene lo que le toca de ellos (ver giro_lengua)
+GIRO_LENGUA = {RX: (-10.0, 5.0), RY: (-10.0, 10.0), RZ: (-12.0, 12.0)}
+# De la raíz a la punta, lo que cada control tiene del tope hacia abajo (rotateX positivo) y de lado. Lo de atrás no
+# baja ni va de lado; lo de delante se dobla. Bajando y llevando de lado toda la lengua desde la raíz, su parte de atrás
+# se metía en la carne: hacia abajo, en el suelo de la boca (con la boca abierta, 0,04-0,07 D); de lado, por los lados
+# de la lengua, en el saco (con la boca abierta, 0,02-0,05 D; así, 0,007-0,019 D, y la punta va de lado 0,12-0,16 D)
+LENGUA_ABAJO = (0.0, 0.0, 1.0, 1.0)
+LENGUA_LADO = (0.0, 0.4, 1.0, 1.0)
 # Dónde van los joints con control, de la raíz (0) a la punta (1): uno en cada cuarto, y en la punta uno más sin
 # control (al que apunta el último). Con el cuarto en la punta misma, su control la giraba sobre sí misma y casi no
 # movía nada (de 0,010 a 0,026 D en su tope); así dobla el último cuarto de la lengua
@@ -153,6 +159,16 @@ def flechas(d):
 
 def _desplazado(p, d, D):
     return (p[0] + d[0] * D, p[1] + d[1] * D, p[2] + d[2] * D)
+
+
+def giro_lengua(i):
+    """Canales y topes del control ``i`` de la lengua (0, el de la raíz): los de GIRO_LENGUA, hacia abajo y de lado
+    solo lo que le toca (LENGUA_ABAJO, LENGUA_LADO). El que no va de lado no tiene ese canal."""
+    k = min(i, len(LENGUA_LADO) - 1)
+    canales = {RX: (GIRO_LENGUA[RX][0], GIRO_LENGUA[RX][1] * LENGUA_ABAJO[k]), RZ: GIRO_LENGUA[RZ]}
+    if LENGUA_LADO[k] > 0.0:
+        canales[RY] = (GIRO_LENGUA[RY][0] * LENGUA_LADO[k], GIRO_LENGUA[RY][1] * LENGUA_LADO[k])
+    return canales
 
 
 def rango_del_lado(rango, lado, canal):
@@ -283,7 +299,7 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
         for i in range(n_lengua):
             nuevo("C_lengua{:02d}_CTRL".format(i + 1), "C", "lengua", "circulo_z", None,
                   (0.35 * D * (1.0 - 0.15 * i), 0.2 * D * (1.0 - 0.15 * i)), sigue="lengua", unidad=1.0,
-                  canales=GIRO_LENGUA)
+                  canales=giro_lengua(i))
 
     if "orejas" in modulos and "L_oreja" in pos:
         for lado in nombres.LADOS:

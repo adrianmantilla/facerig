@@ -3,7 +3,9 @@
 * La lengua: los joints con control van en cada cuarto (0, 1/4, 1/2 y 3/4) y uno más en la punta, sin control ni
   peso: el último control dobla el último cuarto (con el cuarto joint en la punta misma, su control la giraba sobre
   sí misma y casi no movía nada). Al abrir la boca, lo de delante de LENGUA_GIRA_EN sigue a la mandíbula del todo:
-  la punta se queda detrás del filo de los incisivos de abajo, como en reposo.
+  la punta se queda detrás del filo de los incisivos de abajo, como en reposo. Hacia abajo y de lado, cada control
+  tiene su parte de los topes (``controles.giro_lengua``): lo de atrás ni baja ni va de lado (se metía en el suelo
+  de la boca y, por los lados de la lengua, en el saco).
 * La sonrisa y estirar: la comisura sale ensanchando su mitad de la boca por igual (``encoger`` negativo en una
   forma lateral), en lugar de con la caída de una elipse, que juntaba el estirón en el centro de los labios. Lo que
   sube la sonrisa llega menos al centro de los labios (con la boca abierta, el labio de abajo tapaba en el centro
@@ -55,27 +57,51 @@ class CadenaDeLaLengua(unittest.TestCase):
         self.assertLess(tramos[-1], 1.0)  # el último control dobla un tramo de verdad: la punta no es suya
         self.assertIn(controles.LENGUA_GIRA_EN, tramos)  # hay un joint donde gira la lengua al abrir
 
-    def test_el_ultimo_control_mueve_la_punta(self):
-        """Con la lengua más corta de las cabezas (0,57 D), cada tope del control de la punta la mueve más de
-        0,01 D (lo que la herramienta de fluidez cuenta como «sin movimiento»); antes, con su joint en la punta,
-        de 0,010 a 0,026 D."""
-        tramo = (1.0 - controles.LENGUA_TRAMOS[-1]) * 0.57
-        for canal in ("rotateX", "rotateY"):
-            for tope in controles.GIRO_LENGUA[canal]:
-                self.assertGreater(tramo * math.sin(math.radians(abs(tope))), 0.01, (canal, tope))
+    def test_cada_tope_mueve_la_punta(self):
+        """Con la lengua más corta de las cabezas (0,57 D), cada tope de cada control mueve la punta más de 0,01 D
+        (lo que la herramienta de fluidez cuenta como «sin movimiento»); antes, el control de la punta, con su joint
+        en la punta misma, de 0,010 a 0,026 D. Un tope en 0 (el reposo en el extremo) no es un recorrido."""
+        for i, t in enumerate(controles.LENGUA_TRAMOS):
+            for canal, topes in controles.giro_lengua(i).items():
+                if canal == "rotateZ":  # girar sobre sí misma: no la lleva a ningún sitio
+                    continue
+                for tope in topes:
+                    if tope:
+                        self.assertGreater((1.0 - t) * 0.57 * math.sin(math.radians(abs(tope))), 0.01, (i, canal, tope))
 
-    def test_la_punta_alcanza_lo_de_antes(self):
-        """Con los cuatro en el tope, la punta sube y va de lado como con la cadena de antes (joints en tercios, el
-        último en la punta, topes −12 y ±10), sin pasarse: alcance ≈ Σ (1 − t)·tope."""
-        def alcance(tramos, grados):
-            return sum((1.0 - t) * grados for t in tramos)
+    def test_la_punta_alcanza(self):
+        """Con los cuatro en el tope (alcance ≈ Σ (1 − t)·tope), frente a la cadena de antes (joints en tercios, el
+        último en la punta, topes −12, +5 y ±10 en todos): hacia arriba, lo mismo; de lado, la mitad, y hacia abajo,
+        algo más de un tercio, porque lo de atrás ni va de lado ni baja (se metía en el saco y en el suelo de la
+        boca)."""
+        ahora = [(t, controles.giro_lengua(i)) for i, t in enumerate(controles.LENGUA_TRAMOS)]
+        antes = sum(1.0 - t for t in (0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0))
 
-        antes = (0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0)
-        ahora = controles.LENGUA_TRAMOS
-        arriba = alcance(ahora, -controles.GIRO_LENGUA["rotateX"][0]) / alcance(antes, 12.0)
-        lado = alcance(ahora, controles.GIRO_LENGUA["rotateY"][1]) / alcance(antes, 10.0)
-        self.assertTrue(0.9 <= arriba <= 1.1, arriba)
-        self.assertTrue(0.8 <= lado <= 1.0, lado)  # de lado, algo menos: entraba en la carne junto a la comisura
+        def alcance(canal, k):
+            return sum((1.0 - t) * abs(g.get(canal, (0.0, 0.0))[k]) for t, g in ahora)
+
+        self.assertTrue(0.9 <= alcance("rotateX", 0) / (antes * 12.0) <= 1.1)
+        self.assertTrue(0.45 <= alcance("rotateY", 1) / (antes * 10.0) <= 0.65)
+        self.assertTrue(0.3 <= alcance("rotateX", 1) / (antes * 5.0) <= 0.5)
+
+    def test_lo_de_atras_ni_baja_ni_va_de_lado(self):
+        raiz, segundo, tercero, punta = (controles.giro_lengua(i) for i in range(4))
+        self.assertNotIn("rotateY", raiz)  # sin el canal: no se bloquea a medias
+        for g in (raiz, segundo):
+            self.assertEqual(g["rotateX"][1], 0.0)
+            self.assertEqual(g["rotateX"][0], controles.GIRO_LENGUA["rotateX"][0])  # hacia arriba, todo
+        self.assertLess(segundo["rotateY"][1], tercero["rotateY"][1])
+        for g in (tercero, punta):
+            self.assertEqual(g, controles.GIRO_LENGUA)
+        for g in (raiz, segundo, tercero, punta):
+            self.assertEqual(g["rotateZ"], controles.GIRO_LENGUA["rotateZ"])
+            if "rotateY" in g:
+                self.assertEqual(g["rotateY"][0], -g["rotateY"][1])
+        # así los define el rig
+        pos = sintetica.guias()
+        defs = {d["nombre"]: d for d in controles.definir(pos, plantillas.medidas(pos), ["mandibula", "lengua"])}
+        for i in range(4):
+            self.assertEqual(defs["C_lengua{:02d}_CTRL".format(i + 1)]["canales"], controles.giro_lengua(i))
 
     def test_al_abrir_la_punta_sigue_a_la_mandibula(self):
         """Lengua de 0,75 D (la más larga) con la mandíbula abierta del todo: la punta y lo de delante de

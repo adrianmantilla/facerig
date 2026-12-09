@@ -335,8 +335,8 @@ class LenguaConTopes(unittest.TestCase):
     def test_los_controles_solo_giran_y_con_topes(self):
         lengua = [d for d in self.defs if d["zona"] == "lengua"]
         self.assertEqual([d["nombre"] for d in lengua], ["C_lengua{:02d}_CTRL".format(i + 1) for i in range(4)])
-        for d in lengua:  # al construir se bloquean los translate y cada giro queda entre sus topes
-            self.assertEqual(d["canales"], controles.GIRO_LENGUA)
+        for i, d in enumerate(lengua):  # al construir se bloquean los translate y cada giro queda entre sus topes
+            self.assertEqual(d["canales"], controles.giro_lengua(i))
             self.assertEqual(d["sigue"], "lengua")
 
     def test_topes(self):
