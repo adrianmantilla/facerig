@@ -1006,6 +1006,8 @@ class Controlador(object):
         return cmds.skinCluster(nombres.SKIN, query=True, influence=True) or []
 
     _trabajo_pintar = None  # el scriptJob que espera a que se deje de pintar (``_al_dejar_de_pintar``)
+    _trabajos_deshacer = None  # los scriptJob de Ctrl+Z y Rehacer que vigilan lo pintado (``_vigilar_deshacer``)
+    _firma_rehecha = None  # con qué pesos se rehizo por última vez lo que sale de ellos (``rig_maya.firma_pesos``)
 
     def pintar_pesos(self, influencia=None):
         if not cmds.objExists(nombres.SKIN):
@@ -1038,13 +1040,90 @@ class Controlador(object):
             cmds.evalDeferred(lambda: cmds.scriptJob(exists=uno) and cmds.scriptJob(kill=uno, force=True))
             try:
                 # fuera de la cola de deshacer: es lo que sale de lo pintado, y Ctrl+Z tiene que deshacer la última
-                # pincelada (con él, el primer Ctrl+Z deshacía esto y la cara quedaba igual)
+                # pincelada (con él, el primer Ctrl+Z deshacía esto y la cara quedaba igual); si la deshace, se vuelve
+                # a rehacer con los pesos que quedan (_vigilar_deshacer)
                 with deshacer_maya.sin_grabar():
                     self._rehacer_de_los_pesos()
+                self._vigilar_deshacer()
             except Exception as error:  # noqa: BLE001 - desde un scriptJob: que se vea, sin romper nada
                 cmds.warning("FaceRig: " + t("aviso_rehacer_pesos", error=str(error).strip()))
 
         trabajo["id"] = self._trabajo_pintar = cmds.scriptJob(event=["ToolChanged", al_cambiar], killWithScene=True)
+
+    def _vigilar_deshacer(self):
+        """Lo que sale de lo pintado se rehace fuera de la cola de deshacer (``_al_dejar_de_pintar``): un Ctrl+Z que
+        deshaga una pincelada lo dejaría calculado con pesos que ya no están (la piel en arco, las formas que salen de
+        los pesos, la rendija del ojo cerrado y los accesorios) hasta el siguiente cambio, y al quitar el rig esos
+        accesorios se tomarían por pintados a mano. Apunta con qué pesos se ha rehecho (``_firma_pesos``) y deja dos
+        scriptJob, de Ctrl+Z y de Rehacer (se van con la escena), que, cuando Maya queda libre, lo rehacen otra vez si
+        los pesos de la cabeza ya no son esos (``_resincronizar``)."""
+        self._firma_rehecha = self._firma_pesos()
+        trabajos = self._trabajos_deshacer or []
+        if trabajos and all(j is not None and cmds.scriptJob(exists=j) for j in trabajos):
+            return
+        pendiente = {"si": False, "ajeno": False}
+
+        def al_deshacer(consulta):
+            def f():
+                # lo que se acaba de deshacer o rehacer: una acción de FaceRig (un bloque «facerig_...») vuelve
+                # entera, con lo que sale de los pesos; una pincelada, no
+                nombre = cmds.undoInfo(query=True, **{consulta: True}) or ""
+                pendiente["ajeno"] = pendiente["ajeno"] or not nombre.startswith("facerig_")
+                if pendiente["si"]:
+                    return  # varios Ctrl+Z seguidos: se mira una vez, al final
+                pendiente["si"] = True
+
+                def luego():
+                    ajeno, pendiente["si"], pendiente["ajeno"] = pendiente["ajeno"], False, False
+                    self._resincronizar(ajeno)
+
+                cmds.evalDeferred(luego, lowestPriority=True)
+            return f
+
+        self._trabajos_deshacer = [cmds.scriptJob(event=["Undo", al_deshacer("redoName")], killWithScene=True),
+                                   cmds.scriptJob(event=["Redo", al_deshacer("undoName")], killWithScene=True)]
+
+    def _firma_pesos(self):
+        """La firma de los pesos de la cabeza de ahora (``rig_maya.firma_pesos``), o None sin el rig."""
+        if not cmds.objExists(nombres.SKIN):
+            return None
+        try:
+            return rig_maya.firma_pesos(nombres.SKIN, self._cabeza())
+        except Exception:  # noqa: BLE001 - sin cabeza o sin skin: no hay nada que vigilar
+            return None
+
+    def _pintando(self):
+        """¿Se está pintando? (el gancho de FaceRig espera a que se deje, o está puesta la herramienta de pintar
+        pesos de Maya)."""
+        if self._trabajo_pintar is not None:
+            return True
+        try:
+            ctx = cmds.currentCtx() or ""
+            return "artAttrSkin" in ctx or cmds.contextInfo(ctx, c=True) == "artAttrSkin"
+        except Exception:  # noqa: BLE001 - sin herramientas (mayapy): no se pinta
+            return False
+
+    def _resincronizar(self, ajeno=True):
+        """Tras un Ctrl+Z o un Rehacer (``_vigilar_deshacer``): si los pesos de la cabeza ya no son con los que se
+        rehizo lo que sale de ellos, lo rehace con los de ahora, fuera de la cola de deshacer (el siguiente Ctrl+Z
+        deshace la pincelada anterior, no esto). ``ajeno``: lo deshecho no era una acción de FaceRig, que ya vuelve
+        con lo que sale de sus pesos (si lo era, solo se apunta la firma). Mientras se pinta, nada: lo hace el gancho
+        al dejar el pincel. Devuelve si lo ha rehecho."""
+        if self._pintando() or not self.construido():
+            return False
+        firma = self._firma_pesos()
+        if firma is None or firma == self._firma_rehecha:
+            return False
+        hecho = False
+        if ajeno:
+            try:
+                with deshacer_maya.sin_grabar():
+                    self._rehacer_de_los_pesos()
+                hecho = True
+            except Exception as error:  # noqa: BLE001 - desde un scriptJob: que se vea, sin romper nada
+                cmds.warning("FaceRig: " + t("aviso_rehacer_pesos", error=str(error).strip()))
+        self._firma_rehecha = firma
+        return hecho
 
     def _rehacer_de_los_pesos(self):
         """Rehace lo que sale de los pesos con los de ahora, sin corregirlos (``rig_maya.rehacer_de_los_pesos``: la

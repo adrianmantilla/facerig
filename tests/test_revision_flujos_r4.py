@@ -4,6 +4,8 @@
   también con la cara en otra pose (antes se buscaba en la cara posada y el espejo cambiaba con la pose).
 * Ctrl+Z y Rehacer devuelven también la piel que va en arco (los ``blendWeights``, escritos por OpenMaya): deshacer
   Pesos iniciales o Espejo después de pintar los párpados ya no deja la mezcla de los pesos deshechos.
+* Después de pintar, un Ctrl+Z o un Rehacer que cambie los pesos vuelve a rehacer lo que sale de ellos (fuera de la
+  cola): ya no se queda calculado con los pesos de una pincelada deshecha.
 
 Sin Maya: lo de Maya hecho a mano.
 """
@@ -16,7 +18,7 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from facerig import api, deshacer_maya, pesos, rig_maya  # noqa: E402
+from facerig import api, deshacer_maya, nombres, pesos, rig_maya  # noqa: E402
 
 from test_flujos_r4 import _CmdsDeshacer, _controlador  # noqa: E402
 
@@ -171,6 +173,127 @@ class MezclaDeshacible(unittest.TestCase):
         self.assertEqual(puestos, [([0, 1, 2], pesos.mezcla_ojos(tabla))])
         self.assertEqual(n, sum(1 for b in pesos.mezcla_ojos(tabla) if b > 0.0))
         self.assertEqual(atributos["frn_skin.skinningMethod"], 2)
+
+
+# --- después de pintar, Ctrl+Z vuelve a rehacer lo que sale de los pesos --------------------------------------
+
+
+class _CmdsVigilar(object):
+    """``scriptJob``, ``undoInfo`` y ``evalDeferred`` apuntados (los de ``_vigilar_deshacer``)."""
+
+    def __init__(self):
+        self.trabajos = {}
+        self.diferidos = []
+        self.nombre = ""
+
+    def scriptJob(self, event=None, killWithScene=False, exists=None, kill=None, force=False):
+        if event:
+            self.trabajos[len(self.trabajos) + 1] = event
+            return len(self.trabajos)
+        if exists is not None:
+            return exists in self.trabajos
+        return None
+
+    def undoInfo(self, query=False, redoName=False, undoName=False):
+        return self.nombre
+
+    def evalDeferred(self, f, lowestPriority=False):
+        self.diferidos.append(f)
+
+    def objExists(self, nombre):
+        return True
+
+    def disparar(self, evento, nombre):
+        self.nombre = nombre
+        for ev, f in self.trabajos.values():
+            if ev == evento:
+                f()
+
+
+class VigilarDeshacer(unittest.TestCase):
+    def setUp(self):
+        self.c, carpeta = _controlador()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+
+    def test_el_gancho_de_pintar_deja_vigilado_el_deshacer(self):
+        hecho = []
+        api_cmds = mock.Mock()
+        api_cmds.about = lambda batch=False: False
+        api_cmds.currentCtx = lambda: "selectSuperContext"
+        trabajos = {}
+        api_cmds.scriptJob = lambda event=None, killWithScene=False, exists=None, kill=None, force=False: (
+            trabajos.setdefault(1, event[1]) and 1 if event else (exists in trabajos if exists else None))
+        api_cmds.evalDeferred = lambda f: None
+        with mock.patch.object(deshacer_maya, "cmds", _CmdsDeshacer()), mock.patch.object(api, "cmds", api_cmds), \
+                mock.patch.object(api.Controlador, "_rehacer_de_los_pesos", lambda self: hecho.append("rehacer")), \
+                mock.patch.object(api.Controlador, "_vigilar_deshacer", lambda self: hecho.append("vigilar")):
+            self.c._al_dejar_de_pintar("artAttrSkinContext")
+            trabajos[1]()
+        self.assertEqual(hecho, ["rehacer", "vigilar"])
+
+    def test_un_ctrl_z_ajeno_rehace_y_uno_de_facerig_solo_apunta(self):
+        cmds_ = _CmdsVigilar()
+        firmas = iter([1, 2, 3, 3])
+        rehecho = []
+        with mock.patch.object(api, "cmds", cmds_), \
+                mock.patch.object(api.Controlador, "_firma_pesos", lambda self: next(firmas)), \
+                mock.patch.object(api.Controlador, "_resincronizar", lambda self, ajeno=True: rehecho.append(ajeno)):
+            self.c._vigilar_deshacer()
+            self.assertEqual(self.c._firma_rehecha, 1)
+            self.assertEqual(sorted(ev for ev, _ in cmds_.trabajos.values()), ["Redo", "Undo"])
+            self.c._vigilar_deshacer()  # otra vez: los mismos trabajos, la firma nueva
+            self.assertEqual((len(cmds_.trabajos), self.c._firma_rehecha), (2, 2))
+            # dos Ctrl+Z seguidos (una acción de FaceRig y una pincelada): se mira una vez, al final
+            cmds_.disparar("Undo", "facerig_espejar_pesos")
+            cmds_.disparar("Undo", "artAttrSkinPaint")
+            self.assertEqual(len(cmds_.diferidos), 1)
+            cmds_.diferidos.pop()()
+            # solo una acción de FaceRig: lo que sale de los pesos ya vuelve con ella
+            cmds_.disparar("Redo", "facerig_espejar_pesos")
+            cmds_.diferidos.pop()()
+        self.assertEqual(rehecho, [True, False])
+
+    def _resincronizar(self, firma, ajeno=True, pintando=False, falla=None):
+        grabando = []
+        cmds_ = _CmdsDeshacer()
+
+        def rehacer(self_):
+            grabando.append(cmds_.grabando)
+            if falla:
+                raise falla
+
+        with mock.patch.object(deshacer_maya, "cmds", cmds_), \
+                mock.patch.object(api.cmds, "warning", lambda texto: grabando.append("aviso"), create=True), \
+                mock.patch.object(api.Controlador, "construido", lambda self: True), \
+                mock.patch.object(api.Controlador, "_pintando", lambda self: pintando), \
+                mock.patch.object(api.Controlador, "_firma_pesos", lambda self: firma), \
+                mock.patch.object(api.Controlador, "_rehacer_de_los_pesos", rehacer):
+            r = self.c._resincronizar(ajeno)
+        return r, grabando, cmds_
+
+    def test_resincronizar(self):
+        self.c._firma_rehecha = 1
+        # los pesos ya no son con los que se rehizo: se rehace fuera de la cola y se apunta la firma nueva
+        r, grabando, cmds_ = self._resincronizar(2)
+        self.assertEqual((r, grabando, self.c._firma_rehecha), (True, [False], 2))
+        self.assertTrue(cmds_.grabando)
+        # los mismos pesos: nada
+        r, grabando, _ = self._resincronizar(2)
+        self.assertEqual((r, grabando), (False, []))
+        # deshecha una acción de FaceRig: solo la firma
+        r, grabando, _ = self._resincronizar(3, ajeno=False)
+        self.assertEqual((r, grabando, self.c._firma_rehecha), (False, [], 3))
+        # mientras se pinta: nada (lo hace el gancho al dejar el pincel), y la firma se queda
+        r, grabando, _ = self._resincronizar(4, pintando=True)
+        self.assertEqual((r, grabando, self.c._firma_rehecha), (False, [], 3))
+        # si falla, se avisa sin romper nada y vuelve a grabar
+        r, grabando, cmds_ = self._resincronizar(5, falla=RuntimeError("no"))
+        self.assertEqual((r, grabando, self.c._firma_rehecha), (False, [False, "aviso"], 5))
+        self.assertTrue(cmds_.grabando)
+
+    def test_sin_rig_no_hay_firma(self):
+        with mock.patch.object(api.cmds, "objExists", lambda n: n != nombres.SKIN, create=True):
+            self.assertIsNone(self.c._firma_pesos())
 
 
 if __name__ == "__main__":

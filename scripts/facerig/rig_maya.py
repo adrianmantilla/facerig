@@ -458,6 +458,14 @@ def leer_pesos(skin, malla):
     return {nombre: [valores[i * num + k] for i in range(n)] for k, nombre in enumerate(nombres_inf)}
 
 
+def firma_pesos(skin, malla):
+    """Una firma de todos los pesos de ``skin`` en ``malla``: cambia si cambia alguno (para saber, sin guardarlos, si
+    son los mismos que antes; ``api.Controlador._resincronizar``)."""
+    fn, d, obj, _ = _skin_y_malla(skin, malla)
+    valores, num = fn.getWeights(d, obj)
+    return hash((num, tuple(valores)))
+
+
 def ojos_de(mallas):
     """``{"L": (centro, radio), ...}`` de las mallas de los ojos que haya."""
     ojos = {}
