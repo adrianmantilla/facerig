@@ -278,7 +278,7 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
             _conectar_mandibula(jm, D)
         if ojos_j:
             for lado in nombres.LADOS:
-                _conectar_ojo(lado, ojos_j[lado], jc, pos)
+                _conectar_ojo(lado, ojos_j[lado], jc, pos, _cierres_formas(lado, lados.mapa, pos, bs))
         for i, j in enumerate(lengua_j):
             cmds.connectAttr("C_lengua{:02d}_CTRL.rotate".format(i + 1), j + ".rotate")
         for lado, (j1, j2) in orejas_j.items():
@@ -406,7 +406,7 @@ def posar_y_leer(cabeza, valores):
 
 # nodos del párpado cuyo valor sale del recorrido (el ángulo entre las guías de los párpados)
 _DEL_RECORRIDO = ("angulo_md.input2X", "angulo_md.input2Y", "manual_mdl.input2", "inf_0_mdl.input2",
-                  "inf_1_mdl.input2", "apretar_3_mdl.input2", "apretar_4_mdl.input2")
+                  "inf_1_mdl.input2", "apretar_3_mdl.input2", "apretar_4_mdl.input2", "exceso_pma.input1D[2]")
 
 
 def recorrido_parpado(lado):
@@ -431,6 +431,7 @@ def autocomprobar(cabeza, mapa, pos, med, corregir=True, vueltas=3):
     que puede y vuelve a medir. Devuelve ``(medidas, corregido)`` (ver ``autocomprobar``)."""
     corregido = {"a_cabeza": [], "a_mandibula": [], "parpados": {}}
     medidas = None
+    _ajustar_cierres(mapa, pos)
     for vuelta in range(vueltas + 1):
         reposo = _puntos_mundo(cabeza)
         poses = {nombre: posar_y_leer(cabeza, valores) for nombre, valores in autocomprobar_.POSES}
@@ -623,7 +624,9 @@ def _angulo(p, centro):
     return math.degrees(math.atan2(p[1] - centro[1], p[2] - centro[2]))
 
 
-def _conectar_ojo(lado, jo, jc, pos):
+def _conectar_ojo(lado, jo, jc, pos, cierres=None):
+    """Giros de los párpados (y la mirada del ojo). ``cierres``: lo que cierra el ojo cada forma que mueve
+    los párpados (``_cierres_formas``), para el tope del cierre."""
     ctrl = nombres.control(lado, "parpado")
     cmds.aimConstraint(nombres.control(lado, "mirada"), jo, aimVector=(0, 0, 1), upVector=(0, 1, 0),
                        worldUpType="objectrotation", worldUpVector=(0, 1, 0), worldUpObject=jc,
@@ -660,7 +663,6 @@ def _conectar_ojo(lado, jo, jc, pos):
     cmds.connectAttr(md2 + ".outputX", sup + ".input1D[0]")
     cmds.connectAttr(sigue + ".outputX", sup + ".input1D[1]")
     cmds.connectAttr(manual + ".output", sup + ".input1D[2]")
-    cmds.connectAttr(sup + ".output1D", pesos.parpado(lado, "sup") + ".rotateX")
     inf = cmds.createNode("plusMinusAverage", name=p + "inf_pma")
     cmds.connectAttr(md2 + ".outputY", inf + ".input1D[0]")
     cmds.connectAttr(medio + ".output", inf + ".input1D[1]")
@@ -684,7 +686,75 @@ def _conectar_ojo(lado, jo, jc, pos):
             cmds.connectAttr(apretar + ".output", m + ".input1")
             cmds.setAttr(m + ".input2", factor * recorrido)
             cmds.connectAttr(m + ".output", "{}.input1D[{}]".format(nodo, indice))
-    cmds.connectAttr(inf + ".output1D", pesos.parpado(lado, "inf") + ".rotateX")
+    _tope_cierre(p, ctrl, rev, sup, inf, recorrido, lado, cierres)
+
+
+def _tope_cierre(p, ctrl, rev, sup, inf, recorrido, lado, cierres=None):
+    """Los párpados no se cruzan: lo que el de arriba y el de abajo se cierran entre los dos (``sup`` -
+    ``inf``), más lo que cierran el ojo las formas que mueven los párpados (``cierres``: grados a peso 1 de
+    cada una, por su peso en el blendShape), no pasa del recorrido. Lo que sobra (al cerrar y además subir el
+    de abajo, bajar el de arriba, mirar abajo o entrecerrar) se les quita a los dos repartido como la altura
+    del cierre, así que se juntan donde siempre. Mientras no se tocan no cambia nada."""
+    exceso = cmds.createNode("plusMinusAverage", name=p + "exceso_pma")
+    cmds.setAttr(exceso + ".operation", 2)  # resta
+    cmds.connectAttr(sup + ".output1D", exceso + ".input1D[0]")
+    cmds.connectAttr(inf + ".output1D", exceso + ".input1D[1]")
+    cmds.setAttr(exceso + ".input1D[2]", recorrido)
+    for k, (forma, grados) in enumerate(sorted((cierres or {}).items())):
+        m = _crear("multDoubleLinear", p + _CIERRE_FORMA.format(forma))
+        cmds.connectAttr(formas_maya.peso(forma), m + ".input1")
+        cmds.setAttr(m + ".input2", -grados)  # se resta: cuenta como cierre de más
+        cmds.connectAttr(m + ".output", "{}.input1D[{}]".format(exceso, k + 3))
+    tope = cmds.createNode("clamp", name=p + "exceso_clamp")
+    cmds.setAttr(tope + ".maxR", 1e4)
+    cmds.connectAttr(exceso + ".output1D", tope + ".inputR")
+    reparto = cmds.createNode("multiplyDivide", name=p + "exceso_md")
+    cmds.connectAttr(tope + ".outputR", reparto + ".input1X")
+    cmds.connectAttr(rev + ".outputX", reparto + ".input2X")
+    cmds.connectAttr(tope + ".outputR", reparto + ".input1Y")
+    cmds.connectAttr(ctrl + ".altura_cierre", reparto + ".input2Y")
+    sup_t = cmds.createNode("plusMinusAverage", name=p + "sup_tope_pma")
+    cmds.setAttr(sup_t + ".operation", 2)
+    cmds.connectAttr(sup + ".output1D", sup_t + ".input1D[0]")
+    cmds.connectAttr(reparto + ".outputX", sup_t + ".input1D[1]")
+    inf_t = cmds.createNode("plusMinusAverage", name=p + "inf_tope_pma")
+    cmds.connectAttr(inf + ".output1D", inf_t + ".input1D[0]")
+    cmds.connectAttr(reparto + ".outputY", inf_t + ".input1D[1]")
+    cmds.connectAttr(sup_t + ".output1D", pesos.parpado(lado, "sup") + ".rotateX")
+    cmds.connectAttr(inf_t + ".output1D", pesos.parpado(lado, "inf") + ".rotateX")
+
+
+# nodo del tope del cierre con lo que cierra el ojo una forma (detrás de "frn_<lado>_parpado_")
+_CIERRE_FORMA = "cierre_{}_mdl"
+
+
+def _cierres_formas(lado, mapa, pos, bs=nombres.BLENDSHAPE):
+    """``{forma: grados}``: lo que cierra el ojo de ese lado cada forma de ``autocomprobar.FORMAS_CIERRE``
+    que haya en el blendShape, tal como esté (también esculpida). ``mapa``: ``zonas.Mapa`` de la cabeza en
+    reposo; sin él o sin el borde de ese ojo, nada."""
+    if mapa is None or lado not in mapa.ojos or not cmds.objExists(bs):
+        return {}
+    presentes = formas_maya.alias(bs)
+    centro, radio = pos[nombres.con_lado(lado, "ojo")], pesos.radio_parpado(pos, lado)
+    salida = {}
+    for base in autocomprobar_.FORMAS_CIERRE:
+        forma = "{}_{}".format(base, lado)
+        if forma in presentes:
+            indices, deltas = formas_maya.leer(forma, bs)
+            grados = autocomprobar_.cierre_forma(mapa.puntos, indices, deltas, mapa, lado, centro, radio)
+            if grados is not None:
+                salida[forma] = grados
+    return salida
+
+
+def _ajustar_cierres(mapa, pos):
+    """Vuelve a medir lo que cierran el ojo las formas (por si se han esculpido después de construir) y lo
+    pone en el tope del cierre."""
+    for lado in nombres.LADOS:
+        for forma, grados in _cierres_formas(lado, mapa, pos).items():
+            nodo = "frn_{}_parpado_{}".format(lado, _CIERRE_FORMA.format(forma))
+            if cmds.objExists(nodo):
+                cmds.setAttr(nodo + ".input2", -grados)
 
 
 def _conectar_retoque(ctrl, joint, unidad):

@@ -1,5 +1,5 @@
-"""Párpados y ojos sin Maya: el factor del lagrimal, el alcance por la piel y el filo que se ve en la
-autocomprobación."""
+"""Párpados y ojos sin Maya: el factor del lagrimal, el alcance por la piel, el filo que se ve en la
+autocomprobación y lo que cierran el ojo las formas (para el tope del cierre)."""
 
 import math
 import unittest
@@ -125,6 +125,34 @@ class FiloDelParpado(unittest.TestCase):
                 cerrado[i] = _girar(m.puntos[i], centro, abierto + 50.0)
         self.assertAlmostEqual(autocomprobar.medir_parpado(cerrado, mapa, "L", centro), borde - abierto, delta=1e-6)
         self.assertLess(autocomprobar.medir_parpado(cerrado, mapa, "L", centro, r), -10.0)
+
+
+class CierreDeLasFormas(unittest.TestCase):
+    def test_grados_que_cierra_una_forma(self):
+        m, pos, _, mapa = _cara()
+        centro = pos["L_ojo"]
+        r = pesos.radio_parpado(pos, "L")
+        arriba, abajo, _ = mapa.ojos["L"]
+        filo = autocomprobar.filo_parpado(mapa, "L", r)
+
+        def forma(vertices, grados):
+            indices = sorted(set(vertices))
+            girados = [_girar(m.puntos[i], centro, grados) for i in indices]
+            return indices, [tuple(b - a for a, b in zip(m.puntos[i], q)) for i, q in zip(indices, girados)]
+
+        def cierre(indices, deltas, lado="L"):
+            return autocomprobar.cierre_forma(m.puntos, indices, deltas, mapa, lado, pos[lado + "_ojo"],
+                                              pesos.radio_parpado(pos, lado))
+
+        self.assertAlmostEqual(cierre(*forma(filo[1] + abajo, -10.0)), 10.0, places=6)  # sube el de abajo
+        self.assertAlmostEqual(cierre(*forma(filo[0] + arriba, 5.0)), 5.0, places=6)  # baja el de arriba
+        self.assertAlmostEqual(cierre(*forma(filo[0] + arriba, -5.0)), -5.0, places=6)  # lo abre
+        self.assertAlmostEqual(cierre([], []), 0.0, places=9)
+        # una forma del ojo L no cierra el R
+        self.assertAlmostEqual(cierre(*forma(filo[1] + abajo, -10.0), lado="R"), 0.0, places=9)
+        tapada = cara_malla.cara(ojos_tapados=True)  # sin borde del párpado
+        sin_borde = zonas.Mapa(tapada, cara_malla.ojos())
+        self.assertIsNone(autocomprobar.cierre_forma(tapada.puntos, [], [], sin_borde, "L", centro, r))
 
 
 if __name__ == "__main__":

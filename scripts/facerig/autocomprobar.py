@@ -171,6 +171,26 @@ def medir_parpado(cerrado, mapa, lado, centro, radio=None):
     return valores[len(valores) // 2]
 
 
+# formas que mueven los filos de los párpados (suben el de abajo o bajan el de arriba): el tope del cierre del
+# rig cuenta lo que cierra el ojo cada una para que, al juntarlas con el parpadeo, los párpados no se crucen
+FORMAS_CIERRE = ("entrecerrar", "ojo_apretar", "mejilla_arriba")
+
+
+def cierre_forma(reposo, indices, deltas, mapa, lado, centro, radio):
+    """Grados que una forma a peso 1 cierra el ojo de ese lado en el tramo del medio, entre los filos que se
+    ven, como ``medir_parpado`` (positivo: lo cierra; negativo: lo abre). ``reposo``: los puntos sin formas,
+    en el mismo espacio que ``mapa``; ``(indices, deltas)``: la forma. None sin borde del párpado."""
+    abierto = medir_parpado(reposo, mapa, lado, centro, radio)
+    if abierto is None:
+        return None
+    movido = list(reposo)
+    for i, d in zip(indices, deltas):
+        p = movido[i]
+        movido[i] = (p[0] + d[0], p[1] + d[1], p[2] + d[2])
+    con_forma = medir_parpado(movido, mapa, lado, centro, radio)
+    return None if con_forma is None else abierto - con_forma
+
+
 def medir(reposo, poses, mapa, pos, med):
     """Todo lo que se comprueba, con las poses de ``POSES`` ya leídas (``{nombre: puntos}``)."""
     salida = {"boca": None, "parpados": {}}
