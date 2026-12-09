@@ -115,7 +115,8 @@ def estimar(rasgos, plantilla="realista"):
         boca: {"izq": p, "der": p, "arriba": p, "abajo": p} — borde de los labios (boca entreabierta)
         nariz: p — punta de la nariz
         lengua: caja de la lengua
-        oreja: {"raiz": p, "punta": p} — oreja izquierda (ver ``buscar_oreja``)
+        lengua_puntos: vértices de la lengua — raíz y punta en el medio de sus cortes (ver ``lengua_por_cortes``)
+        oreja: {"raiz": p, "punta": p, ...} — oreja izquierda (ver ``buscar_oreja``)
         menton: p — punto del mentón en el perfil (ver ``buscar_menton``)
     ``caja`` debe ser la de la cabeza: si la malla trae cuello largo u hombros, mejor recortada por
     debajo del mentón (ver ``caja_cabeza``).
@@ -200,12 +201,16 @@ def estimar(rasgos, plantilla="realista"):
     pos["C_cuello"] = (0.0, pivote[1] - 0.6 * D, pivote[2] - 0.1 * D)
 
     lengua = rasgos.get("lengua")
-    if lengua:
+    cortes = lengua_por_cortes(rasgos["lengua_puntos"]) if rasgos.get("lengua_puntos") else None
+    if cortes:
+        pos["C_lengua_raiz"], pos["C_lengua_punta"] = cortes
+        exactas.update(("C_lengua_raiz", "C_lengua_punta"))
+    elif lengua:
         (lx0, ly0, lz0), (lx1, ly1, lz1) = lengua
         largo = lz1 - lz0
         y_l = (ly0 + ly1) / 2.0
-        pos["C_lengua_raiz"] = (0.0, y_l, lz0 + 0.12 * largo)
-        pos["C_lengua_punta"] = (0.0, y_l, lz1 - 0.06 * largo)
+        pos["C_lengua_raiz"] = (0.0, y_l, lz0 + LENGUA_RAIZ * largo)
+        pos["C_lengua_punta"] = (0.0, y_l, lz1 - LENGUA_PUNTA * largo)
         exactas.update(("C_lengua_raiz", "C_lengua_punta"))
     else:
         pos["C_lengua_raiz"] = (0.0, y_boca - 0.05 * D, z_boca - 0.9 * D)
@@ -269,6 +274,40 @@ def buscar_menton(puntos, y_boca, D):
     return (0.0, p[1], p[2])
 
 
+# Lengua (``lengua_por_cortes``): raíz y punta, en fracciones del largo desde atrás y desde delante
+LENGUA_RAIZ = 0.12
+LENGUA_PUNTA = 0.06
+LENGUA_FRANJA = 0.04     # media franja de Z del corte, en fracciones del largo
+LENGUA_CENTRO = 0.2      # del corte solo cuenta lo de cerca del centro, en fracciones del ancho
+
+
+def lengua_por_cortes(puntos):
+    """Raíz y punta de la lengua (``(raiz, punta)``, en X = 0) a la altura del medio de su corte, o None.
+
+    La lengua baja y se afina hacia la punta, así que el centro de su caja queda por encima de la punta (fuera de
+    la lengua). Cada guía va a la Z de siempre (la raíz a ``LENGUA_RAIZ`` del largo desde atrás, la punta a
+    ``LENGUA_PUNTA`` desde delante) y a la altura del medio del corte de la lengua en esa Z: (mín + máx) / 2 de la
+    Y de los vértices a menos de ``LENGUA_FRANJA`` del largo de esa Z y a menos de ``LENGUA_CENTRO`` del ancho del
+    centro de la lengua en X (los bordes de los lados son más bajos).
+    """
+    if len(puntos) < 4:
+        return None
+    z0, z1 = min(p[2] for p in puntos), max(p[2] for p in puntos)
+    x0, x1 = min(p[0] for p in puntos), max(p[0] for p in puntos)
+    largo, ancho, xc = z1 - z0, x1 - x0, (x0 + x1) / 2.0
+    if largo <= 0.0:
+        return None
+    salida = []
+    for zt in (z0 + LENGUA_RAIZ * largo, z1 - LENGUA_PUNTA * largo):
+        ys = [p[1] for p in puntos if abs(p[2] - zt) < LENGUA_FRANJA * largo and abs(p[0] - xc) < LENGUA_CENTRO * ancho]
+        if not ys:  # malla poco densa: el corte entero
+            ys = [p[1] for p in puntos if abs(p[2] - zt) < 2.5 * LENGUA_FRANJA * largo]
+        if not ys:
+            return None
+        salida.append((0.0, (min(ys) + max(ys)) / 2.0, zt))
+    return tuple(salida)
+
+
 def caja_cabeza(puntos, y_corte):
     """Caja de los puntos por encima de ``y_corte`` (la cabeza sin el cuello largo ni los hombros)."""
     sel = [p for p in puntos if p[1] >= y_corte]
@@ -277,64 +316,178 @@ def caja_cabeza(puntos, y_corte):
     return (tuple(min(p[k] for p in sel) for k in range(3)), tuple(max(p[k] for p in sel) for k in range(3)))
 
 
-def buscar_oreja(puntos, caja, y_ojo, y_boca):
-    """Oreja izquierda en la malla: ``{"raiz": p, "punta": p}`` o None si no sobresale nada.
+# Oreja vista de lado (``buscar_oreja``): cada celda de la rejilla es un rayo que entra desde +X hacia -X
+OREJA_GROSOR = 0.3       # en D: lo más gruesa que es la aleta de la oreja (primer corte - segundo)
+OREJA_HUECO = 0.02       # en D: hueco mínimo entre la aleta y el cráneo (segundo corte - tercero)
+OREJA_SOBRESALE = 0.08   # en D: lo que sale del contorno de la cabeza, a su altura, la parte pegada de la oreja
+OREJA_CONTORNO = 0.8     # en D: el contorno de cada fila se ajusta hasta esta distancia en Z del centro de la oreja
+OREJA_PEGADA = 0.1       # en D: lo pegado que sobresale cuenta hasta esta distancia de la aleta (lóbulo, trago)
+OREJA_CELDAS = 6         # menos celdas no son una oreja
+# en D: la raíz va en la base de la oreja, así de fuera del cráneo; es lo que los pesos de la oreja le dejan al cráneo
+# (pesos.pesos_oreja no coge nada por dentro de la raíz - 0,06 D): con la raíz en el mismo cráneo, girar la oreja
+# arrastra la piel de detrás y de encima (CHICO_CARTOON, poses de las orejas: picos 336 -> 812; con 0,06 D, 208)
+OREJA_BASE = 0.06
+_VECINAS = ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))
 
-    Busca, entre la boca y algo por encima de los ojos y en la mitad de atrás de la cabeza, el punto
-    más hacia fuera (+X). En el corte horizontal de esa altura, el contorno de la cabeza delante y detrás
-    de ese punto dice por dónde iría la piel sin oreja (se ajusta una parábola); si el punto sobresale
-    claramente de ella, es la oreja. La punta es lo más alto de lo que sobresale; la raíz, el punto de
-    la piel de la cabeza a media altura de la oreja.
+
+def buscar_oreja(rejilla, D, x_min=0.0, z_max=None):
+    """Oreja izquierda vista de lado: ``{"raiz": p, "punta": p, "baja": p, "delante": z, "detras": z}`` o None.
+
+    ``rejilla``: ``{"y": [...], "z": [...], "x": [[cortes, ...], ...]}``: para cada fila (Y) y columna (Z), las X de
+    los cortes con la piel de un rayo que entra desde +X hacia -X, de fuera hacia dentro. Solo cuentan las celdas
+    cuyo primer corte queda por fuera de ``x_min`` y, con ``z_max``, las que quedan por detrás (delante está la
+    cara: párpados, labios y nariz también dan rayos que chocan, salen y vuelven a chocar).
+
+    Una celda es de la oreja si su rayo choca, sale y vuelve a chocar (la aleta, separada del cráneo; el tercer
+    corte es el cráneo) o si su primer corte sale más de ``OREJA_SOBRESALE`` del contorno de la cabeza medido a SU
+    altura (la parte pegada, o una oreja pegada del todo). El contorno de cada fila es una parábola x(z) ajustada a
+    la piel de esa fila sin lo que sobresale, con el cráneo detrás de la aleta. Comparar cada fila con su contorno
+    deja fuera el cráneo, que por encima de la oreja es más ancho. La oreja es el trozo de celdas vecinas que sale
+    de la aleta (sin aleta, el mayor trozo de lo que sobresale). La punta es su celda más alta y la parte baja, la
+    más baja; la raíz, el cráneo a media altura de la oreja y en el medio de su Z.
     """
-    (x0, y0, z0), (x1, y1, z1) = caja
-    D = max(y_ojo - y_boca, 1e-3)
-    zc = (z0 + z1) / 2.0
-    fondo = z1 - z0
-    zona = [p for p in puntos if p[0] > 0 and y_boca - 0.3 * D <= p[1] <= y_ojo + 0.9 * D
-            and zc - 0.4 * fondo <= p[2] <= zc + 0.15 * fondo]
-    if not zona:
+    ys, zs, cortes = rejilla["y"], rejilla["z"], rejilla["x"]
+    primero, craneo = {}, {}
+    for i in range(len(ys)):
+        for j in range(len(zs)):
+            xs = cortes[i][j]
+            if not xs or xs[0] <= x_min or (z_max is not None and zs[j] > z_max):
+                continue
+            primero[(i, j)] = xs[0]
+            if len(xs) >= 3 and xs[0] - xs[1] < OREJA_GROSOR * D and xs[1] - xs[2] > OREJA_HUECO * D \
+                    and xs[2] > 0.0:
+                craneo[(i, j)] = xs[2]
+    nucleo = _mayor_trozo(set(craneo))
+    if len(nucleo) < OREJA_CELDAS:
+        nucleo = set()
+    if nucleo:
+        z_centro = sum(zs[j] for _, j in nucleo) / float(len(nucleo))
+    elif primero:
+        z_centro = zs[max(primero, key=lambda c: primero[c])[1]]  # sin aleta: alrededor de lo que más sale
+    else:
         return None
-    fuera = max(zona, key=lambda p: p[0])
-    cabeza_x = _contorno_sin_oreja(puntos, fuera, D)
-    if cabeza_x is None or fuera[0] - cabeza_x < 0.08 * D:
-        return None  # no sobresale: sin oreja que animar
-    oreja = [p for p in zona if p[0] > cabeza_x + 0.02 * D and abs(p[2] - fuera[2]) < 0.8 * D
-             and abs(p[1] - fuera[1]) < 1.0 * D]
-    punta = max(oreja, key=lambda p: p[1] + 0.5 * p[0])  # arriba y hacia fuera
-    baja = min(oreja, key=lambda p: p[1])
-    raiz = (cabeza_x, (punta[1] + baja[1]) / 2.0, sum(p[2] for p in oreja) / len(oreja))
-    return {"raiz": raiz, "punta": punta}
-
-
-def _contorno_sin_oreja(puntos, fuera, D):
-    """X de la piel de la cabeza en el sitio de ``fuera`` si no hubiera oreja: parábola x(z) ajustada al
-    contorno del corte horizontal delante y detrás (entre 0,6 y 1,3 D de distancia en Z)."""
-    franjas = {}
-    for p in puntos:
-        if p[0] <= 0 or abs(p[1] - fuera[1]) > 0.12 * D:
+    # contorno de cada fila sin la oreja, y lo que sale de él
+    contornos, sobresale = {}, set()
+    for i in range(len(ys)):
+        fila = []
+        for j in range(len(zs)):
+            if abs(zs[j] - z_centro) > OREJA_CONTORNO * D:
+                continue
+            if (i, j) in nucleo:
+                fila.append((zs[j], craneo[(i, j)]))
+            elif (i, j) in primero:
+                fila.append((zs[j], primero[(i, j)]))
+        coef = _contorno_fila(fila, D)
+        if coef is None:
             continue
-        dz = p[2] - fuera[2]
-        if 0.6 * D <= abs(dz) <= 1.3 * D:
-            b = int(round(dz / (0.1 * D)))
-            if p[0] > franjas.get(b, (-1e9, 0))[0]:
-                franjas[b] = (p[0], dz)
-    if len([1 for _, dz in franjas.values() if dz > 0]) < 2 or len([1 for _, dz in franjas.values() if dz < 0]) < 2:
-        return None
-    # mínimos cuadrados de x = a + b·z + c·z² (z en D)
+        contornos[i] = coef
+        for j in range(len(zs)):
+            x = primero.get((i, j))
+            if x is not None and (i, j) not in nucleo and abs(zs[j] - z_centro) <= OREJA_CONTORNO * D \
+                    and x - _parabola_en(coef, zs[j]) > OREJA_SOBRESALE * D:
+                sobresale.add((i, j))
+    if nucleo:
+        # lo pegado cuenta junto a la aleta: el lóbulo, poco más abajo, y el trago, poco más adelante (más allá ya es
+        # el cuello o la mandíbula, que también salen del contorno de su fila)
+        y_bajo = min(ys[i] for i, _ in nucleo) - OREJA_PEGADA * D
+        z_delante = max(zs[j] for _, j in nucleo) + OREJA_PEGADA * D
+        z_detras = min(zs[j] for _, j in nucleo) - OREJA_PEGADA * D
+        pegada = {(i, j) for i, j in sobresale if ys[i] >= y_bajo and z_detras <= zs[j] <= z_delante}
+        oreja = _trozo_desde(nucleo, nucleo | pegada)
+    else:
+        oreja = _mayor_trozo(sobresale)
+        if len(oreja) < OREJA_CELDAS:
+            return None
+
+    def punto(c):
+        return (primero[c], ys[c[0]], zs[c[1]])
+
+    arriba = max(oreja, key=lambda c: (c[0], primero[c]))
+    abajo = min(oreja, key=lambda c: (c[0], -primero[c]))
+    # de delante a detrás, la aleta (el trago, pegado, no cuenta: la articulación de la mandíbula está delante de él)
+    delante = max(zs[j] for _, j in (nucleo or oreja))
+    detras = min(zs[j] for _, j in (nucleo or oreja))
+    # raíz: a media altura y en el medio de la oreja; X del cráneo tras la aleta en la franja del medio (o del
+    # contorno de esa fila, si la oreja está pegada) y OREJA_BASE por fuera
+    y_raiz = (ys[arriba[0]] + ys[abajo[0]]) / 2.0
+    z_raiz = (delante + detras) / 2.0
+    alto = ys[arriba[0]] - ys[abajo[0]]
+    medio = [craneo[c] for c in nucleo if abs(ys[c[0]] - y_raiz) <= 0.25 * alto] or [craneo[c] for c in nucleo]
+    i_raiz = min(contornos, key=lambda i: abs(ys[i] - y_raiz)) if contornos else None
+    if medio:
+        x_raiz = sum(medio) / float(len(medio)) + OREJA_BASE * D
+    elif i_raiz is not None:
+        x_raiz = _parabola_en(contornos[i_raiz], z_raiz) + OREJA_BASE * D
+    else:  # sin cráneo ni contorno: lo más dentro de la oreja
+        x_raiz = min(primero[c] for c in oreja)
+    return {"raiz": (x_raiz, y_raiz, z_raiz), "punta": punto(arriba), "baja": punto(abajo), "delante": delante,
+            "detras": detras}
+
+
+def _mayor_trozo(celdas):
+    """El mayor grupo de celdas (i, j) vecinas entre sí (también en diagonal)."""
+    quedan, mayor = set(celdas), set()
+    while quedan:
+        trozo = _trozo_desde({quedan.pop()}, celdas)
+        quedan -= trozo
+        if len(trozo) > len(mayor) or (len(trozo) == len(mayor) and min(trozo) < min(mayor)):
+            mayor = trozo
+    return mayor
+
+
+def _trozo_desde(semillas, permitidas):
+    """Las celdas de ``permitidas`` a las que se llega desde ``semillas`` pasando de vecina en vecina."""
+    trozo, pila = set(semillas), list(semillas)
+    while pila:
+        i, j = pila.pop()
+        for di, dj in _VECINAS:
+            c = (i + di, j + dj)
+            if c in permitidas and c not in trozo:
+                trozo.add(c)
+                pila.append(c)
+    return trozo
+
+
+def _contorno_fila(fila, D):
+    """Parábola x(z) del contorno de una fila sin lo que sobresale: se ajusta, se quita lo que queda más de 0,02 D
+    por fuera y se vuelve a ajustar. None con pocos puntos o sin puntos a los dos lados."""
+    usar = list(fila)
+    for _ in range(6):
+        if len(usar) < 5:
+            return None
+        coef = _parabola(usar)
+        if coef is None:
+            return None
+        quedan = [(z, x) for z, x in usar if x - _parabola_en(coef, z) <= 0.02 * D]
+        if len(quedan) == len(usar):
+            return coef
+        usar = quedan
+    return coef
+
+
+def _parabola(puntos):
+    """Mínimos cuadrados de x = a + b·(z - z0) + c·(z - z0)²: ``(a, b, c, z0)`` o None."""
+    z0 = sum(z for z, _ in puntos) / float(len(puntos))
     s = [[0.0] * 3 for _ in range(3)]
     t = [0.0] * 3
-    for x, dz in franjas.values():
-        z = dz / D
-        fila = (1.0, z, z * z)
+    for z, x in puntos:
+        u = z - z0
+        fila = (1.0, u, u * u)
         for i in range(3):
             t[i] += fila[i] * x
             for j in range(3):
                 s[i][j] += fila[i] * fila[j]
     try:
-        a = _resolver3(s, t)[0]
+        a, b, c = _resolver3(s, t)
     except ZeroDivisionError:
         return None
-    return a
+    return a, b, c, z0
+
+
+def _parabola_en(coef, z):
+    a, b, c, z0 = coef
+    u = z - z0
+    return a + b * u + c * u * u
 
 
 def _resolver3(m, v):
@@ -350,6 +503,65 @@ def _resolver3(m, v):
                 k = m[f][c] / m[c][c]
                 m[f] = [m[f][j] - k * m[c][j] for j in range(4)]
     return [m[i][3] / m[i][i] for i in range(3)]
+
+
+# Abertura del ojo vista de frente (``abertura_ojo``) y párpados sacados de ella
+PARPADO_CUADRA = 0.15       # en radios del ojo: el bucle del párpado cuadra con la abertura si su Y queda tan cerca
+
+
+def abertura_ojo(rejilla):
+    """Abertura del ojo vista de frente: ``{"x_min", "x_max", "ancho", "columnas"}`` o None si no se ve el ojo.
+
+    ``rejilla``: ``{"x": [...], "y": [...], "visible": [[...]], "z_piel": [[...]]}``: para cada fila (Y) y columna (X)
+    de rayos desde delante, si el ojo se ve antes que la piel y la Z de la piel (None si el rayo no la toca). El
+    ancho va de la primera a la última columna en la que se ve algo del ojo (las dos esquinas). ``columnas[j]`` es
+    ``(y de arriba, y de abajo, z del párpado de arriba, z del de abajo)`` de lo que se ve en la columna ``j``: la Z
+    es la de la piel justo por encima y por debajo de lo que se ve (el borde de cada párpado), o None.
+    """
+    xs, ys, vis = rejilla["x"], rejilla["y"], rejilla["visible"]
+    zp = rejilla.get("z_piel")
+    columnas = {}
+    for j in range(len(xs)):
+        filas = [i for i in range(len(ys)) if vis[i][j]]
+        if not filas:
+            continue
+        arriba, abajo = max(filas), min(filas)
+        z_arriba = zp[arriba + 1][j] if zp and arriba + 1 < len(ys) else None
+        z_abajo = zp[abajo - 1][j] if zp and abajo > 0 else None
+        columnas[j] = (ys[arriba], ys[abajo], z_arriba, z_abajo)
+    if not columnas:
+        return None
+    x_min, x_max = xs[min(columnas)], xs[max(columnas)]
+    return {"x_min": x_min, "x_max": x_max, "ancho": x_max - x_min, "columnas": columnas, "x": list(xs)}
+
+
+def _columna(abertura, x):
+    """La columna de la abertura (con ojo a la vista) más cercana a ``x``."""
+    xs = abertura["x"]
+    return min(abertura["columnas"], key=lambda j: abs(xs[j] - x))
+
+
+def parpados_cuadran(parpados, abertura, r):
+    """¿El borde del párpado elegido coincide con la abertura que se ve de frente? Lo de arriba del bucle y lo de
+    abajo, a menos de ``PARPADO_CUADRA`` radios en Y del borde de la abertura en su misma X."""
+    for cual, k in (("sup", 0), ("inf", 1)):
+        p = parpados[cual]
+        if abs(p[1] - abertura["columnas"][_columna(abertura, p[0])][k]) > PARPADO_CUADRA * r:
+            return False
+    return True
+
+
+def parpados_de_abertura(abertura, ojo):
+    """Guías de los párpados (``{"sup": p, "inf": p}``) sacadas de la abertura que se ve de frente: el borde de
+    arriba y el de abajo en la columna del centro del ojo, en la piel del borde de cada párpado (o, si no se sabe
+    su Z, delante del centro del ojo). None si no hay abertura."""
+    if not abertura:
+        return None
+    j = _columna(abertura, ojo[0])
+    y_sup, y_inf, z_sup, z_inf = abertura["columnas"][j]
+    x = abertura["x"][j]
+    return {"sup": (x, y_sup, z_sup if z_sup is not None else ojo[2]),
+            "inf": (x, y_inf, z_inf if z_inf is not None else ojo[2])}
 
 
 def medidas(pos):

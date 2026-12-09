@@ -51,3 +51,42 @@ def rasgos(plantilla="realista"):
 def guias(plantilla="realista"):
     pos, _ = plantillas.estimar(rasgos(plantilla), plantilla)
     return pos
+
+
+def x_craneo(y, z):
+    """X (> 0) de la piel del elipsoide en (y, z), o None si el rayo de lado no lo toca."""
+    u = 1.0 - ((y - CENTRO[1]) / RY) ** 2 - (z / RZ) ** 2
+    return RX * math.sqrt(u) if u > 0.0 else None
+
+
+# oreja de prueba (lado +X): una aleta separada del cráneo por un hueco y, debajo, un lóbulo pegado
+ALETA_Y, ALETA_Z = (10.0, 13.5), (-2.0, -0.5)
+LOBULO_Y, LOBULO_Z = (9.5, 10.0), (-1.6, -0.9)
+HUECO, GROSOR, LOBULO = 0.4, 0.25, 0.5
+
+
+def rejilla_lateral(oreja=True, pegada=False, paso=0.2):
+    """Rayos de lado (desde +X) sobre la cabeza sintética, como ``guias_maya.rejilla_lateral``: la rejilla alrededor
+    del ojo con las X de los cortes de fuera hacia dentro. Con ``oreja``, una aleta (``pegada``: maciza, sin hueco
+    detrás) y un lóbulo pegado debajo."""
+    ojo, r = rasgos()["ojos"]["L"]
+    D = ojo[1] - 8.5
+    ys = [ojo[1] - 1.3 * D + i * paso for i in range(int(2.0 * D / paso) + 1)]
+    zs = [-RZ + j * paso for j in range(int((ojo[2] - r + RZ) / paso) + 1)]
+    filas = []
+    for y in ys:
+        fila = []
+        for z in zs:
+            x = x_craneo(y, z)
+            if x is None:
+                fila.append([])
+                continue
+            if oreja and ALETA_Y[0] <= y <= ALETA_Y[1] and ALETA_Z[0] <= z <= ALETA_Z[1]:
+                fuera = x + HUECO + GROSOR
+                fila.append([fuera, -x] if pegada else [fuera, x + HUECO, x, -x])
+            elif oreja and LOBULO_Y[0] <= y < LOBULO_Y[1] and LOBULO_Z[0] <= z <= LOBULO_Z[1]:
+                fila.append([x + LOBULO, -x])
+            else:
+                fila.append([x, -x])
+        filas.append(fila)
+    return {"y": ys, "z": zs, "x": filas}

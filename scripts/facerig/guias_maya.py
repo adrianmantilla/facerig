@@ -2,6 +2,7 @@
 
 import math
 
+import maya.api.OpenMaya as om
 from maya import cmds
 
 from facerig import comprobaciones, malla_maya, nombres, plantillas
@@ -9,6 +10,14 @@ from facerig.errores import ErrorFaceRig
 
 COLOR_GUIA = (1.0, 0.55, 0.15)
 COLOR_ESPEJO = (0.55, 0.55, 0.55)
+# guías que se dibujan en la piel de delante si su sitio queda tapado (el borde del párpado, por dentro)
+A_LA_VISTA = ("parpado_sup", "parpado_inf")
+TAPADA = 0.02       # en D: más detrás de la piel de delante que esto, la guía se dibuja en la piel
+# rayos de lado para la oreja: paso y zona alrededor del ojo, en D
+PASO_LATERAL = 0.02
+LATERAL_ABAJO, LATERAL_ARRIBA = 1.3, 0.7
+# rayos de frente alrededor del ojo para ver su abertura: n × n en ±1,5 radios
+N_ABERTURA = 61
 
 
 def nodo(clave):
@@ -59,11 +68,40 @@ def crear(posiciones, cabeza=None, espejo=True, pegar=True, con_lengua=True):
         for canal in ("rotate", "scale"):
             for eje in "XYZ":
                 cmds.setAttr("{}.{}{}".format(g, canal, eje), lock=True, keyable=False)
+    if cabeza:
+        a_la_vista(cabeza, pos, med["D"])
     if espejo:
         activar_espejo(True, con_lengua)
     if pegar and cabeza:
         pegar_a_piel(cabeza, True, con_lengua)
     return grupo
+
+
+def a_la_vista(cabeza, pos, D):
+    """Las guías de ``A_LA_VISTA`` cuyo sitio queda tapado por la piel de delante (el borde del párpado de arriba,
+    por dentro del párpado) se dibujan en esa piel, para que se vean y se puedan elegir: la bola y el pivote (donde
+    sale el manipulador) se adelantan hasta la piel que se ve de frente en su X, Y; la guía (su translate, lo que usa
+    el rig) se queda en su sitio. Pegada a la piel, lo que se desliza por la piel es la bola, y la guía la sigue a la
+    misma distancia por detrás. Devuelve ``{clave: adelanto}``."""
+    salida = {}
+    for base in A_LA_VISTA:
+        clave = nombres.con_lado("L", base)
+        p = pos.get(clave)
+        if p is None or not cmds.objExists(nodo(clave)):
+            continue
+        piel = malla_maya.rayo_frontal(cabeza, p[0], p[1])
+        if piel is None or piel[2] - p[2] <= TAPADA * D:
+            continue
+        dz = piel[2] - p[2]
+        for c in (clave, nombres.espejo(clave)):
+            g = nodo(c)
+            if not cmds.objExists(g):
+                continue
+            for forma in cmds.listRelatives(g, shapes=True, fullPath=True) or []:
+                cmds.move(0.0, 0.0, dz, forma + ".cv[*]", relative=True, objectSpace=True)
+            cmds.xform(g, objectSpace=True, rotatePivot=(0.0, 0.0, dz), scalePivot=(0.0, 0.0, dz))
+        salida[clave] = dz
+    return salida
 
 
 def activar_espejo(activo, con_lengua=True):
@@ -155,16 +193,85 @@ def completar(posiciones, cabeza=None, espejo=True, pegar=True):
 
 # --- colocación automática -------------------------------------------------------------------------
 
+class _Rayos(object):
+    """Rayos contra una malla en el mundo (con su rejilla de aceleración); ``sin``: caras que no cuentan."""
+
+    def __init__(self, nombre, sin=()):
+        self.fn = om.MFnMesh(malla_maya.dag(malla_maya.forma_de(nombre)))
+        self.acc = self.fn.autoUniformGridParams()
+        self.sin = set(sin)
+
+    def cortes(self, origen, direccion):
+        """Puntos ``(x, y, z)`` donde el rayo corta la malla, del más cercano al más lejano. (Se copian enseguida:
+        los puntos de Maya apuntan a la lista de cortes, que se libera al salir.)"""
+        h = self.fn.allIntersections(om.MFloatPoint(*origen), om.MFloatVector(*direccion), om.MSpace.kWorld, 1e9,
+                                     False, accelParams=self.acc, sortHits=True)
+        if not h:
+            return []
+        return [(p.x, p.y, p.z) for p, cara in zip(h[0], h[2]) if cara not in self.sin]
+
+
+def rejilla_lateral(cabeza, y0, y1, z0, z1, paso):
+    """Rayos desde +X hacia -X en una rejilla de Y, Z (``plantillas.buscar_oreja``): para cada fila y columna, las X
+    de los cortes con la piel de fuera hacia dentro (sin lo que FaceRig añade por dentro)."""
+    rayos = _Rayos(cabeza, malla_maya.caras_interiores(cabeza))
+    (x0, _, _), (x1, _, _) = malla_maya.caja(cabeza)
+    fuera = x1 + 0.1 * (x1 - x0)
+    ys = [y0 + i * paso for i in range(int((y1 - y0) / paso) + 1)]
+    zs = [z0 + j * paso for j in range(int((z1 - z0) / paso) + 1)]
+    igual = 1e-4 * paso
+    filas = []
+    for y in ys:
+        fila = []
+        for z in zs:
+            xs = []
+            for p in rayos.cortes((fuera, y, z), (-1.0, 0.0, 0.0)):
+                if not xs or xs[-1] - p[0] > igual:  # el mismo corte dos veces (el rayo pasa por una arista)
+                    xs.append(p[0])
+            fila.append(xs)
+        filas.append(fila)
+    return {"y": ys, "z": zs, "x": filas}
+
+
+def rejilla_ojo(cabeza, ojo, centro, radio, n=N_ABERTURA):
+    """Rayos de frente alrededor del ojo (``plantillas.abertura_ojo``): en una rejilla de n × n en ±1,5 radios, si
+    el ojo se ve antes que la piel (sin lo que FaceRig añade por dentro) y la Z de la piel. Con el ojo derecho, la
+    rejilla sale en espejo (como si fuera el izquierdo)."""
+    piel = _Rayos(cabeza, malla_maya.caras_interiores(cabeza))
+    globo = _Rayos(ojo)
+    delante = max(malla_maya.caja(cabeza)[1][2], malla_maya.caja(ojo)[1][2]) + radio
+    cx, cy, _ = centro
+    xs = [cx - 1.5 * radio + 3.0 * radio * j / (n - 1) for j in range(n)]
+    ys = [cy - 1.5 * radio + 3.0 * radio * i / (n - 1) for i in range(n)]
+    visible, z_piel = [], []
+    for y in ys:
+        fv, fz = [], []
+        for x in xs:
+            g = globo.cortes((x, y, delante), (0.0, 0.0, -1.0))
+            h = piel.cortes((x, y, delante), (0.0, 0.0, -1.0))
+            zh = h[0][2] if h else None
+            fv.append(bool(g) and (zh is None or g[0][2] > zh))
+            fz.append(zh)
+        visible.append(fv)
+        z_piel.append(fz)
+    if cx < 0:
+        xs = [-x for x in reversed(xs)]
+        visible = [list(reversed(f)) for f in visible]
+        z_piel = [list(reversed(f)) for f in z_piel]
+    return {"x": xs, "y": ys, "visible": visible, "z_piel": z_piel}
+
+
 def rasgos(mallas):
     """Rasgos de la malla para ``plantillas.estimar``."""
     cabeza = mallas["cabeza"]
     c = malla_maya.caja(cabeza)
-    ojos = {}
+    ojos, mallas_ojo = {}, {}
     for clave in ("ojo_L", "ojo_R"):
         m = mallas.get(clave)
         if m and cmds.objExists(m):
             centro, radio = malla_maya.centro_y_radio(m)
             ojos["L" if centro[0] >= 0 else "R"] = (centro, radio)
+            mallas_ojo["L" if centro[0] >= 0 else "R"] = m
     puntos = malla_maya.puntos(cabeza)
     bordes = comprobaciones.reconocer_bordes(malla_maya.bucles_borde(cabeza), c, ojos, puntos)
     salida = {"caja": c, "ojos": ojos, "boca": bordes["boca"]}
@@ -183,6 +290,7 @@ def rasgos(mallas):
     lengua = mallas.get("lengua")
     if lengua and cmds.objExists(lengua):
         salida["lengua"] = malla_maya.caja(lengua)
+        salida["lengua_puntos"] = malla_maya.puntos(lengua)
     D = max(y_ojo - y_boca, 1e-3)
     menton = plantillas.buscar_menton(puntos, y_boca, D)
     if menton:
@@ -191,9 +299,28 @@ def rasgos(mallas):
         recortada = plantillas.caja_cabeza(puntos, menton[1] - 0.35 * D)
         if recortada:
             salida["caja"] = c = recortada
-    oreja = plantillas.buscar_oreja(puntos, c, y_ojo, y_boca)
-    if oreja:
-        salida["oreja"] = oreja
+    # ojo izquierdo (o el derecho en espejo): su abertura vista de frente, para la plantilla y los párpados
+    lado = "L" if "L" in ojos else ("R" if "R" in ojos else None)
+    if lado:
+        centro, r = ojos[lado]
+        abertura = plantillas.abertura_ojo(rejilla_ojo(cabeza, mallas_ojo[lado], centro, r))
+        if abertura:
+            salida["abertura"] = abertura
+            ojo_l = (abs(centro[0]), centro[1], centro[2])
+            if "L" not in parpados or not plantillas.parpados_cuadran(parpados["L"], abertura, r):
+                # el bucle elegido no es el borde que se ve (o no hay): el borde de la abertura
+                salida["parpados"]["L"] = plantillas.parpados_de_abertura(abertura, ojo_l)
+                salida["parpados_de_abertura"] = True
+    # orejas vistas de lado, detrás de los ojos (delante, párpados, nariz y labios también cortan dos veces)
+    (x0, y0, z0), (x1, y1, z1) = c
+    if ojos:
+        centro, r = ojos.get("L") or ojos["R"]
+        z_ojo = centro[2] - r
+        lateral = rejilla_lateral(cabeza, y_ojo - LATERAL_ABAJO * D, y_ojo + LATERAL_ARRIBA * D,
+                                  (z0 + z1) / 2.0 - 0.5 * (z1 - z0), z_ojo, PASO_LATERAL * D)
+        oreja = plantillas.buscar_oreja(lateral, D, x_min=0.25 * (x1 - x0), z_max=z_ojo)
+        if oreja:
+            salida["oreja"] = oreja
     return salida, bordes
 
 

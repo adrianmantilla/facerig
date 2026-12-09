@@ -478,9 +478,9 @@ class Orejas(unittest.TestCase):
         self.med = plantillas.medidas(self.pos)
 
     def test_buscar(self):
-        args = (sintetica.caja(), self.pos["L_ojo"][1], self.med["y_boca"])
-        self.assertIsNone(plantillas.buscar_oreja(sintetica.puntos(), *args))   # sin orejas: nada
-        r = plantillas.buscar_oreja(_con_orejas(), *args)
+        D = self.med["D"]
+        self.assertIsNone(plantillas.buscar_oreja(sintetica.rejilla_lateral(oreja=False), D, 4.0))  # sin orejas
+        r = plantillas.buscar_oreja(sintetica.rejilla_lateral(), D, 4.0)
         self.assertIsNotNone(r)
         self.assertGreater(r["punta"][1], r["raiz"][1])
         self.assertGreater(r["punta"][0], r["raiz"][0] - 0.01)
