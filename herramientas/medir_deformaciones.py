@@ -58,7 +58,7 @@ a propósito) y comparando con el reposo del rig. D es la distancia vertical ojo
   del ojo más que en reposo, medido en el espacio del ojo en reposo
   (``despegado_parpado``: se deshace la parte lineal de la deformación del ojo, así que no cuenta que el ojo gire
   —ni que la córnea se vaya de debajo del párpado al mirar a un lado—, se escale con sus párpados o se estire con
-  «estirar»), en D. Deslizar por encima del ojo (girar alrededor de su centro) no despega; levantarse hacia fuera
+  «estirar»; las formas de la pupila no la tuercen: ``deformacion_ojo``), en D. Deslizar por encima del ojo (girar alrededor de su centro) no despega; levantarse hacia fuera
   (las cejas que tiran del párpado y se ve la cuenca) sí. Solo donde el ojo está abierto (``ojo_abierto``: entre ese
   vértice y el del otro párpado más cercano en X hay más de 3°, ``OJO_ABIERTO``, alrededor del centro del ojo,
   visto de lado): con el ojo cerrado no se ve. Se dan el máximo, la media del borde, cuántos pasan de 0,5 % de D
@@ -200,6 +200,9 @@ OJO_ABIERTO = 3.0            # párpado despegado: solo donde los párpados se s
 ESQUINA_OJO = 0.15           # párpado despegado: sin lo que queda tan cerca de una esquina (de 0 a 1 a lo ancho)
 GUIA_PARPADO = 0.25          # párpado despegado: el borde de cada párpado pasa así de cerca de su guía (radios del ojo)
 ESPEJO_PARPADO = 0.005       # ... si no, el del otro ojo en espejo, si cada vértice tiene uno así de cerca (en D)
+AFIN_OJO = 0.01              # ajuste del ojo: si algún punto se sale así de lo afín (en tamaños del ojo)...
+EXACTO_OJO = 0.001           # ... y la parte de atrás lo sigue así de bien, vale el de atrás (la pupila no la mueve)
+DETRAS_OJO = 60.0            # ... la parte de atrás: a más de esto (grados) de la mirada en reposo (+Z)
 GRADIENTE = 10.0             # pesos: salto por arista / largo, en 1/D
 GIRO_OREJA = 30.0            # grados para los giros libres de las orejas
 DETRAS = 0.05                # interior: lo que en reposo queda así de detrás de los dientes (en D)
@@ -641,12 +644,32 @@ def cruce_labios(P, sup, inf):
 
 # --- ojos deformados y párpados ------------------------------------------------------------------------
 
+def _afin(V0, V1, c0):
+    """``(centro, M, resto)``: el ajuste afín por mínimos cuadrados de ``V0`` a ``V1`` (adónde lleva ``c0``, su parte
+    lineal y lo que le falta a cada punto); None con menos de 4 puntos o todos en un plano."""
+    if len(V0) < 4:
+        return None
+    m0, m1 = V0.mean(0), V1.mean(0)
+    X = V0 - m0
+    sv = np.linalg.svd(X, compute_uv=False)
+    if sv[-1] <= 1e-9 * max(sv[0], 1e-300):
+        return None
+    A = np.linalg.lstsq(X, V1 - m1, rcond=None)[0]
+    return m1 + (c0 - m0) @ A, A.T, np.linalg.norm(X @ A + m1 - V1, axis=1)
+
+
 def deformacion_ojo(V0, V1, c0, n_max=3000):
     """``(centro, M)``: el ajuste afín (por mínimos cuadrados) que lleva los puntos del ojo en reposo ``V0`` a los de la
     pose ``V1`` (``p1 ≈ M · p0 + t``): adónde lleva el centro de reposo ``c0`` y su parte lineal ``M`` (3×3). Es exacto
     si el ojo entero se mueve, gira (alrededor de su joint: da el joint), se escala (el tamaño del ojo) o se estira (el
     squash de «estirar», casi afín en lo que ocupa un ojo). Con menos de 4 puntos, o todos en un plano, mueve ``c0`` lo
-    que se mueve su centro y ``M`` es la identidad."""
+    que se mueve su centro y ``M`` es la identidad.
+
+    Una forma del propio ojo por delante (la pupila, que se agranda o se encoge sin mover los párpados) no es afín y
+    torcería el ajuste (el párpado saldría despegado sin moverse): si algún punto se sale de lo afín más de ``AFIN_OJO``
+    del tamaño del ojo, pero la parte de atrás (a más de ``DETRAS_OJO`` grados de la mirada en reposo, +Z) sigue un
+    ajuste casi exacto (``EXACTO_OJO``), vale el de la parte de atrás. El squash de «estirar» no es exacto tampoco
+    atrás: con él vale el de todo el ojo."""
     V0 = np.asarray(V0, dtype=float).reshape(-1, 3)
     V1 = np.asarray(V1, dtype=float).reshape(-1, 3)
     c0 = np.asarray(c0, dtype=float)
@@ -655,15 +678,17 @@ def deformacion_ojo(V0, V1, c0, n_max=3000):
         V0, V1 = V0[k], V1[k]
     if not len(V0):
         return c0.copy(), np.eye(3)
-    m0, m1 = V0.mean(0), V1.mean(0)
-    if len(V0) < 4:
-        return c0 + (m1 - m0), np.eye(3)
-    X = V0 - m0
-    sv = np.linalg.svd(X, compute_uv=False)
-    if sv[-1] <= 1e-9 * max(sv[0], 1e-300):
-        return c0 + (m1 - m0), np.eye(3)
-    A = np.linalg.lstsq(X, V1 - m1, rcond=None)[0]
-    return m1 + (c0 - m0) @ A, A.T
+    todo = _afin(V0, V1, c0)
+    if todo is None:
+        return c0 + (V1.mean(0) - V0.mean(0)), np.eye(3)
+    tam = math.sqrt(float(((V0 - V0.mean(0)) ** 2).sum(1).mean()))
+    if todo[2].max() > AFIN_OJO * tam:
+        v = V0 - c0[None, :]
+        atras = v[:, 2] < math.cos(math.radians(DETRAS_OJO)) * np.linalg.norm(v, axis=1)
+        detras = _afin(V0[atras], V1[atras], c0)
+        if detras is not None and detras[2].max() <= EXACTO_OJO * tam:
+            return detras[0], detras[1]
+    return todo[0], todo[1]
 
 
 def centro_afin(V0, V1, c0, n_max=3000):

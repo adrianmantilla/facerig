@@ -104,6 +104,47 @@ class CentroAfin(unittest.TestCase):
         np.testing.assert_allclose(md.centro_afin(plano, plano + 2.0, self.c0), self.c0 + 2.0)
 
 
+class PupilaEnElOjo(unittest.TestCase):
+    """Las formas de la pupila (cartoon) mueven lo de delante del ojo sin mover los párpados: el ajuste del ojo se queda
+    con la parte de atrás y el párpado no sale despegado. El squash de «estirar», que no es afín en todo el ojo, sigue
+    con el ajuste de todo el ojo."""
+
+    def setUp(self):
+        self.V0, _ = esfera(1.0, 24, 48)
+        self.c0 = np.zeros(3)
+        delante = self.V0[:, 2] > math.cos(math.radians(40.0))   # el iris, a menos de 40° de la mirada
+        self.pupila = self.V0.copy()
+        self.pupila[delante, :2] *= 0.8
+        self.pupila[delante, 2] -= 0.05
+        x = np.linspace(-0.5, 0.5, 9)
+        borde = np.concatenate([np.stack([x, np.full(9, 0.35), np.zeros(9)], 1),
+                                np.stack([x, np.full(9, -0.3), np.zeros(9)], 1)])
+        borde[:, 2] = np.sqrt(1.0 - (borde[:, :2] ** 2).sum(1))
+        self.borde = borde * 1.01
+        self.idx = np.arange(len(self.borde))
+        self.base0 = np.linalg.norm(self.borde, axis=1)
+
+    def test_la_pupila_no_despega_el_parpado(self):
+        # el ojo quieto, grande (con sus párpados) o mirando a un lado (los párpados quietos)
+        for M, P in ((np.eye(3), self.borde), (1.8 * np.eye(3), 1.8 * self.borde), (giro_y(20.0).T, self.borde)):
+            c, A = md.deformacion_ojo(self.V0, self.pupila @ M, self.c0)
+            np.testing.assert_allclose(A, M.T, atol=1e-9)
+            np.testing.assert_allclose(c, self.c0, atol=1e-9)
+            np.testing.assert_allclose(md.despegado_parpado(P, self.idx, c, A, self.base0), 0.0, atol=1e-9)
+        # con el ajuste de todo el ojo (lo de antes), el párpado salía despegado sin moverse
+        c, A, _ = md._afin(self.V0, self.pupila, self.c0)
+        self.assertGreater(md.despegado_parpado(self.borde, self.idx, c, A, self.base0).max(), 0.01)
+
+    def test_el_squash_sigue_con_todo_el_ojo(self):
+        V1 = self.V0 * np.array([1.2, 0.6, 1.2])
+        V1[:, 0] += 0.2 * self.V0[:, 0] * self.V0[:, 1] ** 2     # algo más que afín, en todo el ojo (atrás también)
+        c, A, resto = md._afin(self.V0, V1, self.c0)
+        self.assertGreater(resto.max(), md.AFIN_OJO)
+        c2, A2 = md.deformacion_ojo(self.V0, V1, self.c0)
+        np.testing.assert_allclose(A2, A, atol=1e-12)
+        np.testing.assert_allclose(c2, c, atol=1e-12)
+
+
 class OjoDeformado(unittest.TestCase):
     """La piel junto al ojo, que en reposo se mete un 2 % del radio, y el squash de «estirar» (afín): con el centro
     del joint (quieto) salía una penetración falsa; con el del ojo deformado y lo de reposo en proporción, no."""
