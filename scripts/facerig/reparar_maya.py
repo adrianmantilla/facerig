@@ -117,7 +117,8 @@ def centrar(piezas, transformacion):
     forma, y con ellas lo que se ve pegado a la cabeza sin ser una pieza (como ``escala``: de eso se guarda antes una
     copia y se avisa; lo que mueve otra cosa no se toca, y se avisa). Todo queda congelado y con el pivote en el
     origen. Si una pieza está conectada, o si junto a la cabeza hay algo mucho más grande que ella que no se mueve
-    con ella (``reparar.grandes_junto_a``: un cuerpo aparte se quedaría atrás), da error antes de tocar nada."""
+    con ella (``reparar.grandes_junto_a``: un cuerpo aparte se quedaría atrás) y la cabeza se mueve tanto que se
+    notaría (``reparar.SEPARACION_MAXIMA``), da error antes de tocar nada."""
     R, t = transformacion
     # la transformación en el convenio de Maya (filas: p' = p · A)
     A = [R[0][0], R[1][0], R[2][0], 0.0, R[0][1], R[1][1], R[2][1], 0.0, R[0][2], R[1][2], R[2][2], 0.0,
@@ -143,8 +144,10 @@ def centrar(piezas, transformacion):
         n = cmds.ls(malla_maya.transform_de(n), long=True)[0] if cmds.nodeType(n) == "mesh" else n
         if n not in propias and not any(n.startswith(p + "|") for p in propias):  # lo de dentro va con ella
             cajas[n] = caja
-    grandes = reparar.grandes_junto_a(malla_maya.caja(piezas[0]), cajas)
-    if grandes:
+    caja_cabeza = malla_maya.caja(piezas[0])
+    grandes = reparar.grandes_junto_a(caja_cabeza, cajas)
+    if grandes and reparar.lo_que_se_mueve(caja_cabeza, transformacion) >= \
+            reparar.SEPARACION_MAXIMA * (caja_cabeza[1][0] - caja_cabeza[0][0]):  # si se mueve tan poco, no se nota
         raise ErrorFaceRig("error_centrar_grandes", mallas=", ".join(g.split("|")[-1] for g in grandes))
     for e in extras:
         malla_maya.respaldo(e)

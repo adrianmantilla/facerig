@@ -82,6 +82,33 @@ class GrandesJuntoALaCabeza(unittest.TestCase):
                          [])
 
 
+class LoQueSeMueve(unittest.TestCase):
+    """Con un cuerpo aparte, «centrar» solo para si la cabeza se mueve tanto que se notaría que ya no está pegada a
+    él: movida 0,003 anchos (A16, 0,04 cm en CHICO_REALISTA) se centra como antes; 0,05 anchos (D08_A01), para."""
+
+    CABEZA = GrandesJuntoALaCabeza.CABEZA  # 17 de ancho
+    QUIETA = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+
+    def test_quieta_y_trasladada(self):
+        self.assertAlmostEqual(reparar.lo_que_se_mueve(self.CABEZA, (self.QUIETA, (0.0, 0.0, 0.0))), 0.0)
+        tope = reparar.SEPARACION_MAXIMA * 17.0
+        a16 = reparar.lo_que_se_mueve(self.CABEZA, (self.QUIETA, (-0.003 * 17.0, 0.0, 0.0)))
+        a01 = reparar.lo_que_se_mueve(self.CABEZA, (self.QUIETA, (-0.05 * 17.0, 0.0, 0.0)))
+        self.assertAlmostEqual(a01, 0.85)
+        self.assertLess(a16, tope)
+        self.assertGreater(a01, tope)
+
+    def test_girada(self):
+        # 5° en Y alrededor del centro de la cabeza: la esquina más lejos del eje (a 13,3 cm) se mueve 2·r·sen 2,5°
+        g = math.radians(5.0)
+        R = [[math.cos(g), 0.0, math.sin(g)], [0.0, 1.0, 0.0], [-math.sin(g), 0.0, math.cos(g)]]
+        c = (0.0, 161.0, 1.25)
+        t = [c[i] - sum(R[i][j] * c[j] for j in range(3)) for i in range(3)]
+        esperado = 2.0 * math.hypot(8.5, 10.25) * math.sin(g / 2.0)
+        self.assertAlmostEqual(reparar.lo_que_se_mueve(self.CABEZA, (R, t)), esperado)
+        self.assertGreater(esperado, reparar.SEPARACION_MAXIMA * 17.0)
+
+
 class PanelNormalSinCentrar(unittest.TestCase):
     """«Preparar cabeza» (Normal) cuando «Arreglar todo» no puede llevar la cabeza a X = 0."""
 

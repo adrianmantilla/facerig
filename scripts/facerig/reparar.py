@@ -1325,6 +1325,23 @@ def grandes_junto_a(caja, cajas, ampliar=JUNTO_A_LA_CABEZA, veces=MUCHO_MAYOR):
     return salida
 
 
+# si la cabeza se mueve menos que esto al centrarla (en anchos de la cabeza, la esquina de su caja que más se mueve),
+# no se nota que lo que se queda (un cuerpo aparte) ya no está pegado a ella: 0,07 cm en CHICO_REALISTA
+SEPARACION_MAXIMA = 0.005
+
+
+def lo_que_se_mueve(caja, transformacion):
+    """Lo más que se mueve una esquina de ``caja`` con ``transformacion`` (``(R, t)``: ``p' = R·p + t``, la de
+    ``transformacion_centrar``): ningún punto de dentro se mueve más."""
+    R, t = transformacion
+    (x0, y0, z0), (x1, y1, z1) = caja
+    peor = 0.0
+    for p in [(x, y, z) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]:
+        q = [sum(R[i][j] * p[j] for j in range(3)) + t[i] for i in range(3)]
+        peor = max(peor, math.sqrt(sum((q[i] - p[i]) ** 2 for i in range(3))))
+    return peor
+
+
 def transformacion_centrar(plano, centro):
     """La transformación rígida que deja ``plano`` (``(normal, d)``, normal hacia +X) en X = 0: el giro más pequeño
     que lleva la normal a X, alrededor del punto del plano más cercano a ``centro`` (la cabeza se endereza donde está),
