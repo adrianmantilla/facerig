@@ -852,18 +852,27 @@ class Dientes(object):
         if not falta:
             return
         radio = suave * self.margen / MARGEN_DIENTES
+        r2max = radio * radio
+        rejilla = {}  # los que se adelantan, por celdas del radio: cada vértice solo mira las 27 de alrededor
+        for j, f in falta.items():
+            q = puntos[j]
+            clave = (math.floor(q[0] / radio), math.floor(q[1] / radio), math.floor(q[2] / radio))
+            rejilla.setdefault(clave, []).append((q, f))
         for i, d in salida.items():
             if i in self.interiores:
                 continue
             p = puntos[i]
             mas = falta.get(i, 0.0)
-            for j, f in falta.items():
-                if f <= mas:
-                    continue
-                q = puntos[j]
-                r2 = ((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2) / (radio * radio)
-                if r2 < 1.0:
-                    mas = max(mas, f * (1.0 - r2) ** 2)
+            cx, cy, cz = math.floor(p[0] / radio), math.floor(p[1] / radio), math.floor(p[2] / radio)
+            for a in (cx - 1, cx, cx + 1):
+                for b in (cy - 1, cy, cy + 1):
+                    for c in (cz - 1, cz, cz + 1):
+                        for q, f in rejilla.get((a, b, c), ()):
+                            if f <= mas:
+                                continue
+                            r2 = ((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2) / r2max
+                            if r2 < 1.0:
+                                mas = max(mas, f * (1.0 - r2) ** 2)
             d[2] += mas
 
 
