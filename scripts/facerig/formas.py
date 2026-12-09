@@ -628,11 +628,15 @@ def _ceja_sin_parpado(comp, lado, puntos, normales, pos, med, salida, zonas=None
 # El globo del ojo: las formas que cierran el ojo no llevan hacia su centro la piel que está pegada a él. La del
 # borde de los párpados se metía en el globo (O4 con el ojo apretado: la esquina de fuera, que ojo_apretar lleva
 # hacia la nariz, 1,7 % del radio del ojo; O2 en la risa, ojo_apretar y entrecerrar juntos, 2,4 %, y cada una
-# sola nada). Esa parte se quita, del todo hasta GLOBO[0] veces r del centro del ojo (r: la distancia de las guías
-# de los párpados al centro, ``pesos.radio_parpado``; el globo llega a 0,86-0,94 r) y nada desde GLOBO[1]: lo que
-# queda va por encima del globo y, sumadas, tampoco se mete (lo que cada una acerca al centro es lo que se mete, y
-# ninguna lo acerca). Más lejos no: la mejilla que sube con la risa se juntaba debajo del ojo (O4, hasta 1,4 r:
-# 9 → 21 aristas encogidas en la mejilla con la alegría); y las cejas y la mejilla solas no meten nada.
+# sola nada). El vértice que una de ellas acercaría al centro se lleva a la esfera en la que estaba (alrededor del
+# centro, hacia donde iba): desliza por encima del globo sin meterse ni despegarse. Del todo hasta GLOBO[0] veces r
+# del centro del ojo (r: la distancia de las guías de los párpados al centro, ``pesos.radio_parpado``; el globo
+# llega a 0,86-0,94 r) y nada desde GLOBO[1]. Quitar solo lo que iba hacia el centro (lo de antes) dejaba el resto
+# en línea recta, por la tangente, y el párpado de abajo se despegaba del globo: en la risa, 1,06 % de D en N1 y
+# 0,7-0,8 % en N2, N3 y O3; ojo_apretar sola, 0,36 % en N1. Sumadas, las dos aún se despegan algo (lo que suben
+# juntas, de segundo orden: 0,58 % de D en la risa de N1), pero no se meten. Más lejos no: la mejilla que sube con
+# la risa se juntaba debajo del ojo (O4, hasta 1,4 r: 9 → 21 aristas encogidas en la mejilla con la alegría); y
+# las cejas y la mejilla solas no meten nada.
 GLOBO = (1.0, 1.2)
 FORMAS_GLOBO = ("entrecerrar", "ojo_apretar")
 
@@ -642,8 +646,8 @@ def _con_globo(forma):
 
 
 def _apartar_del_ojo(salida, puntos, pos, lado):
-    """Quita de ``salida`` (``{i: [dx, dy, dz]}``) lo que acerca cada vértice al centro del ojo de ``lado``, junto
-    al ojo (``GLOBO``)."""
+    """Cambia en ``salida`` (``{i: [dx, dy, dz]}``) lo que acerca cada vértice al centro del ojo de ``lado``, junto
+    al ojo (``GLOBO``): acaba a la misma distancia del centro que en reposo, hacia donde iba."""
     try:
         c, r = pos[lado + "_ojo"], pesos.radio_parpado(pos, lado)
     except KeyError:
@@ -655,11 +659,12 @@ def _apartar_del_ojo(salida, puntos, pos, lado):
         rho = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
         if rho >= hasta or rho < 1e-9:
             continue
-        hacia = d[0] * v[0] + d[1] * v[1] + d[2] * v[2]  # negativo: hacia el centro (por rho)
-        if hacia >= 0.0:
+        q = (v[0] + d[0], v[1] + d[1], v[2] + d[2])  # donde acaba, desde el centro
+        rq = math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2])
+        if rq >= rho or rq < 1e-9:  # no se acerca al centro
             continue
-        k = (1.0 - _suave(GLOBO[0] * r, hasta, rho)) * hacia / (rho * rho)
-        salida[i] = [d[0] - k * v[0], d[1] - k * v[1], d[2] - k * v[2]]
+        f = (1.0 - _suave(GLOBO[0] * r, hasta, rho)) * (rho / rq - 1.0)
+        salida[i] = [d[0] + f * q[0], d[1] + f * q[1], d[2] + f * q[2]]
 
 
 def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None, parejas=None):

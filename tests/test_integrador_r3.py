@@ -3,15 +3,20 @@
 Construir deja antes cada pieza como la única malla de su nodo («piezas_boca_abierta» lo hace al reconocer y al
 asignar; una escena guardada antes, con las dos arcadas como dos formas del mismo nodo, llegaba a construir así y el
 skin fallaba: ahora, con lo de «flujos», el rig no se queda a medias, pero tampoco se hacía).
+
+entrecerrar y ojo_apretar no meten en el globo la piel de junto al ojo («ojos_cejas») y tampoco la despegan de él (la
+medida nueva, de «medida», cuenta el párpado despegado): lo que la acercaría al centro desliza por su esfera.
 """
 
+import math
 import shutil
 import tempfile
 import unittest
 from unittest import mock
 
-from facerig import api
+from facerig import api, formas, pesos
 from facerig.ajustes import Ajustes
+from test_ojos_r3 import _cara, _generar, _hacia_el_ojo
 
 
 class UnaMallaPorPieza(unittest.TestCase):
@@ -83,6 +88,69 @@ class UnaMallaPorPieza(unittest.TestCase):
         llamadas, arreglados = self._construir({"cabeza": "|cab", "dientes_sup": "|D", "dientes_inf": "|D"},
                                                {"|D": ["|D|supShape", "|D|infShape"]}, construido=True)
         self.assertEqual(arreglados, [])
+
+
+def _sin_globo(nombre, m, pos, med, mapa):
+    original = formas._apartar_del_ojo
+    formas._apartar_del_ojo = lambda *a, **k: None
+    try:
+        return _generar(nombre, m, pos, med, mapa)
+    finally:
+        formas._apartar_del_ojo = original
+
+
+class GloboSinDespegar(unittest.TestCase):
+    """``formas._apartar_del_ojo``: el vértice que una forma del globo acercaría al centro del ojo acaba a la misma
+    distancia que en reposo (ni dentro ni despegado), hacia donde iba."""
+
+    POS = {"L_ojo": (0.0, 0.0, 0.0), "L_parpado_sup": (0.0, 1.0, 0.0), "L_parpado_inf": (0.0, -1.0, 0.0)}  # r = 1
+
+    def _apartar(self, p, d):
+        salida = {0: list(d)}
+        formas._apartar_del_ojo(salida, [p], self.POS, "L")
+        return salida[0]
+
+    def test_desliza_por_su_esfera(self):
+        a = math.radians(40.0)
+        p = (0.0, -0.9 * math.sin(a), 0.9 * math.cos(a))  # borde del párpado de abajo, a 0,9 r
+        d = (0.0, 0.2, -0.02)  # sube y entra
+        fin = [p[k] + x for k, x in enumerate(self._apartar(p, d))]
+        self.assertAlmostEqual(math.dist(fin, (0.0, 0.0, 0.0)), 0.9, places=12)  # ni dentro ni despegado
+        bruto = [p[k] + d[k] for k in range(3)]  # hacia donde iba
+        coseno = sum(f * b for f, b in zip(fin, bruto)) / (math.dist(fin, (0, 0, 0)) * math.dist(bruto, (0, 0, 0)))
+        self.assertAlmostEqual(coseno, 1.0, places=12)
+        # quitando solo lo que iba hacia el centro (lo de antes) se despegaba
+        v = [x / 0.9 for x in p]
+        hacia = sum(d[k] * v[k] for k in range(3))
+        tangente = [p[k] + d[k] - hacia * v[k] for k in range(3)]
+        self.assertGreater(math.dist(tangente, (0.0, 0.0, 0.0)), 0.9 + 0.01)
+
+    def test_lo_que_se_aleja_no_cambia(self):
+        p = (0.0, -0.5, 0.7)
+        for d in ((0.0, -0.05, 0.05), (0.1, 0.0, 0.0)):  # hacia fuera; de lado (se aleja de segundo orden)
+            self.assertEqual(self._apartar(p, d), list(d))
+
+    def test_entre_las_dos_distancias_a_medias(self):
+        p = (0.0, 0.0, 1.1)  # entre GLOBO[0] y GLOBO[1] veces r
+        d = (0.0, 0.2, -0.1)
+        fin = math.dist([p[k] + x for k, x in enumerate(self._apartar(p, d))], (0.0, 0.0, 0.0))
+        bruto = math.dist([p[k] + d[k] for k in range(3)], (0.0, 0.0, 0.0))
+        self.assertLess(bruto + 1e-6, fin)
+        self.assertLess(fin, 1.1 - 1e-6)
+
+    def test_en_la_cara(self):
+        m, pos, med, mapa = _cara(0.5)
+        c, r = pos["L_ojo"], pesos.radio_parpado(pos, "L")
+        junto = [i for i, p in enumerate(m.puntos) if math.dist(p, c) < formas.GLOBO[0] * r]
+        cuantos = 0
+        for nombre in ("entrecerrar_L", "ojo_apretar_L"):
+            sin = _hacia_el_ojo(m, pos, _sin_globo(nombre, m, pos, med, mapa))
+            con = _hacia_el_ojo(m, pos, _generar(nombre, m, pos, med, mapa))
+            for i in junto:
+                if sin.get(i, 0.0) > 1e-6:  # sin el globo se acercaba: ahora, a la misma distancia
+                    cuantos += 1
+                    self.assertAlmostEqual(con[i], 0.0, places=9, msg=(nombre, i))
+        self.assertGreater(cuantos, 0)
 
 
 if __name__ == "__main__":
