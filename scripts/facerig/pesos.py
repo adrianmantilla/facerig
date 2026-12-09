@@ -12,8 +12,10 @@ La cara se reparte entre cuatro tipos de influencia:
   partido en mitad de arriba y mitad de abajo.
 * ``L/R_oreja01_jnt`` y ``L/R_oreja02_jnt`` (si hay orejas): lo que sobresale de la cabeza alrededor de
   la línea raíz-punta de la oreja, repartido entre la base y la mitad de arriba.
-* Capa de retoque (si la hay): un joint por punto, que se queda con la piel de su alrededor
-  (quitándosela a los demás en proporción).
+* Capa de retoque (si la hay): un joint por punto, que se queda con la piel de su alrededor quitándosela
+  solo a la influencia con la que viaja (el labio de arriba y las cejas a la cabeza, el de abajo a la
+  mandíbula, la comisura a las dos a medias), así que con sus controles quietos la cara se mueve igual que
+  sin ella. Nunca quita peso a los párpados.
 
 Junto a los labios y los párpados no se corta por la altura: con ``zonas.Lados`` (y su ``zonas.Mapa``)
 cada vértice sabe, por la piel, si es del labio de arriba o del de abajo, del párpado de arriba o del de
@@ -229,16 +231,42 @@ def pesos_oreja(p, pos, med, lado):
     return w * (1.0 - arriba), w * arriba
 
 
-def pesos_retoque(p, pos, med, retoque, abajo=None):
-    """``{joint: peso}`` de la capa de retoque en un punto (suma ≤ 1). ``abajo``: cuánto es del labio de
-    abajo (sin él, por la altura de la boca)."""
+# lo más que alcanza el retoque de un sitio de la boca, en medias bocas (sin pasar de RADIO_RETOQUE): en una
+# boca pequeña 0,16 D es casi media boca; y el de una ceja, en distancias de su guía a la del párpado
+RADIO_RETOQUE_BOCA, RADIO_RETOQUE_CEJA = 0.45, 0.8
+
+
+def radio_retoque(sitio, lado, pos, D, cx):
+    """Alcance del retoque de ese sitio: ``controles.RADIO_RETOQUE`` (en D), sin pasar de 0,45 medias bocas
+    (``cx``) en la boca ni, en las cejas, de 0,8 veces la distancia de su guía a la del párpado de arriba (para
+    que no llegue al borde del párpado)."""
+    r = controles.RADIO_RETOQUE[sitio] * D
+    if sitio in ("labio_sup", "labio_inf", "comisura"):
+        return min(r, RADIO_RETOQUE_BOCA * cx)
+    guia, parpado_ = pos.get(nombres.con_lado(lado, sitio)), pos.get(nombres.con_lado(lado, "parpado_sup"))
+    if guia is not None and parpado_ is not None:
+        r = min(r, RADIO_RETOQUE_CEJA * _distancia(guia, parpado_))
+    return max(r, 1e-6)
+
+
+def radios_retoque(retoque, pos, D, cx):
+    """``{(lado, sitio): alcance}`` de los puntos de la capa de retoque (``radio_retoque``)."""
+    return {(lado, sitio): radio_retoque(sitio, lado, pos, D, cx) for lado, sitio, _, _, _ in retoque}
+
+
+def pesos_retoque(p, pos, med, retoque, abajo=None, radios=None):
+    """``{joint: peso}`` de la capa de retoque en un punto, antes de repartirlo (``repartir_retoque``; suma ≤ 1).
+    ``abajo``: cuánto es del labio de abajo (sin él, por la altura de la boca). ``radios``: el alcance de cada
+    punto (``radios_retoque``; sin él, el de ``radio_retoque`` con la boca de las guías)."""
     D = med["D"]
     y_boca = med["y_boca"]
     if abajo is None:
         abajo = 1.0 - suave(y_boca - 0.02 * D, y_boca + 0.02 * D, p[1])
+    if radios is None:
+        radios = radios_retoque(retoque, pos, D, max(med["ancho_boca"] / 2.0, 1e-3))
     salida = {}
     for lado, sitio, c, _, _ in retoque:
-        r = controles.RADIO_RETOQUE[sitio] * D
+        r = radios[(lado, sitio)]
         d = _distancia(p, c)
         if d >= r:
             continue
@@ -253,6 +281,92 @@ def pesos_retoque(p, pos, med, retoque, abajo=None):
     if total > 1.0:
         salida = {k: v / total for k, v in salida.items()}
     return salida
+
+
+# con quién va cada sitio de la capa de retoque cuando su control está quieto (controles.RETOQUE)
+_SIGUE_RETOQUE = {sitio: con for sitio, _, _, con in controles.RETOQUE}
+
+
+def sigue_a(influencia):
+    """Con qué se mueve la influencia cuando su control está quieto: «cabeza», «mandibula», «medio» (a medias
+    entre las dos: el retoque de la comisura) o None (párpados y orejas, que se mueven solos)."""
+    if influencia == CABEZA:
+        return "cabeza"
+    if influencia == MANDIBULA:
+        return "mandibula"
+    if controles.es_retoque(influencia):
+        sitio = influencia.split("_retoque_", 1)[1]
+        if sitio.endswith("_jnt"):
+            sitio = sitio[:-4]
+        return _SIGUE_RETOQUE.get(sitio)
+    return None
+
+
+# desde dónde (en medias bocas, |x| / cx) la comisura puede quedarse también piel que no va a medias, hasta
+# del todo en la propia esquina: el labio de arriba más cerca del centro no baja nada al abrir
+ESQUINA_RETOQUE = (0.8, 0.95)
+
+
+def repartir_retoque(valores, extra, esquina=0.0):
+    """Pesos de un vértice con la capa de retoque: cada joint de retoque (``extra``, de ``pesos_retoque``) se
+    queda con su parte quitándosela solo a la influencia con la que viaja: el del labio de arriba y los de las
+    cejas a la cabeza, el del labio de abajo a la mandíbula y el de la comisura a las dos a medias (sin pasar del
+    doble de la menor). Nunca a los párpados ni a las orejas. Así, con los controles de retoque quietos, la piel
+    se mueve igual que sin la capa. Sin mandíbula, la comisura va con la cabeza.
+
+    ``esquina`` (0 a 1): junto a la esquina de la boca, la comisura puede quedarse además esa parte de lo que le
+    falta, de la cabeza y de la mandíbula en proporción (esa piel pasa a ir a medias al abrir, como la propia
+    esquina); si no, su control apenas movería la esquina, que va casi entera con la cabeza o con la mandíbula.
+    Devuelve un diccionario nuevo."""
+    salida = dict(valores)
+    con_mandibula = MANDIBULA in salida
+    libre = {"cabeza": salida.get(CABEZA, 0.0), "mandibula": salida.get(MANDIBULA, 0.0)}
+    grupos = {"cabeza": [], "mandibula": [], "medio": []}
+    for j, w in extra.items():
+        con = sigue_a(j) or "cabeza"
+        if con == "medio" and not con_mandibula:
+            con = "cabeza"
+        grupos[con].append((j, w))
+    medio = sum(w for _, w in grupos["medio"])
+    if medio > 0.0:
+        k = min(1.0, 2.0 * min(libre["cabeza"], libre["mandibula"]) / medio)
+        libre["cabeza"] -= medio * k / 2.0
+        libre["mandibula"] -= medio * k / 2.0
+        resto = min(medio * (1.0 - k) * min(max(esquina, 0.0), 1.0), libre["cabeza"] + libre["mandibula"])
+        if resto > 0.0:
+            h = resto * libre["cabeza"] / (libre["cabeza"] + libre["mandibula"])
+            libre["cabeza"] -= h
+            libre["mandibula"] -= resto - h
+            k += resto / medio
+        for j, w in grupos["medio"]:
+            salida[j] = w * k
+    for con in ("cabeza", "mandibula"):
+        total = sum(w for _, w in grupos[con])
+        if total <= 0.0:
+            continue
+        k = min(1.0, max(libre[con], 0.0) / total)
+        for j, w in grupos[con]:
+            salida[j] = w * k
+        libre[con] -= total * k
+    salida[CABEZA] = max(libre["cabeza"], 0.0)
+    if con_mandibula:
+        salida[MANDIBULA] = max(libre["mandibula"], 0.0)
+    return salida
+
+
+def mandibula_efectiva(tabla):
+    """Cuánto sigue cada vértice a la mandíbula: su peso más el de los retoques que van con ella (el del labio de
+    abajo entero y el de la comisura a medias). Con capa de retoque, el peso de la mandíbula solo se queda corto
+    (el retoque se lo ha quitado); esto es lo que hace la piel al abrir la boca. None sin mandíbula."""
+    if MANDIBULA not in tabla:
+        return None
+    salida = [float(v) for v in tabla[MANDIBULA]]
+    for nombre, valores in tabla.items():
+        f = {"mandibula": 1.0, "medio": 0.5}.get(sigue_a(nombre)) if nombre != MANDIBULA else None
+        if f:
+            for i, v in enumerate(valores):
+                salida[i] += f * v
+    return [min(max(v, 0.0), 1.0) for v in salida]
 
 
 def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=False, retoque=(), lados=None):
@@ -288,14 +402,17 @@ def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=Fals
             valores = {k: v / total for k, v in valores.items()}
             total = 1.0
         valores[CABEZA] = 1.0 - total
-        if retoque:  # el retoque se queda con su parte y el resto baja en proporción
-            extra = pesos_retoque(p, pos, med, retoque, lados.abajo(i, 0.02 * D, arriba=1.0))
-            quita = sum(extra.values())
-            if quita > 0.0:
-                valores = {k: v * (1.0 - quita) for k, v in valores.items()}
-                valores.update(extra)
         for k, v in valores.items():
             salida[k][i] = v
+    if retoque:  # el retoque se queda con su parte de la influencia con la que viaja
+        alcance = radios_retoque(retoque, pos, D, lados.cx)
+        e0, e1 = ESQUINA_RETOQUE[0] * lados.cx, ESQUINA_RETOQUE[1] * lados.cx
+        for i, p in enumerate(puntos):
+            extra = pesos_retoque(p, pos, med, retoque, lados.abajo(i, 0.02 * D, arriba=1.0), alcance)
+            if extra:
+                base = {k: v[i] for k, v in salida.items() if not controles.es_retoque(k)}
+                for k, v in repartir_retoque(base, extra, suave(e0, e1, abs(p[0]))).items():
+                    salida[k][i] = v
     return salida
 
 

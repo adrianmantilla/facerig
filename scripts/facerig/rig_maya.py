@@ -204,7 +204,13 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         lados = zonas_cabeza(mallas, cabeza, puntos, pos, med)
         tabla = pesos.calcular(puntos, pos, con_parpados=bool(ojos_j), con_mandibula=bool(jm),
                                con_orejas=bool(orejas_j), retoque=retoque, lados=lados)
-        en_zonas = formas.Zonas(lados, tabla.get(pesos.MANDIBULA))
+        if respaldo and respaldo.get("pesos"):  # los pesos que ya tenía (pintados) mandan, también para las formas
+            for inf, valores in respaldo["pesos"].items():
+                if inf in tabla and len(valores) == len(puntos):
+                    tabla[inf] = valores
+            _normalizar(tabla, len(puntos))
+        # lo que sigue de verdad a la mandíbula (con la capa de retoque, más que su peso: pesos.mandibula_efectiva)
+        en_zonas = formas.Zonas(lados, tabla)
 
         # formas (antes que el skin)
         lista = formas.lista(modulos, cerrar_labios=med["hueco"] > 0)
@@ -238,11 +244,6 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         influencias.extend(controles.joint_retoque(r[0], r[1]) for r in retoque)
         skin = cmds.skinCluster(influencias, malla_maya.transform_de(cabeza), name=nombres.SKIN, toSelectedBones=True,
                                 maximumInfluences=4, normalizeWeights=1, bindMethod=0, obeyMaxInfluences=False)[0]
-        if respaldo and respaldo.get("pesos"):
-            for inf, valores in respaldo["pesos"].items():
-                if inf in tabla and len(valores) == len(puntos):
-                    tabla[inf] = valores
-            _normalizar(tabla, len(puntos))
         poner_pesos(skin, cabeza, tabla)
 
         # skin del resto de mallas

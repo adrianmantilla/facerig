@@ -198,11 +198,17 @@ def zona_de(nombre):
 
 class Zonas(object):
     """Lo que las formas saben de cada vértice de la cabeza: de qué labio es (``abajo``, de 0 a 1, de
-    ``zonas.Lados``), el peso de la mandíbula (de ``pesos.calcular``) y, si la malla tiene el borde de los
-    labios, la distancia por la piel a ese borde. Sin esto, las formas cortan por la altura de la boca."""
+    ``zonas.Lados``), cuánto sigue a la mandíbula y, si la malla tiene el borde de los labios, la distancia por
+    la piel a ese borde. Sin esto, las formas cortan por la altura de la boca.
+
+    ``mandibula``: la tabla de pesos entera (de ``pesos.calcular`` o del skin), de la que se saca lo que sigue de
+    verdad a la mandíbula (``pesos.mandibula_efectiva``: con la capa de retoque, el peso de la mandíbula solo se
+    queda corto), o directamente ese peso por vértice."""
 
     def __init__(self, lados, mandibula=None):
         self.lados = lados
+        if isinstance(mandibula, dict):
+            mandibula = pesos.mandibula_efectiva(mandibula)
         self.mandibula = mandibula
         D, cx = lados.D, lados.cx
         self.abajo = [lados.abajo(i, (0.015 + 0.045 * pesos.suave(0.6 * cx, 1.2 * cx, abs(p[0]))) * D, arriba=1.0)
@@ -469,8 +475,9 @@ def pegar_labios(puntos, pos, med, banda, n=N_PEGAR, zonas=None):
 
     Con la mandíbula abierta a ``APERTURA_PEGAR``, cada labio va hasta la mitad del hueco que
     abre la mandíbula, así que se tocan. Los deltas van antes del skin: se corrigen con el giro
-    de la mandíbula para que, ya deformados, caigan donde deben. Con ``zonas`` (y su peso de la
-    mandíbula), la pareja de cada vértice en el otro labio se busca por la piel.
+    de la mandíbula para que, ya deformados, caigan donde deben. Con ``zonas`` (y lo que sigue cada
+    vértice a la mandíbula, retoques incluidos: ``Zonas.mandibula``), la pareja de cada vértice en el
+    otro labio se busca por la piel.
     """
     mand = zonas.mandibula if zonas is not None else None
     mapa = zonas.lados.mapa if zonas is not None and zonas.con_boca() else None
