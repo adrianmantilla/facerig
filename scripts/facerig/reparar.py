@@ -972,3 +972,406 @@ def saco_boca(m, ciclo, D, dentro=None):
         m.anadir_cara([previo[k], previo[j], fondo_p], [previo_uv[k], previo_uv[k + 1], fondo_uv], material, BOCA)
     return fondo_p
 
+
+# --- interior sin etiquetas ------------------------------------------------------------------------
+#
+# Al duplicar o exportar la cabeza se pierden los conjuntos de las caras de dentro: el saco de la boca y las
+# cuencas pasan a ser piel, la boca se queda sin borde (el saco la cierra) y «Separar labios» cortaría por otro
+# pliegue. Se reconocen por su forma: el saco y las cuencas que hace FaceRig tal cual; un interior de la boca
+# modelado a mano, como la cavidad que hay detrás de los labios.
+
+# el interior modelado: zona en la que se busca (en D, alrededor del hueco entre los dientes) y hasta dónde mira
+# cada cara por su normal para ver si tiene otra piel delante (si la tiene, está dentro de una cavidad)
+ZONA_INTERIOR = (0.75, 0.7, 0.5)    # media anchura, por debajo, por encima
+MIRA_INTERIOR = 1.2
+# la cavidad empieza tan por detrás de los labios (en D)
+HONDO_INTERIOR = 0.15
+
+
+class Rayos(object):
+    """Rayos contra las caras de una malla (las que ``valida`` deja), en una rejilla de triángulos."""
+
+    def __init__(self, m, valida=None, celda=None):
+        self.P = m.puntos
+        self.tris = []
+        for f, c in enumerate(m.caras):
+            if valida is not None and not valida(f):
+                continue
+            for k in range(1, len(c) - 1):
+                self.tris.append((c[0], c[k], c[k + 1], f))
+        usados = {v for t in self.tris for v in t[:3]} or set(range(len(self.P)))
+        self.lo = tuple(min(self.P[v][i] for v in usados) for i in range(3))
+        self.hi = tuple(max(self.P[v][i] for v in usados) for i in range(3))
+        if celda is None:  # unas pocas aristas medias
+            vol = max((self.hi[0] - self.lo[0]) * (self.hi[1] - self.lo[1]) * (self.hi[2] - self.lo[2]), 1e-12)
+            celda = 2.0 * (vol / max(len(self.tris), 1)) ** (1.0 / 3.0)
+        self.celda = max(celda, 1e-9)
+        self.n = tuple(max(int(math.ceil((self.hi[i] - self.lo[i]) / self.celda)), 1) for i in range(3))
+        self.rejilla = {}
+        P = self.P
+        for t, (a, b, c, _) in enumerate(self.tris):
+            k0 = [self._k(min(P[a][i], P[b][i], P[c][i]), i) for i in range(3)]
+            k1 = [self._k(max(P[a][i], P[b][i], P[c][i]), i) for i in range(3)]
+            for i in range(k0[0], k1[0] + 1):
+                for j in range(k0[1], k1[1] + 1):
+                    for k in range(k0[2], k1[2] + 1):
+                        self.rejilla.setdefault((i, j, k), []).append(t)
+
+    def _k(self, v, i):
+        return min(max(int((v - self.lo[i]) / self.celda), 0), self.n[i] - 1)
+
+    def _celdas(self, o, d, largo):
+        """Celdas de la rejilla que cruza el segmento ``o + t·d`` (0 <= t <= largo), en orden."""
+        t0, t1 = 0.0, largo
+        for i in range(3):
+            if abs(d[i]) < 1e-12:
+                if o[i] < self.lo[i] or o[i] > self.hi[i]:
+                    return
+                continue
+            a, b = (self.lo[i] - o[i]) / d[i], (self.hi[i] - o[i]) / d[i]
+            t0, t1 = max(t0, min(a, b)), min(t1, max(a, b))
+            if t0 > t1:
+                return
+        p = [o[i] + d[i] * t0 for i in range(3)]
+        idx = [self._k(p[i], i) for i in range(3)]
+        paso, tmax, tdelta = [0, 0, 0], [math.inf] * 3, [math.inf] * 3
+        for i in range(3):
+            if d[i] > 1e-12:
+                paso[i], tdelta[i] = 1, self.celda / d[i]
+                tmax[i] = t0 + (self.lo[i] + (idx[i] + 1) * self.celda - p[i]) / d[i]
+            elif d[i] < -1e-12:
+                paso[i], tdelta[i] = -1, -self.celda / d[i]
+                tmax[i] = t0 + (self.lo[i] + idx[i] * self.celda - p[i]) / d[i]
+        while True:
+            yield tuple(idx)
+            i = min(range(3), key=lambda k: tmax[k])
+            if tmax[i] > t1:
+                return
+            idx[i] += paso[i]
+            if not 0 <= idx[i] < self.n[i]:
+                return
+            tmax[i] += tdelta[i]
+
+    def _largo(self, o, largo):
+        if largo is not None:
+            return largo
+        return 2.0 * max(self.hi[i] - self.lo[i] for i in range(3)) + sum(abs(o[i] - self.lo[i]) for i in range(3))
+
+    def cortes(self, o, d, largo=None, excluir=()):
+        """``[(t, cara)]`` de lo que corta el rayo ``o + t·d`` (``d`` unitario; 0 < t <= largo), en orden."""
+        largo = self._largo(o, largo)
+        vistos, salida = set(), []
+        for celda in self._celdas(o, d, largo):
+            for t in self.rejilla.get(celda, ()):
+                if t in vistos:
+                    continue
+                vistos.add(t)
+                a, b, c, f = self.tris[t]
+                if f in excluir:
+                    continue
+                r = _corte_triangulo(o, d, self.P[a], self.P[b], self.P[c])
+                if r is not None and 1e-9 < r <= largo:
+                    salida.append((r, f))
+        salida.sort()
+        return salida
+
+    def primero(self, o, d, largo=None, excluir=()):
+        """El primer corte ``(t, cara)`` del rayo, o None."""
+        largo = self._largo(o, largo)
+        vistos, mejor = set(), None
+        for celda in self._celdas(o, d, largo):
+            for t in self.rejilla.get(celda, ()):
+                if t in vistos:
+                    continue
+                vistos.add(t)
+                a, b, c, f = self.tris[t]
+                if f in excluir:
+                    continue
+                r = _corte_triangulo(o, d, self.P[a], self.P[b], self.P[c])
+                if r is not None and 1e-9 < r <= largo and (mejor is None or r < mejor[0]):
+                    mejor = (r, f)
+            if mejor is not None:  # si el corte cae en esta celda, nada de las siguientes puede ir antes
+                q = [o[i] + d[i] * mejor[0] for i in range(3)]
+                if tuple(self._k(q[i], i) for i in range(3)) == celda:
+                    return mejor
+        return mejor
+
+
+def _corte_triangulo(o, d, a, b, c):
+    """t del corte del rayo ``o + t·d`` con el triángulo abc (Möller-Trumbore), o None."""
+    e1 = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    e2 = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
+    h = (d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0])
+    det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2]
+    if abs(det) < 1e-14:
+        return None
+    inv = 1.0 / det
+    s = (o[0] - a[0], o[1] - a[1], o[2] - a[2])
+    u = (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]) * inv
+    if u < -1e-9 or u > 1.0 + 1e-9:
+        return None
+    q = (s[1] * e1[2] - s[2] * e1[1], s[2] * e1[0] - s[0] * e1[2], s[0] * e1[1] - s[1] * e1[0])
+    v = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) * inv
+    if v < -1e-9 or u + v > 1.0 + 1e-9:
+        return None
+    return (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) * inv
+
+
+def rangos(indices):
+    """[3, 4, 5, 9] -> [[3, 5], [9, 9]] (para guardar muchos índices en poco sitio)."""
+    salida = []
+    for i in sorted(set(indices)):
+        if salida and i == salida[-1][1] + 1:
+            salida[-1][1] = i
+        else:
+            salida.append([i, i])
+    return salida
+
+
+def de_rangos(lista):
+    return [i for a, b in (lista or ()) for i in range(int(a), int(b) + 1)]
+
+
+def _caras_de_vertice(m):
+    salida = {}
+    for f, c in enumerate(m.caras):
+        for v in c:
+            salida.setdefault(v, []).append(f)
+    return salida
+
+
+def saco_de_facerig(m, anillos=len(ANILLOS_BOCA), minimo=8):
+    """Sacos de la boca hechos por FaceRig (``saco_boca``) entre las caras de piel: un abanico de n triángulos
+    (el fondo) y ``anillos`` anillos de n caras alrededor. Si después se juntó algún vértice, un anillo puede
+    tener algún triángulo y algún vértice menos. Devuelve ``[(caras, vértices del borde, vértice del fondo)]``."""
+    cv = _caras_de_vertice(m)
+    salida = []
+    for fondo, fs in cv.items():
+        if len(fs) < minimo or any(len(m.caras[f]) != 3 or not m.piel(f) for f in fs):
+            continue
+        vuelta = {}
+        for f in fs:
+            otros = [v for v in m.caras[f] if v != fondo]
+            if len(otros) != 2:
+                break
+            a, b = otros
+            vuelta.setdefault(a, []).append(b)
+            vuelta.setdefault(b, []).append(a)
+        else:
+            if len(vuelta) != len(fs) or any(len(x) != 2 for x in vuelta.values()):
+                continue
+            n = len(fs)
+            caras, anillo, dentro = set(fs), set(vuelta), {fondo}
+            for _ in range(anillos):
+                nuevas = {f for v in anillo for f in cv[v] if f not in caras}
+                if len(nuevas) != n or any(len(m.caras[f]) not in (3, 4) or not m.piel(f) for f in nuevas):
+                    break
+                siguiente = set()
+                for f in nuevas:
+                    fuera = [v for v in m.caras[f] if v not in anillo]
+                    if not fuera or len(fuera) == len(m.caras[f]) or any(v in dentro for v in fuera):
+                        break
+                    siguiente.update(fuera)
+                else:
+                    if not n - max(2, n // 8) <= len(siguiente) <= n:
+                        break
+                    caras |= nuevas
+                    dentro |= anillo
+                    anillo = siguiente
+                    continue
+                break
+            else:
+                salida.append((caras, anillo, fondo))
+    return salida
+
+
+def cuencas_de_facerig(m, ojos, tol=0.02, factor=RADIO_CUENCA):
+    """Cuencas hechas por FaceRig (``cuenca``) entre las caras de piel: un borde que está entero a ``factor``
+    radios del centro de un ojo y un anillo de cuadriláteros que lo une al párpado. ``{lado: caras}``."""
+    salida = {}
+    ciclos = ciclos_borde(m, m.piel)
+    cv = _caras_de_vertice(m)
+    for lado, (c, r) in sorted((ojos or {}).items()):
+        for ciclo in ciclos:
+            if len(ciclo) < comprobaciones.MIN_PUNTOS_BORDE:
+                continue
+            if max(abs(math.dist(m.puntos[v], c) / r - factor) for v in ciclo) > tol:
+                continue
+            en = set(ciclo)
+            caras = {f for v in ciclo for f in cv[v] if m.piel(f)}
+            if len(caras) == len(ciclo) and all(len(m.caras[f]) == 4 and sum(1 for v in m.caras[f] if v in en) == 2
+                                                for f in caras):
+                salida[lado] = caras
+                break
+    return salida
+
+
+def _vecinas(m, valida):
+    """``{cara: [caras que comparten una arista con ella]}`` (entre las que ``valida`` deja)."""
+    salida = {}
+    for fs in aristas(m, valida).values():
+        if len(fs) == 2:
+            salida.setdefault(fs[0], []).append(fs[1])
+            salida.setdefault(fs[1], []).append(fs[0])
+    return salida
+
+
+def _trozos(caras, vecinas):
+    resto, salida = set(caras), []
+    while resto:
+        f = resto.pop()
+        trozo, pila = {f}, [f]
+        while pila:
+            for g in vecinas.get(pila.pop(), ()):
+                if g in resto:
+                    resto.discard(g)
+                    trozo.add(g)
+                    pila.append(g)
+        salida.append(trozo)
+    return salida
+
+
+def _limpiar(m, sel, semilla, vecinas):
+    """Lo que se queda del relleno: el trozo de la semilla, sin islas de piel dentro ni picos sueltos."""
+    for _ in range(3):
+        sel = next((t for t in _trozos(sel, vecinas) if semilla in t), set())
+        piel = _trozos([f for f in range(len(m.caras)) if m.piel(f) and f not in sel], vecinas)
+        if piel:
+            mayor = max(piel, key=len)
+            for t in piel:  # un trozo de piel rodeado por el relleno (no uno suelto en otro sitio)
+                alrededor = {g for f in t for g in vecinas.get(f, ()) if g not in t}
+                if t is not mayor and alrededor and alrededor <= sel:
+                    sel |= t
+        cambio = False
+        for f in list(sel):
+            if f != semilla and sum(1 for g in vecinas.get(f, ()) if g in sel) <= 1:
+                sel.discard(f)
+                cambio = True
+        for f in range(len(m.caras)):
+            n = len(vecinas.get(f, ()))
+            if f not in sel and m.piel(f) and n >= 3 and sum(1 for g in vecinas[f] if g in sel) >= n - 1:
+                sel.add(f)
+                cambio = True
+        if not cambio:
+            break
+    return sel
+
+
+def bordes_nuevos(m, caras, etiqueta=BOCA):
+    """Bucles de borde de la piel que aparecen al etiquetar ``caras`` como ``etiqueta``."""
+    viejos = {frozenset(c) for c in ciclos_borde(m, m.piel)}
+    etiquetas = [etiqueta if f in caras else e for f, e in enumerate(m.etiquetas)]
+    otra = Malla(m.puntos, m.caras, etiquetas=etiquetas)
+    return [c for c in ciclos_borde(otra, otra.piel) if frozenset(c) not in viejos]
+
+
+def _boca_creible(m, borde, y_boca, D):
+    """El borde que dejaría el saco es una boca: delante, en el centro y a la altura de ``y_boca``."""
+    (x0, _, z0), (x1, _, z1) = m.caja()
+    pts = [m.puntos[v] for v in borde]
+    if len(pts) < comprobaciones.MIN_PUNTOS_BORDE:
+        return False
+    cx = sum(p[0] for p in pts) / len(pts)
+    cz = sum(p[2] for p in pts) / len(pts)
+    ancho = max(p[0] for p in pts) - min(p[0] for p in pts)
+    ys = [p[1] for p in pts]
+    return (abs(cx) < 0.06 * (x1 - x0) and cz > (z0 + z1) / 2.0 and ancho > 0.2 * D
+            and (y_boca is None or min(ys) - 0.15 * D <= y_boca <= max(ys) + 0.15 * D))
+
+
+def saco_existente(m, y_boca, D, rayos=None):
+    """Interior de la boca modelado (sin etiqueta): las caras de la cavidad que hay detrás de los labios. None si
+    no la hay.
+
+    La semilla es la primera cara mirando hacia delante que se ve de frente, por el centro y a la altura
+    ``y_boca`` (la del hueco entre los dientes), más de ``HONDO_INTERIOR`` D por detrás de los labios. Desde ella se
+    extiende por las caras que, mirando por su normal, tienen otra piel delante a menos de ``MIRA_INTERIOR`` D (las
+    de dentro de la cavidad; la piel de fuera mira al aire). Lo que queda tiene que dejar un solo borde nuevo: el de
+    los labios."""
+    if D <= 0.0:
+        return None
+    rayos = rayos or Rayos(m, m.piel)
+    z_alto = rayos.hi[2] + D
+    abajo = (0.0, 0.0, -1.0)
+    labios = []
+    for k in range(-15, 16):
+        h = rayos.primero((0.0, y_boca + 0.01 * k * D, z_alto), abajo)
+        if h is not None:
+            labios.append(z_alto - h[0])
+    if not labios:
+        return None
+    z_labios = max(labios)
+    semilla = None
+    for dy in (0.0, 0.01, -0.01, 0.02, -0.02, 0.03, -0.03):
+        for t, f in rayos.cortes((0.0, y_boca + dy * D, z_alto), abajo):
+            n = _normal_cara(m, m.caras[f])
+            if z_alto - t < z_labios - HONDO_INTERIOR * D and n is not None and n[2] > 0.2:
+                semilla = f
+                break
+        if semilla is not None:
+            break
+    if semilla is None:
+        return None
+    media, bajo, alto = ZONA_INTERIOR
+    P = m.puntos
+    vecinas = _vecinas(m, m.piel)
+    cavidad = {}
+
+    def dentro(f):
+        if f not in cavidad:
+            c = m.caras[f]
+            cen = [sum(P[v][i] for v in c) / len(c) for i in range(3)]
+            n = _normal_cara(m, c)
+            cavidad[f] = (n is not None and abs(cen[0]) < media * D and y_boca - bajo * D < cen[1] < y_boca + alto * D
+                          and rayos.primero([cen[i] + n[i] * 1e-4 * D for i in range(3)], n, MIRA_INTERIOR * D,
+                                            excluir=(f,)) is not None)
+        return cavidad[f]
+
+    sel, pila = {semilla}, [semilla]
+    while pila:
+        for g in vecinas.get(pila.pop(), ()):
+            if g not in sel and dentro(g):
+                sel.add(g)
+                pila.append(g)
+    sel = _limpiar(m, sel, semilla, vecinas)
+    nuevos = bordes_nuevos(m, sel)
+    if len(nuevos) != 1 or not _boca_creible(m, nuevos[0], y_boca, D):
+        return None
+    return sel
+
+
+def reconocer_interior(m, ojos=None, y_boca=None):
+    """Etiqueta las caras de dentro que han perdido su etiqueta: el saco de la boca y las cuencas de FaceRig, o
+    la cavidad de la boca modelada (con ``y_boca``, la altura del hueco entre los dientes). Si la malla ya tiene
+    caras de la boca o de las cuencas, eso no se toca. Devuelve ``{etiqueta: caras}`` de lo que ha etiquetado."""
+    hechas = {}
+    y_ojos = sum(c[1] for c, _ in ojos.values()) / len(ojos) if ojos else None
+    if BOCA not in m.etiquetas:
+        if y_ojos is not None and y_boca is not None:
+            D = y_ojos - y_boca
+        else:
+            (_, y0, _), (_, y1, _) = m.caja()
+            D = 0.21 * (y1 - y0)
+        caras = None
+        for saco, borde, fondo in saco_de_facerig(m):
+            pts = [m.puntos[v] for v in borde]
+            cz = sum(p[2] for p in pts) / len(pts)
+            cy = sum(p[1] for p in pts) / len(pts)
+            if (_boca_creible(m, borde, y_boca, D) and m.puntos[fondo][2] < cz - 0.2 * D
+                    and (y_ojos is None or cy < y_ojos)):
+                caras = saco
+                break
+        if caras is None and y_boca is not None and (y_ojos is None or y_boca < y_ojos):
+            caras = saco_existente(m, y_boca, D)
+        if caras:
+            for f in caras:
+                m.etiquetas[f] = BOCA
+            hechas[BOCA] = set(caras)
+    if CUENCA not in m.etiquetas and ojos:
+        cuencas = cuencas_de_facerig(m, ojos)
+        if cuencas:
+            todas = set().union(*cuencas.values())
+            for f in todas:
+                m.etiquetas[f] = CUENCA
+            hechas[CUENCA] = todas
+    return hechas

@@ -1,5 +1,5 @@
-"""La boca sin Maya: el hueco entre los dientes, la línea entre los labios cerca de él y cuándo valen las guías
-de los labios."""
+"""La boca sin Maya: el hueco entre los dientes, la línea entre los labios cerca de él, cuándo valen las guías
+de los labios y el interior de la boca y las cuencas que han perdido su etiqueta."""
 
 import math
 import unittest
@@ -61,6 +61,25 @@ def _guias(y, media=2.4):
     return pos
 
 
+def _con_saco():
+    """Cara con la boca abierta y su saco (``saco_boca``): ``(malla, caras del saco, borde de la boca)``."""
+    m = cara_malla.cara()
+    _, ciclos, ind = reparar.reconocer(m, OJOS)
+    n = len(m.caras)
+    reparar.saco_boca(m, ciclos[ind["boca"]], Y_OJOS - cara_malla.Y_BOCA)
+    return m, set(range(n, len(m.caras))), ciclos[ind["boca"]]
+
+
+def _juntar(m, a, b):
+    """Junta el vértice ``b`` con ``a`` (como al soldar vértices): las caras que los tienen a los dos pierden uno."""
+    caras = []
+    for c in m.caras:
+        c = [a if v == b else v for v in c]
+        c = [v for k, v in enumerate(c) if v != c[k - 1]]
+        caras.append(c)
+    m.caras = caras
+
+
 class Dientes(unittest.TestCase):
     def test_hueco_entre_los_incisivos(self):
         sup, inf = _dientes(8.0)
@@ -111,6 +130,90 @@ class Linea(unittest.TestCase):
         self.assertGreater(labios.separar_labios(m, _guias(7.3), OJOS, y_dientes=7.4), 10)
         boca = reparar.reconocer(m, OJOS)[0]["boca"]
         self.assertAlmostEqual((boca["arriba"][1] + boca["abajo"][1]) / 2.0, 7.3, delta=0.15)
+
+
+class Rayos(unittest.TestCase):
+    def test_cortes_en_orden(self):
+        m = reparar.Malla([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, -1), (1, 0, -1), (1, 1, -1), (0, 1, -1)],
+                          [[0, 1, 2, 3], [4, 5, 6, 7]])
+        r = reparar.Rayos(m)
+        cortes = r.cortes((0.2, 0.3, 5.0), (0.0, 0.0, -1.0))
+        self.assertEqual([f for _, f in cortes], [0, 1])
+        self.assertAlmostEqual(cortes[0][0], 5.0)
+        self.assertAlmostEqual(cortes[1][0], 6.0)
+        self.assertEqual(r.primero((0.2, 0.3, 5.0), (0.0, 0.0, -1.0))[1], 0)
+        self.assertEqual(r.primero((0.2, 0.3, 5.0), (0.0, 0.0, -1.0), excluir=(0,))[1], 1)
+        self.assertIsNone(r.primero((0.2, 0.3, 5.0), (0.0, 0.0, -1.0), largo=4.0))
+        self.assertEqual(r.cortes((3.0, 0.3, 5.0), (0.0, 0.0, -1.0)), [])
+
+    def test_rangos(self):
+        self.assertEqual(reparar.rangos([9, 3, 4, 5]), [[3, 5], [9, 9]])
+        self.assertEqual(reparar.de_rangos(reparar.rangos([9, 3, 4, 5])), [3, 4, 5, 9])
+        self.assertEqual(reparar.de_rangos(None), [])
+
+
+class Interior(unittest.TestCase):
+    def test_saco_de_facerig_sin_etiquetas(self):
+        m, saco, borde = _con_saco()
+        m.etiquetas = [None] * len(m.caras)
+        self.assertNotIn("boca", reparar.reconocer(m, OJOS)[2])  # el saco cierra la boca
+        hallados = reparar.saco_de_facerig(m)
+        self.assertEqual(len(hallados), 1)
+        self.assertEqual(hallados[0][0], saco)
+        self.assertEqual(hallados[0][1], set(borde))
+        hechas = reparar.reconocer_interior(m, OJOS, cara_malla.Y_BOCA)
+        self.assertEqual(hechas, {reparar.BOCA: saco})
+        _, ciclos, ind = reparar.reconocer(m, OJOS)
+        self.assertEqual(sorted(ciclos[ind["boca"]]), sorted(borde))
+        # con lo que ya tiene etiqueta no hace nada
+        self.assertEqual(reparar.reconocer_interior(m, OJOS, cara_malla.Y_BOCA), {})
+
+    def test_saco_con_vertices_soldados(self):
+        # como en una cabeza en la que, después, se soldaron vértices del borde de los labios
+        m, saco, borde = _con_saco()
+        m.etiquetas = [None] * len(m.caras)
+        _juntar(m, borde[3], borde[4])
+        _juntar(m, borde[20], borde[21])
+        hallados = reparar.saco_de_facerig(m)
+        self.assertEqual(len(hallados), 1)
+        self.assertEqual(hallados[0][0], saco)
+
+    def test_saco_en_otro_sitio_no_vale(self):
+        # un saco de FaceRig lejos de los dientes (cosido a un corte falso) no es la boca
+        m, saco, _ = _con_saco()
+        m.etiquetas = [None] * len(m.caras)
+        self.assertEqual(reparar.reconocer_interior(m, OJOS, cara_malla.Y_BOCA - 2.0), {})
+
+    def test_cuencas_de_facerig_sin_etiquetas(self):
+        m = cara_malla.cara()
+        _, ciclos, ind = reparar.reconocer(m, OJOS)
+        hechas = {}
+        for lado, (c, r) in sorted(OJOS.items()):
+            n = len(m.caras)
+            reparar.cuenca(m, ciclos[ind[lado]], c, r)
+            hechas[lado] = set(range(n, len(m.caras)))
+        m.etiquetas = [None] * len(m.caras)
+        self.assertEqual(reparar.cuencas_de_facerig(m, OJOS), hechas)
+        self.assertEqual(reparar.reconocer_interior(m, OJOS), {reparar.CUENCA: hechas["L"] | hechas["R"]})
+
+    def test_cavidad_modelada(self):
+        # un interior de la boca que no es de FaceRig (todo triángulos): se reconoce como cavidad
+        m, saco, borde = _con_saco()
+        caras, cavidad = [], set()
+        for f, c in enumerate(m.caras):
+            partes = [[c[0], c[1], c[2]], [c[0], c[2], c[3]]] if f in saco and len(c) == 4 else [c]
+            if f in saco:
+                cavidad.update(range(len(caras), len(caras) + len(partes)))
+            caras += partes
+        m = reparar.Malla(m.puntos, caras)
+        self.assertEqual(reparar.saco_de_facerig(m), [])
+        hallada = reparar.saco_existente(m, cara_malla.Y_BOCA, Y_OJOS - cara_malla.Y_BOCA)
+        self.assertIsNotNone(hallada)
+        self.assertTrue(cavidad <= hallada)
+        self.assertLess(len(hallada - cavidad), 0.05 * len(cavidad))
+        self.assertEqual(len(reparar.bordes_nuevos(m, hallada)), 1)
+        # con la boca cerrada no hay cavidad
+        self.assertIsNone(reparar.saco_existente(cara_malla.cara(boca="cerrada"), cara_malla.Y_BOCA, 5.0))
 
 
 class Bordes(unittest.TestCase):

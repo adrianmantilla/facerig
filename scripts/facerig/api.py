@@ -162,6 +162,8 @@ class Controlador(object):
             return comprobaciones.revisar({"es_malla": False, "datos_viejos": viejos})
         ojos = self._ojos(datos["mallas"])
         y_dientes = malla_maya.y_dientes(datos["mallas"], ojos)
+        if not self.construido():  # el saco de la boca y las cuencas, aunque hayan perdido su conjunto
+            datos["interior"] = reparar_maya.interior(cabeza, ojos, y_dientes, datos.get("interior"))
         info = malla_maya.datos(cabeza, ojos, y_dientes)
         info["datos_viejos"] = viejos
         if not self.construido():  # con el rig hecho, las piezas llevan sus deformadores y sus grupos

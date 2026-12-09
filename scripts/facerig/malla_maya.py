@@ -118,7 +118,7 @@ def contar_caras(nombre):
 def bucles_borde(nombre):
     """Bucles de aristas abiertas de la piel (sin lo que FaceRig añade por dentro), cada uno como
     lista ordenada de puntos del mundo. Dos bucles que se tocan en un vértice salen separados."""
-    m = leer(nombre, espacio=om.MSpace.kWorld, con_uv=False)
+    m = leer_mundo(nombre)
     return [[m.puntos[v] for v in c] for c in reparar.ciclos_borde(m, m.piel)]
 
 
@@ -175,6 +175,11 @@ def leer(nombre, espacio=om.MSpace.kObject, con_uv=True):
             if i < len(etiquetas):
                 etiquetas[i] = etiqueta
     return reparar.Malla([(p.x, p.y, p.z) for p in pts], caras, uvs, caras_uv, materiales, etiquetas)
+
+
+def leer_mundo(nombre):
+    """La malla con los puntos en el mundo y sin UV (para reconocer cosas, no para volver a escribirla)."""
+    return leer(nombre, espacio=om.MSpace.kWorld, con_uv=False)
 
 
 def _rangos(indices):
@@ -273,14 +278,20 @@ def escribir(nombre, m):
             cmds.sets(t, edit=True, forceElement=sg)
         else:
             cmds.sets(caras_componentes(t, caras), edit=True, forceElement=sg)
-    # caras de dentro
+    escribir_etiquetas(t, m)
+    suavizar_normales(t)
+
+
+def escribir_etiquetas(nombre, m):
+    """Los conjuntos de las caras de dentro (``nombres.INTERIOR``) según las etiquetas de ``m``, que tiene que ser
+    la misma malla (mismas caras). No toca la geometría."""
+    t = transform_de(nombre)
     for etiqueta, conjunto in nombres.INTERIOR.items():
         if cmds.objExists(conjunto):
             cmds.delete(conjunto)
         caras = [i for i, e in enumerate(m.etiquetas) if e == etiqueta]
         if caras:
             cmds.sets(caras_componentes(t, caras), name=conjunto)
-    suavizar_normales(t)
 
 
 def _nombre_valido(nombre):
