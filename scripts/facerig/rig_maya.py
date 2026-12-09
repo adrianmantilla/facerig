@@ -480,9 +480,11 @@ def autocomprobar(cabeza, mapa, pos, med, corregir=True, vueltas=3):
         poses = {nombre: posar_y_leer(cabeza, valores) for nombre, valores in autocomprobar_.POSES}
         medidas = autocomprobar_.medir(reposo, poses, mapa, pos, med)
         c = autocomprobar_.correcciones(medidas)
-        # cada párpado por su cuenta donde el rig lo deja; en las escenas de antes, el cierre a la altura de siempre
+        # cada párpado por su cuenta donde el rig lo deja; si no, el cierre a la altura de siempre: en las escenas
+        # de antes y cuando un párpado solo no llega ni de lejos (``autocomprobar._repartir``), para que no se quede
+        # sin corregir lo que sí se puede (``cambiar_recorrido_parpado`` cambia los dos giros en la misma proporción)
         c["reparto"] = {lado: f for lado, f in c["reparto"].items() if con_reparto(lado)}
-        c["parpados"] = {lado: f for lado, f in c["parpados"].items() if not con_reparto(lado)}
+        c["parpados"] = {lado: f for lado, f in c["parpados"].items() if lado not in c["reparto"]}
         if not corregir or vuelta == vueltas or not autocomprobar_.hay_que_corregir(c):
             break
         if (c["a_cabeza"] or c["a_mandibula"]) and cmds.objExists(nombres.SKIN):

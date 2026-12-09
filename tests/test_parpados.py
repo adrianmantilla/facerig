@@ -391,6 +391,11 @@ class RepartoDelCierre(unittest.TestCase):
                                             "cierres": {"L": (0.0, autocomprobar.MAX_CORREGIR_PARPADO + 1.0)}})
         self.assertEqual(lejos["reparto"], {})  # tanto no se corrige solo: las guías estarán mal
         self.assertFalse(autocomprobar.hay_que_corregir(lejos))
+        # pero lo que falta a la altura de siempre sí, como antes (el rig lo corrige sin repartir)
+        mitad = autocomprobar.correcciones({"parpados": {"L": 9.0},
+                                            "cierres": {"L": (0.0, autocomprobar.MAX_CORREGIR_PARPADO + 5.0)}})
+        self.assertEqual((mitad["reparto"], mitad["parpados"]), ({}, {"L": 9.0}))
+        self.assertTrue(autocomprobar.hay_que_corregir(mitad))
         self.assertEqual(autocomprobar.correcciones({"parpados": {"L": 2.0}})["reparto"], {})
 
     def test_recorridos(self):
