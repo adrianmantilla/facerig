@@ -1256,8 +1256,18 @@ def _por_nombre(esc, boca, sueltas):
     return arriba[0], abajo[0], filo - HUECO_MORDIDA[1] * boca.D / 2.0, mb.tam[0]
 
 
-def _lengua(esc, boca, lenguas, mordida, ancho_abajo):
-    """La lengua, de las que pueden serlo (``_es_lengua``): más estrecha que la arcada de abajo y sin pasar de la
+def _de_lado(esc, n):
+    """Lo que mide ``n`` de lado a lado en su propio giro: lo que mide a lo largo de su eje propio más de lado
+    (``ejes_propios``) si es menos que su caja (sin la malla, su caja). Con la mandíbula girada a un lado, la caja de
+    una lengua, que es larga, se ensancha mucho más que la de la arcada."""
+    m = esc.mallas[n]
+    ejes = esc.ejes(n)
+    return min(m.tam[0], max(ejes, key=lambda e: abs(e[1][0]))[0]) if ejes else m.tam[0]
+
+
+def _lengua(esc, boca, lenguas, mordida, ancho_abajo, lado=False):
+    """La lengua, de las que pueden serlo (``_es_lengua``): más estrecha que la arcada de abajo (``ancho_abajo``; con
+    ``lado``, la mandíbula girada a un lado, las dos medidas en su propio giro: ``_de_lado``) y sin pasar de la
     mordida (levantada hacia el paladar, su centro pasa un poco, LENGUA_MORDIDA, pero lo más bajo de ella no: la raíz se
     queda abajo), salvo la que se llama lengua (con la boca abierta, levantada hacia el paladar, pasa de la mordida). Si
     hay varias, la que se llama lengua y luego la mayor."""
@@ -1265,7 +1275,8 @@ def _lengua(esc, boca, lenguas, mordida, ancho_abajo):
     for n in lenguas:
         m = esc.mallas[n]
         con_nombre = m.llamada(_NOMBRES["lengua"])
-        if ancho_abajo and not con_nombre and m.tam[0] >= LENGUA_ARCADA * ancho_abajo:
+        ancho = _de_lado(esc, n) if lado else m.tam[0]
+        if ancho_abajo and not con_nombre and ancho >= LENGUA_ARCADA * ancho_abajo:
             continue
         if mordida is not None and not con_nombre and (m.centro[1] > mordida + LENGUA_MORDIDA * boca.D or
                                                        m.caja[0][1] >= mordida + LENGUA_RAIZ * boca.D):
@@ -1330,14 +1341,17 @@ def _piezas_boca(esc, boca, libres, lado=False):
     """Dientes y lengua medidos con ``boca``: ``({pieza: nombre}, candidatas, lenguas)``. Primero se apartan las que
     pueden ser la lengua (por su nombre o por su forma, esté como esté inclinada; sin nombre, anchas como una arcada: un
     diente suelto, largo y plano, no es una lengua): con la boca abierta, la lengua se tomaba por los dientes de abajo.
-    Con ``lado``, las candidatas pueden estar más lejos del eje (``_Boca.admite``)."""
+    Con ``lado``, las candidatas pueden estar más lejos del eje (``_Boca.admite``) y lo ancho de la lengua y de la
+    arcada de abajo se mide en su propio giro (``_lengua``)."""
     vista = boca.vista
     candidatas = boca.candidatas(esc, libres, lado)
     lenguas = [n for n in candidatas if _es_lengua(vista, n) and (
         vista.mallas[n].llamada(_NOMBRES["lengua"]) or vista.mallas[n].tam[0] >= MIN_ANCHO_ARCADA * boca.ancho)]
     sup, inf, mordida, ancho_abajo = _dientes(vista, boca, [n for n in candidatas if n not in lenguas])
     piezas = {k: v for k, v in (("dientes_sup", sup), ("dientes_inf", inf)) if v}
-    lengua = _lengua(vista, boca, lenguas, mordida, ancho_abajo)
+    if lado and inf and inf != sup:
+        ancho_abajo = _de_lado(vista, inf)
+    lengua = _lengua(vista, boca, lenguas, mordida, ancho_abajo, lado)
     if lengua:
         piezas["lengua"] = lengua
     return piezas, candidatas, lenguas
