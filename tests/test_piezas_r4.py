@@ -280,6 +280,16 @@ class OjosJuntos(unittest.TestCase):
         self.assertIsNone(deteccion.ojos_juntos(*Varias([ojo(-1), ojo(1), puente]).forma()))
         self.assertIsNone(deteccion.ojos_juntos(*ojo(1).forma()))
 
+    def test_con_los_dos_ojos(self):
+        """``con_los_dos_ojos`` (para avisar al asignar un ojo a mano): dos mitades de tamaño parecido, sí; un ojo
+        solo, o un ojo con algo pequeño a un lado (un brillo, una lágrima), no."""
+        self.assertTrue(deteccion.con_los_dos_ojos(*Varias([ojo(-1), ojo(1)]).forma()))
+        self.assertTrue(deteccion.con_los_dos_ojos(*Varias([ojo(-1, 0.8 * R_OJO), ojo(1)]).forma()))
+        self.assertFalse(deteccion.con_los_dos_ojos(*ojo(1).forma()))
+        brillo = Elipsoide((X_OJO + 4.0 * R_OJO, Y_OJO, Z_OJO), (0.2, 0.2, 0.2))  # a un lado: dos mitades
+        self.assertIsNotNone(deteccion.ojos_juntos(*Varias([ojo(1), brillo]).forma()))
+        self.assertFalse(deteccion.con_los_dos_ojos(*Varias([ojo(1), brillo]).forma()))
+
     def test_con_ojos_sueltos_mandan_ellos(self):
         """Solo se busca si no hay una pareja de ojos sueltos: con los dos ojos aparte, una malla con las dos córneas
         (dos esferas algo mayores que los ojos) no cambia nada."""
@@ -394,6 +404,50 @@ class PartirOjos(unittest.TestCase):
             salida, hechos = self._partir(movido, deformadores)
             self.assertIsNone(salida)
             self.assertEqual(hechos, [])
+
+
+class AsignarOjoConLosDos(unittest.TestCase):
+    """«Usar selección» en un ojo con la malla de los dos: se asigna (lo ha pedido), pero se avisa."""
+
+    def _asignar(self, forma):
+        from facerig.ajustes import Ajustes
+        api, dm = _maya()
+        carpeta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        c = api.Controlador(Ajustes(carpeta))
+        datos = {"mallas": {}, "a_mano": [], "modulos": []}
+        avisos = []
+        leida = types.SimpleNamespace(puntos=forma[0], caras=forma[1])
+
+        def poner(d, clave, nodo):
+            d["mallas"][clave] = nodo.split("|")[-1]
+            return d["mallas"][clave]
+
+        with mock.patch.object(api.Controlador, "construido", lambda c_: False), \
+                mock.patch.object(api.Controlador, "datos", lambda c_: datos), \
+                mock.patch.object(api.Controlador, "_buscar_partes", lambda c_, d: None), \
+                mock.patch.object(api.Controlador, "_accesorios_sin_piezas", lambda c_, d: None), \
+                mock.patch.object(api.malla_maya, "es_malla", lambda n: True), \
+                mock.patch.object(api.malla_maya, "forma_de", lambda n: "|Eyes|EyesShape"), \
+                mock.patch.object(api.malla_maya, "transform_de", lambda n: n.rsplit("|", 1)[0]), \
+                mock.patch.object(api.malla_maya, "leer_mundo", lambda n: leida), \
+                mock.patch.object(dm, "vacia", lambda n: False), \
+                mock.patch.object(dm, "una_malla", lambda f: {}), mock.patch.object(dm, "poner", poner), \
+                mock.patch.object(api.cmds, "ls", lambda n, **k: [n], create=True), \
+                mock.patch.object(api.cmds, "warning", avisos.append, create=True), \
+                mock.patch.object(api.escena, "escribir", lambda d: None):
+            self.assertEqual(c.asignar("ojo_L", "Eyes"), "Eyes")
+        self.assertEqual(datos["mallas"], {"ojo_L": "Eyes"})
+        return avisos
+
+    def test_con_los_dos_se_avisa(self):
+        from facerig.i18n import t
+        avisos = self._asignar(Varias([ojo(-1), ojo(1)]).forma())
+        self.assertEqual(avisos, ["FaceRig: " + t("aviso_ojo_con_los_dos", nombre="Eyes",
+                                                  pieza=t("pieza_ojo_L").lower())])
+
+    def test_un_ojo_no(self):
+        self.assertEqual(self._asignar(ojo(1).forma()), [])
 
 
 class SepararConElNodoMovido(unittest.TestCase):

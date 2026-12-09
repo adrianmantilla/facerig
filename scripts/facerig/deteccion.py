@@ -269,6 +269,17 @@ def ojos_juntos(puntos, caras):
     return (mas, menos) if mas and menos else None
 
 
+def con_los_dos_ojos(puntos, caras):
+    """¿Lleva la malla los dos ojos juntos? Para avisar si se asigna a mano a un ojo (el rig la giraría entera con el
+    joint de ese ojo): se parte en dos mitades (``ojos_juntos``) de tamaño parecido, como una pareja de ojos
+    (RADIOS_PAREJA)."""
+    partes = ojos_juntos(puntos, caras)
+    if not partes:
+        return False
+    radios = [max(_tam(_caja_de(puntos, sorted({v for k in mitad for v in caras[k]})))) / 2.0 for mitad in partes]
+    return min(radios) >= RADIOS_PAREJA * max(radios)
+
+
 def perfil_frontal(puntos, indices=None):
     """``(y más baja, y más alta)`` de lo de delante y del centro de una pieza, visto de frente: los puntos con
     |x - centro| ≤ FRANJA del ancho y en el FRENTE más adelantado del fondo (si ahí hay muy pocos, se mira más

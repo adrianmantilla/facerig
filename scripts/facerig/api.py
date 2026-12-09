@@ -93,7 +93,9 @@ class Controlador(object):
         los de una cabeza mal reconocida no son los de esta). Con ``clave`` «accesorios», añade lo seleccionado a los
         accesorios (``_anadir_accesorios``). Con el rig hecho solo se pueden cambiar los accesorios
         (``_piezas_sin_rig``). Si el nodo lleva más mallas, la pieza es la seleccionada (o la primera) y las demás
-        pasan a su propio nodo, con copia antes (``deteccion_maya.una_malla``), y se avisa."""
+        pasan a su propio nodo, con copia antes (``deteccion_maya.una_malla``), y se avisa. Si a un ojo se le asigna
+        una malla con los dos (``deteccion.con_los_dos_ojos``), también se avisa: el rig la giraría entera con el
+        joint de ese ojo."""
         if clave == "accesorios":
             return self._anadir_accesorios(nombre)
         self._piezas_sin_rig()
@@ -108,12 +110,16 @@ class Controlador(object):
             raise ErrorFaceRig("error_malla_vacia", nombre=nombre)
         datos = self.datos()
         separadas = {}
+        juntos = False
         if clave == "union":
             datos["mallas"][clave] = nombre
         else:
             forma = cmds.ls(malla_maya.forma_de(nombre), long=True)[0]
             separadas = deteccion_maya.una_malla(forma)
             nombre = deteccion_maya.poner(datos, clave, malla_maya.transform_de(forma))
+            if clave in ("ojo_L", "ojo_R"):
+                leida = malla_maya.leer_mundo(malla_maya.transform_de(forma))
+                juntos = deteccion.con_los_dos_ojos(leida.puntos, leida.caras)
             if clave not in datos["a_mano"]:
                 datos["a_mano"].append(clave)
             self._buscar_partes(datos)
@@ -127,6 +133,9 @@ class Controlador(object):
         transform = cmds.ls(malla_maya.transform_de(forma), long=True)[0] if separadas else None
         for texto in avisos_mallas([], [(None, transform, n) for _, n in sorted(separadas.items())]):
             cmds.warning("FaceRig: " + texto)
+        if juntos:
+            cmds.warning("FaceRig: " + t("aviso_ojo_con_los_dos", nombre=nombre.split("|")[-1],
+                                         pieza=t("pieza_" + clave).lower()))
         return nombre
 
     def quitar(self, clave):
