@@ -444,8 +444,11 @@ def factor_parpado(puntos, mapa, lado, ojo, r):
 # un vértice que en el de al lado, la cara se da la vuelta. Cuanto más cerca del lado, más fuerte: a FINA, nada; a
 # la mitad, 3 veces lo que ya vale; a la décima parte, 99 veces (como si se quedara con el del lado). Con muchas
 # caras finas juntas un vértice puede tener varios lados cerca: se reparte por esa fuerza, y se repite
-# VUELTAS_FINAS veces, cada vez a medio camino, porque los vértices de esos lados también se mueven.
-FINA = 0.2
+# VUELTAS_FINAS veces, cada vez a medio camino, porque los vértices de esos lados también se mueven. Solo las caras
+# casi planas de verdad (las de O2 que se daban la vuelta, a 0,016-0,018 del lado): las alargadas de las cabezas
+# realistas (el forro del párpado de N1, a 0,1-0,2) no se tocan, porque ahí el peso baja a propósito hacia el
+# lagrimal (``factor_parpado``) y en línea recta los párpados se volvían a cruzar.
+FINA = 0.06
 VUELTAS_FINAS = 20
 
 
@@ -505,7 +508,9 @@ def lineal_en_caras_finas(valores, finas, vueltas=VUELTAS_FINAS):
 
 def mezcla_parpados(tabla, lado):
     """``blendWeights`` del skin para los párpados de ese lado (``rig_maya._parpados_en_arco``): 1 donde pesa
-    alguno de sus dos joints (``tabla``: ``{influencia: [peso por vértice]}``) y 0 en el resto; [] sin ellos."""
+    alguno de sus dos joints (``tabla``: ``{influencia: [peso por vértice]}``) y 0 en el resto; [] sin ellos. En
+    toda la piel que mueven, no solo junto al ojo: con el arco solo hasta 1,1-1,6 r del centro, la mezcla a medias
+    de los dos skins doblaba más (N3 con el párpado de abajo cerrando el ojo: +0,68 de nota)."""
     columnas = [tabla[j] for j in (parpado(lado, "sup"), parpado(lado, "inf")) if j in tabla]
     if not columnas:
         return []
