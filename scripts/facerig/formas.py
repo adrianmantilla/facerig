@@ -454,11 +454,11 @@ class Dientes(object):
 
     def falta(self, p, d):
         """Lo que hay que adelantar el punto ``p`` movido ``d`` para que no se meta en los dientes (0 si no hace
-        falta). La holgura que tenía en reposo se conserva hasta el margen: lo que estaba a un margen o más de lo
-        de delante de los dientes se queda a un margen; lo que estaba más cerca, a la misma distancia (no se
-        aparta más); lo que estaba algo metido (menos que el margen), justo delante. Lo que estaba más metido (el
-        saco de la boca) no cuenta. Y nunca más de lo que la forma mueve el punto: así no hay saltos entre un
-        vértice que la forma apenas mueve y su vecino."""
+        falta). La holgura que tenía en reposo (con los dientes de alrededor) se conserva hasta el margen: lo que
+        estaba a un margen o más de lo de delante de los dientes se queda a un margen, y lo que estaba más cerca
+        o algo metido (menos que el margen), igual que estaba: la forma no lo mete más, pero tampoco lo saca. Lo
+        que estaba más metido (el saco de la boca) no cuenta. Y nunca más de lo que la forma mueve el punto: así
+        no hay saltos entre un vértice que la forma apenas mueve y su vecino."""
         antes = self.z(p[0], p[1], alrededor=1)
         if antes is not None and p[2] < antes - self.margen:  # ya estaba por detrás (dentro de la boca)
             return 0.0
@@ -466,7 +466,7 @@ class Dientes(object):
         ahora = self.z(x, y)
         if ahora is None:
             return 0.0
-        hueco = self.margen if antes is None else min(self.margen, max(p[2] - antes, 0.0))
+        hueco = self.margen if antes is None else min(self.margen, p[2] - antes)
         f = ahora + hueco - z
         if f <= 0.0:
             return 0.0

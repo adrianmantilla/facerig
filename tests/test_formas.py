@@ -29,12 +29,16 @@ class Dientes(unittest.TestCase):
         # quieto no se mueve aunque esté más cerca que el margen
         self.assertEqual(self.dientes.falta((0.0, 0.0, 0.01), (0.0, 0.0, 0.0)), 0.0)
 
-    def test_nunca_mas_de_lo_que_la_forma_lo_mueve(self):
-        # ya estaba algo metido (menos que el margen): sale hasta lo de delante de los dientes, pero nunca más
-        # de lo que la forma lo mueve
+    def test_lo_algo_metido_no_se_mete_mas_ni_se_saca(self):
+        # ya estaba algo metido (menos que el margen): se queda igual de metido
         self.assertAlmostEqual(self.dientes.falta((0.0, 0.0, -0.02), (0.0, 0.0, -0.01)), 0.01)
-        self.assertAlmostEqual(self.dientes.falta((0.0, 0.0, -0.02), (0.05, 0.0, 0.0)), 0.02)
-        self.assertAlmostEqual(self.dientes.falta((0.0, 0.0, -0.02), (0.005, 0.0, 0.0)), 0.005)
+        self.assertEqual(self.dientes.falta((0.0, 0.0, -0.02), (0.05, 0.0, 0.0)), 0.0)
+
+    def test_nunca_mas_de_lo_que_la_forma_lo_mueve(self):
+        # los dientes de al lado están más adelantados: se adelanta hasta un margen, pero no más de lo que se mueve
+        dientes = formas.Dientes([(x * 0.01, 0.0, 0.3 if x > 20 else 0.0) for x in range(-50, 51)], 1.0)
+        self.assertAlmostEqual(dientes.falta((0.0, 0.0, 0.05), (0.3, 0.0, 0.0)), 0.3 + self.margen - 0.05)
+        self.assertAlmostEqual(dientes.falta((0.0, 0.0, 0.05), (0.25, 0.0, 0.0)), 0.25)
 
     def test_lo_de_detras_y_lo_que_no_tiene_dientes_delante_no_cuenta(self):
         self.assertEqual(self.dientes.falta((0.0, 0.0, -0.1), (0.0, 0.0, -0.1)), 0.0)  # el saco de la boca
