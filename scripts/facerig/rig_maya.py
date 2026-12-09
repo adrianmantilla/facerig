@@ -736,7 +736,9 @@ def _accesorios_unidos(datos):
 
 def _soltar_accesorios(unidos):
     """Con sus skins ya borrados (son ``frn_*``), cada accesorio (``unidos``) vuelve a quedar como estaba: si en su
-    historial solo queda la forma de partida que dejó el skin, se quita (los puntos no cambian)."""
+    historial solo queda la forma de partida que dejó el skin, se quita (los puntos no cambian). Solo el de su forma:
+    borrar el historial del transform borraría también el de las mallas que cuelgan de él (su historial de modelado
+    o el skin de otro rig)."""
     for n in unidos:
         if not malla_maya.es_malla(n):
             continue
@@ -745,7 +747,7 @@ def _soltar_accesorios(unidos):
         if entradas and not cmds.listHistory(forma, pruneDagObjects=True) and \
                 all(cmds.nodeType(e) == "mesh" and cmds.getAttr(e + ".intermediateObject") for e in entradas):
             try:
-                cmds.delete(malla_maya.transform_de(n), constructionHistory=True)
+                cmds.delete(forma, constructionHistory=True)
             except RuntimeError:  # de una referencia, por ejemplo: la forma de partida se queda, sin mover nada
                 pass
 
