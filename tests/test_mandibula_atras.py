@@ -69,18 +69,23 @@ class _Cara(object):
                 suma[i] = tuple(s[k] + d[k] for k in range(3))
         return suma
 
-    def posar(self, tx=0.0, tz=0.0, deltas=None):
+    def posar(self, tx=0.0, tz=0.0, deltas=None, ty=0.0):
         """La cara en reposo con la mandíbula movida (como el skin: cada vértice, lo que la sigue) y, antes del
-        skin, ``deltas``."""
+        skin, ``deltas``. Con ``ty``, la mandíbula también gira para abrir o cerrar (antes que de lado)."""
         piv = self.pos["L_mandibula"]
         ang = math.radians(controles.ANGULO_LATERAL * tx)
         co, se = math.cos(ang), math.sin(ang)
-        avance = controles.ADELANTE_MANDIBULA * self.D * tz
+        ang_x = math.radians(-controles.ANGULO_MANDIBULA * ty)
+        co_x, se_x = math.cos(ang_x), math.sin(ang_x)
+        avance = (controles.ADELANTE_MANDIBULA * tz - controles.AVANCE_APERTURA * ty) * self.D
         salida = []
         for i, r in enumerate(self.reposo):
             d = (deltas or {}).get(i, (0.0, 0.0, 0.0))
             x, y, z = r[0] + d[0], r[1] + d[1], r[2] + d[2]
-            j = (x * co + (z - piv[2]) * se, y, -x * se + (z - piv[2]) * co + piv[2] + avance)
+            # la mandíbula gira por su pivote para abrir o cerrar (X) y de lado (Y), y va hacia delante o atrás
+            yr = (y - piv[1]) * co_x - (z - piv[2]) * se_x + piv[1]
+            zr = (y - piv[1]) * se_x + (z - piv[2]) * co_x + piv[2]
+            j = (x * co + (zr - piv[2]) * se, yr, -x * se + (zr - piv[2]) * co + piv[2] + avance)
             w = self.w[i]
             salida.append((x + w * (j[0] - x), y + w * (j[1] - y), z + w * (j[2] - z)))
         return salida
@@ -174,6 +179,69 @@ class Atras(unittest.TestCase):
             self.assertEqual((d[0], d[1]), (0.0, 0.0))
             self.assertLessEqual(d[2], sin.w[i] * tope + 1e-9)
         self.assertGreater(max(d[2] for d in forma.values()), 0.1 * tope)
+
+
+class AtrasCerrada(unittest.TestCase):
+    """mandibula_atras_cerrada_corr: con la mandíbula atrás y cerrada más allá del reposo, el giro de cerrar no
+    inclina hacia arriba lo que «atrás» adelanta el labio de abajo (va antes del skin): no se sube al de arriba."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cara = _Cara()
+        cls.atras = cls.cara.forma("mandibula_atras_corr")
+        cls.cerrada = cls.cara.forma("mandibula_atras_cerrada_corr")
+        cls.las_dos = cls.cara.forma("mandibula_atras_corr", "mandibula_atras_cerrada_corr")
+
+    def movido(self, deltas, ty):
+        """Lo que mueven ``deltas`` cada vértice con la mandíbula atrás del todo y en translateY = ``ty``."""
+        sin = self.cara.posar(tz=-1.0, ty=ty)
+        con = self.cara.posar(tz=-1.0, ty=ty, deltas=deltas)
+        return {i: tuple(con[i][k] - sin[i][k] for k in range(3)) for i in deltas}
+
+    def test_sin_ella_el_giro_de_cerrar_sube_el_labio(self):
+        # la prueba tiene sentido: cerrada del todo, lo que adelanta «atrás» también sube (hasta 0,01 D)
+        sube = max(d[1] for d in self.movido(self.atras, controles.CIERRE_MANDIBULA).values())
+        self.assertGreater(sube / self.cara.D, 0.005)
+
+    def test_cerrada_deja_lo_mismo_que_atras_sin_cerrar(self):
+        self.assertTrue(self.cerrada)
+        sin_cerrar = self.movido(self.atras, 0.0)
+        cerrada = self.movido(self.las_dos, controles.CIERRE_MANDIBULA)
+        for i in set(sin_cerrar) | set(cerrada):
+            for k in range(3):
+                self.assertAlmostEqual(cerrada.get(i, (0.0,) * 3)[k], sin_cerrar.get(i, (0.0,) * 3)[k], places=6)
+
+    def test_a_medio_cerrar_casi_igual(self):
+        # con su peso en línea (controles.factor_al_cerrar), a medio cerrar queda casi lo mismo: lo que se aparta de
+        # «atrás» sin cerrar no llega a la vigésima parte de lo que se apartaría sin ella
+        ty = controles.CIERRE_MANDIBULA / 2.0
+        f = controles.factor_al_cerrar("mandibula_atras_cerrada_corr", ty)
+        mitad = dict(self.atras)
+        for i, d in self.cerrada.items():
+            a = mitad.get(i, (0.0, 0.0, 0.0))
+            mitad[i] = tuple(a[k] + f * d[k] for k in range(3))
+        sin_cerrar = self.movido(self.atras, 0.0)
+
+        def aparta(deltas):
+            return max(max(abs(d[k] - sin_cerrar.get(i, (0.0, 0.0, 0.0))[k]) for k in range(3))
+                       for i, d in self.movido(deltas, ty).items())
+
+        self.assertGreater(aparta(self.atras) / self.cara.D, 0.002)
+        self.assertLess(aparta(mitad), 0.05 * aparta(self.atras))
+
+    def test_solo_al_cerrar(self):
+        nombre = "mandibula_atras_cerrada_corr"
+        self.assertIn(nombre, controles.SOLO_AL_CERRAR)
+        for ty, f in ((-1.0, 0.0), (0.0, 0.0), (controles.CIERRE_MANDIBULA / 2.0, 0.5),
+                      (controles.CIERRE_MANDIBULA, 1.0), (1.0, 1.0)):
+            self.assertAlmostEqual(controles.factor_al_cerrar(nombre, ty), f)
+        for forma in ("mandibula_atras_corr", "boca_cerrada_corr", "mandibula_lado_corr_L"):
+            self.assertEqual(controles.factor_al_cerrar(forma, controles.CIERRE_MANDIBULA / 2.0), 1.0)
+        self.assertIsNone(controles.aflojar_al_abrir(nombre))  # abierta ya está apagada
+        cond = controles.conductores({nombre})
+        self.assertEqual(cond[nombre], [("C_mandibula_CTRL", controles.TZ, -1.0)])
+        self.assertIn(nombre, formas.lista(["mandibula"]))
+        self.assertNotIn(nombre, formas.lista(["boca"]))
 
 
 class Lado(unittest.TestCase):

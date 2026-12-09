@@ -312,9 +312,25 @@ def factor_al_abrir(forma, ty):
     return 1.0 - (1.0 - f) * min(max(-ty, 0.0), 1.0)
 
 
+# correctivos que solo hacen falta con la mandíbula cerrada más allá del reposo (translateY > 0, apretar): su peso
+# va, además, de 0 en reposo (o abierta) a 1 cerrada del todo (CIERRE_MANDIBULA), en línea. «Atrás y cerrada» es lo
+# que le falta a «atrás» con el giro de cerrar, que inclina hacia arriba lo que adelanta el labio de abajo (va antes
+# del skin): sin ella, atrás y cerrada, el labio de abajo se subía 0,011-0,013 D al de arriba (CABEZA_HUMANA_HOMBRE
+# pasaba de 0,02 de nota sin los correctivos de la mandíbula a 0,58)
+SOLO_AL_CERRAR = ("mandibula_atras_cerrada_corr",)
+
+
+def factor_al_cerrar(forma, ty):
+    """Lo que se multiplica el peso de la forma con la mandíbula en translateY = ``ty``: las de ``SOLO_AL_CERRAR``,
+    de 0 en reposo (o abierta) a 1 cerrada del todo (``CIERRE_MANDIBULA``), en línea; las demás, 1."""
+    if forma not in SOLO_AL_CERRAR:
+        return 1.0
+    return min(max(ty / CIERRE_MANDIBULA, 0.0), 1.0)
+
+
 def conductores(formas_presentes):
     """``{forma: [(control, canal, factor)]}`` para las formas del rig (algunas, además, se aflojan al abrir la
-    boca: ``factor_al_abrir``)."""
+    boca: ``factor_al_abrir``; o solo hacen algo cerrada más allá del reposo: ``factor_al_cerrar``)."""
     tabla = {}
     for lado in nombres.LADOS:
         s = nombres.SIGNO[lado]
@@ -363,6 +379,7 @@ def conductores(formas_presentes):
     tabla["boca_abierta_corr"] = [("C_mandibula_CTRL", TY, -1.0)]
     tabla["boca_cerrada_corr"] = [("C_mandibula_CTRL", TY, 1.0 / CIERRE_MANDIBULA)]
     tabla["mandibula_atras_corr"] = [("C_mandibula_CTRL", TZ, -1.0)]
+    tabla["mandibula_atras_cerrada_corr"] = [("C_mandibula_CTRL", TZ, -1.0)]
     tabla["labio_sup_fuera"] = [("C_labio_sup_CTRL", TZ, 1.0)]
     tabla["labio_sup_dentro"] = [("C_labio_sup_CTRL", TZ, -1.0)]
     tabla["labio_inf_fuera"] = [("C_labio_inf_CTRL", TZ, 1.0)]

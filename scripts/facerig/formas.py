@@ -129,6 +129,10 @@ FORMAS = (
     Forma("mandibula_atras_corr", False, "boca", "mandibula", ()),
     Forma("mandibula_lado_corr", True, "boca", "mandibula", ()),
     Forma("mandibula_lado_labios_corr", True, "boca", "mandibula", ()),
+    # y lo que le falta a «atrás» con la mandíbula cerrada más allá del reposo: el giro de cerrar inclina hacia arriba
+    # lo que adelanta el labio de abajo (va antes del skin) y se le sube al de arriba. Especial: _mandibula_movida;
+    # solo al cerrar: controles.SOLO_AL_CERRAR
+    Forma("mandibula_atras_cerrada_corr", False, "boca", "mandibula", ()),
     # labios por tramos (izquierda y derecha; el del centro mueve el labio entero)
     Forma("labio_sup_tramo_arriba", True, "boca", "boca", (
         C("X:labio_sup", (0.22, 0.20, 0.30), (0.0, 0.075, 0.015), mascara="sup"),)),
@@ -571,6 +575,8 @@ def generar(nombre, puntos, pos, normales=None, med=None, dientes=None, zonas=No
         _boca_cerrada(puntos, pos, med, salida, zonas)
     elif forma.base == "mandibula_atras_corr":
         _mandibula_movida(puntos, pos, med, salida, zonas, dientes, tz=-1.0)
+    elif forma.base == "mandibula_atras_cerrada_corr":
+        _mandibula_movida(puntos, pos, med, salida, zonas, dientes, tz=-1.0, cierre=controles.CIERRE_MANDIBULA)
     elif forma.base == "mandibula_lado_corr":
         _mandibula_movida(puntos, pos, med, salida, zonas, dientes, tx=nombres.SIGNO[lado],
                           partes=("arrastre", "adelante"))
@@ -879,7 +885,7 @@ def _labio_de_abajo(reposo, total, lleva, mapa, cx, D, indices, de_abajo, tope, 
 
 
 def _mandibula_movida(puntos, pos, med, salida, zonas=None, dientes=None, tx=0.0, tz=0.0,
-                      partes=("arrastre", "adelante", "baja")):
+                      partes=("arrastre", "adelante", "baja"), cierre=0.0):
     """Correctivo de la mandíbula atrás (translateZ = ``tz`` < 0) o de lado (translateX = ``tx``), del todo: de sus
     ``partes``, lo que sigue la comisura («arrastre»), lo que se adelanta el labio («adelante») y lo que baja
     («baja»); se suman.
@@ -901,7 +907,9 @@ def _mandibula_movida(puntos, pos, med, salida, zonas=None, dientes=None, tx=0.0
 
     Lo que se adelanta llega también a los vecinos (``_repartir``), sin escalones; lo que baja, al labio de abajo.
     Sin malla de dientes, se suponen los de arriba (``_dientes_supuestos``). Los deltas van antes del skin: se
-    corrigen con el giro."""
+    corrigen con el giro. Con ``cierre`` (translateY de la mandíbula cerrada más allá del reposo; sin ``tx``), en
+    vez del correctivo, lo que le falta para dejar lo mismo con la mandíbula también girada para cerrar: si no, el
+    giro inclina hacia arriba lo que adelanta el labio de abajo y se le sube al de arriba."""
     D = med["D"]
     y_boca, z_boca = med["y_boca"], med["z_boca"]
     lados = zonas.lados if zonas is not None else None
@@ -1015,6 +1023,9 @@ def _mandibula_movida(puntos, pos, med, salida, zonas=None, dientes=None, tx=0.0
 
     if "arrastre" not in partes:  # sigue contando para dónde queda cada vértice, pero no se mueve con esta forma
         arrastre = {}
+    # cerrada más allá del reposo, el giro de la mandíbula alrededor de X (positivo baja el mentón)
+    ang_x = math.radians(-controles.ANGULO_MANDIBULA * cierre)
+    co_x, se_x = math.cos(ang_x), math.sin(ang_x)
     for i in set(adelante) | set(baja) | set(arrastre):
         m = arrastre.get(i, 0.0)
         d = lleva[i]
@@ -1023,6 +1034,11 @@ def _mandibula_movida(puntos, pos, med, salida, zonas=None, dientes=None, tx=0.0
         a, b = 1.0 - w[i] + w[i] * co, w[i] * se
         det = a * a + b * b
         salida[i] = [(a * t[0] - b * t[2]) / det, t[1], (b * t[0] + a * t[2]) / det]
+        if cierre:  # lo que le falta para que también con el giro de cerrar quede t (el giro no toca la x)
+            a, b = 1.0 - w[i] + w[i] * co_x, w[i] * se_x
+            det = a * a + b * b
+            d = salida[i]
+            salida[i] = [0.0, (a * t[1] + b * t[2]) / det - d[1], (a * t[2] - b * t[1]) / det - d[2]]
 
 
 def pegar_labios(puntos, pos, med, banda, n=N_PEGAR, zonas=None):

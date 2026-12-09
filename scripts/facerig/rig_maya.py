@@ -1130,7 +1130,8 @@ def _cerrar_labios_pegado(ctrl):
 def _conectar_forma(bs, forma_, conductores, suelta=None):
     """Peso de la forma = suma de sus conductores, como ``controles.peso_forma``: de 0 a 1 con un conductor;
     con varios, pasa de 1 sin esquina hasta 1 + SATURACION. Las que se aflojan al abrir la boca (los correctivos
-    de la mandíbula atrás y de lado), por ``controles.factor_al_abrir``. Con ``suelta`` (apertura de la
+    de la mandíbula atrás y de lado), por ``controles.factor_al_abrir``; las que solo hacen algo con la mandíbula
+    cerrada más allá del reposo, por ``controles.factor_al_cerrar``. Con ``suelta`` (apertura de la
     mandíbula, en unidades del control), la forma se apaga al abrir la boca hasta esa apertura: así «Cerrar
     labios» junta los labios en reposo y los deja como están modelados con la boca abierta."""
     if not conductores:
@@ -1180,6 +1181,19 @@ def _conectar_forma(bs, forma_, conductores, suelta=None):
         cmds.connectAttr(peso, aflojado + ".input1")
         cmds.connectAttr(rv + ".outValue", aflojado + ".input2")
         peso = aflojado + ".output"
+    if forma_ in controles.SOLO_AL_CERRAR and cmds.objExists("C_mandibula_CTRL"):  # × de 0 en reposo a 1 cerrada
+        rv = _nodo("remapValue", forma_ + "_cerrar_rv")
+        cmds.connectAttr("C_mandibula_CTRL.translateY", rv + ".inputValue")
+        cmds.setAttr(rv + ".inputMin", 0.0)
+        cmds.setAttr(rv + ".inputMax", controles.CIERRE_MANDIBULA)
+        cmds.setAttr(rv + ".outputMin", 0.0)
+        cmds.setAttr(rv + ".outputMax", 1.0)
+        for j in (0, 1):
+            cmds.setAttr("{}.value[{}].value_Interp".format(rv, j), 1)  # en línea
+        cerrada = _nodo("multDoubleLinear", forma_ + "_cerrar_peso_mdl")
+        cmds.connectAttr(peso, cerrada + ".input1")
+        cmds.connectAttr(rv + ".outValue", cerrada + ".input2")
+        peso = cerrada + ".output"
     if not suelta:
         cmds.connectAttr(peso, formas_maya.peso(forma_, bs))
         return
