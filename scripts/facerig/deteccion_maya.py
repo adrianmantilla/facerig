@@ -446,6 +446,12 @@ def _sin_nombres_repetidos(copia):
             cmds.rename(f, corto + "Shape#")
 
 
+def separable(nodo):
+    """¿Se pueden pasar formas de ``nodo`` a nodos propios (``separar``)? No si lo mueve otra cosa (``_movido``: una
+    restricción, una expresión o una animación): el nodo nuevo no se llevaría lo que lo mueve."""
+    return not _movido(cmds.ls(nodo, long=True)[0])
+
+
 def separar(forma):
     """Pasa ``forma`` (una de las formas de malla de un transform que lleva varias) a un transform propio, en el mismo
     grupo, en el mismo sitio y en las mismas capas, y lo devuelve (ruta larga). La forma es el mismo nodo: se queda con

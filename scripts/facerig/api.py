@@ -421,7 +421,8 @@ class Controlador(object):
         una copia de la pieza como estaba (``malla_maya.respaldo``); las intermedias que no mueven nada se borran y las
         demás (mallas, otra pieza a veces, o curvas, localizadores...) pasan a su propio nodo
         (``deteccion_maya.separar``), y se avisa, de las mallas y de lo que no lo es por separado. Si al nodo lo mueve
-        otra cosa (una restricción, una expresión o una animación), no se separan (se quedarían quietas) y se avisa.
+        otra cosa (una restricción, una expresión o una animación: ``deteccion_maya.separable``), no se toca, ni se
+        guarda la copia (separadas, se quedarían quietas), y se avisa.
 
         Si el nodo era a la vez varias piezas (en una escena de antes, las dos arcadas como dos formas del mismo nodo:
         los dientes de arriba y los de abajo eran ese nodo), las piezas se vuelven a reconocer entre él y los nodos
@@ -438,16 +439,17 @@ class Controlador(object):
             sobrantes = malla_maya.formas_sobrantes(m)
             if not sobrantes:
                 continue
-            malla_maya.respaldo(m)
-            intermedias = [f for f in sobrantes if cmds.getAttr(f + ".intermediateObject")]
-            if intermedias:
-                cmds.delete(intermedias)
             nodo = cmds.ls(malla_maya.transform_de(m), long=True)[0]
-            resto = [(f, malla_maya.es_malla(f)) for f in sobrantes if f not in intermedias]
-            nuevas = [(deteccion_maya.separar(f), es_malla) for f, es_malla in resto]
-            if any(n is None for n, _ in nuevas):
+            intermedias = [f for f in sobrantes if cmds.getAttr(f + ".intermediateObject")]
+            if len(intermedias) < len(sobrantes) and not deteccion_maya.separable(nodo):
                 quietos.append(nodo)
                 cmds.warning("FaceRig: " + t("aviso_formas_movido", nombre=nodo.split("|")[-1]))
+                continue
+            malla_maya.respaldo(m)
+            if intermedias:
+                cmds.delete(intermedias)
+            resto = [(f, malla_maya.es_malla(f)) for f in sobrantes if f not in intermedias]
+            nuevas = [(deteccion_maya.separar(f), es_malla) for f, es_malla in resto]
             nuevas = [(n, es_malla) for n, es_malla in nuevas if n]
             separadas += [n for n, es_malla in nuevas if es_malla]
             otras += [n for n, es_malla in nuevas if not es_malla]

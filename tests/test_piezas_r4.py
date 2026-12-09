@@ -529,19 +529,20 @@ class ArreglarFormasR4(unittest.TestCase):
     """«Arreglar» las formas de más: las que no son mallas se avisan aparte («formas», no «mallas»), y si al nodo lo
     mueve otra cosa no se separa nada."""
 
-    def _arreglar(self, sobrantes, mallas_forma, separar):
+    def _arreglar(self, sobrantes, mallas_forma, separar, movido=False):
         from facerig.ajustes import Ajustes
         api, dm = _maya()
         carpeta = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, carpeta, True)
         c = api.Controlador(Ajustes(carpeta))
         datos = {"mallas": {"cabeza": "|cab"}, "a_mano": [], "modulos": []}
-        avisos = []
+        avisos, self.copias = [], []
         with mock.patch.object(api.Controlador, "datos", lambda c: datos), \
                 mock.patch.object(api.malla_maya, "es_malla", lambda n: n == "|cab" or n in mallas_forma), \
                 mock.patch.object(api.malla_maya, "transform_de", lambda n: n), \
                 mock.patch.object(api.malla_maya, "formas_sobrantes", lambda n: sobrantes.pop(n, [])), \
-                mock.patch.object(api.malla_maya, "respaldo", lambda n: None), \
+                mock.patch.object(api.malla_maya, "respaldo", self.copias.append), \
+                mock.patch.object(dm, "separable", lambda n: not movido), \
                 mock.patch.object(dm, "separar", separar), \
                 mock.patch.object(api.cmds, "ls", lambda n, **k: [n], create=True), \
                 mock.patch.object(api.cmds, "getAttr", lambda a: False, create=True), \
@@ -558,10 +559,14 @@ class ArreglarFormasR4(unittest.TestCase):
                                   "FaceRig: " + t("aviso_formas_otras_separadas", n=1, formas="curva")])
 
     def test_nodo_movido(self):
+        """Ni se separa ni se guarda la copia: el nodo se queda como estaba (la copia de un nodo con una restricción
+        se llevaría otra restricción, sin nada que la mueva)."""
         from facerig.i18n import t
-        avisos = self._arreglar({"|cab": ["|cab|restoShape"]}, {"|cab|restoShape"}, lambda f: None)
+        separadas = []
+        avisos = self._arreglar({"|cab": ["|cab|restoShape"]}, {"|cab|restoShape"}, separadas.append, movido=True)
         self.assertEqual(avisos, ["FaceRig: " + t("aviso_formas_movido", nombre="cab")])
         self.assertEqual(self.quietos, ["|cab"])  # para que construir no siga (``_una_malla_por_pieza``)
+        self.assertEqual((separadas, self.copias), ([], []))
 
 
 class ConstruirConVariasMallas(unittest.TestCase):

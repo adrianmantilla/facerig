@@ -532,6 +532,7 @@ class ArreglarFormas(unittest.TestCase):
                 mock.patch.object(api.malla_maya, "transform_de", lambda n: n), \
                 mock.patch.object(api.malla_maya, "formas_sobrantes", lambda n: sobrantes.pop(n, [])), \
                 mock.patch.object(api.malla_maya, "respaldo", lambda n: None), \
+                mock.patch.object(dm, "separable", lambda n: True), \
                 mock.patch.object(dm, "separar", separar), \
                 mock.patch.object(api.cmds, "ls", ls, create=True), \
                 mock.patch.object(api.cmds, "select", select, create=True), \
