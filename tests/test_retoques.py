@@ -1,4 +1,5 @@
-"""Capa de retoque: el tramo de las cejas que caen dentro del párpado y los ojos sin borde (sin Maya)."""
+"""Capa de retoque: el tramo de las cejas que caen dentro del párpado, los ojos sin borde y el tope de la comisura
+en el labio de abajo (sin Maya)."""
 
 import unittest
 
@@ -8,6 +9,7 @@ from facerig import controles, pesos, plantillas, zonas
 J_EXT = controles.joint_retoque("L", "ceja_ext")
 J_MED = controles.joint_retoque("L", "ceja_med")
 J_SUP = controles.joint_retoque("C", "labio_sup")
+J_COM = controles.joint_retoque("L", "comisura")
 SUP, INF = pesos.parpado("L", "sup"), pesos.parpado("L", "inf")
 OREJA = pesos.oreja("L", 1)
 CEJA = [("L", "ceja_ext", (0.0, 0.0, 0.0), "cejas", "cabeza")]
@@ -170,6 +172,82 @@ class TramoEnLaCara(unittest.TestCase):
         for i in range(len(m.puntos)):
             self.assertAlmostEqual(con[SUP][i], sin[SUP][i])
             self.assertAlmostEqual(con[INF][i], sin[INF][i])
+
+
+class TopeComisura(unittest.TestCase):
+    def _tope(self, tabla, puntos, arriba, cx):
+        """Lo más que se puede quedar la comisura en el labio de abajo según |x| / cx (antes de abrirse hacia la
+        esquina): lo que tiene el borde de arriba, lo más hasta esa X."""
+        alto, xs, topes = 0.0, [], []
+        for x, w in sorted((puntos[v][0] / cx, tabla[J_COM][v]) for v in arriba if puntos[v][0] > 0.0):
+            alto = max(alto, w)
+            xs.append(x)
+            topes.append(alto)
+        return lambda x: pesos.interpolar(xs, topes, x)
+
+    def test_el_labio_de_abajo_no_se_queda_mas(self):
+        m, pos, med, mapa, lados = _cara()
+        D, cx = med["D"], lados.cx
+        n = len(m.puntos)
+        # una comisura que en el labio de abajo, que va a medias, se queda mucho más que en el de arriba
+        tabla = {pesos.CABEZA: [0.0] * n, pesos.MANDIBULA: [0.0] * n, J_COM: [0.0] * n}
+        for i, p in enumerate(m.puntos):
+            a = lados.abajo(i, 0.02 * D, arriba=1.0)
+            cerca = max(0.0, 1.0 - abs(p[0] - pos["L_comisura"][0]) / cx) if p[0] > 0.0 else 0.0
+            tabla[J_COM][i] = min(0.8 * cerca * (a + (1.0 - a) * max(0.0, p[0] / cx - 0.8) * 5.0), 0.8)
+            tabla[pesos.MANDIBULA][i] = (1.0 - tabla[J_COM][i]) * 0.5 * a
+            tabla[pesos.CABEZA][i] = 1.0 - tabla[J_COM][i] - tabla[pesos.MANDIBULA][i]
+        antes = {k: list(v) for k, v in tabla.items()}
+        pesos.tope_comisura(tabla, m.puntos, lados, "L", pos["L_comisura"], D)
+        arriba, abajo, _ = mapa.boca
+        tope = self._tope(tabla, m.puntos, arriba, cx)
+        for v in abajo:
+            x = m.puntos[v][0] / cx
+            if 0.0 < x < pesos.TOPE_COMISURA[0]:
+                # en el borde de abajo, lo que va con el labio de abajo no pasa del tope
+                a = lados.abajo(v, 0.02 * D, arriba=1.0)
+                esperado = antes[J_COM][v] - max(antes[J_COM][v] - tope(x), 0.0) * a
+                self.assertAlmostEqual(tabla[J_COM][v], esperado)
+                self.assertLessEqual(tabla[J_COM][v], tope(x) + (1.0 - a) + 1e-9)
+        ef0, ef1 = pesos.mandibula_efectiva(antes), pesos.mandibula_efectiva(tabla)
+        cambia = 0
+        for i, p in enumerate(m.puntos):
+            self.assertAlmostEqual(sum(v[i] for v in tabla.values()), 1.0)
+            self.assertAlmostEqual(ef0[i], ef1[i])  # lo que sigue a la mandíbula no cambia
+            if tabla[J_COM][i] != antes[J_COM][i]:
+                cambia += 1
+                self.assertLess(tabla[J_COM][i], antes[J_COM][i])
+                self.assertGreater(lados.abajo(i, 0.02 * D, arriba=1.0), 0.0)
+                self.assertLess(p[0], pesos.TOPE_COMISURA[1] * cx)
+        self.assertGreater(cambia, 0)
+        self.assertLess(max(tabla[J_COM][v] for v in abajo if 0.0 < m.puntos[v][0] < 0.7 * cx), 0.05)
+
+    def test_sin_mandibula_o_sin_boca_no_hace_nada(self):
+        m, pos, med, mapa, lados = _cara()
+        n = len(m.puntos)
+        tabla = {pesos.CABEZA: [0.5] * n, J_COM: [0.5] * n}
+        pesos.tope_comisura(tabla, m.puntos, lados, "L", pos["L_comisura"], med["D"])
+        self.assertEqual(tabla[J_COM], [0.5] * n)
+        tabla = {pesos.CABEZA: [0.25] * n, pesos.MANDIBULA: [0.25] * n, J_COM: [0.5] * n}
+        sin_mapa = zonas.Lados(m.puntos, pos, med)
+        pesos.tope_comisura(tabla, m.puntos, sin_mapa, "L", pos["L_comisura"], med["D"])
+        self.assertEqual(tabla[J_COM], [0.5] * n)
+
+    def test_en_la_cara(self):
+        """Con calcular: en el borde del labio de abajo, la comisura no pasa de la del de arriba (hasta la esquina)
+        y la esquina sigue yendo con su control."""
+        m, pos, med, mapa, lados = _cara()
+        retoque = controles.puntos_retoque(pos, ["boca", "mandibula"])
+        tabla = pesos.calcular(m.puntos, pos, retoque=retoque, lados=lados)
+        arriba, abajo, esquinas = mapa.boca
+        tope = self._tope(tabla, m.puntos, arriba, lados.cx)
+        for v in abajo:
+            x = m.puntos[v][0] / lados.cx
+            if 0.0 < x < pesos.TOPE_COMISURA[0]:
+                a = lados.abajo(v, 0.02 * med["D"], arriba=1.0)
+                self.assertLessEqual(tabla[J_COM][v], tope(x) + (1.0 - a) + 1e-9)
+        esquina = max(esquinas, key=lambda v: m.puntos[v][0])
+        self.assertGreater(tabla[J_COM][esquina], 0.5)
 
 
 class Nombres(unittest.TestCase):

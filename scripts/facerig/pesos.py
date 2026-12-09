@@ -739,6 +739,49 @@ def _de_los_parpados(salida, grupo, falta, parpados):
             salida[j] += toma * w / pide
 
 
+# hasta dónde (en medias bocas, |x| / cx) el labio de abajo no se queda más comisura que el de arriba, y desde
+# dónde ya no hay tope (la propia esquina y la mejilla de al lado)
+TOPE_COMISURA = (0.95, 1.1)
+
+
+def tope_comisura(tabla, puntos, lados, lado, c, D):
+    """El retoque de la comisura de ``lado`` (guía en ``c``) no se queda en la piel del labio de abajo
+    (``lados.abajo``) más de lo que tiene el borde del de arriba a la misma distancia del centro de la boca (lo
+    más que tiene hasta allí), hasta ``TOPE_COMISURA[0]`` medias bocas; de ahí a ``TOPE_COMISURA[1]`` el tope se
+    abre del todo. El labio de arriba va con la cabeza y la comisura apenas puede quedarse nada suyo; el de abajo
+    va a medias con la mandíbula junto a la esquina: sin tope, al subir la esquina subiría más que el de arriba y
+    lo cruzaría. Lo que suelta vuelve a la cabeza y a la mandíbula a medias, así que lo que sigue a la mandíbula
+    no cambia. Sin mandíbula, o sin la boca en ``lados.mapa``, no hace nada. Cambia ``tabla``."""
+    j = controles.joint_retoque(lado, "comisura")
+    mapa = lados.mapa
+    if j not in tabla or MANDIBULA not in tabla or mapa is None or not mapa.boca:
+        return
+    s = 1.0 if c[0] >= 0.0 else -1.0
+    cx = lados.cx
+    borde = sorted((s * puntos[v][0] / cx, tabla[j][v]) for v in mapa.boca[0] if s * puntos[v][0] > 0.0)
+    if not borde:
+        return
+    xs, topes, alto = [], [], 0.0
+    for x, w in borde:
+        alto = max(alto, w)
+        xs.append(x)
+        topes.append(alto)
+    for i, w in enumerate(tabla[j]):
+        x = s * puntos[i][0] / cx
+        if w <= 0.0 or x <= 0.0:
+            continue
+        tope = interpolar(xs, topes, x)
+        tope += suave(TOPE_COMISURA[0], TOPE_COMISURA[1], x) * (1.0 - tope)
+        if w <= tope:
+            continue
+        quita = (w - tope) * lados.abajo(i, 0.02 * D, arriba=1.0)
+        if quita <= 0.0:
+            continue
+        tabla[j][i] = w - quita
+        tabla[CABEZA][i] += quita / 2.0
+        tabla[MANDIBULA][i] += quita / 2.0
+
+
 def mandibula_efectiva(tabla):
     """Cuánto sigue cada vértice a la mandíbula: su peso más el de los retoques que van con ella (el del labio de
     abajo entero y el de la comisura a medias). Con capa de retoque, el peso de la mandíbula solo se queda corto
@@ -812,6 +855,9 @@ def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=Fals
                 esquina = FUERZA_ESQUINA * suave(e0, e1, abs(p[0]))
                 for k, v in repartir_retoque(base, extra, esquina, sin_borde).items():
                     salida[k][i] = v
+        for lado, sitio, c, _, _ in retoque:
+            if sitio == "comisura":
+                tope_comisura(salida, puntos, lados, lado, c, D)
     return salida
 
 
