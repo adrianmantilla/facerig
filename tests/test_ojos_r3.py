@@ -3,9 +3,10 @@ al ojo, en el espacio y sin saltos entre vecinos) y el tope del cierre cuenta co
 
 import math
 import unittest
+from unittest import mock
 
 import cara_malla
-from facerig import autocomprobar, formas, pesos, plantillas, zonas
+from facerig import autocomprobar, formas, pesos, plantillas, rig_maya, zonas
 
 CEJA = ("ceja_bajar", "ceja_juntar", "ceja_int_bajar", "ceja_med_bajar", "ceja_ext_bajar", "ceja_int_subir",
         "ceja_med_subir", "ceja_ext_subir")
@@ -360,9 +361,6 @@ class EntrecejoEnLaRabia(unittest.TestCase):
         self.assertGreater(self._menor(), 0.55)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TamanoSinApretar(unittest.TestCase):
     """La piel de alrededor del ojo se aparta con el tamaño del ojo en línea recta (``pesos.TAMANO_OJO_ALCANCE``):
@@ -406,3 +404,90 @@ class TamanoSinApretar(unittest.TestCase):
         medio = 0.5 * (a0 + a1) * r
         w = pesos.peso_tamano_ojo((e[0], e[1], e[2] + medio), pos, "L")
         self.assertAlmostEqual(w * medio, 0.5 * a0 * r, places=9)
+
+
+class _CmdsDelTope(object):
+    """Lo de ``maya.cmds`` que usa ``rig_maya._cierres_cerrado``: atributos con valor, conexiones de los pesos."""
+
+    def __init__(self, valores, conexiones, sin=()):
+        self.valores, self.conexiones, self.sin = dict(valores), dict(conexiones), set(sin)
+
+    def objExists(self, nombre):
+        return nombre.split(".")[0] not in self.sin
+
+    def attributeQuery(self, *a, **k):
+        return True
+
+    def getAttr(self, attr, settable=False):
+        return True if settable else self.valores.get(attr, 0.0)
+
+    def setAttr(self, attr, valor):
+        self.valores[attr] = valor
+
+    def listConnections(self, attr, **k):
+        return [self.conexiones[attr]] if attr in self.conexiones else []
+
+    def disconnectAttr(self, origen, attr):
+        del self.conexiones[attr]
+
+    def connectAttr(self, origen, attr, force=False):
+        self.conexiones[attr] = origen
+        self.valores[attr] = self.valores.get(origen, 0.0)  # el valor, el de lo que lo mueve (en reposo, 0)
+
+
+class TopeConSuControl(unittest.TestCase):
+    """``rig_maya._cierres_cerrado``: las formas cuyo control también sube el párpado de abajo (entrecerrar, la
+    mejilla) se miden con el ojo cerrado y su control puesto; solas no van nunca y cierran otra cosa."""
+
+    FORMAS = ("entrecerrar_L", "ojo_apretar_L")
+
+    def _medir(self, sin=()):
+        nodos = {f: "frn_L_parpado_" + rig_maya._CIERRE_FORMA.format(f) for f in self.FORMAS}
+        peso = {f: "bs." + f for f in self.FORMAS}
+        cmds_ = _CmdsDelTope({n + ".input2": -7.0 for n in nodos.values()},
+                             {peso[f]: "driver_" + f + ".output" for f in self.FORMAS}, sin)
+
+        def posar_y_leer(cabeza, valores):
+            # el medio del ojo cerrado: entrecerrar cierra 5° sola y 3° con el párpado de abajo subido por su
+            # control; ojo_apretar, 4°; el tope abre lo que le quita a cada una
+            t = valores.get("L_parpado_inf_CTRL.translateY", 0.0)
+            v = cmds_.valores
+            w_e, w_a = v.get(peso["entrecerrar_L"], 0.0), v.get(peso["ojo_apretar_L"], 0.0)
+            tope_e, tope_a = -v[nodos["entrecerrar_L"] + ".input2"], -v[nodos["ojo_apretar_L"] + ".input2"]
+            return w_e * (tope_e - (5.0 - 2.0 * t)) + w_a * (tope_a - 4.0)
+
+        _, pos, _, _ = _cara()
+        perfil = lambda medio: [(u, medio) for u in (0.2, 0.5, 0.8)]  # noqa: E731
+        with mock.patch.object(rig_maya, "cmds", cmds_), \
+                mock.patch.object(rig_maya, "posar_y_leer", posar_y_leer), \
+                mock.patch.object(rig_maya.formas_maya, "peso", lambda f, *a: peso[f]), \
+                mock.patch.object(rig_maya.autocomprobar_, "medir_parpado", lambda p, *a: p), \
+                mock.patch.object(rig_maya.autocomprobar_, "_faltas", lambda p, *a, **k: perfil(p)):
+            salida = rig_maya._cierres_cerrado("cabeza", "L", object(), pos, self.FORMAS)
+        return salida, cmds_, nodos, peso
+
+    def test_con_su_control(self):
+        salida, cmds_, nodos, peso = self._medir()
+        self.assertAlmostEqual(salida["entrecerrar_L"], 3.0)  # sola habría salido 5: con su control, de más
+        self.assertAlmostEqual(salida["ojo_apretar_L"], 4.0)
+        # todo como estaba: los topes, los pesos conectados a lo suyo
+        for n in nodos.values():
+            self.assertEqual(cmds_.valores[n + ".input2"], -7.0)
+        for f in self.FORMAS:
+            self.assertEqual(cmds_.conexiones[peso[f]], "driver_" + f + ".output")
+
+    def test_sin_su_control_se_mide_sola(self):
+        salida, _, _, _ = self._medir(sin=("L_parpado_inf_CTRL",))
+        self.assertAlmostEqual(salida["entrecerrar_L"], 5.0)
+
+    def test_contexto(self):
+        cmds_ = _CmdsDelTope({}, {})
+        with mock.patch.object(rig_maya, "cmds", cmds_):
+            self.assertEqual(rig_maya._contexto_cierre("entrecerrar_L", "L"), {"L_parpado_inf_CTRL.translateY": 1.0})
+            self.assertEqual(rig_maya._contexto_cierre("mejilla_arriba_R", "R"), {"R_mejilla_CTRL.translateY": 1.0})
+            self.assertEqual(rig_maya._contexto_cierre("ojo_apretar_L", "L"), {})
+            self.assertEqual(rig_maya._contexto_cierre("ceja_bajar_L", "L"), {})
+
+
+if __name__ == "__main__":
+    unittest.main()

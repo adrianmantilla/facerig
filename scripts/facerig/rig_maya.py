@@ -1194,6 +1194,12 @@ def _tope_cierre(p, ctrl, rev, sup, inf, recorrido, lado, cierres=None):
 _CIERRE_FORMA = "cierre_{}_mdl"
 # lo que cierra una forma con el ojo cerrado por debajo de lo cual no se mira tramo a tramo (en grados)
 _CIERRE_MINIMO = 0.25
+# formas cuyo control (``controles.conductores``) también sube el párpado de abajo (``_conectar_ojo``): nunca van
+# solas, y con el párpado de abajo subido los dos se juntan más arriba (el tope quita lo que sobra repartido como
+# la altura del cierre). Se miden con el ojo cerrado y su control puesto, con la forma y sin ella: medida sola,
+# el tope le quitaba de más y entrecerrar con su control y el ojo cerrado dejaba una rendija de 1,7° en N3 y de
+# 1,3° en N2 (así, 1,1 y 1,0°; medida en reposo, 0,9 y 0,4° pero cruzando más en el medio)
+_CIERRE_CON_CONTROL = {"entrecerrar": "parpado_inf", "mejilla_arriba": "mejilla"}
 
 
 def _cierres_formas(lado, mapa, pos, bs=nombres.BLENDSHAPE):
@@ -1234,7 +1240,8 @@ def _cierres_cerrado(cabeza, lado, mapa, pos, formas_):
     medio, sin dejar rendija en otro tramo (``autocomprobar.cierre_tope``). En reposo (``_cierres_formas``) no es
     lo mismo: la piel que mueve una forma no es la misma que se junta con el ojo cerrado (ojo_apretar en O4: 7°
     medidos en reposo y 5,2 con el ojo cerrado) y, con un tramo que se cierra menos que el medio, el tope deja ahí
-    una rendija. Las que no se pueden medir así no salen."""
+    una rendija. Las de ``_CIERRE_CON_CONTROL``, con su control puesto (``_contexto_cierre``). Las que no se pueden
+    medir así no salen."""
     p = "frn_{}_parpado_".format(lado)
     ctrl = nombres.control(lado, "parpado")
     if not cmds.objExists(ctrl) or not cmds.attributeQuery("parpadeo", node=ctrl, exists=True):
@@ -1244,8 +1251,8 @@ def _cierres_cerrado(cabeza, lado, mapa, pos, formas_):
     centro, radio = pos[nombres.con_lado(lado, "ojo")], pesos.radio_parpado(pos, lado)
     cerrado = {ctrl + ".parpadeo": 1.0}
 
-    def medir():
-        puntos = posar_y_leer(cabeza, cerrado)
+    def medir(contexto=None):
+        puntos = posar_y_leer(cabeza, dict(cerrado, **(contexto or {})))
         return (autocomprobar_.medir_parpado(puntos, mapa, lado, centro, radio),
                 autocomprobar_._faltas(puntos, mapa, lado, centro, radio, solo_medio=False))
 
@@ -1261,19 +1268,26 @@ def _cierres_cerrado(cabeza, lado, mapa, pos, formas_):
             attr = formas_maya.peso(forma)
             entrada = cmds.listConnections(attr, source=True, destination=False, plugs=True) or []
             valor = cmds.getAttr(attr)
+            contexto = _contexto_cierre(forma, lado)
             try:
                 if entrada:
                     cmds.disconnectAttr(entrada[0], attr)
+                sin, perfil_sin = base, perfil
+                if contexto:  # sin la forma, con lo que hace su control a los párpados
+                    cmds.setAttr(attr, 0.0)
+                    sin, perfil_sin = medir(contexto)
+                    if sin is None:
+                        continue
                 cmds.setAttr(attr, 1.0)
-                con, perfil_con = medir()
+                con, perfil_con = medir(contexto)
                 if con is None:
                     continue
-                grados = base - con
+                grados = sin - con
                 if abs(grados) >= _CIERRE_MINIMO:  # lo que hace el tope en cada tramo: con él quitándole eso
                     cmds.setAttr(nodo + ".input2", -grados)
-                    _, perfil_tope = medir()
+                    _, perfil_tope = medir(contexto)
                     cmds.setAttr(nodo + ".input2", 0.0)
-                    grados = autocomprobar_.cierre_tope(perfil, perfil_con, perfil_tope, grados)
+                    grados = autocomprobar_.cierre_tope(perfil_sin, perfil_con, perfil_tope, grados)
                 salida[forma] = grados
             finally:
                 if entrada:
@@ -1284,6 +1298,19 @@ def _cierres_cerrado(cabeza, lado, mapa, pos, formas_):
         for n, v in antes.items():
             cmds.setAttr(n + ".input2", v)
     return salida
+
+
+def _contexto_cierre(forma, lado):
+    """``{control.translateY: 1.0}`` del control de ``forma`` (``"<base>_<lado>"``) si también sube el párpado de
+    abajo (``_CIERRE_CON_CONTROL``) y está en la escena; si no, ``{}``."""
+    base = forma[:-len(lado) - 1] if forma.endswith("_" + lado) else forma
+    nombre = _CIERRE_CON_CONTROL.get(base)
+    if not nombre:
+        return {}
+    control = nombres.control(lado, nombre)
+    if not cmds.objExists(control) or not cmds.getAttr(control + ".translateY", settable=True):
+        return {}
+    return {control + ".translateY": 1.0}
 
 
 def _conectar_retoque(ctrl, joint, unidad):
