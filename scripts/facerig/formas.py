@@ -35,14 +35,17 @@ from facerig import controles, nombres, pesos, plantillas
 # arco: con encoger, cuánto sigue la boca su arco al estrecharse (de 0 a 1). La boca va en arco, sobre los dientes:
 #   la comisura queda detrás del centro de los labios. Con arco, al entrar, cada punto sale hacia delante lo que el
 #   arco sube en su camino (``arco`` de eso); con 0, solo en X, la comisura se queda atrás, en un hoyo afilado
+# fuera_boca: la componente (lateral) solo mueve lo que queda por fuera de su comisura: nada entre las comisuras (ni la
+#   comisura misma) y del todo a ``fuera_boca`` D por fuera, poco a poco. Así lo que empuja el carrillo no mueve la boca
 Componente = namedtuple("Componente",
-                        "centro radios delta normal mascara desplazar fuera_mandibula encoger apretar arco")
+                        "centro radios delta normal mascara desplazar fuera_mandibula encoger apretar arco fuera_boca")
 Forma = namedtuple("Forma", "base lateral zona modulo componentes")
 
 
 def C(centro, radios, delta=(0.0, 0.0, 0.0), normal=0.0, mascara=None, desplazar=(0.0, 0.0, 0.0),
-      fuera_mandibula=False, encoger=0.0, apretar=False, arco=0.0):
-    return Componente(centro, radios, delta, normal, mascara, desplazar, fuera_mandibula, encoger, apretar, arco)
+      fuera_mandibula=False, encoger=0.0, apretar=False, arco=0.0, fuera_boca=0.0):
+    return Componente(centro, radios, delta, normal, mascara, desplazar, fuera_mandibula, encoger, apretar, arco,
+                      fuera_boca)
 
 
 # encoger: la boca se estrecha como mucho hasta el 40 % de su ancho (k ≤ 0,6)
@@ -78,10 +81,12 @@ FORMAS = (
         C("mejilla", (0.42, 0.35, 0.42), (0.0, 0.08, 0.02)),)),
     # hinchar: el aire empuja el carrillo (por fuera de la comisura, a su altura; no el pómulo) hacia fuera y algo
     # hacia delante, todo en la misma dirección: por la normal de cada punto, junto al pliegue nasolabial las
-    # normales se cruzan y desde unos 0,16 D salen dobleces (así, ni con 0,22 D)
+    # normales se cruzan y desde unos 0,16 D salen dobleces (así, ni con 0,22 D). La boca no se mueve (fuera_boca:
+    # los labios la tienen cerrada): antes la zona llegaba a la comisura y la sacaba 0,12 D, la boca se ensanchaba y,
+    # con fruncir_U («soplar»), no llegaba a fruncirse. Lo que no se mueve junto a la boca se compensa algo más fuerte
+    # (0,20 D en vez de 0,17 D): de 0,15 D a 0,45 D por fuera de la comisura, el carrillo se hincha como antes
     Forma("hinchar", True, "mejillas", "mejillas", (
-        C("mejilla", (0.55, 0.50, 0.55), (0.17, 0.0, 0.08), desplazar=(0.08, -0.35, 0.0)),
-        C("comisura", (0.30, 0.30, 0.30), (0.025, 0.0, 0.015)))),
+        C("mejilla", (0.55, 0.50, 0.55), (0.20, 0.0, 0.09), desplazar=(0.08, -0.35, 0.0), fuera_boca=0.45),)),
     Forma("arrugar_nariz", True, "nariz", "mejillas", (
         C("aleta", (0.22, 0.20, 0.22), (0.0, 0.07, 0.01)),
         C("ceja_int", (0.25, 0.20, 0.25), (0.0, -0.04, 0.0)))),
@@ -727,6 +732,7 @@ def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None, pare
     y_boca = med["y_boca"]
     mapa = zonas.lados.mapa if comp.apretar and zonas is not None and zonas.con_boca() else None
     banda = BANDA_APRETAR * D
+    fuera = _fuera_de_la_boca(comp.fuera_boca * D, s, pos) if comp.fuera_boca else None
 
     def peso(p):
         ux, uy, uz = (p[0] - cx) / rx, (p[1] - cy) / ry, (p[2] - cz) / rz
@@ -763,6 +769,14 @@ def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None, pare
             w *= f
             if i in partes:
                 partes[i] = [partes[i][0] * f, partes[i][1] * f]
+        if fuera:  # (la pareja está en la misma X: lo mismo para las dos partes)
+            f = fuera(p)
+            if f <= 0.0:
+                partes.pop(i, None)
+                continue
+            w *= f
+            if i in partes:
+                partes[i] = [partes[i][0] * f, partes[i][1] * f]
         pesos_.append((i, w))
     suaves = suaves_par = {}
     if empuje:
@@ -789,6 +803,20 @@ def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None, pare
             d[0] += n[0] * empuje * w
             d[1] += n[1] * empuje * w
             d[2] += n[2] * empuje * w
+
+
+def _fuera_de_la_boca(banda, s, pos):
+    """Función de un punto: cuánto le toca de lo que mueve una componente del lado de signo ``s`` (ver
+    ``fuera_boca``): 0 entre las comisuras y en ellas, 1 a ``banda`` por fuera de la de ese lado, con una curva suave
+    (3t² - 2t³: sin escalón al empezar ni al acabar)."""
+    izq, der = pos["L_comisura"], pos["R_comisura"]
+    x0 = (izq[0] + der[0]) / 2.0
+    media = abs(izq[0] - der[0]) / 2.0
+
+    def f(p):
+        t = min(max((s * (p[0] - x0) - media) / banda, 0.0), 1.0)
+        return t * t * (3.0 - 2.0 * t)
+    return f
 
 
 # junto al borde de los labios (hasta aquí, en D, por la piel), lo que mueven las componentes de los dos labios a

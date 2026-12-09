@@ -8,6 +8,8 @@
   forma lateral), en lugar de con la caída de una elipse, que juntaba el estirón en el centro de los labios. Lo que
   sube la sonrisa llega menos al centro de los labios (con la boca abierta, el labio de abajo tapaba en el centro
   los dientes de abajo que se veían a los lados).
+* Hinchar no mueve la boca (``fuera_boca``): el carrillo se hincha por fuera de la comisura. Antes la zona llegaba a
+  la comisura y la sacaba 0,12 D: la boca se ensanchaba (y, con la sonrisa o estirar, se estiraba).
 """
 
 import math
@@ -15,7 +17,9 @@ import unittest
 
 from facerig import controles, formas, pesos, plantillas
 
+import cara_malla
 import sintetica
+from test_boca_formas import _normales
 
 
 def _girar(p, centro, grados):
@@ -221,5 +225,65 @@ class SonrisaEnElCentroDeLosLabios(unittest.TestCase):
         self.assertGreater(sube_centro, 0.0)  # pero algo sube: con la boca cerrada la línea de la boca no hace pico
 
 
-if __name__ == "__main__":
-    unittest.main()
+class CarrilloSinMoverLaBoca(unittest.TestCase):
+    """``fuera_boca``: la componente solo mueve lo que queda por fuera de su comisura (nada entre las comisuras ni la
+    comisura misma; del todo a ``fuera_boca`` D por fuera, con una curva suave). Hinchar la usa."""
+
+    def test_mascara(self):
+        pos, med = _boca_de(0.27)
+        D = med["D"]
+        media = pos["L_comisura"][0]
+        y, z = pos["L_comisura"][1], pos["L_comisura"][2]
+        xs = (-0.5, -0.27, -0.1, 0.0, 0.1, 0.27, 0.3, 0.37, 0.42, 0.57, 0.8)
+        puntos = [(x * D, y + 0.05 * D, z - 0.1 * D) for x in xs]
+        comp = formas.C("comisura", (2.0, 2.0, 2.0), (0.1, 0.05, 0.02))
+        con, sin = {}, {}
+        formas._componente(comp._replace(fuera_boca=0.3), "L", puntos, None, pos, med, con)
+        formas._componente(comp, "L", puntos, None, pos, med, sin)
+        self.assertEqual(len(sin), len(puntos))
+        for i, p in enumerate(puntos):
+            t = min(max((p[0] - media) / (0.3 * D), 0.0), 1.0)
+            if t == 0.0:  # entre las comisuras y en la comisura, nada
+                self.assertNotIn(i, con)
+                continue
+            for k in range(3):
+                self.assertAlmostEqual(con[i][k], sin[i][k] * t * t * (3.0 - 2.0 * t), places=9)
+        self.assertTrue(all(con[i] == sin[i] for i, p in enumerate(puntos) if p[0] >= media + 0.3 * D))
+        # el otro lado, en espejo
+        der = {}
+        formas._componente(comp._replace(fuera_boca=0.3), "R", [(-p[0], p[1], p[2]) for p in puntos], None, pos,
+                           med, der)
+        self.assertEqual(sorted(der), sorted(con))
+        for i in con:
+            self.assertAlmostEqual(der[i][0], -con[i][0], places=9)
+            self.assertAlmostEqual(der[i][1], con[i][1], places=9)
+
+    def test_hinchar_no_mueve_la_boca(self):
+        m = cara_malla.cara(boca="cerrada")
+        pos = dict(cara_malla.guias())
+        med = plantillas.medidas(pos)
+        D = med["D"]
+        normales = _normales(m)
+        for lado, s in (("L", 1.0), ("R", -1.0)):
+            comisura = pos[lado + "_comisura"]
+            indices, deltas = formas.generar("hinchar_" + lado, m.puntos, pos, normales, med)
+            dentro = [i for i in indices if m.puntos[i][0] * s <= comisura[0] * s]
+            self.assertEqual(dentro, [], lado)  # ni la boca ni la comisura
+            # se hincha el carrillo: por fuera de la comisura, más de 0,13 D (ver test_boca_r3)
+            mayor = max(sum(c * c for c in d) ** 0.5 for d in deltas)
+            self.assertGreater(mayor, 0.13 * D, lado)
+
+    def test_sin_mascara_sacaba_la_comisura(self):
+        # lo de antes (sin fuera_boca, con lo que mueve ahora): así se ve que la prueba mira algo
+        m = cara_malla.cara(boca="cerrada")
+        pos = dict(cara_malla.guias())
+        med = plantillas.medidas(pos)
+        comp = next(f for f in formas.FORMAS if f.base == "hinchar").componentes[0]
+        self.assertGreater(comp.fuera_boca, 0.0)
+        salida = {}
+        formas._componente(comp._replace(fuera_boca=0.0), "L", m.puntos, None, pos, med, salida)
+        comisura = pos["L_comisura"]
+        cerca = [i for i, p in enumerate(m.puntos)
+                 if sum((p[k] - comisura[k]) ** 2 for k in range(3)) ** 0.5 < 0.06 * med["D"]]
+        self.assertTrue(cerca)
+        self.assertGreater(max(salida.get(i, (0.0, 0.0, 0.0))[0] for i in cerca), 0.05 * med["D"])
