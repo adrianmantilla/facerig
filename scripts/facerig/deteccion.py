@@ -1375,11 +1375,14 @@ def _boca(esc, cabeza, ojos, libres):
     - si la cabeza parece cabecear (``_Boca.enderezada``), se miden otra vez con ella enderezada y se queda lo que
       encuentre más piezas o, si encuentra las mismas, más mallas distintas;
     - si no, con los dientes de arriba ya encontrados, se busca lo que va con la mandíbula también apartado del eje (la
-      mandíbula a un lado: ``lado``) y se queda si encuentra más piezas sin cambiar las que ya había.
+      mandíbula a un lado: ``lado``) y se queda si encuentra más piezas sin cambiar las que ya había y trae lo que la
+      mandíbula a un lado explica que falte: la arcada de abajo o una lengua que ya se había visto y no cabía (girada,
+      su caja se ensancha más que la de la arcada). En una cabeza sin lengua, lo que hay en la boca apartado del eje
+      (un cigarrillo en la comisura, una pastilla) no es la lengua.
 
     Si no, lo de siempre."""
     boca = _Boca(esc, cabeza, ojos)
-    piezas, candidatas, _ = _piezas_boca(esc, boca, libres)
+    piezas, candidatas, lenguas = _piezas_boca(esc, boca, libres)
     sup, inf = piezas.get("dientes_sup"), piezas.get("dientes_inf")
     if sup and inf and sup != inf and "lengua" in piezas:
         return piezas, boca
@@ -1388,9 +1391,10 @@ def _boca(esc, cabeza, ojos, libres):
         otras = _piezas_boca(esc, enderezada, libres)[0]
         if (len(otras), len(set(otras.values()))) > (len(piezas), len(set(piezas.values()))):
             return otras, enderezada
-    if piezas.get("dientes_sup"):
+    if sup and (not inf or lenguas):
         de_lado = _piezas_boca(esc, boca, libres, lado=True)[0]
-        if len(de_lado) > len(piezas) and all(de_lado.get(k) == v for k, v in piezas.items()):
+        trae = "dientes_inf" in de_lado if not inf else de_lado.get("lengua") in lenguas
+        if trae and len(de_lado) > len(piezas) and all(de_lado.get(k) == v for k, v in piezas.items()):
             return de_lado, boca
     return piezas, boca
 
