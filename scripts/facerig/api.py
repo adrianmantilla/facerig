@@ -80,6 +80,12 @@ class Controlador(object):
     def mallas(self):
         return dict(self.datos()["mallas"])
 
+    def piezas_en_escena(self):
+        """Las piezas cuya malla sigue en la escena (sus claves, en el orden de ``deteccion.PIEZAS``), para listarlas:
+        los datos de una escena de antes pueden nombrar mallas que ya no están, hasta que se olvidan (``reiniciar``)."""
+        mallas = self.datos()["mallas"]
+        return [k for k in deteccion.PIEZAS if malla_maya.es_malla(mallas.get(k))]
+
     def asignar(self, clave, nombre=None):
         """Pone la malla seleccionada (o ``nombre``) como ``clave`` (cabeza, ojo_L...). Queda como asignada a mano:
         «Reconocer piezas» la respeta mientras siga en la escena. Se vuelven a buscar las partes de las piezas, y si

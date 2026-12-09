@@ -24,6 +24,7 @@ class ControladorFalso(object):
         self._valores = {}
         self.seleccion = []
         self._avisos_piezas = []  # los de «Reconocer piezas» (las pruebas los ponen)
+        self.ausentes = set()  # mallas de los datos que no están en la escena (datos viejos; las pruebas las ponen)
 
     def _apuntar(self, *args):
         self.llamadas.append(args)
@@ -47,6 +48,10 @@ class ControladorFalso(object):
     # preparar
     def mallas(self):
         return dict(self._datos["mallas"])
+
+    def piezas_en_escena(self):
+        return [k for k in ("cabeza", "ojo_L", "ojo_R", "dientes_sup", "dientes_inf", "lengua")
+                if self._datos["mallas"].get(k) and self._datos["mallas"][k] not in self.ausentes]
 
     def asignar(self, clave, nombre=None):
         if nombre is None:

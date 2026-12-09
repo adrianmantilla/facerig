@@ -525,5 +525,62 @@ class ConstruirConVariasMallas(unittest.TestCase):
         self.assertEqual((error.clave, error.valores), ("error_pieza_varias_mallas", {"nombre": "D"}))
 
 
+class PanelConDatosViejos(unittest.TestCase):
+    """El panel no lista piezas cuya malla ya no está en la escena (datos viejos de otra versión: la lengua de N3)."""
+
+    def setUp(self):
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6 import QtWidgets
+        self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        from falsos import ControladorFalso
+        from facerig.ajustes import Ajustes
+        from facerig.panel import PanelFaceRig
+        carpeta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        self.ajustes = Ajustes(carpeta)
+        self.c = ControladorFalso(self.ajustes, os.path.join(carpeta, "poses.json"))
+        self.c._datos["mallas"].update(cabeza="CARA", ojo_L="L_ojo_geo", ojo_R="R_ojo_geo", lengua="lengua_vieja")
+        self.c.ausentes = {"lengua_vieja"}
+        self.Panel = PanelFaceRig
+
+    def _filas(self):
+        from PySide6 import QtWidgets
+        self.ajustes["modo"] = "sencillo"
+        p = self.Panel(self.c)
+        p._pregunta = lambda *a, **k: True
+        self.addCleanup(p.deleteLater)
+        self.addCleanup(p.close)
+        self.addCleanup(p.cerrar)
+        return p, lambda: [e.text() for e in p.findChildren(QtWidgets.QLabel)]
+
+    def test_al_abrir(self):
+        from facerig.i18n import t
+        _, textos = self._filas()
+        esperada = "\u2713  " + t("n_estado_piezas", piezas=", ".join(t("pieza_" + k) for k in
+                                                                    ("cabeza", "ojo_L", "ojo_R")))
+        filas = [x for x in textos() if x.startswith("\u2713  " + t("n_estado_piezas", piezas="")[:6])]
+        self.assertEqual(filas, [esperada])
+
+    def test_controlador(self):
+        from facerig.ajustes import Ajustes
+        api, _ = _maya()
+        carpeta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        c = api.Controlador(Ajustes(carpeta))
+        datos = {"mallas": {"cabeza": "CARA", "lengua": "lengua_vieja", "ojo_L": "", "union": "Body"}}
+        with mock.patch.object(api.Controlador, "datos", lambda c_: datos), \
+                mock.patch.object(api.malla_maya, "es_malla", lambda n: n in ("CARA", "Body")):
+            self.assertEqual(c.piezas_en_escena(), ["cabeza"])
+
+    def test_al_preparar(self):
+        from facerig.i18n import t
+        p, textos = self._filas()
+        p.boton_preparar.click()
+        filas = [x for x in textos() if x.startswith("\u2713  " + t("n_estado_piezas", piezas="")[:6])]
+        self.assertTrue(filas)
+        self.assertFalse([x for x in filas if t("pieza_lengua") in x])
+
+
 if __name__ == "__main__":
     unittest.main()

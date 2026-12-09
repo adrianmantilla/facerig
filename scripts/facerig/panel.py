@@ -557,8 +557,7 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.selector_plantilla.setEnabled(llegado < 2)  # con guías también: se vuelven a colocar con la nueva
         self.boton_preparar.setText(t("n_preparar_otra_vez") if llegado >= 1 else t("n_preparar"))
         if self.paso_normal == 0 and not self.capa_estado_cabeza.count():
-            mallas = datos.get("mallas", {})
-            piezas = [t("pieza_" + k) for k in PIEZAS if mallas.get(k)]
+            piezas = [t("pieza_" + k) for k in self.hacer(self.c.piezas_en_escena) or []]  # no las de datos viejos
             filas = [("bien", t("n_estado_piezas", piezas=", ".join(piezas)))] if piezas else \
                 [(None, t("n_sin_preparar"))]
             if piezas and _accesorios(datos):
@@ -599,7 +598,7 @@ class PanelFaceRig(QtWidgets.QWidget):
             self.hacer(self.c.detectar)
             avisos = self.hacer(self.c.avisos_piezas) or []
             mallas = (self.hacer(self.c.datos) or {}).get("mallas", {})
-        piezas = [t("pieza_" + k) for k in PIEZAS if mallas.get(k)]
+        piezas = [t("pieza_" + k) for k in self.hacer(self.c.piezas_en_escena) or []]
         if not mallas.get("cabeza"):
             self._estado(self.capa_estado_cabeza, [("error", t("ninguna_reconocida"))] + [("aviso", a) for a in avisos])
             self.avisar(t("ninguna_reconocida"), "aviso")
@@ -619,9 +618,8 @@ class PanelFaceRig(QtWidgets.QWidget):
             resultados = self.hacer(self.c.revisar) or []
             if hechos and "reiniciar" in hechos:  # datos viejos: las piezas se han vuelto a reconocer
                 datos = self.hacer(self.c.datos) or {}
-                mallas = datos.get("mallas", {})
-                piezas_ = [("bien", t("n_estado_piezas", piezas=", ".join(t("pieza_" + k) for k in PIEZAS
-                                                                          if mallas.get(k))))]
+                piezas_ = [("bien", t("n_estado_piezas", piezas=", ".join(
+                    t("pieza_" + k) for k in self.hacer(self.c.piezas_en_escena) or [])))]
                 piezas_ += [("aviso", a) for a in self.hacer(self.c.avisos_piezas) or []]
                 accesorios = _accesorios(datos)
                 if accesorios:
