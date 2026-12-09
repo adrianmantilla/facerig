@@ -1,5 +1,6 @@
 """Correctivos de la mandíbula atrás y de lado (sin Maya): el labio de abajo no se mete en los dientes de arriba ni
-pasa por encima del de arriba, y las comisuras siguen a la mandíbula de lado como toca."""
+pasa por encima del de arriba (tampoco por el camino) sin abrir la boca, y las comisuras siguen a la mandíbula de lado
+como toca."""
 
 import math
 import unittest
@@ -90,18 +91,28 @@ class _Cara(object):
             peor = max(peor, (self.frente(q[0]) - q[2]) / self.D)
         return peor
 
-    def cruce(self, posada):
-        """Lo más que el borde del labio de abajo queda por encima del de arriba (en D) entre las comisuras."""
+    def separacion(self, posada):
+        """Lo que el borde del labio de abajo queda por debajo del de arriba (en D; negativo, por encima) en cada
+        vértice del de arriba entre las comisuras."""
         b_sup, b_inf, _ = self.lados.mapa.boca
         inf = sorted((posada[v][0], posada[v][1], v) for v in b_inf)
-        peor = 0.0
+        salida = []
         for u in b_sup:
             if abs(self.reposo[u][0]) >= 0.8 * self.cx:
                 continue
             e = formas._y_en_x(inf, posada[u][0])
             if e is not None:
-                peor = max(peor, (e[0] - posada[u][1]) / self.D)
-        return peor
+                salida.append((posada[u][1] - e[0]) / self.D)
+        return salida
+
+    def cruce(self, posada):
+        """Lo más que el borde del labio de abajo queda por encima del de arriba (en D) entre las comisuras."""
+        return max([0.0] + [-s for s in self.separacion(posada)])
+
+    def hueco(self, posada):
+        """Lo que el borde del labio de abajo queda por debajo del de arriba, de media entre las comisuras (en D)."""
+        s = self.separacion(posada)
+        return sum(max(v, 0.0) for v in s) / len(s)
 
 
 class Atras(unittest.TestCase):
@@ -184,6 +195,19 @@ class Lado(unittest.TestCase):
         self.assertLess(t.cruce(t.reposo), 1e-6)
         self.assertGreater(t.cruce(t.posar(tx=1.0)), 0.01)
         self.assertLess(t.cruce(t.posar(tx=1.0, deltas=self.triste_L)), 0.003)
+
+    def test_no_cruza_por_el_camino(self):
+        # con la mandíbula a medias, el correctivo pesa lo mismo: tampoco se cruzan (mirando solo al final, sí)
+        for c, forma, tx in ((self.cara, self.L, 1.0), (self.cara, self.R, -1.0), (self.triste, self.triste_L, 1.0)):
+            for t in (0.25, 0.5, 0.75):
+                parte = {i: tuple(t * k for k in d) for i, d in forma.items()}
+                self.assertLess(c.cruce(c.posar(tx=t * tx, deltas=parte)), 0.003, (tx, t))
+
+    def test_no_abre_la_boca(self):
+        # lo que baja el borde de abajo apenas llega a lo que ya queda por debajo del de arriba: de media, los labios
+        # se separan poco más que sin el correctivo (repartido a lo largo de todo el borde, más del doble)
+        for c, forma, tx in ((self.cara, self.L, 1.0), (self.cara, self.R, -1.0), (self.triste, self.triste_L, 1.0)):
+            self.assertLess(c.hueco(c.posar(tx=tx, deltas=forma)) - c.hueco(c.posar(tx=tx)), 0.012)
 
     def test_lo_que_baja_es_del_labio_de_abajo(self):
         # en reposo el borde de arriba toca al de abajo: lo que baja el de abajo no le llega, aunque a los dos los
