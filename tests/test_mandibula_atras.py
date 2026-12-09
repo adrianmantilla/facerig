@@ -168,6 +168,9 @@ class Lado(unittest.TestCase):
         cls.cara = _Cara(curva=0.06)
         cls.L = cls.cara.forma("mandibula_lado_corr_L")
         cls.R = cls.cara.forma("mandibula_lado_corr_R")
+        # la boca curvada hacia abajo: el borde de abajo pasa por encima del de arriba por la otra comisura
+        cls.triste = _Cara(curva=-0.06)
+        cls.triste_L = cls.triste.forma("mandibula_lado_corr_L")
 
     def test_no_cruza_los_labios(self):
         c = self.cara
@@ -176,6 +179,26 @@ class Lado(unittest.TestCase):
         self.assertGreater(c.cruce(c.posar(tx=1.0)), 0.01)
         for tx, forma in ((1.0, self.L), (-1.0, self.R)):
             self.assertLess(c.cruce(c.posar(tx=tx, deltas=forma)), 0.003)
+        # curvada hacia abajo, por la que se acerca (y a esa la arrastra la mandíbula)
+        t = self.triste
+        self.assertLess(t.cruce(t.reposo), 1e-6)
+        self.assertGreater(t.cruce(t.posar(tx=1.0)), 0.01)
+        self.assertLess(t.cruce(t.posar(tx=1.0, deltas=self.triste_L)), 0.003)
+
+    def test_lo_que_baja_es_del_labio_de_abajo(self):
+        # en reposo el borde de arriba toca al de abajo: lo que baja el de abajo no le llega, aunque a los dos los
+        # arrastre la comisura
+        t, forma = self.triste, self.triste_L
+        b_sup, b_inf, _ = t.lados.mapa.boca
+        mas = max(-forma.get(v, (0.0, 0.0, 0.0))[1] for v in b_inf)
+        self.assertGreater(mas, 0.01 * t.D)
+        arrastrados = 0
+        for v in b_sup:
+            if abs(t.reposo[v][0]) < 0.85 * t.cx:
+                d = forma.get(v, (0.0, 0.0, 0.0))
+                self.assertLess(-d[1], 0.05 * mas)
+                arrastrados += d[0] > 0.01 * t.D
+        self.assertGreater(arrastrados, 2)
 
     def test_no_se_mete_en_los_dientes(self):
         c = self.cara
