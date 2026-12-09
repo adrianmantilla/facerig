@@ -140,6 +140,78 @@ class FormasDelCierre(unittest.TestCase):
             formas.buscar(base + "_L")  # existen
 
 
+def _hacia_el_ojo(m, pos, d, lado="L"):
+    """Lo que acercan al centro del ojo los movimientos ``d`` ({i: delta}) de cada vértice: {i: lo que se acerca}."""
+    c = pos[lado + "_ojo"]
+    salida = {}
+    for i, x in d.items():
+        p = m.puntos[i]
+        antes = math.dist(p, c)
+        salida[i] = antes - math.dist((p[0] + x[0], p[1] + x[1], p[2] + x[2]), c)
+    return salida
+
+
+class GloboDelOjo(unittest.TestCase):
+    """Las formas que cierran el ojo no meten la piel de junto al ojo hacia su centro (``formas._apartar_del_ojo``)."""
+
+    def _sin_globo(self, nombre, m, pos, med, mapa):
+        original = formas._apartar_del_ojo
+        formas._apartar_del_ojo = lambda *a, **k: None
+        try:
+            return _generar(nombre, m, pos, med, mapa)
+        finally:
+            formas._apartar_del_ojo = original
+
+    def test_no_acercan_la_piel_al_ojo(self):
+        m, pos, med, mapa = _cara(0.5)
+        r = pesos.radio_parpado(pos, "L")
+        c = pos["L_ojo"]
+        junto = [i for i, p in enumerate(m.puntos) if math.dist(p, c) < formas.GLOBO[0] * r]
+        movidos = 0
+        for nombre in ("entrecerrar_L", "ojo_apretar_L"):
+            sin = _hacia_el_ojo(m, pos, self._sin_globo(nombre, m, pos, med, mapa))
+            con = _hacia_el_ojo(m, pos, _generar(nombre, m, pos, med, mapa))
+            movidos += sum(1 for i in junto if sin.get(i, 0.0) > 1e-4)
+            for i in junto:  # a lo más, lo que acerca el giro (de segundo orden: nada)
+                self.assertLessEqual(con.get(i, 0.0), 1e-9, (nombre, i))
+        self.assertGreater(movidos, 0)  # sin el globo, alguna sí acercaba la piel
+
+    def test_sumadas_tampoco(self):
+        m, pos, med, mapa = _cara(0.5)
+        r = pesos.radio_parpado(pos, "L")
+        c = pos["L_ojo"]
+        suma = {}
+        for nombre in ("entrecerrar_L", "ojo_apretar_L"):
+            for i, d in _generar(nombre, m, pos, med, mapa).items():
+                t = suma.setdefault(i, [0.0, 0.0, 0.0])
+                for k in range(3):
+                    t[k] += d[k]
+        hacia = _hacia_el_ojo(m, pos, suma)
+        for i, h in hacia.items():
+            if math.dist(m.puntos[i], c) < formas.GLOBO[0] * r:
+                self.assertLessEqual(h, 1e-9, i)
+
+    def test_lejos_del_ojo_igual(self):
+        m, pos, med, mapa = _cara(0.5)
+        r = pesos.radio_parpado(pos, "L")
+        c = pos["L_ojo"]
+        for nombre in ("ojo_apretar_L", "entrecerrar_L"):
+            sin = self._sin_globo(nombre, m, pos, med, mapa)
+            con = _generar(nombre, m, pos, med, mapa)
+            for i, d in sin.items():
+                if math.dist(m.puntos[i], c) >= formas.GLOBO[1] * r:
+                    self.assertEqual(tuple(con[i]), tuple(d), (nombre, i))
+
+    def test_las_de_la_boca_no(self):
+        self.assertFalse(formas._con_globo(formas.buscar("sonrisa_L")[0]))
+        self.assertFalse(formas._con_globo(formas.buscar("fruncir_O")[0]))
+        self.assertTrue(formas._con_globo(formas.buscar("ojo_apretar_R")[0]))
+        self.assertTrue(formas._con_globo(formas.buscar("entrecerrar_L")[0]))
+        # ni las de la ceja ni la mejilla: solas no meten nada y la mejilla se juntaría debajo del ojo
+        self.assertFalse(formas._con_globo(formas.buscar("ceja_juntar_L")[0]))
+        self.assertFalse(formas._con_globo(formas.buscar("mejilla_arriba_L")[0]))
+
+
 def _perfil(f, us=None):
     us = us or [k / 20.0 for k in range(1, 20)]
     return [(u, f(u)) for u in us]

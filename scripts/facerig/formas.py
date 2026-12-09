@@ -577,6 +577,43 @@ def _ceja_sin_parpado(comp, lado, puntos, normales, pos, med, salida, zonas=None
         t[2] += d[2] * m
 
 
+# El globo del ojo: las formas que cierran el ojo no llevan hacia su centro la piel que está pegada a él. La del
+# borde de los párpados se metía en el globo (O4 con el ojo apretado: la esquina de fuera, que ojo_apretar lleva
+# hacia la nariz, 1,7 % del radio del ojo; O2 en la risa, ojo_apretar y entrecerrar juntos, 2,4 %, y cada una
+# sola nada). Esa parte se quita, del todo hasta GLOBO[0] veces r del centro del ojo (r: la distancia de las guías
+# de los párpados al centro, ``pesos.radio_parpado``; el globo llega a 0,86-0,94 r) y nada desde GLOBO[1]: lo que
+# queda va por encima del globo y, sumadas, tampoco se mete (lo que cada una acerca al centro es lo que se mete, y
+# ninguna lo acerca). Más lejos no: la mejilla que sube con la risa se juntaba debajo del ojo (O4, hasta 1,4 r:
+# 9 → 21 aristas encogidas en la mejilla con la alegría); y las cejas y la mejilla solas no meten nada.
+GLOBO = (1.0, 1.2)
+FORMAS_GLOBO = ("entrecerrar", "ojo_apretar")
+
+
+def _con_globo(forma):
+    return forma.lateral and forma.base in FORMAS_GLOBO
+
+
+def _apartar_del_ojo(salida, puntos, pos, lado):
+    """Quita de ``salida`` (``{i: [dx, dy, dz]}``) lo que acerca cada vértice al centro del ojo de ``lado``, junto
+    al ojo (``GLOBO``)."""
+    try:
+        c, r = pos[lado + "_ojo"], pesos.radio_parpado(pos, lado)
+    except KeyError:
+        return
+    hasta = GLOBO[1] * r
+    for i, d in salida.items():
+        p = puntos[i]
+        v = (p[0] - c[0], p[1] - c[1], p[2] - c[2])
+        rho = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+        if rho >= hasta or rho < 1e-9:
+            continue
+        hacia = d[0] * v[0] + d[1] * v[1] + d[2] * v[2]  # negativo: hacia el centro (por rho)
+        if hacia >= 0.0:
+            continue
+        k = (1.0 - _suave(GLOBO[0] * r, hasta, rho)) * hacia / (rho * rho)
+        salida[i] = [d[0] - k * v[0], d[1] - k * v[1], d[2] - k * v[2]]
+
+
 def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None, parejas=None):
     """Suma a ``salida`` lo que mueve la componente. ``parejas``: ver :func:`_parejas`; las componentes de los dos
     labios a la vez (sin máscara) igualan junto al borde cada punto con su pareja del otro labio."""
@@ -916,6 +953,8 @@ def generar(nombre, puntos, pos, normales=None, med=None, dientes=None, zonas=No
             else:  # componente lateral de una forma de centro: a los dos lados
                 for l in nombres.LADOS:
                     _componente(comp, l, puntos, normales, pos, med, salida, zonas, parejas)
+    if _con_globo(forma):
+        _apartar_del_ojo(salida, puntos, pos, lado)
     if dientes is not None and forma.zona == "boca" and forma.modulo != "mandibula":
         # cerrar_labios está puesta en reposo: su empuje es la cara en reposo, y se queda con la holgura de
         # alrededor tal cual (con el suelo de los dientes de detrás cambia el reposo, y con él todas las poses)
