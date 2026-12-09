@@ -2072,14 +2072,42 @@ def _conectar_pegajosos(bs, ctrl="C_boca_CTRL"):
     fuerza = _nodo("multDoubleLinear", "pegar_fuerza_mdl")
     cmds.connectAttr(ratio + ".output", fuerza + ".input1")
     cmds.connectAttr(ctrl + ".pegajosos", fuerza + ".input2")
+    centro = None
     for banda in range(1, formas.N_PEGAR + 1):
         p = "pegar{}_".format(banda)
         pegado = _ventana_despegue(ctrl, apertura, p, franja_despegue(banda), DESPEGUE_MINIMO)
+        if banda == 1:  # la del centro (k = 1)
+            centro = pegado
         peso = _nodo("multDoubleLinear", p + "peso_mdl")
         cmds.connectAttr(fuerza + ".output", peso + ".input1")
         cmds.connectAttr(pegado, peso + ".input2")
         cmds.connectAttr(peso + ".output", formas_maya.peso(formas.nombre_pegar(banda), bs))
     _cerrar_labios_pegado(ctrl, apertura)
+    _sonrisa_abierta_pegada(bs, ctrl, centro)
+
+
+def _sonrisa_abierta_pegada(bs, ctrl, centro):
+    """Con los labios pegajosos, el correctivo de la sonrisa con la boca abierta (``sonrisa_abierta_corr`` de cada
+    lado) solo hace lo que deja suelto el centro: peso · (1 - pegajosos · lo que sigue pegada la franja del centro,
+    ``centro``). El correctivo baja el centro del labio de abajo (lo que la sonrisa lo sube con los labios juntos) y
+    las franjas solo cierran lo que abre la mandíbula, así que con la sonrisa, los labios pegajosos y la boca apenas
+    abierta el centro se abría donde los labios siguen pegados (con las dos sonrisas y la mandíbula a -0,2, 0,011 D en
+    CHICO_REALISTA; en v3, cerrado). Despegado el centro, el correctivo vuelve entero; sin labios pegajosos (0, lo de
+    siempre), no cambia nada."""
+    corregidas = [f for f in (nombres.forma("sonrisa_abierta_corr", lado) for lado in nombres.LADOS)
+                  if cmds.objExists("frn_{}_abierta_peso_mdl".format(f))]
+    if centro is None or not corregidas:
+        return
+    pegado = _nodo("multDoubleLinear", "sonrisa_pegada_mdl")
+    cmds.connectAttr(ctrl + ".pegajosos", pegado + ".input1")
+    cmds.connectAttr(centro, pegado + ".input2")
+    suelto = _nodo("reverse", "sonrisa_pegada_rev")
+    cmds.connectAttr(pegado + ".output", suelto + ".inputX")
+    for f in corregidas:
+        peso = _nodo("multDoubleLinear", f + "_pegada_mdl")
+        cmds.connectAttr("frn_{}_abierta_peso_mdl.output".format(f), peso + ".input1")
+        cmds.connectAttr(suelto + ".outputX", peso + ".input2")
+        cmds.connectAttr(peso + ".output", formas_maya.peso(f, bs), force=True)
 
 
 def _cerrar_labios_pegado(ctrl, apertura):
