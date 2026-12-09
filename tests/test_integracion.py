@@ -1,6 +1,6 @@
 """Lo que une las partes de FaceRig, sin Maya (o con lo de Maya hecho a mano): la boca del mapa a la altura de los
-dientes y una sola lista de caras de piel, la plantilla de las escenas de antes y las formas que FaceRig rehace solo
-(ni se exportan ni se importan)."""
+dientes y una sola lista de caras de piel, la plantilla de las escenas de antes, las formas que FaceRig rehace solo
+(ni se exportan ni se importan) y restablecer una forma con las guías y las normales de construir."""
 
 import json
 import os
@@ -175,6 +175,50 @@ class FormasAutomaticas(unittest.TestCase):
             cargadas = formas_maya.importar(ruta, 10)
         self.assertEqual(sorted(cargadas), sorted(suyas))
         self.assertEqual(sorted(escritas), sorted(suyas))
+
+
+class RestablecerForma(unittest.TestCase):
+    """Restablecer una forma la hace como al construir: con las guías guardadas al construir (las de la escena se
+    mueven con la piel) y las normales de la cara en reposo."""
+
+    def test_con_las_guias_y_las_normales_de_construir(self):
+        pts = sintetica.puntos()
+        guias = {k: tuple(v) for k, v in sintetica.guias().items()}
+        movidas = dict(guias, C_labio_inf=(0.0, guias["C_labio_inf"][1] - 1.0, guias["C_labio_inf"][2]))
+        normales = sintetica.normales(pts)
+        datos = {"guias": {k: list(v) for k, v in guias.items()}, "modulos": ["mandibula", "boca"],
+                 "boca": "entreabierta", "hueco": 0.25, "mallas": {}}
+        generadas, escritas = [], []
+
+        def generar(nombre, puntos, pos, normales_, med, dientes, zonas_):
+            generadas.append((nombre, pos, normales_, med))
+            return [0], [(0.0, 0.1, 0.0)]
+
+        carpeta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        c = api.Controlador(Ajustes(carpeta))
+        with mock.patch.object(api.Controlador, "datos", lambda self: datos), \
+                mock.patch.object(api.Controlador, "_cabeza", lambda self: "cabeza"), \
+                mock.patch.object(api.Controlador, "_marcar", lambda self, n, e: escritas.append((n, e))), \
+                mock.patch.object(api.guias_maya, "leer", lambda *a, **k: dict(movidas)), \
+                mock.patch.object(api.malla_maya, "puntos_base", lambda cabeza: pts), \
+                mock.patch.object(api.malla_maya, "normales_base", lambda cabeza: normales), \
+                mock.patch.object(api.rig_maya, "dientes_para_formas", lambda *a: None), \
+                mock.patch.object(api.rig_maya, "zonas_cabeza", lambda m, cab, p, pos, med: zonas.Lados(p, pos, med)), \
+                mock.patch.object(api.cmds, "objExists", lambda n: False, create=True), \
+                mock.patch.object(api.formas, "generar", generar), \
+                mock.patch.object(api.formas_maya, "escribir", lambda n, i, d, bs=None: escritas.append(n)):
+            c.restablecer_forma("sonrisa_L")
+        nombre, pos, normales_, med = generadas[0]
+        self.assertEqual(nombre, "sonrisa_L")
+        self.assertEqual(pos["C_labio_inf"], guias["C_labio_inf"])  # no la que ha arrastrado la piel
+        self.assertIs(normales_, normales)
+        self.assertEqual(med["hueco"], 0.25)
+        self.assertEqual(escritas, ["sonrisa_L", ("sonrisa_L", "partida")])
+        # sin guías guardadas (escenas de antes), las de la escena
+        datos["guias"] = {}
+        with mock.patch.object(api.guias_maya, "leer", lambda *a, **k: dict(movidas)):
+            self.assertEqual(c._guias_del_rig(datos, False)["C_labio_inf"], movidas["C_labio_inf"])
 
 
 if __name__ == "__main__":

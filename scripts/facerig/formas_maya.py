@@ -5,7 +5,7 @@ import re
 
 from maya import cmds
 
-from facerig import espejo, malla_maya, nombres
+from facerig import espejo, malla_maya, nombres, plantillas
 from facerig.errores import ErrorFaceRig
 
 ITEM = 6000  # peso 1.0 de un target
@@ -204,3 +204,24 @@ def importar(ruta, n_vertices, bs=nombres.BLENDSHAPE):
             escribir(n, f["i"], [tuple(d) for d in f["d"]], bs)
             cargadas.append(n)
     return cargadas
+
+
+# --- las guías y las medidas del rig ---------------------------------------------------------------
+
+def guias_del_rig(datos, claves=None):
+    """Las guías con las que se hizo el rig (``datos["guias"]``, guardadas al construir) como ``{clave: (x, y,
+    z)}``, o None si falta alguna de ``claves`` (por defecto las de la plantilla, sin lengua ni orejas). Con el rig
+    hecho son las que valen: las de la escena van pegadas a la piel deformada y se mueven con ella."""
+    guardadas = datos.get("guias") or {}
+    claves = list(claves) if claves is not None else plantillas.todas(False, False)
+    if any(k not in guardadas for k in claves):
+        return None
+    return {k: tuple(v) for k, v in guardadas.items()}
+
+
+def medidas_del_rig(datos, pos):
+    """``plantillas.medidas`` de ``pos`` como al construir: con el hueco entre los labios si la boca está
+    entreabierta (``cerrar_labios`` y los labios pegajosos lo usan)."""
+    med = plantillas.medidas(pos)
+    med["hueco"] = datos.get("hueco", 0.0) if datos.get("boca") == "entreabierta" else 0.0
+    return med

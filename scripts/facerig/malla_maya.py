@@ -94,6 +94,13 @@ def normales(nombre):
     return [(n.x, n.y, n.z) for n in fn.getVertexNormals(False, om.MSpace.kWorld)]
 
 
+def normales_base(nombre):
+    """Normales de la malla en reposo (la de ``forma_original``), en el mundo: las mismas que daba ``normales``
+    al construir, antes de las formas y el skin, aunque el rig esté en una pose."""
+    fn = om.MFnMesh(dag(forma_original(nombre)))
+    return [(n.x, n.y, n.z) for n in fn.getVertexNormals(False, om.MSpace.kWorld)]
+
+
 def caja(nombre):
     """Caja en el mundo de la malla que se ve: sin otras formas que cuelguen del mismo nodo (una forma
     intermedia que queda al congelar o al unir mallas puede ser mucho mayor que la pieza)."""

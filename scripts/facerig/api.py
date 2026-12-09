@@ -569,20 +569,30 @@ class Controlador(object):
         formas_maya.simetrizar(nombre, self._cabeza(), desde)
         self._marcar(nombre, "esculpida")
 
+    def _guias_del_rig(self, datos, con_lengua, con_orejas=False):
+        """Las guías con las que se hizo el rig (``formas_maya.guias_del_rig``): las de la escena se mueven con la
+        piel deformada. En escenas sin ellas guardadas, las de la escena."""
+        claves = plantillas.todas(con_lengua, con_orejas)
+        guias = formas_maya.guias_del_rig(datos, claves)
+        if guias is None:
+            return guias_maya.leer(con_lengua, con_orejas)
+        return {k: guias[k] for k in claves}
+
     def restablecer_forma(self, nombre):
-        """Vuelve a la forma de partida que genera el plugin."""
+        """Vuelve a la forma de partida que genera el plugin: la de construir (con las guías, las normales de la cara
+        en reposo y los dientes de entonces) y los pesos que tenga ahora el skin (pueden estar pintados)."""
         datos = self.datos()
         cabeza = self._cabeza()
-        pos = guias_maya.leer("lengua" in datos["modulos"])
-        med = plantillas.medidas(pos)
-        med["hueco"] = datos.get("hueco", 0.0) if datos.get("boca") == "entreabierta" else 0.0
+        pos = self._guias_del_rig(datos, "lengua" in datos["modulos"])
+        med = formas_maya.medidas_del_rig(datos, pos)
         puntos = malla_maya.puntos_base(cabeza)
         dientes = rig_maya.dientes_para_formas(datos["mallas"], cabeza, med["D"])
         lados = rig_maya.zonas_cabeza(datos["mallas"], cabeza, puntos, pos, med)
         mandibula = None
         if cmds.objExists(nombres.SKIN):  # con los pesos que tenga ahora (pueden estar pintados), retoques incluidos
             mandibula = rig_maya.leer_pesos(nombres.SKIN, cabeza)
-        indices, deltas = formas.generar(nombre, puntos, pos, None, med, dientes, formas.Zonas(lados, mandibula))
+        indices, deltas = formas.generar(nombre, puntos, pos, malla_maya.normales_base(cabeza), med, dientes,
+                                         formas.Zonas(lados, mandibula))
         formas_maya.escribir(nombre, indices, deltas)
         self._marcar(nombre, "partida")
 
@@ -623,17 +633,18 @@ class Controlador(object):
                              influenceAssociation=["label", "closestJoint"], normalize=True)
 
     def restablecer_pesos(self):
-        """Vuelve a los pesos iniciales por regiones."""
+        """Vuelve a los pesos iniciales por regiones (los que calcula construir, con las guías de entonces, sin lo que
+        luego corrige en los labios «Comprobar y corregir»)."""
         if not cmds.objExists(nombres.SKIN):
             raise ErrorFaceRig("error_sin_rig")
         datos = self.datos()
         cabeza = self._cabeza()
         infl = set(self.influencias())
         con_orejas = pesos.oreja("L", 1) in infl
-        pos = guias_maya.leer("lengua" in datos["modulos"], con_orejas)
+        pos = self._guias_del_rig(datos, "lengua" in datos["modulos"], con_orejas)
         retoque = [r for r in controles.puntos_retoque(pos) if controles.joint_retoque(r[0], r[1]) in infl]
         puntos = malla_maya.puntos_base(cabeza)
-        lados = rig_maya.zonas_cabeza(datos["mallas"], cabeza, puntos, pos, plantillas.medidas(pos))
+        lados = rig_maya.zonas_cabeza(datos["mallas"], cabeza, puntos, pos, formas_maya.medidas_del_rig(datos, pos))
         tabla = pesos.calcular(puntos, pos,
                                con_parpados=pesos.parpado("L", "sup") in infl, con_mandibula=pesos.MANDIBULA in infl,
                                con_orejas=con_orejas, retoque=retoque, lados=lados)
