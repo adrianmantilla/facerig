@@ -1,6 +1,7 @@
 """Lo que une las partes de FaceRig, sin Maya (o con lo de Maya hecho a mano): la boca del mapa a la altura de los
 dientes y una sola lista de caras de piel, la plantilla de las escenas de antes, las formas que FaceRig rehace solo
-(ni se exportan ni se importan) y restablecer una forma con las guías y las normales de construir."""
+(ni se exportan ni se importan), las que salen de los pesos (se rehacen como al construir) y restablecer una forma
+con las guías y las normales de construir."""
 
 import json
 import os
@@ -11,7 +12,7 @@ from unittest import mock
 
 import cara_malla
 import sintetica
-from facerig import api, escena, formas, formas_maya, plantillas, reparar, rig_maya, zonas
+from facerig import api, escena, formas, formas_maya, pesos, plantillas, reparar, rig_maya, zonas
 from facerig.ajustes import Ajustes
 
 OJOS = cara_malla.ojos()
@@ -175,6 +176,82 @@ class FormasAutomaticas(unittest.TestCase):
             cargadas = formas_maya.importar(ruta, 10)
         self.assertEqual(sorted(cargadas), sorted(suyas))
         self.assertEqual(sorted(escritas), sorted(suyas))
+
+
+class FormasDeLosPesos(unittest.TestCase):
+    """Las formas que salen de los pesos (labios pegajosos, correctivos de la mandíbula) se rehacen como al
+    construir cuando los pesos cambian."""
+
+    def setUp(self):
+        self.pts = sintetica.puntos()
+        self.pos = sintetica.guias()
+        self.datos = {"guias": {k: list(v) for k, v in self.pos.items()}, "boca": "entreabierta", "hueco": 0.2,
+                      "formas": {"boca_abierta_corr": "esculpida"}}
+        self.med = formas_maya.medidas_del_rig(self.datos, self.pos)
+        self.lados = zonas.Lados(self.pts, self.pos, self.med)
+        self.tabla = pesos.calcular(self.pts, self.pos, lados=self.lados)
+
+    def test_cuales(self):
+        presentes = formas.lista(cerrar_labios=True) + [formas.nombre_pegar(b) for b in (1, 2, 3, 4)] + \
+            ["rendija_sup_L", "tamano_ojo_R"]
+        self.assertEqual(sorted(formas_maya.de_los_pesos(presentes)),
+                         sorted(["boca_abierta_corr", "boca_cerrada_corr", "pegar_labios_1", "pegar_labios_2",
+                                 "pegar_labios_3", "pegar_labios_4"]))
+        # lo esculpido, importado o en espejo se respeta
+        estados = {"boca_cerrada_corr": "esculpida", "boca_abierta_corr": "importada"}
+        self.assertEqual(sorted(formas_maya.de_los_pesos(presentes, estados)),
+                         ["pegar_labios_{}".format(b) for b in (1, 2, 3, 4)])
+        for n in formas_maya.de_los_pesos(formas.lista(cerrar_labios=True)):
+            # correctivos de la mandíbula: ``formas.generar`` no les aparta los dientes, así que no hacen falta
+            self.assertEqual(formas.buscar(n)[0].modulo, "mandibula", n)
+
+    def test_los_pesos_cambian_lo_que_sale_de_ellos(self):
+        # el labio de abajo pasa entero a la mandíbula (como ``autocomprobar.corregir_pesos``)
+        y_boca, D = self.med["y_boca"], self.med["D"]
+        labio = [i for i, p in enumerate(self.pts)
+                 if 0.0 < y_boca - p[1] < 0.15 * D and abs(p[0]) < self.med["ancho_boca"] and p[2] > 0.0]
+        self.assertTrue(any(0.0 < self.tabla[pesos.MANDIBULA][i] < 1.0 for i in labio))  # seguía a medias
+        otra = {k: list(v) for k, v in self.tabla.items()}
+        for i in labio:
+            for k in otra:
+                otra[k][i] = 1.0 if k == pesos.MANDIBULA else 0.0
+        cambian = [n for n in ["boca_cerrada_corr"] + [formas.nombre_pegar(b) for b in range(1, formas.N_PEGAR + 1)]
+                   if not formas_maya._iguales(self._hacer(n, self.tabla), self._hacer(n, otra))]
+        self.assertIn("boca_cerrada_corr", cambian)
+        self.assertTrue([n for n in cambian if n.startswith("pegar_labios_")])  # las franjas de lo que ha cambiado
+
+    def _hacer(self, n, tabla):
+        en_zonas = formas.Zonas(self.lados, tabla)
+        if n.startswith("pegar_labios_"):
+            return formas.pegar_labios(self.pts, self.pos, self.med, int(n[-1]), zonas=en_zonas)
+        return formas.generar(n, self.pts, self.pos, sintetica.normales(self.pts), self.med, None, en_zonas)
+
+    def test_rehacer_como_al_construir(self):
+        presentes = {n: i for i, n in enumerate(["sonrisa_L", "boca_cerrada_corr", "boca_abierta_corr",
+                                                 "pegar_labios_1", "pegar_labios_2"])}
+        guardadas = {n: ([], []) for n in presentes}
+        guardadas["pegar_labios_2"] = self._hacer("pegar_labios_2", self.tabla)  # esta no ha cambiado
+        escritas = {}
+
+        def escribir(n, i, d, bs=None):
+            escritas[n] = (list(i), list(d))
+
+        with mock.patch.object(formas_maya, "existe", lambda bs=None: True), \
+                mock.patch.object(formas_maya, "alias", lambda bs=None: dict(presentes)), \
+                mock.patch.object(formas_maya, "leer", lambda n, bs=None: guardadas[n]), \
+                mock.patch.object(formas_maya, "escribir", escribir), \
+                mock.patch.object(formas_maya.malla_maya, "puntos_base", lambda cabeza: self.pts), \
+                mock.patch.object(formas_maya.malla_maya, "normales_base", lambda cabeza: sintetica.normales(self.pts)):
+            hechas = formas_maya.rehacer_de_pesos("cabeza", None, self.tabla, self.datos)
+            # sin las guías del rig no se rehace nada (con otras saldrían otras formas)
+            self.assertEqual(formas_maya.rehacer_de_pesos("cabeza", None, self.tabla, {"formas": {}}), [])
+        self.assertEqual(sorted(hechas), ["boca_cerrada_corr", "pegar_labios_1"])  # la esculpida no se toca
+        self.assertEqual(sorted(escritas), sorted(hechas))
+        for n in hechas:
+            i, d = self._hacer(n, self.tabla)
+            self.assertEqual(escritas[n][0], list(i))
+            self.assertEqual(escritas[n][1], list(d))
+        self.assertGreater(self.med["hueco"], 0.0)  # con el hueco de la boca, como al construir
 
 
 class RestablecerForma(unittest.TestCase):

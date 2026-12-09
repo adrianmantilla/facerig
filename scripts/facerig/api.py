@@ -631,10 +631,14 @@ class Controlador(object):
         cmds.copySkinWeights(sourceSkin=nombres.SKIN, destinationSkin=nombres.SKIN, mirrorMode="YZ",
                              mirrorInverse=(desde == "R"), surfaceAssociation="closestPoint",
                              influenceAssociation=["label", "closestJoint"], normalize=True)
+        cabeza = self._cabeza()
+        formas_maya.rehacer_de_pesos(cabeza, rig_maya.mapa_cabeza(self.datos()["mallas"], cabeza),
+                                     rig_maya.leer_pesos(nombres.SKIN, cabeza))
 
     def restablecer_pesos(self):
         """Vuelve a los pesos iniciales por regiones (los que calcula construir, con las guías de entonces, sin lo que
-        luego corrige en los labios «Comprobar y corregir»)."""
+        luego corrige en los labios «Comprobar y corregir») y rehace lo que sale de ellos
+        (``formas_maya.rehacer_de_pesos``: labios pegajosos y correctivos de la mandíbula)."""
         if not cmds.objExists(nombres.SKIN):
             raise ErrorFaceRig("error_sin_rig")
         datos = self.datos()
@@ -649,6 +653,7 @@ class Controlador(object):
                                con_parpados=pesos.parpado("L", "sup") in infl, con_mandibula=pesos.MANDIBULA in infl,
                                con_orejas=con_orejas, retoque=retoque, lados=lados)
         rig_maya.poner_pesos(nombres.SKIN, cabeza, tabla)
+        formas_maya.rehacer_de_pesos(cabeza, lados.mapa, tabla, datos)
 
     def tamano_controles(self, valor):
         """Cambia el tamaño de las curvas de los controles (no mueve nada)."""

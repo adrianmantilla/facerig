@@ -483,8 +483,9 @@ def cambiar_recorrido_parpado(lado, nuevo):
 
 def autocomprobar(cabeza, mapa, pos, med, corregir=True, vueltas=3):
     """Pone la cara en las poses de prueba (``autocomprobar.POSES``), mide y, con ``corregir``, corrige lo
-    que puede y vuelve a medir; al final, también con ``corregir``, vuelve a hacer las formas de la rendija de
-    los ojos cerrados (``_rellenar_rendijas``). Devuelve ``(medidas, corregido)`` (ver ``autocomprobar``)."""
+    que puede y vuelve a medir; al final, también con ``corregir``, rehace lo que sale de los pesos con los de
+    ahora (``formas_maya.rehacer_de_pesos``) y las formas de la rendija de los ojos cerrados
+    (``_rellenar_rendijas``). Devuelve ``(medidas, corregido)`` (ver ``autocomprobar``)."""
     corregido = {"a_cabeza": [], "a_mandibula": [], "parpados": {}}
     medidas = None
     _ajustar_cierres(mapa, pos)
@@ -525,6 +526,13 @@ def autocomprobar(cabeza, mapa, pos, med, corregir=True, vueltas=3):
             corregido["parpados"][lado] = corregido["parpados"].get(lado, 0.0) + max(faltas, key=abs)
         if not (a_cabeza or a_mandibula or c["parpados"] or c["reparto"]):
             break  # no se ha podido cambiar nada: volver a medir daría lo mismo
+    if corregir and cmds.objExists(nombres.SKIN):
+        # lo que sale de los pesos (labios pegajosos, correctivos de la mandíbula) se rehace con los de ahora, que
+        # han podido cambiar al corregir los labios (o al pintarlos); si cambia algo, se vuelve a medir
+        if formas_maya.rehacer_de_pesos(cabeza, mapa, leer_pesos(nombres.SKIN, cabeza)):
+            reposo = _puntos_mundo(cabeza)
+            poses = {nombre: posar_y_leer(cabeza, valores) for nombre, valores in autocomprobar_.POSES}
+            medidas = autocomprobar_.medir(reposo, poses, mapa, pos, med)
     if rendijas and mapa is not None:
         # cada forma con el ojo cerrado a la altura de siempre y solo con su párpado (si están esas poses)
         cerrados = poses["parpadeo"]
