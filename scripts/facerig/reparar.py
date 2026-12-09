@@ -745,6 +745,10 @@ def simetrizar(m, lado=1.0, tol=None):
 
 
 def _triangular_ngons(m):
+    """Pasa a triángulos (en abanico) los polígonos de más de cuatro lados: se quitan y sus triángulos van al final.
+    Sin renumerar entre medias (``Malla.quitar_caras`` compacta): si un vértice o una UV solo los usaba el polígono
+    (en un borde, o un punto del corte), los triángulos se quedarían con los números de antes: vértices equivocados y,
+    los últimos, fuera de la malla (con CABEZA_3D_DEMO girada -4° en Y, Maya se caía al escribirla)."""
     nuevas = []
     for fi, c in enumerate(m.caras):
         if len(c) <= 4:
@@ -754,9 +758,15 @@ def _triangular_ngons(m):
             nuevas.append(([c[0], c[k], c[k + 1]], [cu[0], cu[k], cu[k + 1]] if cu else None,
                            m.materiales[fi], m.etiquetas[fi]))
     if nuevas:
-        m.quitar_caras([i for i, c in enumerate(m.caras) if len(c) > 4])
+        quedan = [i for i, c in enumerate(m.caras) if len(c) <= 4]
+        m.caras = [m.caras[i] for i in quedan]
+        if m.con_uv:
+            m.caras_uv = [m.caras_uv[i] for i in quedan]
+        m.materiales = [m.materiales[i] for i in quedan]
+        m.etiquetas = [m.etiquetas[i] for i in quedan]
         for c, cu, mat, et in nuevas:
             m.anadir_cara(c, cu, mat, et)
+        m.compactar()
 
 
 def simetria(m, tol=None):

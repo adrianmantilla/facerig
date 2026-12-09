@@ -497,6 +497,42 @@ def _resultado(clave, estado, arreglo=None, **valores):
     return comprobaciones.Resultado(clave, estado, valores, arreglo)
 
 
+class Simetrizar(unittest.TestCase):
+    """``reparar.simetrizar`` no deja caras con vértices fuera de la malla (con CABEZA_3D_DEMO girada -4° en Y, o
+    CHICO_REALISTA 20° en Z, Maya se caía al escribirla)."""
+
+    @staticmethod
+    def _validar(m):
+        n, nu = len(m.puntos), len(m.uvs)
+        for c in m.caras:
+            for v in c:
+                assert 0 <= v < n, (v, n)
+        for c in m.caras_uv or []:
+            for u in c or []:
+                assert 0 <= u < nu, (u, nu)
+
+    def test_ngono_con_un_vertice_suyo(self):
+        # un pentágono en el borde: su vértice de arriba (el 6) no lo usa ninguna otra cara
+        puntos = [(0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 1, 0), (1, 1, 0), (2, 1, 0), (1.5, 1.8, 0), (3, 0, 0),
+                  (3, 1, 0)]
+        caras = [[0, 1, 4, 3], [1, 2, 5, 6, 4], [2, 7, 8, 5]]
+        uvs = [(p[0] / 3.0, p[1] / 2.0) for p in puntos]
+        m = reparar.Malla(puntos, caras, uvs, [list(c) for c in caras])
+        posiciones = {puntos[v] for v in caras[1]}
+        reparar._triangular_ngons(m)
+        self._validar(m)
+        self.assertEqual(len(m.caras), 2 + 3)
+        triangulos = [c for c in m.caras if len(c) == 3]
+        self.assertEqual({m.puntos[v] for c in triangulos for v in c}, posiciones)
+        for c, cu in zip(m.caras, m.caras_uv):  # cada vértice con su UV de antes
+            self.assertEqual([(m.puntos[v][0] / 3.0, m.puntos[v][1] / 2.0) for v in c], [m.uvs[u] for u in cu])
+
+    def test_cabeza_girada(self):
+        cabeza = girar(cabeza_simetrica(), 2, 20.0)
+        m = reparar.Malla(cabeza, caras(), [(0.0, 0.0)] * len(cabeza), caras())
+        self._validar(reparar.simetrizar(m, 1.0))
+
+
 class Guias(unittest.TestCase):
     """Los bordes de la boca, los párpados y el cuello, respecto al eje de la propia cabeza (P12)."""
 
