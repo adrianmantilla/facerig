@@ -145,11 +145,18 @@ VUELTAS_SUAVE, PASO_SUAVE = 6, 0.5
 def suavizar(valores, grafo, fijos=(), vueltas=VUELTAS_SUAVE, paso=PASO_SUAVE):
     """Laplaciano uniforme por las aristas de ``grafo`` (``{v: [(vecino, largo), ...]}``, la piel): en cada
     vuelta, cada vértice que no esté en ``fijos`` se acerca ``paso`` a la media de sus vecinos. Quita los saltos
-    de un vértice a otro y deja las transiciones anchas casi como estaban. Devuelve una lista nueva."""
+    de un vértice a otro y deja las transiciones anchas casi como estaban. ``fijos`` puede ser también
+    ``{vértice: firmeza}``: con firmeza 1 no cambia; con menos, se acerca esa parte menos (0: como los demás).
+    Devuelve una lista nueva."""
     w = list(valores)
-    libres = [(v, [u for u, _ in vecinos]) for v, vecinos in grafo.items() if v not in fijos and vecinos]
+    firmeza = fijos if isinstance(fijos, dict) else dict.fromkeys(fijos, 1.0)
+    libres = []
+    for v, vecinos in grafo.items():
+        f = min(max(firmeza.get(v, 0.0), 0.0), 1.0)
+        if f < 1.0 and vecinos:
+            libres.append((v, [u for u, _ in vecinos], paso * (1.0 - f)))
     for _ in range(vueltas):
-        nuevos = [(v, (1.0 - paso) * w[v] + paso * sum(w[u] for u in vec) / len(vec)) for v, vec in libres]
+        nuevos = [(v, (1.0 - p) * w[v] + p * sum(w[u] for u in vec) / len(vec)) for v, vec, p in libres]
         for v, x in nuevos:
             w[v] = x
     return w
@@ -161,34 +168,43 @@ def suavizar(valores, grafo, fijos=(), vueltas=VUELTAS_SUAVE, paso=PASO_SUAVE):
 TAPADO_X, TAPADO_Y, TAPADO_MARGEN = 1.2, 0.2, 0.2
 
 
-def fijos_mandibula(lados, D, hasta=0.9, alcance=0.2, hasta_abajo=0.6):
-    """Vértices en los que no se suaviza el peso de la mandíbula, para que el corte entre los labios siga
-    seco: el borde del labio de arriba y su piel a menos de ``alcance`` D del borde (por la piel), salvo junto a
-    las comisuras (más allá de ``hasta`` · media boca), y el borde del de abajo hasta ``hasta_abajo`` medias
-    bocas. Más allá, el borde de abajo se suaviza con la piel de debajo: hacia la comisura la altura empieza a
-    pesar en ``zonas.Lados.abajo`` y, en bocas pequeñas o con pocos vértices, un vértice del borde se quedaba con
-    mucho menos peso que sus vecinos (y la piel se daba la vuelta al mover la mandíbula de lado).
+# el borde del labio de abajo se suaviza poco a poco desde la primera hasta la segunda medida (en medias bocas)
+SUELTA_ABAJO = (0.6, 0.9)
+
+
+def fijos_mandibula(lados, D, hasta=0.9, alcance=0.2, suelta_abajo=SUELTA_ABAJO):
+    """Vértices en los que no se suaviza (o se suaviza menos) el peso de la mandíbula, como ``{vértice: firmeza}``
+    para ``suavizar``, para que el corte entre los labios siga seco: el borde del labio de arriba y su piel a menos
+    de ``alcance`` D del borde (por la piel), salvo junto a las comisuras (más allá de ``hasta`` · media boca), y
+    el borde del de abajo, del todo hasta ``suelta_abajo[0]`` medias bocas y cada vez menos hasta
+    ``suelta_abajo[1]``. Hacia la comisura el borde de abajo se suaviza con la piel de debajo: allí la altura
+    empieza a pesar en ``zonas.Lados.abajo`` y, en bocas pequeñas o con pocos vértices, un vértice del borde se
+    quedaba con mucho menos peso que sus vecinos (y la piel se daba la vuelta al mover la mandíbula de lado); poco
+    a poco, para que entre lo fijo y lo suavizado no quede un escalón.
 
     Tampoco se suaviza lo que queda muy por detrás de la piel junto a la boca (``zonas.Mapa.tapados``): si el saco
     de la boca es de la propia malla, su corte entre lo de arriba y lo de abajo se queda como está (suavizado, el
     paladar bajaría con la mandíbula y lo atravesarían los dientes)."""
     mapa = lados.mapa
     if mapa is None or not mapa.boca:
-        return set()
+        return {}
     cx = mapa.media_boca() or lados.cx
     arriba, abajo, _ = mapa.boca
-    fijos = {v for v in arriba if abs(mapa.puntos[v][0]) < hasta * cx}
-    fijos.update(v for v in abajo if abs(mapa.puntos[v][0]) < hasta_abajo * cx)
+    fijos = dict.fromkeys((v for v in arriba if abs(mapa.puntos[v][0]) < hasta * cx), 1.0)
+    for v in abajo:
+        f = 1.0 - suave(suelta_abajo[0] * cx, suelta_abajo[1] * cx, abs(mapa.puntos[v][0]))
+        if f > 0.0:
+            fijos[v] = f
     if TAPADO_MARGEN is not None and hasattr(mapa, "tapados"):
         ys = [mapa.puntos[v][1] for v in list(arriba) + list(abajo)]
         caja = (-TAPADO_X * cx, TAPADO_X * cx, min(ys) - TAPADO_Y * D, max(ys) + TAPADO_Y * D)
-        fijos.update(mapa.tapados(caja, TAPADO_MARGEN * D))
+        fijos.update(dict.fromkeys(mapa.tapados(caja, TAPADO_MARGEN * D), 1.0))
     for i in mapa.piel:
         if abs(mapa.puntos[i][0]) >= hasta * cx:
             continue
         s, d = mapa.lado_boca(i), mapa.borde_boca(i)
         if s is not None and s < 0.0 and d is not None and d < alcance * D:
-            fijos.add(i)
+            fijos[i] = 1.0
     return fijos
 
 

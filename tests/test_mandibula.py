@@ -96,6 +96,18 @@ class Suavizar(unittest.TestCase):
         self.assertEqual(w[1], 0.7)
         self.assertEqual(valores[40], 1.0)  # no cambia la lista que se le da
 
+    def test_firmeza(self):
+        """Con firmeza a medias, el vértice se acerca a la media de sus vecinos menos que uno libre."""
+        puntos, grafo = _rejilla(9)
+        valores = [0.0] * len(puntos)
+        valores[40] = 1.0
+        libre = pesos.suavizar(valores, grafo)[40]
+        medio = pesos.suavizar(valores, grafo, {40: 0.5})[40]
+        self.assertLess(libre, medio)
+        self.assertLess(medio, 1.0)
+        self.assertEqual(pesos.suavizar(valores, grafo, {40: 1.0})[40], 1.0)
+        self.assertEqual(pesos.suavizar(valores, grafo, {40: 0.0}), pesos.suavizar(valores, grafo))
+
     def test_constante(self):
         puntos, grafo = _rejilla(5)
         w = pesos.suavizar([0.3] * len(puntos), grafo)
@@ -110,9 +122,12 @@ class Mandibula(unittest.TestCase):
         fijos = pesos.fijos_mandibula(lados, D)
         arriba, abajo, esquinas = mapa.boca
         for v in arriba:
-            self.assertEqual(v in fijos, abs(m.puntos[v][0]) < 0.9 * cx)
-        for v in abajo:  # el borde de abajo se suaviza antes, hacia la comisura
-            self.assertEqual(v in fijos, abs(m.puntos[v][0]) < 0.6 * cx)
+            self.assertEqual(fijos.get(v, 0.0), 1.0 if abs(m.puntos[v][0]) < 0.9 * cx else 0.0)
+        for v in abajo:  # el borde de abajo, del todo hasta 0,6 medias bocas y cada vez menos hasta 0,9
+            x = abs(m.puntos[v][0])
+            self.assertAlmostEqual(fijos.get(v, 0.0), 1.0 - zonas.suave(0.6 * cx, 0.9 * cx, x))
+        tramo = sorted((v for v in abajo if m.puntos[v][0] > 0.0), key=lambda v: m.puntos[v][0])
+        self.assertTrue(any(0.0 < fijos.get(v, 0.0) < 1.0 for v in tramo))
         for v in esquinas:
             self.assertNotIn(v, fijos)
         for i in mapa.piel:
@@ -150,7 +165,7 @@ class Mandibula(unittest.TestCase):
     def test_sin_borde_de_la_boca(self):
         m, pos, med, _, _ = _cara()
         lados = zonas.Lados(m.puntos, pos, med)
-        self.assertEqual(pesos.fijos_mandibula(lados, med["D"]), set())
+        self.assertEqual(pesos.fijos_mandibula(lados, med["D"]), {})
 
     def test_suave_y_corte_seco_en_los_labios(self):
         m, pos, med, mapa, lados = _cara()
