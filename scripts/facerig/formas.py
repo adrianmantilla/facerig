@@ -1175,12 +1175,17 @@ def pupila(puntos, centro, cantidad, angulo=40.0):
 # con la de ``apertura_suelta`` (0,165 en las cabezas de hueco pequeño) se soltaba en 4 pasos de 24 y el labio de
 # arriba subía de golpe y se paraba en seco (tirón de 0,009 D al abrir la boca, en el grito, el terror, la sorpresa...)
 SUELTA_MINIMA = 0.4
+# ...pero con la ventana estirada no arranca despacio (``curva_suelta``): con la curva suave en toda la ventana, con
+# la mandíbula a 0,05 (la F) «Cerrar labios» seguía casi entero (0,96; antes 0,78) y el labio de abajo, que la F
+# sube, se metía por encima del de arriba en N3, O1, O2 y O4. Estirada el doble o más, la curva es (1 - t)²
+SUELTA_ESTIRADA = 2.0
+PUNTOS_SUELTA = 9  # puntos de la curva estirada en el remapValue (en spline)
 
 
 def apertura_suelta(pos, med):
     """Apertura de la mandíbula (en unidades del control, 0 a 1) a la que «Cerrar labios» ya no hace falta:
     cuando la mandíbula ha bajado el labio de abajo lo que medía el hueco entre los labios. None sin hueco. (El rig
-    la suelta a lo largo de ``max(apertura_suelta, SUELTA_MINIMA)``.)"""
+    la suelta a lo largo de ``max(apertura_suelta, SUELTA_MINIMA)``, con ``curva_suelta``.)"""
     hueco = med.get("hueco", 0.0)
     if hueco <= 0.0:
         return None
@@ -1201,6 +1206,26 @@ def apertura_suelta(pos, med):
         else:
             hi = mid
     return max(hi, 0.05)
+
+
+def curva_suelta(suelta):
+    """Cómo suelta el rig «Cerrar labios» al abrir la mandíbula: ``(ancho, puntos)``. ``ancho`` = max(suelta,
+    SUELTA_MINIMA), la apertura a la que ya está suelto del todo; ``puntos``, la curva de lo que queda puesto (de 1 a
+    0) a lo largo de t = apertura / ancho: ``[(t, queda, interpolación)]``, para los puntos del remapValue (2 = suave,
+    3 = spline). Sin estirar (``suelta`` de SUELTA_MINIMA o más), la suave de dos puntos de siempre. Estirada, una
+    mezcla de la suave con (1 - t)², del todo con SUELTA_ESTIRADA veces o más: arranca soltando (con la boca apenas
+    abierta queda lo que quedaba con la suave en [0, suelta], o algo menos) y acaba sin frenazo."""
+    suelta = float(suelta)
+    ancho = max(suelta, SUELTA_MINIMA)
+    mezcla = min(max((ancho / suelta - 1.0) / (SUELTA_ESTIRADA - 1.0), 0.0), 1.0) if suelta > 0.0 else 1.0
+    if mezcla <= 0.0:
+        return ancho, [(0.0, 1.0, 2), (1.0, 0.0, 2)]
+    puntos = []
+    for k in range(PUNTOS_SUELTA):
+        t = k / (PUNTOS_SUELTA - 1.0)
+        suave_ = 1.0 - t * t * (3.0 - 2.0 * t)
+        puntos.append((t, (1.0 - mezcla) * suave_ + mezcla * (1.0 - t) ** 2, 3))
+    return ancho, puntos
 
 
 def _suave(e0, e1, x):

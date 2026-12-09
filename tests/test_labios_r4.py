@@ -4,7 +4,9 @@
   y nunca de menos de ``rig_maya.DESPEGUE_MINIMO`` (antes, [0,6·k, k]·despegar: la franja caía casi entera en uno o
   dos pasos de 24 y el labio de arriba saltaba); «Cerrar labios» sigue al centro con su propia ventana, más ancha.
 * «Cerrar labios» se suelta al abrir la mandíbula a lo largo de ``formas.SUELTA_MINIMA`` como poco (con un hueco del
-  modelo pequeño se soltaba en 4 pasos y el labio de arriba daba un tirón).
+  modelo pequeño se soltaba en 4 pasos y el labio de arriba daba un tirón), con la curva de ``formas.curva_suelta``:
+  estirada, arranca soltando y acaba sin frenazo (con la suave en toda la ventana, en la F, con la mandíbula a 0,05,
+  seguía casi entero y el labio de abajo se metía por encima del de arriba).
 * De lado, los labios van juntos: el labio de arriba sigue a la mandíbula con el de abajo (``formas.ARRASTRE_LABIO``,
   en ``mandibula_lado_labios_corr``, que se suelta del todo al abrir la boca); antes el de abajo se deslizaba bajo el
   de arriba y, como la línea de la boca no es recta, se abría una rendija larga con los dientes detrás.
@@ -13,7 +15,7 @@
   caras se daban la vuelta al abrir la boca o al mover la mandíbula de lado.
 
 La red de nodos se comprueba sin Maya: ``GrafoFalso`` hace de ``cmds`` (crea, conecta y pone valores) y calcula lo
-que darían los nodos (multDL, clamp, plusMinusAverage, reverse y remapValue con la curva suave de dos puntos)."""
+que darían los nodos (multDL, clamp, plusMinusAverage, reverse y remapValue con su curva: en línea, suave o spline)."""
 
 import contextlib
 import math
@@ -93,10 +95,37 @@ class GrafoFalso(object):
         if tipo == "remapValue":
             a, b = v("inputMin"), v("inputMax", 1.0)
             t = (v("inputValue") - a) / (b - a) if b != a else (1.0 if v("inputValue") >= b else 0.0)
-            for j in (0, 1):  # los dos puntos de la curva, suaves (es lo que pone rig_maya)
-                assert self.valores.get("{}.value[{}].value_Interp".format(nodo, j)) == 2
-            return v("outputMin") + (v("outputMax", 1.0) - v("outputMin")) * suave(t)
+            return v("outputMin") + (v("outputMax", 1.0) - v("outputMin")) * self.curva(nodo, t)
         raise AssertionError("nodo sin calcular: {} ({})".format(nodo, tipo))
+
+    def curva(self, nodo, t):
+        """La curva de un remapValue en ``t``, como la calcula Maya: sus puntos (los dos de un nodo nuevo, (0, 0) y
+        (1, 1) en línea, si no se cambian), y en cada tramo la interpolación de su primer punto: 1 en línea, 2 suave,
+        3 spline (Catmull-Rom con los extremos repetidos; aquí, con los puntos a la misma distancia)."""
+        puntos, j = [], 0
+        while j < 2 or "{}.value[{}].value_Position".format(nodo, j) in self.valores:
+            pre = "{}.value[{}].".format(nodo, j)
+            puntos.append((self.valores.get(pre + "value_Position", float(j)),
+                           self.valores.get(pre + "value_FloatValue", float(j)),
+                           self.valores.get(pre + "value_Interp", 1)))
+            j += 1
+        puntos.sort()
+        t = min(max(t, puntos[0][0]), puntos[-1][0])
+        k = max(i for i in range(len(puntos) - 1) if puntos[i][0] <= t) if len(puntos) > 1 else 0
+        (x0, y0, interp), (x1, y1, _) = puntos[k], puntos[min(k + 1, len(puntos) - 1)]
+        s = (t - x0) / (x1 - x0) if x1 > x0 else 0.0
+        if interp == 1:
+            return y0 + (y1 - y0) * s
+        if interp == 2:
+            return y0 + (y1 - y0) * suave(s)
+        assert interp == 3, interp
+        paso = x1 - x0
+        assert all(abs((q[0] - p[0]) - paso) < 1e-9 for p, q in zip(puntos, puntos[1:])), "puntos desiguales"
+        y_antes = puntos[max(k - 1, 0)][1]
+        y_despues = puntos[min(k + 2, len(puntos) - 1)][1]
+        m0, m1 = (y1 - y_antes) / 2.0, (y_despues - y0) / 2.0
+        return ((2 * s ** 3 - 3 * s ** 2 + 1) * y0 + (s ** 3 - 2 * s ** 2 + s) * m0 + (-2 * s ** 3 + 3 * s ** 2) * y1
+                + (s ** 3 - s ** 2) * m1)
 
 
 class Red(unittest.TestCase):
@@ -177,15 +206,54 @@ class Red(unittest.TestCase):
         self.assertAlmostEqual(w[-1], 0.0)
 
     def test_cerrar_labios_se_suelta_en_suelta_minima(self):
-        """Sin labios pegajosos, «Cerrar labios» se suelta a lo largo de max(apertura_suelta, SUELTA_MINIMA)."""
-        for suelta in (0.165, 0.33, 0.6):
+        """Sin labios pegajosos, «Cerrar labios» se suelta a lo largo de max(apertura_suelta, SUELTA_MINIMA), con la
+        curva de ``formas.curva_suelta`` (sin estirar, la suave de siempre)."""
+        for suelta in (0.165, 0.2, 0.33, 0.4, 0.6):
             g = self._red(suelta=suelta)
             w = [f["cerrar_labios"] for f in self._barrido(g, 0.5, pegajosos=0.0)]
             ancho = max(suelta, formas.SUELTA_MINIMA)
+            self.assertAlmostEqual(w[0], 1.0)
+            self.assertTrue(all(w[t] >= w[t + 1] - 1e-12 for t in range(PASOS)), (suelta, w))  # solo se suelta
             for t, x in enumerate(w):
-                self.assertAlmostEqual(x, 1.0 - suave(t / float(PASOS) / ancho), places=9)
-            # el labio de arriba no se suelta en menos de ~10 pasos: ningún paso de más de 0,16
-            self.assertLess(max(w[t] - w[t + 1] for t in range(PASOS)), 0.16)
+                if t / float(PASOS) >= ancho:
+                    self.assertAlmostEqual(x, 0.0, places=9)
+                if suelta >= formas.SUELTA_MINIMA:
+                    self.assertAlmostEqual(x, 1.0 - suave(t / float(PASOS) / ancho), places=9)
+            # el labio de arriba no se suelta de golpe (con 0,165 y la suave en [0, suelta], 0,35 en un paso) ni frena
+            # en seco (0,38 de cambio de un paso al siguiente)
+            self.assertLess(max(w[t] - w[t + 1] for t in range(PASOS)), 0.2, (suelta, w))
+            self.assertLess(max(abs(w[t + 1] - 2.0 * w[t] + w[t - 1]) for t in range(1, PASOS)), 0.07, (suelta, w))
+
+    def test_con_la_boca_apenas_abierta_suelta_como_antes(self):
+        """Con la mandíbula a 0,05 (la F) «Cerrar labios» no queda más puesto que con la suave en [0, suelta]: con la
+        suave en toda la ventana quedaba 0,96 en vez de 0,78 con un hueco pequeño, y el labio de abajo, que la F sube,
+        se metía por encima del de arriba."""
+        for suelta in (0.165, 0.2, 0.33, 0.4, 0.6):
+            g = self._red(suelta=suelta)
+            g.valores["C_boca_CTRL.pegajosos"] = 0.0
+            for apertura in (1.0 / PASOS, 0.05):
+                g.valores["C_mandibula_CTRL.translateY"] = -apertura
+                antes = 1.0 - suave(apertura / suelta)
+                self.assertLessEqual(g.valor("bs.cerrar_labios"), antes + 1e-9, (suelta, apertura))
+            self.assertLess(g.valor("bs.cerrar_labios"), 0.8 if suelta < 0.2 else 1.0)
+
+    def test_curva_suelta(self):
+        """La curva: sin estirar, la suave de dos puntos; estirada el doble o más, (1 - t)²; en medio, una mezcla.
+        Siempre de 1 a 0."""
+        self.assertEqual(formas.curva_suelta(0.6), (0.6, [(0.0, 1.0, 2), (1.0, 0.0, 2)]))
+        self.assertEqual(formas.curva_suelta(formas.SUELTA_MINIMA)[1], [(0.0, 1.0, 2), (1.0, 0.0, 2)])
+        for suelta in (0.05, 0.165, 0.2):
+            ancho, puntos = formas.curva_suelta(suelta)
+            self.assertEqual(ancho, formas.SUELTA_MINIMA)
+            self.assertEqual(len(puntos), formas.PUNTOS_SUELTA)
+            for t, queda, interp in puntos:
+                self.assertAlmostEqual(queda, (1.0 - t) ** 2)
+                self.assertEqual(interp, 3)
+        _, puntos = formas.curva_suelta(0.33)
+        for t, queda, _ in puntos:
+            self.assertGreaterEqual(queda, (1.0 - t) ** 2 - 1e-12)
+            self.assertLessEqual(queda, 1.0 - suave(t) + 1e-12)
+        self.assertEqual((puntos[0][1], puntos[-1][1]), (1.0, 0.0))
 
 
 class LabiosJuntosDeLado(unittest.TestCase):

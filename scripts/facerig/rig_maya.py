@@ -1727,8 +1727,9 @@ def _conectar_forma(bs, forma_, conductores, suelta=None):
     de la mandíbula atrás y de lado), por ``controles.factor_al_abrir``; las que solo hacen algo con la mandíbula
     cerrada más allá del reposo, por ``controles.factor_al_cerrar``. Con ``suelta`` (apertura de la
     mandíbula, en unidades del control), la forma se apaga al abrir la boca hasta esa apertura, y nunca en menos de
-    ``formas.SUELTA_MINIMA``: así «Cerrar labios» junta los labios en reposo y los deja como están modelados con la
-    boca abierta, sin tirón del labio de arriba aunque el hueco del modelo sea pequeño."""
+    ``formas.SUELTA_MINIMA``, con la curva de ``formas.curva_suelta``: así «Cerrar labios» junta los labios en reposo
+    y los deja como están modelados con la boca abierta, sin tirón del labio de arriba aunque el hueco del modelo sea
+    pequeño, y con la boca apenas abierta suelta como antes."""
     if not conductores:
         return
     pma = _nodo("plusMinusAverage", forma_ + "_suma")
@@ -1795,14 +1796,17 @@ def _conectar_forma(bs, forma_, conductores, suelta=None):
     neg = _nodo("multDoubleLinear", forma_ + "_apertura_mdl")
     cmds.connectAttr("C_mandibula_CTRL.translateY", neg + ".input1")
     cmds.setAttr(neg + ".input2", -1.0)
+    ancho, curva = formas.curva_suelta(suelta)
     rv = _nodo("remapValue", forma_ + "_suelta_rv")
     cmds.connectAttr(neg + ".output", rv + ".inputValue")
     cmds.setAttr(rv + ".inputMin", 0.0)
-    cmds.setAttr(rv + ".inputMax", max(float(suelta), formas.SUELTA_MINIMA))
-    cmds.setAttr(rv + ".outputMin", 1.0)
-    cmds.setAttr(rv + ".outputMax", 0.0)
-    for j in (0, 1):
-        cmds.setAttr("{}.value[{}].value_Interp".format(rv, j), 2)  # suave
+    cmds.setAttr(rv + ".inputMax", ancho)
+    cmds.setAttr(rv + ".outputMin", 0.0)
+    cmds.setAttr(rv + ".outputMax", 1.0)
+    for j, (t, queda, interp) in enumerate(curva):  # la curva ya es lo que queda puesto, de 1 a 0
+        cmds.setAttr("{}.value[{}].value_Position".format(rv, j), t)
+        cmds.setAttr("{}.value[{}].value_FloatValue".format(rv, j), queda)
+        cmds.setAttr("{}.value[{}].value_Interp".format(rv, j), interp)
     mdl = _nodo("multDoubleLinear", forma_ + "_suelta_mdl")
     cmds.connectAttr(peso, mdl + ".input1")
     cmds.connectAttr(rv + ".outValue", mdl + ".input2")
