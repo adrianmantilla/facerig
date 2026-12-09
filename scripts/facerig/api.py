@@ -114,6 +114,7 @@ class Controlador(object):
         (y se avisa si se ha reconocido otra malla, o si otra pieza se queda vacía porque se ha reconocido en esa
         malla: ``avisos_piezas``). Pone o quita el módulo de la lengua según haya lengua. Devuelve
         ``{pieza: nombre}`` con lo reconocido."""
+        self._avisos_piezas = []  # si falla, que no queden los de la vez anterior
         seleccion = cmds.ls(selection=True, long=True) or []
         datos = self.datos()
         # con una selección cuenta también lo que está oculto (se esconde la cabeza para llegar a los dientes)

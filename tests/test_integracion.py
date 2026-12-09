@@ -425,6 +425,24 @@ class AvisosPiezas(unittest.TestCase):
         final, _, avisos = deteccion.combinar(reconocidas, {})
         self.assertEqual(api.avisos_deteccion(reconocidas, final, avisos), [])
 
+    def test_si_reconocer_falla_no_quedan_los_de_antes(self):
+        # el panel sencillo los lee después de «Reconocer piezas» aunque haya fallado
+        carpeta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        c = api.Controlador(Ajustes(carpeta))
+        c._avisos_piezas = ["de otra escena"]
+
+        def falla(*args, **kwargs):
+            raise RuntimeError("falla")
+
+        datos = {"mallas": {}, "a_mano": [], "modulos": []}
+        with mock.patch.object(api.cmds, "ls", lambda *a, **k: [], create=True), \
+                mock.patch.object(api.Controlador, "datos", lambda self: datos), \
+                mock.patch.object(api.deteccion_maya, "sigue", lambda *a, **k: None), \
+                mock.patch.object(api.deteccion_maya, "reconocer", falla):
+            self.assertRaises(RuntimeError, c.detectar)
+        self.assertEqual(c.avisos_piezas(), [])
+
 
 class AvisosEnElPanel(unittest.TestCase):
     def setUp(self):
