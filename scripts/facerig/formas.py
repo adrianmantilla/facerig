@@ -454,6 +454,129 @@ def _tramo_ceja(comp, lado, puntos, pos, med, salida):
     return True
 
 
+# Lo que mueve la ceja no mueve el filo del párpado de arriba: lo mueve su joint. Las componentes de la ceja (en las
+# formas de la ceja y en las demás: la ceja de ojo_apretar y de arrugar_nariz) bajaban o subían el borde del párpado y,
+# al parpadear con la ceja abajo, los párpados se cruzaban (en N1, con las cejas abajo del todo, 15°; en O2, 14°) y con
+# la ceja arriba el ojo cerrado se abría (11 y 14°). El tope del cierre lo quita en el medio del ojo, pero las puntas
+# de la ceja mueven sobre todo su tramo del ojo (ceja_ext_subir en N1: 2° en el medio y 12,5° junto a la esquina de
+# fuera), y con el ojo abierto el borde subía y se separaba del ojo. Lo que mueven se va soltando desde el borde del
+# ojo (nada) hasta ``CEJA_PARPADO`` D de él (todo), o antes si la ceja está más cerca: ``CEJA_PARPADO_CEJA`` de lo que
+# hay del borde a la ceja (a sus guías, repartidas como sus tramos), pero nunca antes de ``CEJA_PARPADO_MIN`` D: más
+# corto, la piel de entre la ceja y el párpado se encoge y se dobla con la ceja abajo (y se estira con ella arriba).
+# La distancia, en el espacio (al borde más cercano): por la piel cambia de golpe entre vértices vecinos en los
+# pliegues del párpado y las caras finas de allí se daban la vuelta (O2: 8 caras con las cejas abajo, apretando y
+# arrugando la nariz, y 10 en la rabia; sin máscara, 4 y 6); en el espacio cambia poco a poco (0 y 6). Las
+# guías de dentro y del medio se mueven lo mismo que sin máscara; la de fuera, que queda a 0,12-0,19 D del borde, un
+# 68-95 % (N1 68 %, O4 95 %).
+CEJA_PARPADO = 0.3
+CEJA_PARPADO_MIN = 0.2
+CEJA_PARPADO_CEJA = 0.9
+
+
+def _tramos_borde_ojo(mapa, lado, puntos):
+    """El borde del ojo de ese lado (``zonas.Mapa.ojos``) como tramos ``(a, b)`` de vértices: el arco de arriba y el
+    de abajo, cada uno con las esquinas en sus puntas."""
+    arriba, abajo, esquinas = mapa.ojos[lado]
+    tramos = []
+    for arco in (arriba, abajo):
+        if not arco:
+            continue
+        ini = min(esquinas, key=lambda e: math.dist(puntos[e], puntos[arco[0]]))
+        fin = esquinas[1] if ini == esquinas[0] else esquinas[0]
+        cadena = [ini] + list(arco) + [fin]
+        tramos.extend(zip(cadena, cadena[1:]))
+    return tramos
+
+
+def _al_borde(p, tramos, puntos):
+    """Distancia de ``p`` al borde (los tramos de ``_tramos_borde_ojo``)."""
+    mejor = math.inf
+    for a, b in tramos:
+        pa, pb = puntos[a], puntos[b]
+        ab = (pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2])
+        ap = (p[0] - pa[0], p[1] - pa[1], p[2] - pa[2])
+        l2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2]
+        t = 0.0
+        if l2 > 0.0:
+            t = min(max((ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / l2, 0.0), 1.0)
+        d = math.dist(p, (pa[0] + t * ab[0], pa[1] + t * ab[1], pa[2] + t * ab[2]))
+        if d < mejor:
+            mejor = d
+    return mejor
+
+
+def _mascara_parpado(lado, puntos, pos, med, zonas=None):
+    """``{vértice: m}``: lo que dejan mover las componentes de la ceja de ese lado a la piel de junto al ojo, de 0 en
+    su borde a 1 (solo los vértices que se quedan por debajo de 1). La distancia, en el espacio al borde del ojo (el
+    ``zonas.Mapa`` de ``zonas``); sin ese borde, a la esfera de los párpados (al centro del ojo, menos
+    ``pesos.radio_parpado``). Vacío sin las guías del ojo o de la ceja de ese lado."""
+    claves = [nombres.con_lado(lado, k) for k in ("ojo", "parpado_sup", "parpado_inf") + CEJA_TRAMOS]
+    if any(k not in pos for k in claves):
+        return {}
+    cache = getattr(zonas, "_mascaras_parpado", None) if zonas is not None else None
+    if cache is not None and lado in cache and cache[lado][0] is puntos:
+        return cache[lado][1]
+    D = med["D"]
+    largo, minimo = CEJA_PARPADO * D, CEJA_PARPADO_MIN * D
+    mapa = zonas.lados.mapa if zonas is not None else None
+    if mapa is not None and lado in mapa.ojos:
+        tramos = _tramos_borde_ojo(mapa, lado, puntos)
+        borde = [puntos[v] for ab in tramos for v in ab]
+        caja = [(min(q[k] for q in borde) - largo, max(q[k] for q in borde) + largo) for k in range(3)]
+
+        def distancia(p):
+            if any(p[k] < caja[k][0] or p[k] > caja[k][1] for k in range(3)):
+                return math.inf
+            return _al_borde(p, tramos, puntos)
+    else:
+        centro, r = pos[nombres.con_lado(lado, "ojo")], pesos.radio_parpado(pos, lado)
+
+        def distancia(p):
+            return max(math.dist(p, centro) - r, 0.0)
+    s = nombres.SIGNO[lado] or 1.0
+    guias = [pos[nombres.con_lado(lado, c)] for c in CEJA_TRAMOS]
+    hasta_ceja = [min(distancia(g), largo) for g in guias]
+    ts = [s * g[0] for g in guias]
+    en_orden = ts[0] < ts[1] < ts[2]
+    salida = {}
+    for i, p in enumerate(puntos):
+        d = distancia(p)
+        if d >= largo:
+            continue
+        t = s * p[0]
+        if en_orden:
+            ceja = sum(reparto_ceja(ts, k, t, PASO_CEJA * D) * hasta_ceja[k] for k in range(3))
+        else:
+            ceja = hasta_ceja[min(range(3), key=lambda k: abs(ts[k] - t))]
+        hasta = min(largo, max(CEJA_PARPADO_CEJA * ceja, minimo))
+        m = _suave(0.0, hasta, d)
+        if m < 1.0:
+            salida[i] = m
+    if zonas is not None:
+        if cache is None:
+            cache = zonas._mascaras_parpado = {}
+        cache[lado] = (puntos, salida)
+    return salida
+
+
+def _ceja_sin_parpado(comp, lado, puntos, normales, pos, med, salida, zonas=None, parejas=None):
+    """Una componente de la ceja (centro en una de sus guías): suma a ``salida`` lo que mueve, menos junto al párpado
+    de arriba (``_mascara_parpado``)."""
+    propia = {}
+    _componente(comp, lado, puntos, normales, pos, med, propia, zonas, parejas)
+    mascara = _mascara_parpado(lado, puntos, pos, med, zonas)
+    for i, d in propia.items():
+        m = mascara.get(i, 1.0)
+        if m <= 0.0:
+            continue
+        t = salida.get(i)
+        if t is None:
+            t = salida[i] = [0.0, 0.0, 0.0]
+        t[0] += d[0] * m
+        t[1] += d[1] * m
+        t[2] += d[2] * m
+
+
 def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None, parejas=None):
     """Suma a ``salida`` lo que mueve la componente. ``parejas``: ver :func:`_parejas`; las componentes de los dos
     labios a la vez (sin máscara) igualan junto al borde cada punto con su pareja del otro labio."""
@@ -784,6 +907,9 @@ def generar(nombre, puntos, pos, normales=None, med=None, dientes=None, zonas=No
         for comp in forma.componentes:
             if lados is not None:
                 lado_comp = nombres.espejo("x_" + lado)[-1] if comp.centro.startswith("O:") else lado
+                if comp.centro in CEJA_TRAMOS:  # la ceja no mueve el filo del párpado de arriba
+                    _ceja_sin_parpado(comp, lado_comp, puntos, normales, pos, med, salida, zonas, parejas)
+                    continue
                 _componente(comp, lado_comp, puntos, normales, pos, med, salida, zonas, parejas)
             elif comp.centro.startswith("C:"):
                 _componente(comp, "C", puntos, normales, pos, med, salida, zonas, parejas)

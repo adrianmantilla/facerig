@@ -1,0 +1,144 @@
+"""Ojos y cejas sin Maya (tercera ronda): las formas de la ceja no mueven el borde del párpado (la máscara de junto
+al ojo, en el espacio y sin saltos entre vecinos) y el tope del cierre cuenta con todas las formas que lo mueven."""
+
+import math
+import unittest
+
+import cara_malla
+from facerig import autocomprobar, formas, pesos, plantillas, zonas
+
+CEJA = ("ceja_bajar", "ceja_juntar", "ceja_int_bajar", "ceja_med_bajar", "ceja_ext_bajar", "ceja_int_subir",
+        "ceja_med_subir", "ceja_ext_subir")
+
+
+def _cara(bajar_cejas=0.0):
+    """Cara de prueba con las guías de las cejas ``bajar_cejas`` más abajo (con 0,5 quedan a 0,7-1 del borde del
+    ojo, como en las cabezas cartoon: sin la máscara, sus formas mueven el borde)."""
+    m = cara_malla.cara()
+    pos = dict(cara_malla.guias())
+    for k, (x, y, z) in list(pos.items()):
+        if "_ceja_" in k:
+            pos[k] = (x, y - bajar_cejas, z)
+    med = plantillas.medidas(cara_malla.guias())
+    mapa = zonas.Mapa(m, cara_malla.ojos())
+    return m, pos, med, mapa
+
+
+def _zonas(m, pos, med, mapa):
+    return formas.Zonas(zonas.Lados(m.puntos, pos, med, mapa), None)
+
+
+def _generar(nombre, m, pos, med, mapa, sin_mascara=False):
+    original = formas._mascara_parpado
+    if sin_mascara:
+        formas._mascara_parpado = lambda *a, **k: {}
+    try:
+        indices, deltas = formas.generar(nombre, m.puntos, pos, None, med, None, _zonas(m, pos, med, mapa))
+    finally:
+        formas._mascara_parpado = original
+    return dict(zip(indices, deltas))
+
+
+def _largo(d):
+    return math.sqrt(sum(x * x for x in d)) if d else 0.0
+
+
+def _borde(mapa, lado="L"):
+    arriba, abajo, esquinas = mapa.ojos[lado]
+    return set(arriba) | set(abajo) | set(esquinas)
+
+
+def _cerca(m, p):
+    return min(range(len(m.puntos)), key=lambda i: math.dist(m.puntos[i], p))
+
+
+class MascaraDelParpado(unittest.TestCase):
+    def test_el_borde_no_se_mueve(self):
+        m, pos, med, mapa = _cara(0.5)
+        borde = _borde(mapa)
+        for base in CEJA:
+            sin = _generar(base + "_L", m, pos, med, mapa, sin_mascara=True)
+            con = _generar(base + "_L", m, pos, med, mapa)
+            self.assertGreater(max(_largo(sin.get(v)) for v in borde), 0.04, base)  # sin la máscara, sí
+            self.assertEqual(max(_largo(con.get(v)) for v in borde), 0.0, base)
+            # ni cierra ni abre el ojo
+            g = autocomprobar.cierre_forma(m.puntos, list(con), list(con.values()), mapa, "L", pos["L_ojo"],
+                                           pesos.radio_parpado(pos, "L"))
+            self.assertAlmostEqual(g, 0.0, places=6, msg=base)
+
+    def test_la_ceja_se_mueve_entera(self):
+        # lejos del ojo (como en las cabezas realistas), igual que sin la máscara
+        m, pos, med, mapa = _cara()
+        for base in ("ceja_bajar", "ceja_med_subir", "ceja_ext_bajar", "ceja_int_subir"):
+            sin = _generar(base + "_L", m, pos, med, mapa, sin_mascara=True)
+            con = _generar(base + "_L", m, pos, med, mapa)
+            for g in formas.CEJA_TRAMOS:
+                v = _cerca(m, pos["L_" + g])
+                if sin.get(v):
+                    self.assertGreater(_largo(con.get(v)) / _largo(sin[v]), 0.99, (base, g))
+        # cerca del ojo, casi entera
+        m, pos, med, mapa = _cara(0.5)
+        for base in ("ceja_bajar", "ceja_med_subir", "ceja_ext_bajar", "ceja_int_subir"):
+            sin = _generar(base + "_L", m, pos, med, mapa, sin_mascara=True)
+            con = _generar(base + "_L", m, pos, med, mapa)
+            for g in formas.CEJA_TRAMOS:
+                v = _cerca(m, pos["L_" + g])
+                if sin.get(v):
+                    self.assertGreater(_largo(con.get(v)) / _largo(sin[v]), 0.85, (base, g))
+
+    def test_sin_saltos_entre_vecinos(self):
+        # en el espacio, la máscara cambia poco a poco: entre dos vértices vecinos, como mucho lo que da la
+        # pendiente del suavizado (1,5 / su largo, que nunca es menos de CEJA_PARPADO_MIN D) por lo que les separa
+        m, pos, med, mapa = _cara(0.5)
+        mascara = formas._mascara_parpado("L", m.puntos, pos, med, _zonas(m, pos, med, mapa))
+        self.assertTrue(mascara)
+        minimo = formas.CEJA_PARPADO_MIN * med["D"]
+        peor = 0.0
+        for cara in m.caras:
+            for a, b in zip(cara, cara[1:] + cara[:1]):
+                if a in mascara or b in mascara:
+                    salto = abs(mascara.get(a, 1.0) - mascara.get(b, 1.0))
+                    peor = max(peor, salto / (1.5 * math.dist(m.puntos[a], m.puntos[b]) / minimo))
+        self.assertLessEqual(peor, 1.05)
+
+    def test_los_dos_lados_iguales(self):
+        m, pos, med, mapa = _cara(0.5)
+        z = _zonas(m, pos, med, mapa)
+        L = formas._mascara_parpado("L", m.puntos, pos, med, z)
+        R = formas._mascara_parpado("R", m.puntos, pos, med, z)
+        self.assertEqual(len(L), len(R))
+        for i, v in L.items():
+            x, y, zz = m.puntos[i]
+            self.assertAlmostEqual(R[_cerca(m, (-x, y, zz))], v, places=6)
+
+    def test_sin_guias_ni_borde(self):
+        m, pos, med, mapa = _cara(0.5)
+        sin_ceja = dict(pos)
+        del sin_ceja["L_ceja_ext"]
+        self.assertEqual(formas._mascara_parpado("L", m.puntos, sin_ceja, med, _zonas(m, sin_ceja, med, mapa)), {})
+        # sin el borde del ojo (sin zonas): a la esfera de los párpados
+        mascara = formas._mascara_parpado("L", m.puntos, pos, med)
+        centro, r = pos["L_ojo"], pesos.radio_parpado(pos, "L")
+        for i, v in mascara.items():
+            d = math.dist(m.puntos[i], centro) - r
+            self.assertTrue(0.0 <= v < 1.0)
+            if d <= 0.0:
+                self.assertEqual(v, 0.0)
+
+
+class FormasDelCierre(unittest.TestCase):
+    def test_cuenta_las_de_la_ceja(self):
+        # toda forma de un lado con una componente en la ceja (o en el párpado de abajo) mueve los párpados: el
+        # tope del cierre tiene que contar con ella
+        for f in formas.FORMAS:
+            if not f.lateral:
+                continue
+            centros = {c.centro for c in f.componentes}
+            if centros & (set(formas.CEJA_TRAMOS) | {"parpado_inf"}):
+                self.assertIn(f.base, autocomprobar.FORMAS_CIERRE, f.base)
+        for base in autocomprobar.FORMAS_CIERRE:
+            formas.buscar(base + "_L")  # existen
+
+
+if __name__ == "__main__":
+    unittest.main()

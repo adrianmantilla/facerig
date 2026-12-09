@@ -272,9 +272,13 @@ def formas_rendija(cerrado, mapa, pos):
     return salida
 
 
-# formas que mueven los filos de los párpados (suben el de abajo o bajan el de arriba): el tope del cierre del
-# rig cuenta lo que cierra el ojo cada una para que, al juntarlas con el parpadeo, los párpados no se crucen
-FORMAS_CIERRE = ("entrecerrar", "ojo_apretar", "mejilla_arriba")
+# formas que mueven los filos de los párpados (suben o bajan el de abajo o el de arriba): el tope del cierre del
+# rig cuenta lo que cierra el ojo cada una para que, al juntarlas con el parpadeo, los párpados no se crucen, y lo
+# que lo abre para que el ojo cerrado no se abra. Las de la ceja casi no los mueven (``formas._mascara_parpado``),
+# pero esculpidas pueden
+FORMAS_CIERRE = ("entrecerrar", "ojo_apretar", "mejilla_arriba", "arrugar_nariz", "ceja_bajar", "ceja_juntar",
+                 "ceja_int_bajar", "ceja_med_bajar", "ceja_ext_bajar", "ceja_int_subir", "ceja_med_subir",
+                 "ceja_ext_subir")
 
 
 def cierre_forma(reposo, indices, deltas, mapa, lado, centro, radio):
