@@ -6,13 +6,17 @@
 * La U (fruncir_U) sigue el arco de la boca: las comisuras salen hacia delante al entrar (sin eso se quedaban
   atrás, en un hoyo, y la boca salía en rombo).
 * Hinchar empuja el carrillo entero en una dirección (por la normal de cada punto salían dobleces).
+* La lengua: sus controles solo giran, con topes; al abrir la boca gira con la mandíbula solo la mitad, alrededor de
+  su mitad (girando toda, la parte de atrás subía hacia el paladar).
 """
 
+import math
 import unittest
 from unittest import mock
 
 import cara_malla
-from facerig import formas, pesos, plantillas, reparar, zonas
+import sintetica
+from facerig import controles, formas, pesos, plantillas, reparar, zonas
 
 from test_boca_formas import _normales
 
@@ -304,6 +308,44 @@ class HincharEnUnaDireccion(unittest.TestCase):
                 if n > 0.3 * 0.17 * D:
                     coseno = sum(a * b for a, b in zip(deltas[k], d)) / (n * sum(c * c for c in d) ** 0.5)
                     self.assertGreater(coseno, 0.95)
+
+
+class LenguaConTopes(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.pos = sintetica.guias()
+        cls.med = plantillas.medidas(cls.pos)
+        cls.defs = controles.definir(cls.pos, cls.med, ["mandibula", "boca", "lengua"])
+
+    def test_los_controles_solo_giran_y_con_topes(self):
+        lengua = [d for d in self.defs if d["zona"] == "lengua"]
+        self.assertEqual([d["nombre"] for d in lengua], ["C_lengua{:02d}_CTRL".format(i + 1) for i in range(4)])
+        for d in lengua:  # al construir se bloquean los translate y cada giro queda entre sus topes
+            self.assertEqual(d["canales"], controles.GIRO_LENGUA)
+            self.assertEqual(d["sigue"], "lengua")
+
+    def test_topes(self):
+        g = controles.GIRO_LENGUA
+        self.assertEqual(set(g), {"rotateX", "rotateY", "rotateZ"})
+        arriba, abajo = -g["rotateX"][0], g["rotateX"][1]
+        self.assertGreater(abajo, 0.0)
+        self.assertGreaterEqual(arriba, 2.0 * abajo)  # hacia abajo, poco: ya descansa en el suelo de la boca
+        for canal in ("rotateY", "rotateZ"):
+            self.assertEqual(g[canal][0], -g[canal][1])  # igual a los dos lados
+        # con los cuatro en el tope, la punta sube como mucho 60 grados y va de lado como mucho 40
+        self.assertLessEqual(4 * arriba, 60.0)
+        self.assertLessEqual(4 * g["rotateY"][1], 40.0)
+
+    def test_al_abrir_gira_a_medias(self):
+        """Con la boca abierta del todo y la lengua más larga de las cabezas (0,75 D), ni la punta se separa de los
+        dientes de abajo ni la parte de atrás baja más de 0,1 D (girando alrededor de la punta, la de atrás bajaba
+        0,16 D y se metía en el suelo de la boca; alrededor de la raíz, la punta se iba por encima de los dientes)."""
+        sigue, en = controles.LENGUA_SIGUE, controles.LENGUA_GIRA_EN
+        self.assertTrue(0.0 < sigue < 1.0)
+        self.assertTrue(0.0 <= en <= 1.0)
+        vuelta = 0.75 * math.sin(math.radians((1.0 - sigue) * controles.ANGULO_MANDIBULA))
+        self.assertLess((1.0 - en) * vuelta, 0.1)  # la punta sube sobre los dientes de abajo
+        self.assertLess(en * vuelta, 0.1)  # la raíz baja
 
 
 if __name__ == "__main__":

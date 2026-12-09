@@ -13,7 +13,7 @@ tiene varios, pasa de 1 sin esquina hasta 1 + ``SATURACION``.
 from facerig import nombres
 
 TX, TY, TZ = "translateX", "translateY", "translateZ"
-RZ = "rotateZ"
+RX, RY, RZ = "rotateX", "rotateY", "rotateZ"
 
 ZONAS = ("cabeza", "mandibula", "ojos", "cejas", "boca", "mejillas", "lengua", "orejas")
 
@@ -51,6 +51,18 @@ CIERRE_MANDIBULA = 0.2        # lo que el control de la mandíbula sube por enci
 AVANCE_APERTURA = 0.3         # en D: al abrir, la mandíbula también se adelanta (el cóndilo resbala)
 ANGULO_LATERAL = 10.0
 ADELANTE_MANDIBULA = 0.12     # en D
+
+# Lengua: cadena de cuatro controles (de la raíz a la punta) orientados a lo largo de la lengua: rotateX sube
+# (negativo) y baja la punta, rotateY la lleva de lado y rotateZ la gira sobre sí misma. Topes de cada control, en
+# grados: con los cuatro en el tope, la punta sigue dentro de la boca abierta (hacia abajo, poco: la lengua ya
+# descansa en el suelo de la boca)
+GIRO_LENGUA = {RX: (-15.0, 5.0), RY: (-10.0, 10.0), RZ: (-12.0, 12.0)}
+# Al abrir la boca, lo que gira la lengua de lo que gira la mandíbula, y alrededor de dónde (de la raíz, 0, a la punta,
+# 1): girando toda, su parte de atrás subía hacia el paladar y la lengua llenaba la boca vista de frente; alrededor de
+# la punta, la de atrás bajaba al suelo de la boca y se metía en él (O4). Así, la punta queda algo por encima de los
+# dientes de abajo (unos 0,07 D con la boca abierta del todo)
+LENGUA_SIGUE = 0.5
+LENGUA_GIRA_EN = 0.5
 
 
 # Labios pegajosos: atributos del control de la boca (cuánto se pegan y a qué apertura se despega el centro)
@@ -245,7 +257,8 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
     if "lengua" in modulos:
         for i in range(n_lengua):
             nuevo("C_lengua{:02d}_CTRL".format(i + 1), "C", "lengua", "circulo_z", None,
-                  (0.35 * D * (1.0 - 0.15 * i), 0.2 * D * (1.0 - 0.15 * i)), sigue="lengua", unidad=1.0)
+                  (0.35 * D * (1.0 - 0.15 * i), 0.2 * D * (1.0 - 0.15 * i)), sigue="lengua", unidad=1.0,
+                  canales=GIRO_LENGUA)
 
     if "orejas" in modulos and "L_oreja" in pos:
         for lado in nombres.LADOS:
