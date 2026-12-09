@@ -7,6 +7,8 @@
 * Escenas de antes: los ids de las piezas se apuntan al abrirlas; la cabeza que falta, por su nombre.
 * Espejo de pesos por las parejas de espejo de la cabeza en reposo (no por el punto más cercano en la cara
   deformada, con los labios juntos), y aviso si la boca empeora.
+* Volver a guías, mover una guía y construir: lo pintado va encima de los pesos de las guías nuevas; sin mover
+  nada, lo mismo que antes.
 
 Sin Maya: lo de Maya hecho a mano.
 """
@@ -523,6 +525,100 @@ class PanelEspejo(_PanelBase, unittest.TestCase):
         self.c.espejo = {"vertices": 30, "sin_pareja": 0, "boca": [2.4, 14.2], "boca_peor": True}
         self.p._espejo_pesos()
         self.assertEqual(self.p.mensaje.text(), t("pesos_espejados_boca_peor", antes=2.4, despues=14.2))
+
+
+# --- E · lo pintado sobre otras guías ---------------------------------------------------------------------------
+
+
+class SobreOtrasGuias(unittest.TestCase):
+    """``pesos_pintados.sobre_otras_guias``: los iniciales nuevos y, encima, lo que lo guardado se apartaba de los
+    iniciales viejos."""
+
+    def test_sin_pintar_los_nuevos(self):
+        viejos = {"C": [1.0, 0.6], "M": [0.0, 0.4]}
+        nuevos = {"C": [1.0, 0.3], "M": [0.0, 0.7]}
+        salida, pintados = pesos_pintados.sobre_otras_guias(dict(viejos), viejos, nuevos)
+        self.assertEqual((salida, pintados), (nuevos, []))
+
+    def test_lo_pintado_se_queda(self):
+        viejos = {"C": [1.0, 0.6, 0.5], "M": [0.0, 0.4, 0.5]}
+        guardados = {"C": [0.7, 0.6, 0.0], "M": [0.3, 0.4, 1.0]}  # pintados el 0 y el 2
+        nuevos = {"C": [1.0, 0.3, 0.6], "M": [0.0, 0.7, 0.4]}  # la guía movida cambia el 1 y el 2
+        salida, pintados = pesos_pintados.sobre_otras_guias(guardados, viejos, nuevos)
+        self.assertEqual(pintados, [0, 2])
+        self.assertEqual([round(x, 6) for x in salida["C"]], [0.7, 0.3, 0.1])
+        self.assertEqual([round(x, 6) for x in salida["M"]], [0.3, 0.7, 0.9])
+        # con las mismas guías (nuevos = viejos), lo guardado tal cual
+        salida, _ = pesos_pintados.sobre_otras_guias(guardados, viejos, viejos)
+        self.assertEqual({k: [round(x, 9) for x in v] for k, v in salida.items()}, guardados)
+
+    def test_sin_bajar_de_cero_y_otras_influencias(self):
+        viejos = {"C": [0.5], "M": [0.5]}
+        guardados = {"C": [1.0], "M": [0.0]}  # la mandíbula quitada a mano
+        nuevos = {"C": [0.2], "M": [0.8], "R": [0.0]}  # con la guía movida la mandíbula pesa más (y hay otra)
+        salida, _ = pesos_pintados.sobre_otras_guias(guardados, viejos, nuevos)
+        self.assertEqual({k: round(v[0], 6) for k, v in salida.items()}, {"C": 0.7, "M": 0.3, "R": 0.0})
+        # lo pintado en una influencia que ya no está se pierde y el vértice suma 1 con las demás
+        salida, _ = pesos_pintados.sobre_otras_guias({"C": [0.5], "X": [0.5]}, {"C": [1.0], "X": [0.0]},
+                                                     {"C": [0.6], "M": [0.4]})
+        self.assertEqual({k: round(v[0], 6) for k, v in salida.items()}, {"C": 0.1 / 0.5, "M": 0.4 / 0.5})
+
+    def test_mismas_guias(self):
+        a = {"x": (0.0, 1.0, 2.0), "y": (1.0, 1.0, 1.0)}
+        self.assertTrue(pesos_pintados.mismas_guias(a, dict(a), ["x", "y"], 1e-6))
+        self.assertFalse(pesos_pintados.mismas_guias(a, dict(a, y=(1.0, 1.0, 1.1)), ["x", "y"], 1e-6))
+        self.assertFalse(pesos_pintados.mismas_guias(a, {"x": a["x"]}, ["x", "y"], 1e-6))
+
+
+class PesosDelRespaldo(unittest.TestCase):
+    """``rig_maya._pesos_del_respaldo``: con las mismas guías, lo guardado tal cual (Volver → Construir sin tocar nada
+    da lo mismo); con otras, lo pintado sobre los iniciales de las guías nuevas."""
+
+    GUIAS = {"a": [0.0, 0.0, 0.0], "b": [1.0, 0.0, 0.0]}
+
+    def _pesos(self, respaldo, tabla, pos, iniciales_viejos=None, falta=False):
+        vistos = []
+
+        def iniciales(mallas, cabeza, puntos, guias, med, influencias):
+            vistos.append((guias, med.get("hueco"), sorted(influencias)))
+            if falta:
+                raise KeyError("C_labio_sup")
+            return iniciales_viejos
+
+        with mock.patch.object(rig_maya, "pesos_iniciales", iniciales), \
+                mock.patch.object(rig_maya.plantillas, "medidas", lambda pos: {"D": 1.0}):
+            salida = rig_maya._pesos_del_respaldo(respaldo, {k: list(v) for k, v in tabla.items()}, {}, "cab",
+                                                  [(0.0, 0.0, 0.0)] * 2, pos, {"D": 1.0, "hueco": 0.0})
+        return salida, vistos
+
+    def test_mismas_guias_lo_guardado(self):
+        respaldo = {"pesos": {"C": [0.3, 1.0], "M": [0.7, 0.0]}, "guias": self.GUIAS, "hueco": 0.0}
+        tabla = {"C": [1.0, 1.0], "M": [0.0, 0.0]}
+        pos = {k: tuple(v) for k, v in self.GUIAS.items()}
+        salida, vistos = self._pesos(respaldo, tabla, pos)
+        self.assertEqual((salida, vistos), (respaldo["pesos"], []))
+
+    def test_guia_movida_lo_pintado_encima(self):
+        respaldo = {"pesos": {"C": [0.3, 1.0], "M": [0.7, 0.0]}, "guias": self.GUIAS, "hueco": 0.0}
+        tabla = {"C": [1.0, 0.5], "M": [0.0, 0.5]}  # con la guía nueva, el vértice 1 ya va con la mandíbula
+        pos = {"a": (0.0, 0.0, 0.0), "b": (1.0, 0.2, 0.0)}
+        viejos = {"C": [1.0, 1.0], "M": [0.0, 0.0]}  # el vértice 0 estaba pintado
+        salida, vistos = self._pesos(respaldo, tabla, pos, viejos)
+        self.assertEqual(vistos, [({"a": (0.0, 0.0, 0.0), "b": (1.0, 0.0, 0.0)}, 0.0, ["C", "M"])])
+        self.assertEqual({k: [round(x, 6) for x in v] for k, v in salida.items()},
+                         {"C": [0.3, 0.5], "M": [0.7, 0.5]})
+        # otra boca (hueco) también cuenta como cambio
+        respaldo = dict(respaldo, hueco=0.5)
+        _, vistos = self._pesos(respaldo, tabla, {k: tuple(v) for k, v in self.GUIAS.items()}, viejos)
+        self.assertEqual(vistos[0][1], 0.5)
+
+    def test_sin_saber_las_guias_de_antes(self):
+        tabla = {"C": [1.0, 0.5], "M": [0.0, 0.5]}
+        pos = {"a": (0.0, 0.0, 0.0), "b": (1.0, 0.2, 0.0)}
+        guardados = {"C": [0.3, 1.0], "M": [0.7, 0.0]}
+        for respaldo, falta in (({"pesos": guardados}, False), ({"pesos": guardados, "guias": self.GUIAS}, True)):
+            salida, _ = self._pesos(respaldo, tabla, pos, falta=falta)
+            self.assertEqual(salida, guardados)  # como siempre: mandan los guardados
 
 
 if __name__ == "__main__":

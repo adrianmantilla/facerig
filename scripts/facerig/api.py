@@ -11,9 +11,9 @@ import os
 
 from maya import cmds, mel
 
-from facerig import (animacion_maya, autocomprobar, comprobaciones, controles, deshacer_maya, deteccion, deteccion_maya,
-                     escena, espacio_maya, espejo, formas, formas_maya, guias_maya, malla_maya, nombres, pesos,
-                     pesos_pintados, plantillas, poses, reparar_maya, rig_maya)
+from facerig import (animacion_maya, autocomprobar, comprobaciones, deshacer_maya, deteccion, deteccion_maya, escena,
+                     espacio_maya, espejo, formas, formas_maya, guias_maya, malla_maya, nombres, pesos, pesos_pintados,
+                     plantillas, poses, reparar_maya, rig_maya)
 from facerig.errores import ErrorFaceRig
 from facerig.i18n import t
 
@@ -1094,24 +1094,20 @@ class Controlador(object):
 
     @_un_paso
     def restablecer_pesos(self):
-        """Vuelve a los pesos iniciales por regiones (los que calcula construir, con las guías de entonces) y comprueba
-        el rig como al construir (``comprobar_rig``): corrige los labios y el recorrido de los párpados para esos
-        pesos y rehace lo que sale de ellos (labios pegajosos, correctivos de la mandíbula, la rendija del ojo cerrado
-        y los accesorios). Queda como recién construido. Los párpados van en arco, como en un rig nuevo
-        (``rig_maya.arco_con_los_pesos``), también en un rig de antes que iba lineal. Un solo paso de deshacer."""
+        """Vuelve a los pesos iniciales por regiones (los que calcula construir, con las guías de entonces:
+        ``rig_maya.pesos_iniciales``) y comprueba el rig como al construir (``comprobar_rig``): corrige los labios y el
+        recorrido de los párpados para esos pesos y rehace lo que sale de ellos (labios pegajosos, correctivos de la
+        mandíbula, la rendija del ojo cerrado y los accesorios). Queda como recién construido. Los párpados van en arco,
+        como en un rig nuevo (``rig_maya.arco_con_los_pesos``), también en un rig de antes que iba lineal. Un solo paso
+        de deshacer."""
         if not cmds.objExists(nombres.SKIN):
             raise ErrorFaceRig("error_sin_rig")
         datos = self.datos()
         cabeza = self._cabeza()
-        infl = set(self.influencias())
-        con_orejas = pesos.oreja("L", 1) in infl
-        pos = self._guias_del_rig(datos, "lengua" in datos["modulos"], con_orejas)
-        retoque = [r for r in controles.puntos_retoque(pos) if controles.joint_retoque(r[0], r[1]) in infl]
-        puntos = malla_maya.puntos_base(cabeza)
-        lados = rig_maya.zonas_cabeza(datos["mallas"], cabeza, puntos, pos, formas_maya.medidas_del_rig(datos, pos))
-        tabla = pesos.calcular(puntos, pos,
-                               con_parpados=pesos.parpado("L", "sup") in infl, con_mandibula=pesos.MANDIBULA in infl,
-                               con_orejas=con_orejas, retoque=retoque, lados=lados)
+        infl = self.influencias()
+        pos = self._guias_del_rig(datos, "lengua" in datos["modulos"], pesos.oreja("L", 1) in infl)
+        tabla = rig_maya.pesos_iniciales(datos["mallas"], cabeza, malla_maya.puntos_base(cabeza), pos,
+                                         formas_maya.medidas_del_rig(datos, pos), infl)
         rig_maya.poner_pesos(nombres.SKIN, cabeza, tabla)
         rig_maya.arco_con_los_pesos(activar=True)  # son los pesos calculados: van en arco, también en un rig de antes
         self._comprobar_al_construir()  # como al construir: si la comprobación falla, los pesos se quedan

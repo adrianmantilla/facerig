@@ -3,6 +3,9 @@
 * ``espejar``: copia los de un lado al otro vértice a vértice, con las parejas de ``espejo.mapa`` sobre la malla en
   reposo (como el espejo de las formas). Con el rig hecho la cara deformada tiene los labios juntos (cerrar_labios), y
   buscar el punto más cercano sobre ella (``copySkinWeights``) daba a la comisura de un lado los pesos del labio
+  contrario.
+* ``sobre_otras_guias``: lleva lo pintado a un rig hecho con otras guías (Volver a guías, mover una guía y construir):
+  los pesos iniciales de las guías nuevas y, encima, lo que se apartaba de los de las guías de antes.
 """
 
 import math
@@ -68,3 +71,48 @@ def espejar(tabla, puntos, parejas, exactas, espejo_de, desde="L", centro=0.0, c
         if cambia:
             cambiados.append(i)
     return salida, cambiados, sin_pareja
+
+
+def mismas_guias(a, b, claves, tolerancia):
+    """¿Están las guías ``claves`` en el mismo sitio en ``a`` y en ``b`` (a menos de ``tolerancia``)? Si a alguna le
+    falta una, no."""
+    for k in claves:
+        if k not in a or k not in b:
+            return False
+        if math.sqrt(sum((a[k][c] - b[k][c]) ** 2 for c in range(3))) > tolerancia:
+            return False
+    return True
+
+
+def sobre_otras_guias(guardados, viejos, nuevos, tolerancia=TOLERANCIA):
+    """Los pesos ``guardados`` (los de un rig: sus pesos iniciales ``viejos``, con lo pintado y lo corregido encima)
+    llevados a un rig cuyos pesos iniciales son ``nuevos`` (hecho con otras guías): los nuevos y, encima, lo que los
+    guardados se apartaban de los viejos. Donde no se pintó nada quedan los nuevos tal cual; donde las guías no han
+    cambiado (los viejos y los nuevos son iguales), lo guardado tal cual. Lo pintado en una influencia que el rig nuevo
+    no tiene se pierde (el vértice se reparte entre las demás); las que solo tiene el rig nuevo salen de los nuevos.
+    Ningún peso baja de 0 y cada vértice pintado suma 1.
+
+    Las tres tablas son ``{influencia: [peso por vértice]}`` del mismo número de vértices. Devuelve ``(tabla,
+    vértices pintados)``."""
+    n = len(next(iter(nuevos.values()), []))
+    cero = [0.0] * n
+    salida = {inf: list(col) for inf, col in nuevos.items()}
+    pintados = set()
+    for inf in set(guardados) | set(viejos):
+        g, v = guardados.get(inf, cero), viejos.get(inf, cero)
+        destino = salida.get(inf)
+        for i in range(n):
+            d = g[i] - v[i]
+            if abs(d) > tolerancia:
+                pintados.add(i)
+                if destino is not None:
+                    destino[i] += d
+    for i in pintados:
+        valores = {inf: max(0.0, col[i]) for inf, col in salida.items()}
+        total = sum(valores.values())
+        if total <= 1e-9:  # todo lo que tenía era de influencias que ya no están: los nuevos
+            valores = {inf: col[i] for inf, col in nuevos.items()}
+            total = sum(valores.values()) or 1.0
+        for inf, x in valores.items():
+            salida[inf][i] = x / total
+    return salida, sorted(pintados)

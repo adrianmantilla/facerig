@@ -14,7 +14,7 @@ import maya.api.OpenMayaAnim as oma
 from maya import cmds
 
 from facerig import (autocomprobar as autocomprobar_, controles, deshacer_maya, deteccion, escena, formas, formas_maya,
-                     guias_maya, i18n, malla_maya, nombres, pesos, plantillas, zonas)
+                     guias_maya, i18n, malla_maya, nombres, pesos, pesos_pintados, plantillas, zonas)
 from facerig.errores import ErrorFaceRig
 
 PIEL = "facerig_piel_GRP"
@@ -235,11 +235,8 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         lados = zonas_cabeza(mallas, cabeza, puntos, pos, med)
         tabla = pesos.calcular(puntos, pos, con_parpados=bool(ojos_j), con_mandibula=bool(jm),
                                con_orejas=bool(orejas_j), retoque=retoque, lados=lados)
-        if respaldo and respaldo.get("pesos"):  # los pesos que ya tenía (pintados) mandan, también para las formas
-            for inf, valores in respaldo["pesos"].items():
-                if inf in tabla and len(valores) == len(puntos):
-                    tabla[inf] = valores
-            _normalizar(tabla, len(puntos))
+        if respaldo and respaldo.get("pesos"):  # lo que ya tenía (pintado) se queda, también para las formas
+            tabla = _pesos_del_respaldo(respaldo, tabla, mallas, cabeza, puntos, pos, med)
         # lo que sigue de verdad a la mandíbula (con la capa de retoque, más que su peso: pesos.mandibula_efectiva)
         en_zonas = formas.Zonas(lados, tabla)
 
@@ -370,6 +367,49 @@ def _normalizar(tabla, n):
         if total > 1e-9:
             for v in tabla.values():
                 v[i] /= total
+
+
+def pesos_iniciales(mallas, cabeza, puntos, pos, med, influencias):
+    """Los pesos por regiones que calcula construir (``pesos.calcular``) sobre ``puntos`` (la cabeza en reposo, en el
+    orden de la malla) con las guías ``pos`` y sus medidas ``med`` (con el hueco de la boca), para un skin con esas
+    ``influencias``: los párpados, la mandíbula, las orejas y los retoques que el rig tiene."""
+    influencias = set(influencias)
+    retoque = [r for r in controles.puntos_retoque(pos) if controles.joint_retoque(r[0], r[1]) in influencias]
+    lados = zonas_cabeza(mallas, cabeza, puntos, pos, med)
+    return pesos.calcular(puntos, pos, con_parpados=pesos.parpado("L", "sup") in influencias,
+                          con_mandibula=pesos.MANDIBULA in influencias, con_orejas=pesos.oreja("L", 1) in influencias,
+                          retoque=retoque, lados=lados)
+
+
+def _pesos_del_respaldo(respaldo, tabla, mallas, cabeza, puntos, pos, med):
+    """Los pesos con los que se construye cuando se guardaron los de antes al quitar el rig (``respaldo_actual``):
+    ``tabla`` son los iniciales con las guías de ahora (``pos``, ``med``). Si el rig de antes se hizo con otras guías
+    (o con otra boca, u otras influencias: otros módulos), lo guardado va encima de los iniciales de ahora como lo que
+    se apartaba de los iniciales con las guías de antes (``pesos_iniciales``, con esta versión;
+    ``pesos_pintados.sobre_otras_guias``): mover una guía cambia sus pesos como al construir de cero, y lo pintado se
+    queda. Con las mismas guías, boca e influencias (Volver a guías y Construir sin tocar nada), o sin saber las guías
+    de antes, mandan los guardados tal cual, como siempre."""
+    n = len(puntos)
+    guardados = {inf: v for inf, v in respaldo["pesos"].items() if len(v) == n}
+    viejas = respaldo.get("guias")
+    hueco = respaldo.get("hueco", med["hueco"])
+    if guardados and viejas:
+        viejas = {k: tuple(v) for k, v in viejas.items()}
+        iguales = (set(guardados) == set(tabla) and abs(hueco - med["hueco"]) <= 1e-9 * med["D"]
+                   and pesos_pintados.mismas_guias(viejas, pos, list(pos), 1e-6 * med["D"]))
+        if not iguales:
+            try:
+                viejos = pesos_iniciales(mallas, cabeza, puntos, viejas,
+                                         dict(plantillas.medidas(viejas), hueco=hueco), guardados)
+            except KeyError:  # le faltan guías: no se sabe qué era lo inicial
+                viejos = None
+            if viejos is not None and set(viejos) == set(guardados):
+                return pesos_pintados.sobre_otras_guias(guardados, viejos, tabla)[0]
+    for inf, valores in guardados.items():  # los que ya tenía (pintados) mandan, también para las formas
+        if inf in tabla:
+            tabla[inf] = valores
+    _normalizar(tabla, n)
+    return tabla
 
 
 def _skin_y_malla(skin, malla):
@@ -1820,8 +1860,12 @@ def restos():
 
 def respaldo_actual(datos):
     """Pesos pintados y formas esculpidas, para volver a ponerlos tras reconstruir. Solo los del skin y el blendShape
-    que deforman la cabeza de ahora: si es otra malla (cambiada con el rig hecho), no son suyos."""
-    salida = {"pesos": None, "formas": {}, "estados": dict(datos.get("formas", {}))}
+    que deforman la cabeza de ahora: si es otra malla (cambiada con el rig hecho), no son suyos. Con los pesos van las
+    guías y el hueco de la boca con los que se hizo el rig: al construir con otras guías, lo pintado va encima de los
+    pesos de las guías nuevas (``_pesos_del_respaldo``)."""
+    salida = {"pesos": None, "formas": {}, "estados": dict(datos.get("formas", {})),
+              "guias": datos.get("guias") or None,
+              "hueco": datos.get("hueco", 0.0) if datos.get("boca") == "entreabierta" else 0.0}
     cabeza = datos["mallas"].get("cabeza")
     if _deforma(nombres.SKIN, cabeza):
         salida["pesos"] = leer_pesos(nombres.SKIN, cabeza)

@@ -202,7 +202,8 @@ class Deformadores(unittest.TestCase):
                 mock.patch.object(rig_maya.formas_maya, "leer_todas", lambda: leidas.append("formas")):
             respaldo = rig_maya.respaldo_actual(datos)
         self.assertEqual(leidas, [])
-        self.assertEqual(respaldo, {"pesos": None, "formas": {}, "estados": datos["formas"]})
+        self.assertEqual(respaldo, {"pesos": None, "formas": {}, "estados": datos["formas"], "guias": None,
+                                    "hueco": 0.0})
         todas = {"sonrisa_L": ([1], [(0.0, 1.0, 0.0)]), "sonrisa_R": ([2], [(0.0, 2.0, 0.0)])}
         with mock.patch.object(rig_maya, "_deforma", lambda nodo, malla: malla == "nueva"), \
                 mock.patch.object(rig_maya, "leer_pesos", lambda skin, malla: {"C_cabeza_jnt": [1.0]}), \
@@ -705,11 +706,11 @@ class LoQueSaleDeLosPesos(unittest.TestCase):
                 mock.patch.object(api.Controlador, "_cabeza", lambda self: "cab"), \
                 mock.patch.object(api.Controlador, "influencias", lambda self: [api.pesos.CABEZA]), \
                 mock.patch.object(api.Controlador, "_guias_del_rig", lambda self, d, lengua, orejas=False: {}), \
-                mock.patch.object(api.controles, "puntos_retoque", lambda pos: []), \
+                mock.patch.object(api.rig_maya.controles, "puntos_retoque", lambda pos: []), \
                 mock.patch.object(api.malla_maya, "puntos_base", lambda m: [(0.0, 0.0, 0.0)]), \
                 mock.patch.object(api.formas_maya, "medidas_del_rig", lambda datos, pos: {}), \
                 mock.patch.object(api.rig_maya, "zonas_cabeza", lambda *a: _Lados()), \
-                mock.patch.object(api.pesos, "calcular", lambda *a, **k: {api.pesos.CABEZA: [1.0]}), \
+                mock.patch.object(api.rig_maya.pesos, "calcular", lambda *a, **k: {api.pesos.CABEZA: [1.0]}), \
                 mock.patch.object(api.rig_maya, "poner_pesos", ll("poner")), \
                 mock.patch.object(api.rig_maya, "arco_con_los_pesos", ll("arco")), \
                 mock.patch.object(api.formas_maya, "rehacer_de_pesos", ll("formas")), \
