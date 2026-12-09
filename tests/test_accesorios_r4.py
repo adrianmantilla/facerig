@@ -312,9 +312,11 @@ ARCADAS = {"dientes_sup": ((-2.0, 0.2, -2.0), (2.0, 1.0, 1.0)), "dientes_inf": (
 
 class EnLaBoca(unittest.TestCase):
     def test_cada_diente_con_su_arcada(self):
-        # un incisivo de arriba que baja hasta la mordida y asoma por delante de la encía; una muela de abajo
-        self.assertEqual(accesorios.en_la_boca(((-0.2, -0.05, 0.6), (0.2, 0.7, 1.2)), ARCADAS), "dientes_sup")
+        # un incisivo de arriba que baja hasta la mordida, delante del todo; una muela de abajo, detrás
+        self.assertEqual(accesorios.en_la_boca(((-0.2, -0.05, 0.4), (0.2, 0.7, 1.0)), ARCADAS), "dientes_sup")
         self.assertEqual(accesorios.en_la_boca(((1.2, -0.8, -1.5), (1.6, 0.05, -1.0)), ARCADAS), "dientes_inf")
+        # una muela del juicio que se sale un poco por detrás (y por un lado) también
+        self.assertEqual(accesorios.en_la_boca(((1.8, 0.3, -2.2), (2.2, 0.9, -1.8)), ARCADAS), "dientes_sup")
 
     def test_lo_que_sale_de_la_boca_no(self):
         # un cigarro que sale 1 D por delante, un lápiz de lado a lado, una barba debajo
@@ -323,10 +325,41 @@ class EnLaBoca(unittest.TestCase):
         self.assertIsNone(accesorios.en_la_boca(((-1.5, -2.5, 0.5), (1.5, -1.2, 1.5)), ARCADAS))
         self.assertIsNone(accesorios.en_la_boca(((-0.1, -0.1, 0.0), (0.1, 0.1, 0.2)), {}))
 
+    def test_lo_de_delante_de_los_dientes_no(self):
+        # un bigote delante del labio de arriba: cabe de lado y de alto, pero asoma por delante de los dientes lo que
+        # el labio (en O2, 0,106 de lo que miden las arcadas)
+        self.assertIsNone(accesorios.en_la_boca(((-1.2, 0.3, 1.2), (1.2, 0.8, 1.32)), ARCADAS))
+        # por delante, solo EN_LA_BOCA_DELANTE de holgura (por detrás, EN_LA_BOCA)
+        fondo = 3.0  # lo que miden las arcadas de delante a detrás
+        dentro = 1.0 + 0.5 * accesorios.EN_LA_BOCA_DELANTE * fondo
+        fuera = 1.0 + 2.0 * accesorios.EN_LA_BOCA_DELANTE * fondo
+        self.assertEqual(accesorios.en_la_boca(((0.0, 0.3, 0.5), (0.2, 0.8, dentro)), ARCADAS), "dientes_sup")
+        self.assertIsNone(accesorios.en_la_boca(((0.0, 0.3, 0.5), (0.2, 0.8, fuera)), ARCADAS))
+
+    def test_arcadas_mal_reconocidas(self):
+        # las «arcadas» reconocidas mal (dos dientes de abajo, como en N3 con las arcadas partidas): la de arriba queda
+        # por debajo de la línea de la boca; cada diente, por la línea
+        mal = {"dientes_sup": ((-2.0, -1.0, -2.0), (-1.5, -0.2, -1.5)), "dientes_inf": ((1.5, -1.0, 0.5), (2.0, 0.9, 1.0))}
+        abajo, arriba = ((-1.9, -0.9, -1.9), (-1.6, -0.3, -1.6)), ((1.6, 0.3, 0.6), (1.9, 0.8, 0.9))
+        self.assertEqual(accesorios.en_la_boca(abajo, mal), "dientes_sup")  # sin la línea, la más cercana
+        self.assertEqual(accesorios.en_la_boca(abajo, mal, y_boca=0.0), "dientes_inf")
+        self.assertEqual(accesorios.en_la_boca(arriba, mal, y_boca=0.0), "dientes_sup")
+        # bien reconocidas, la más cercana: una muela de abajo más alta que la línea de la boca (la mordida sube hacia
+        # atrás) sigue con la de abajo
+        muela = ((1.2, -0.6, -1.5), (1.6, 0.1, -1.0))
+        self.assertEqual(accesorios.en_la_boca(muela, ARCADAS, y_boca=-0.3), "dientes_inf")
+        # con una sola arcada, la suya si está a su lado de la línea; si no, por la línea
+        sola = {"dientes_inf": ARCADAS["dientes_inf"]}
+        self.assertEqual(accesorios.en_la_boca(((0.0, -0.8, 0.0), (0.2, -0.3, 0.2)), sola, y_boca=0.0), "dientes_inf")
+        self.assertEqual(accesorios.en_la_boca(((0.0, -0.8, 0.0), (0.2, -0.3, 0.2)), sola, y_boca=-0.9),
+                         "dientes_sup")
+
     def test_las_dos_arcadas_en_una_malla(self):
         una = {"dientes_sup": ((-2.0, -1.0, -2.0), (2.0, 1.0, 1.0)), "dientes_inf": ((-2.0, -1.0, -2.0), (2.0, 1.0, 1.0))}
         self.assertEqual(accesorios.en_la_boca(((0.0, 0.3, 0.0), (0.2, 0.8, 0.2)), una), "dientes_sup")
         self.assertEqual(accesorios.en_la_boca(((0.0, -0.8, 0.0), (0.2, -0.3, 0.2)), una), "dientes_inf")
+        # con la línea de la boca, por ella
+        self.assertEqual(accesorios.en_la_boca(((0.0, 0.3, 0.0), (0.2, 0.8, 0.2)), una, y_boca=0.6), "dientes_inf")
         # con una sola arcada, esa (y lo que no cabe en ella, nada)
         sola = {"dientes_sup": ARCADAS["dientes_sup"]}
         self.assertEqual(accesorios.en_la_boca(((0.0, 0.3, 0.0), (0.2, 0.8, 0.2)), sola), "dientes_sup")
@@ -632,13 +665,14 @@ class Marca(unittest.TestCase):
 class PesosDelRig(unittest.TestCase):
     """``rig_maya._pesos_accesorio``: rígido (un solo peso, sin párpados) o blando (desde la raíz)."""
 
-    def _pesos(self, nombre, distancias, puntos=None, ojos=(), arcadas=None):
+    def _pesos(self, nombre, distancias, puntos=None, ojos=(), arcadas=None, y_boca=None):
         tabla = {"C_cabeza_jnt": [1.0, 0.3], "C_mandibula_jnt": [0.0, 0.0], "L_parpadoSup_jnt": [0.0, 0.7]}
         cercanos = [((1, 1, 1), (1.0, 0.0, 0.0))] * 4
         with mock.patch.object(rig_maya, "_cercanos", lambda cabeza, puntos: (cercanos, distancias)), \
                 mock.patch.object(rig_maya, "_caras", lambda t: [[0, 1, 3, 2]]), \
-                mock.patch.object(rig_maya, "_ojos_reposo", lambda: list(ojos)), \
-                mock.patch.object(rig_maya, "_arcadas_reposo", lambda medidos=None: dict(arcadas or {})):
+                mock.patch.object(rig_maya, "_ojos_reposo", lambda medidos=None: list(ojos)), \
+                mock.patch.object(rig_maya, "_arcadas_reposo", lambda medidos=None: dict(arcadas or {})), \
+                mock.patch.object(rig_maya, "_y_boca", lambda medidos=None: y_boca):
             return rig_maya._pesos_accesorio(nombre, "cab", tabla, list(tabla), puntos or [(0.0, 0.0, 0.0)] * 4,
                                              (0.0, 30.0))
 
@@ -664,15 +698,58 @@ class PesosDelRig(unittest.TestCase):
         muela = [(1.2, -0.8, -1.5), (1.6, -0.8, -1.5), (1.2, 0.05, -1.0), (1.6, 0.05, -1.0)]
         p = self._pesos("|polySurface21", [0.0] * 4, muela, arcadas=ARCADAS)
         self.assertEqual(p, {"C_cabeza_jnt": [0.0] * 4, "C_mandibula_jnt": [1.0] * 4})
-        incisivo = [(-0.2, -0.05, 0.6), (0.2, -0.05, 0.6), (-0.2, 0.7, 1.2), (0.2, 0.7, 1.2)]
+        incisivo = [(-0.2, -0.05, 0.4), (0.2, -0.05, 0.4), (-0.2, 0.7, 1.0), (0.2, 0.7, 1.0)]
         self.assertEqual(self._pesos("|polySurface1", [0.0] * 4, incisivo, arcadas=ARCADAS),
                          {"C_cabeza_jnt": [1.0] * 4})
+        # con las arcadas cambiadas (cada una del otro lado de la línea de la boca), por la línea: igual
+        mal = {"dientes_sup": ARCADAS["dientes_inf"], "dientes_inf": ARCADAS["dientes_sup"]}
+        self.assertEqual(self._pesos("|polySurface21", [0.0] * 4, muela, arcadas=mal, y_boca=0.0),
+                         {"C_cabeza_jnt": [0.0] * 4, "C_mandibula_jnt": [1.0] * 4})
         # sin dientes en los datos, como antes: blando, copia la piel
         self.assertIn("L_parpadoSup_jnt", self._pesos("|polySurface21", [0.0] * 4, muela))
 
     def test_lo_blando_que_flota_no_parpadea(self):
         # unas cejas que flotan a 0,03 del alto: con la cabeza, aunque debajo esté el párpado
         self.assertEqual(self._pesos("|Eyebrows_L", [0.9, 0.9, 1.0, 1.0]), {"C_cabeza_jnt": [1.0] * 4})
+
+    def test_ojos_y_dientes_una_vez(self):
+        llamadas = []
+
+        class Escena(object):
+            @staticmethod
+            def leer():
+                llamadas.append(1)
+                return {"mallas": {}}
+
+        medidos = {}
+        with mock.patch.object(rig_maya, "escena", Escena):
+            for _ in range(3):
+                self.assertEqual(rig_maya._ojos_reposo(medidos), [])
+                self.assertEqual(rig_maya._arcadas_reposo(medidos), {})
+        self.assertEqual(len(llamadas), 2)
+        self.assertEqual(sorted(medidos), [("arcadas",), ("ojos",)])
+
+    def test_linea_de_la_boca(self):
+        guias = {"C_labio_sup": [0.0, 2.0, 1.0], "C_labio_inf": [0.0, 1.0, 1.0]}
+
+        class Escena(object):
+            datos = {}
+
+            @classmethod
+            def leer(cls):
+                return cls.datos
+
+        with mock.patch.object(rig_maya, "escena", Escena), \
+                mock.patch.object(rig_maya.formas_maya, "guias_del_rig",
+                                  lambda datos, claves=None: dict(datos["guias"]) if "guias" in datos else None):
+            self.assertIsNone(rig_maya._y_boca())  # sin las guías del rig
+            Escena.datos = {"guias": guias}
+            medidos = {}
+            self.assertEqual(rig_maya._y_boca(medidos), 1.5)  # entre los labios
+            Escena.datos = {}
+            self.assertEqual(rig_maya._y_boca(medidos), 1.5)  # guardada
+            # al construir, la de las guías de ahora
+            self.assertEqual(rig_maya._y_boca({rig_maya.Y_BOCA: 0.25}), 0.25)
 
     def test_lo_medido_se_guarda(self):
         medidos = {}

@@ -313,7 +313,7 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
                 _skin_fijo(lengua_m, jm or jc)
         # accesorios (pelo, cejas, pestañas...): su skin, con los pesos de la piel más cercana, y las formas de la
         # cabeza (las de la rendija, vacías: se rehacen al comprobar)
-        medidos = {}
+        medidos = {Y_BOCA: med["y_boca"]}  # con las guías de ahora, las del rig
         unidos, buscados = _skin_accesorios(datos, cabeza, tabla, influencias, medidos)
         formas_accesorios(cabeza, unidos, medidos)
 
@@ -781,13 +781,16 @@ def _medir(t, cabeza, puntos, medidos=None):
     return medido
 
 
-def _ojos_reposo():
+def _ojos_reposo(medidos=None):
     """Los ojos de los datos en reposo (su caja con los puntos de partida), para ``accesorios.delante_de_un_ojo``:
-    ``[(centro, radio)]``."""
+    ``[(centro, radio)]``. Con ``medidos`` (como en ``_medir``) se guardan: se preguntan por cada accesorio."""
+    clave = ("ojos",)
+    if medidos is not None and clave in medidos:
+        return medidos[clave]
     salida = []
     mallas = escena.leer().get("mallas") or {}
-    for clave in ("ojo_L", "ojo_R"):
-        n = mallas.get(clave)
+    for pieza in ("ojo_L", "ojo_R"):
+        n = mallas.get(pieza)
         if not n or not malla_maya.es_malla(n):
             continue
         puntos = malla_maya.puntos_base(n, om.MSpace.kWorld)
@@ -796,6 +799,8 @@ def _ojos_reposo():
             alto = [max(p[k] for p in puntos) for k in range(3)]
             salida.append((tuple((bajo[k] + alto[k]) / 2.0 for k in range(3)),
                            max(alto[k] - bajo[k] for k in range(3)) / 2.0))
+    if medidos is not None:
+        medidos[clave] = salida
     return salida
 
 
@@ -820,17 +825,36 @@ def _arcadas_reposo(medidos=None):
     return salida
 
 
+Y_BOCA = ("y_boca",)  # en ``medidos``: la altura de la línea de la boca con las guías de construir (``_y_boca``)
+
+
+def _y_boca(medidos=None):
+    """La altura de la línea de la boca, entre los labios (como ``plantillas.medidas``), para
+    ``accesorios.en_la_boca``: la que ``construir`` deja en ``medidos`` o, con el rig hecho, la de las guías con las
+    que se hizo (``formas_maya.guias_del_rig``); None sin ellas. Con ``medidos`` (como en ``_medir``) se guarda."""
+    if medidos is not None and Y_BOCA in medidos:
+        return medidos[Y_BOCA]
+    pos = formas_maya.guias_del_rig(escena.leer(), ("C_labio_sup", "C_labio_inf"))
+    y = (pos["C_labio_sup"][1] + pos["C_labio_inf"][1]) / 2.0 if pos else None
+    if medidos is not None:
+        medidos[Y_BOCA] = y
+    return y
+
+
 def _en_la_boca(t, puntos, medidos=None):
     """La arcada (``dientes_sup`` o ``dientes_inf``) con la que va el accesorio ``t`` si está dentro de la boca, entre
-    los dientes (``accesorios.en_la_boca``: un diente suelto), o None. ``puntos``: sus vértices en reposo (del
-    mundo); ``medidos``, como en ``_medir``."""
+    los dientes (``accesorios.en_la_boca``: un diente suelto, con la más cercana; con la línea de la boca,
+    ``_y_boca``, se ve si las arcadas se han reconocido bien), o None. ``puntos``: sus vértices en reposo (del mundo);
+    ``medidos``, como en ``_medir``."""
     clave = ("boca", t)
     if medidos is not None and clave in medidos:
         return medidos[clave]
     boca = None
     if puntos:
         caja = (tuple(min(p[k] for p in puntos) for k in range(3)), tuple(max(p[k] for p in puntos) for k in range(3)))
-        boca = reglas_accesorios.en_la_boca(caja, _arcadas_reposo(medidos))
+        arcadas = _arcadas_reposo(medidos)
+        if arcadas:
+            boca = reglas_accesorios.en_la_boca(caja, arcadas, _y_boca(medidos))
     if medidos is not None:
         medidos[clave] = boca
     return boca
@@ -846,7 +870,7 @@ def _rigido(t, puntos, distancias, alto, caras, medidos=None):
     if medidos is not None and clave in medidos:
         return medidos[clave]
     rigido = reglas_accesorios.rigido(t, distancias, alto, len(deteccion.trozos(caras)),
-                                      reglas_accesorios.delante_de_un_ojo(puntos, caras, _ojos_reposo()),
+                                      reglas_accesorios.delante_de_un_ojo(puntos, caras, _ojos_reposo(medidos)),
                                       bool(_en_la_boca(t, puntos, medidos)))
     if medidos is not None:
         medidos[clave] = rigido
@@ -1075,6 +1099,7 @@ def formas_accesorios(cabeza, unidos=None, medidos=None):
     lista = _accesorios_unidos(escena.leer()) if unidos is None else list(unidos)
     if not lista:
         return []
+    medidos = {} if medidos is None else medidos  # los ojos y los dientes, una vez para todos
     formas_cabeza = {n: d for n, d in formas_maya.leer_todas().items() if d[0]}
     alturas = [p[1] for p in malla_maya.puntos_base(cabeza, om.MSpace.kWorld)]
     alto = max(alturas) - min(alturas)

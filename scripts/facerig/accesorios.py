@@ -38,8 +38,10 @@ DELANTE_OJO = (0.3, 4.0)    # y rígido si está delante de un ojo, lejos de él
                             # parte del ojo; unas pestañas, a menos de 1,2): si lo tapa (el rayo hacia delante desde su
 RODEA_OJO = (0.5, 2.5)      # centro lo cruza) o lo rodea (sus vértices a tantos radios del eje del ojo lo rodean sin
 RODEA_HUECO = 45.0          # un hueco de más de tantos grados: una montura); una ceja no tapa la pupila ni lo rodea
-EN_LA_BOCA = 0.1            # un trozo está entre los dientes si su caja cabe en la de las arcadas ampliada tanto de lo
-                            # que mide (los incisivos asoman por delante de la encía)
+EN_LA_BOCA = 0.1            # un trozo está entre los dientes si su caja cabe en la de las arcadas, con tanto de lo que
+                            # mide de holgura por los lados, arriba, abajo y detrás...
+EN_LA_BOCA_DELANTE = 0.01   # ... y solo tanto por delante: lo que asoma por delante de los dientes está en los labios
+                            # (un bigote: en O2, a 0,106 de lo que miden las arcadas; los dientes sueltos, a 0)
 PEGADO_PARPADO = 0.02       # un trozo sigue a un párpado solo si se acerca a la piel a menos de esto (las pestañas,
                             # pegadas al borde; unas gafas, a 0,04 o más, no)
 FORMAS_CERCA = 0.03         # un vértice a menos de esto de la piel sigue entero a sus formas...
@@ -163,28 +165,46 @@ def peso_unico(n, influencia, principal):
     return salida
 
 
-def en_la_boca(caja, arcadas):
+def en_la_boca(caja, arcadas, y_boca=None):
     """¿Está un accesorio de caja ``caja`` dentro de la boca, entre los dientes (un diente o una muela sueltos, un
     piercing de la lengua)? ``arcadas``: ``{pieza: caja}`` de ``dientes_sup`` y ``dientes_inf`` (las que haya). Lo
-    está si su caja cabe en la de las arcadas juntas, ampliada EN_LA_BOCA de lo que mide: entonces devuelve la pieza
-    con la que va, la arcada más cercana a su centro (si empatan, como cuando las dos son la misma malla, la de arriba
-    si su centro queda por encima de en medio de ellas); si no, None. Un trozo que sale de la boca (un cigarro, un
-    lápiz de lado a lado) no cabe."""
+    está si su caja cabe en la de las arcadas juntas, con EN_LA_BOCA de lo que mide de holgura (por delante, hacia +Z,
+    solo EN_LA_BOCA_DELANTE: un bigote o un piercing del labio quedan delante de los dientes); si no, None. Un trozo
+    que sale de la boca (un cigarro, un lápiz de lado a lado) no cabe. Devuelve la arcada con la que va: la más cercana
+    a su centro (si empatan, como cuando las dos son la misma malla, la de arriba si su centro queda por encima de la
+    línea de la boca, ``y_boca``, o sin ella, de en medio de ellas). Pero si las arcadas no quedan cada una a su lado
+    de la línea de la boca (``_a_su_lado``), se han reconocido mal (en N3 con las arcadas partidas en sus dientes, dos
+    dientes de abajo) y va por la línea: con la de arriba si su centro queda por encima. Las muelas de abajo pueden
+    quedar por encima de la línea (la mordida sube hacia atrás): con las arcadas bien reconocidas, manda la cercanía."""
     if not arcadas:
         return None
     bajo = [min(c[0][k] for c in arcadas.values()) for k in range(3)]
     alto = [max(c[1][k] for c in arcadas.values()) for k in range(3)]
     for k in range(3):
-        margen = EN_LA_BOCA * (alto[k] - bajo[k])
-        if caja[0][k] < bajo[k] - margen or caja[1][k] > alto[k] + margen:
+        mide = alto[k] - bajo[k]
+        delante = (EN_LA_BOCA_DELANTE if k == 2 else EN_LA_BOCA) * mide
+        if caja[0][k] < bajo[k] - EN_LA_BOCA * mide or caja[1][k] > alto[k] + delante:
             return None
     centro = [(caja[0][k] + caja[1][k]) / 2.0 for k in range(3)]
+    if y_boca is not None and not _a_su_lado(arcadas, y_boca):
+        return "dientes_sup" if centro[1] >= y_boca else "dientes_inf"
     lejos = {p: sum(max(c[0][k] - centro[k], 0.0, centro[k] - c[1][k]) ** 2 for k in range(3))
              for p, c in arcadas.items()}
     if len(lejos) == 2 and abs(lejos["dientes_sup"] - lejos["dientes_inf"]) <= 1e-12:
-        medio = sum((c[0][1] + c[1][1]) / 2.0 for c in arcadas.values()) / 2.0
+        medio = y_boca if y_boca is not None else sum((c[0][1] + c[1][1]) / 2.0 for c in arcadas.values()) / 2.0
         return "dientes_sup" if centro[1] >= medio else "dientes_inf"
     return min(sorted(lejos), key=lambda p: lejos[p])
+
+
+def _a_su_lado(arcadas, y_boca):
+    """¿Queda el centro de la arcada de arriba por encima de ``y_boca`` y el de la de abajo por debajo? (las que haya;
+    si las dos son la misma malla, no se mira)."""
+    if len(arcadas) == 2 and arcadas["dientes_sup"] == arcadas["dientes_inf"]:
+        return True
+    for pieza, c in arcadas.items():
+        if ((c[0][1] + c[1][1]) / 2.0 >= y_boca) != (pieza == "dientes_sup"):
+            return False
+    return True
 
 
 def acercamiento(d, cerca, lejos):
