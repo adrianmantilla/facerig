@@ -951,10 +951,33 @@ def _conectar_pupila_y_tamano(lado, jo):
             cmds.connectAttr(ctrl + ".tamano_ojo", menos + ".input1")
             cmds.setAttr(menos + ".input2", -1.0)
             cmds.connectAttr(menos + ".output", formas_maya.peso(forma))
+            _rendija_con_tamano(lado, ctrl)
         else:  # sin la forma (no debería pasar): los párpados crecen con el ojo, como antes
             for j in (pesos.parpado(lado, "sup"), pesos.parpado(lado, "inf")):
                 for e in "XYZ":
                     cmds.connectAttr(ctrl + ".tamano_ojo", "{}.scale{}".format(j, e))
+
+
+def _rendija_con_tamano(lado, ctrl):
+    """Las formas de la rendija de ese ojo (``_RENDIJA``) crecen con él: se hacen con el ojo a tamaño 1 y, con
+    la piel del párpado ``tamano_ojo`` veces más lejos del centro (la forma del tamaño; los párpados no crecen),
+    tienen que mover otro tanto para girar lo mismo. Si no, con el ojo grande vuelve la rendija y con el ojo
+    pequeño los párpados se pasan. Su peso (lo que cierra su párpado, ``_conectar_ojo``) por ``tamano_ojo``."""
+    p = "frn_{}_parpado_".format(lado)
+    cierre = p + "cierre_md"
+    if not cmds.objExists(cierre):
+        return
+    presentes = formas_maya.alias()
+    por_tamano = None
+    for cual, eje in (("sup", "X"), ("inf", "Y")):
+        forma = _RENDIJA.format(cual, lado)
+        if forma not in presentes:
+            continue
+        if por_tamano is None:
+            por_tamano = cmds.createNode("multiplyDivide", name=p + "rendija_tamano_md")
+        cmds.connectAttr(cierre + ".output" + eje, por_tamano + ".input1" + eje)
+        cmds.connectAttr(ctrl + ".tamano_ojo", por_tamano + ".input2" + eje)
+        cmds.connectAttr(por_tamano + ".output" + eje, formas_maya.peso(forma), force=True)
 
 
 def _estirar(mallas, jc, pos, med, ctrl="C_estirar_CTRL"):

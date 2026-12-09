@@ -438,6 +438,34 @@ class TamanoOjo(unittest.TestCase):
                 self.assertAlmostEqual(d[k], w * (m.puntos[i][k] - e[k]), places=9)
         self.assertNotIn(_cerca(m, -2.8, 13.5), indices)  # el otro ojo no se mueve
 
+    def test_la_rendija_crece_con_el_ojo(self):
+        """El rig multiplica el peso de las formas de la rendija por ``tamano_ojo``: con la piel del párpado más
+        lejos del centro (la forma del tamaño), así gira lo mismo que con el ojo a tamaño 1."""
+        m, pos, _, mapa = _cara()
+        c, r = pos["L_ojo"], pesos.radio_parpado(pos, "L")
+        cerrado, _ = _cerrar(m, mapa, pos, rendija=8.0)
+        perfil = autocomprobar.perfil_rendija(cerrado, mapa, "L", c, r)
+        tamano = dict(zip(*pesos.tamano_ojo(m.puntos, pos, "L")))
+        probados = 0
+        for cual in ("sup", "inf"):
+            for i, d in zip(*autocomprobar.forma_rendija(mapa, "L", c, r, perfil, cual)):
+                p = m.puntos[i]
+                if pesos.peso_tamano_ojo(p, pos, "L") < 1.0:
+                    continue  # la piel del filo (cerca del centro) crece entera con el ojo
+                giro = autocomprobar._angulo(p, c) - autocomprobar._angulo(tuple(p[j] + d[j] for j in range(3)), c)
+                for s in (0.5, 1.8):
+                    grande = tuple(p[j] + (s - 1.0) * tamano[i][j] for j in range(3))
+                    con = tuple(grande[j] + s * d[j] for j in range(3))
+                    self.assertAlmostEqual(autocomprobar._angulo(grande, c) - autocomprobar._angulo(con, c), giro,
+                                           places=6)
+                    self.assertAlmostEqual(math.dist(con, c), s * math.dist(p, c), places=6)
+                    if abs(giro) > 1.0:  # con el peso de siempre giraría de menos (ojo grande) o de más (pequeño)
+                        sin = tuple(grande[j] + d[j] for j in range(3))
+                        de_mas = autocomprobar._angulo(grande, c) - autocomprobar._angulo(sin, c) - giro
+                        self.assertLess(math.copysign(1.0, giro) * de_mas * (s - 1.0), 0.0)
+                probados += 1
+        self.assertGreater(probados, 3)
+
 
 if __name__ == "__main__":
     unittest.main()
