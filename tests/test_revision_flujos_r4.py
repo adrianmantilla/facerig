@@ -2,6 +2,8 @@
 
 * Espejo de pesos: los vértices sin pareja exacta toman los pesos del punto más cercano en la malla en reposo
   también con la cara en otra pose (antes se buscaba en la cara posada y el espejo cambiaba con la pose).
+* Ctrl+Z y Rehacer devuelven también la piel que va en arco (los ``blendWeights``, escritos por OpenMaya): deshacer
+  Pesos iniciales o Espejo después de pintar los párpados ya no deja la mezcla de los pesos deshechos.
 
 Sin Maya: lo de Maya hecho a mano.
 """
@@ -14,9 +16,9 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from facerig import api  # noqa: E402
+from facerig import api, deshacer_maya, pesos, rig_maya  # noqa: E402
 
-from test_flujos_r4 import _controlador  # noqa: E402
+from test_flujos_r4 import _CmdsDeshacer, _controlador  # noqa: E402
 
 
 # --- espejo: el más cercano, con la cara en reposo --------------------------------------------------------------
@@ -73,6 +75,102 @@ class EspejoEnReposo(unittest.TestCase):
         self.assertEqual(orden[0], "reposo")
         self.assertEqual(orden[-2:], [("envolvente", 1.0), "pose"])
         self.assertEqual(envolvente, 1.0)
+
+
+# --- la piel en arco se deshace ---------------------------------------------------------------------------------
+
+
+class _Componente(object):
+    def __init__(self):
+        self.indices = []
+
+    def create(self, tipo):
+        return self
+
+    def addElements(self, indices):
+        self.indices = list(indices)
+
+
+class _Seleccion(object):
+    def add(self, nombre):
+        self.nombre = nombre
+
+    def getDependNode(self, i):
+        return self.nombre
+
+
+class _OM(object):
+    """Lo de ``maya.api.OpenMaya`` que usa ``rig_maya._poner_mezcla``."""
+
+    class MFn(object):
+        kMeshVertComponent = "vtx"
+
+    MSelectionList = _Seleccion
+    MFnSingleIndexedComponent = _Componente
+
+    @staticmethod
+    def MDoubleArray(valores):
+        return list(valores)
+
+
+class _SkinFalso(object):
+    def __init__(self, mezcla):
+        self.mezcla = list(mezcla)
+        self.escrituras = 0
+
+    def getBlendWeights(self, malla, comp):
+        return [self.mezcla[i] for i in comp.indices]
+
+    def setBlendWeights(self, malla, comp, valores):
+        self.escrituras += 1
+        for i, v in zip(comp.indices, valores):
+            self.mezcla[i] = v
+
+
+class MezclaDeshacible(unittest.TestCase):
+    def _con_maya(self, skin, cmds_):
+        oma = mock.Mock()
+        oma.MFnSkinCluster = lambda nodo: skin
+        return [mock.patch.object(rig_maya, "om", _OM), mock.patch.object(rig_maya, "oma", oma),
+                mock.patch.object(rig_maya.malla_maya, "dag", lambda x: x),
+                mock.patch.object(rig_maya.malla_maya, "forma_de", lambda x: x),
+                mock.patch.object(deshacer_maya, "cmds", cmds_)]
+
+    def test_ctrl_z_y_rehacer_devuelven_la_mezcla(self):
+        skin = _SkinFalso([0.0, 0.0, 1.0, 0.0])
+        cmds_ = _CmdsDeshacer()
+        with contextlib.ExitStack() as pila:
+            for p in self._con_maya(skin, cmds_):
+                pila.enter_context(p)
+            rig_maya._poner_mezcla("frn_skin", "cab", [1, 2], [1.0, 0.0])
+            self.assertEqual(skin.mezcla, [0.0, 1.0, 0.0, 0.0])
+            self.assertEqual(cmds_.lista, [("comando",)])  # entra en la cola
+            cmds_.deshacer()  # Ctrl+Z
+            self.assertEqual(skin.mezcla, [0.0, 0.0, 1.0, 0.0])
+        # sin grabar (o sin el plugin): se escribe sin más
+        skin = _SkinFalso([0.0, 0.0])
+        cmds_ = _CmdsDeshacer(grabando=False)
+        with contextlib.ExitStack() as pila:
+            for p in self._con_maya(skin, cmds_):
+                pila.enter_context(p)
+            rig_maya._poner_mezcla("frn_skin", "cab", range(2), [1.0, 1.0])
+        self.assertEqual((skin.mezcla, skin.escrituras, cmds_.lista), ([1.0, 1.0], 1, []))
+
+    def test_la_mezcla_del_arco_pasa_por_poner_mezcla(self):
+        sup, inf = pesos.parpado("L", "sup"), pesos.parpado("L", "inf")
+        tabla = {pesos.CABEZA: [1.0, 0.5, 0.4], sup: [0.0, 0.5, 0.0], inf: [0.0, 0.0, 0.6]}
+        puestos, atributos = [], {"frn_skin.skinningMethod": 0}
+        cmds_ = mock.Mock()
+        cmds_.getAttr = lambda plug: atributos[plug]
+        cmds_.setAttr = lambda plug, valor: atributos.__setitem__(plug, valor)
+        with mock.patch.object(rig_maya, "leer_pesos", lambda skin, malla: tabla), \
+                mock.patch.object(rig_maya, "cmds", cmds_), \
+                mock.patch.object(rig_maya, "_poner_mezcla",
+                                  lambda skin, malla, indices, valores: puestos.append((list(indices), list(valores)))):
+            n = rig_maya._mezcla_en_skin("frn_skin", "cab")
+        self.assertEqual(puestos, [([0, 1, 2], pesos.mezcla_ojos(tabla))])
+        self.assertEqual(n, sum(1 for b in pesos.mezcla_ojos(tabla) if b > 0.0))
+        self.assertEqual(atributos["frn_skin.skinningMethod"], 2)
 
 
 if __name__ == "__main__":

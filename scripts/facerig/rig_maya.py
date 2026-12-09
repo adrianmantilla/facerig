@@ -1236,14 +1236,7 @@ def _parpados_en_arco(lado, skin=nombres.SKIN):
     indices = [i for i, b in enumerate(mezcla) if b > 0.0]
     if not indices:
         return 0
-    sel = om.MSelectionList()
-    sel.add(skin)
-    fn = oma.MFnSkinCluster(sel.getDependNode(0))
-    comp = om.MFnSingleIndexedComponent()
-    obj = comp.create(om.MFn.kMeshVertComponent)
-    comp.addElements(indices)
-    fn.setBlendWeights(malla_maya.dag(malla_maya.forma_de(geometria[0])), obj,
-                       om.MDoubleArray([mezcla[i] for i in indices]))
+    _poner_mezcla(skin, geometria[0], indices, [mezcla[i] for i in indices])
     cmds.setAttr(skin + ".skinningMethod", 2)
     return len(indices)
 
@@ -1267,6 +1260,33 @@ def leer_mezcla(skin, malla):
     return list(fn.getBlendWeights(d, obj))
 
 
+def _poner_mezcla(skin, malla, indices, valores):
+    """Escribe los ``blendWeights`` de ``skin`` en los vértices ``indices`` de ``malla`` con MFnSkinCluster. Como
+    ``poner_pesos``, con el plugin de FaceRig cargado entra en la cola de deshacer (``deshacer_maya.hacer``): Ctrl+Z
+    devuelve los de antes, y Rehacer, estos. Sin eso, deshacer Pesos iniciales o Espejo después de pintar los
+    párpados dejaba la piel en arco de los pesos deshechos."""
+    def skin_y_vertices():  # por su nombre, como en poner_pesos: Maya deshace y rehace en orden
+        sel = om.MSelectionList()
+        sel.add(skin)
+        comp = om.MFnSingleIndexedComponent()
+        obj = comp.create(om.MFn.kMeshVertComponent)
+        comp.addElements(list(indices))
+        return oma.MFnSkinCluster(sel.getDependNode(0)), malla_maya.dag(malla_maya.forma_de(malla)), obj
+
+    fn, d, obj = skin_y_vertices()
+    nuevos = om.MDoubleArray(valores)
+    if not deshacer_maya.se_graba():
+        fn.setBlendWeights(d, obj, nuevos)
+        return
+    viejos = fn.getBlendWeights(d, obj)
+
+    def escribir(lista):
+        f, dd, o = skin_y_vertices()
+        f.setBlendWeights(dd, o, lista)
+
+    deshacer_maya.hacer(lambda: escribir(nuevos), lambda: escribir(viejos))
+
+
 def _mezcla_en_skin(skin, malla):
     """Pone en todos los vértices de ``malla`` los ``blendWeights`` de ``skin`` que salen de sus pesos de ahora
     (``pesos.mezcla_ojos``: arco donde pesa algún párpado, lineal en el resto) y, si alguno va en arco, el skin en
@@ -1274,13 +1294,7 @@ def _mezcla_en_skin(skin, malla):
     mezcla = pesos.mezcla_ojos(leer_pesos(skin, malla))
     if not mezcla or (not any(mezcla) and cmds.getAttr(skin + ".skinningMethod") != 2):
         return 0  # sin párpados entre sus influencias, o todo lineal y ya lo estaba
-    sel = om.MSelectionList()
-    sel.add(skin)
-    fn = oma.MFnSkinCluster(sel.getDependNode(0))
-    comp = om.MFnSingleIndexedComponent()
-    obj = comp.create(om.MFn.kMeshVertComponent)
-    comp.addElements(list(range(len(mezcla))))
-    fn.setBlendWeights(malla_maya.dag(malla_maya.forma_de(malla)), obj, om.MDoubleArray(mezcla))
+    _poner_mezcla(skin, malla, range(len(mezcla)), mezcla)
     if any(mezcla):
         cmds.setAttr(skin + ".skinningMethod", 2)
     return sum(1 for b in mezcla if b > 0.0)
