@@ -142,5 +142,44 @@ class NormalesSuaves(unittest.TestCase):
         self.assertEqual(len(indices), len(deltas))
 
 
+class Apretar(unittest.TestCase):
+    """vis_M y labios_apretar: con los labios ya juntos, el borde no se mueve; se aprieta lo de alrededor."""
+
+    def setUp(self):
+        self.pts = sintetica.puntos()
+        self.nor = sintetica.normales(self.pts)
+        self.pos = sintetica.guias()
+        self.med = plantillas.medidas(self.pos)
+
+    def _dy(self, comp):
+        salida = {}
+        lado = "C"
+        formas._componente(comp, lado, self.pts, self.nor, self.pos, self.med, salida)
+        return {i: d[1] for i, d in salida.items()}
+
+    def test_el_borde_se_queda_y_lo_de_fuera_se_mueve_igual(self):
+        D, y_boca = self.med["D"], self.med["y_boca"]
+        for nombre in ("vis_M", "labios_apretar"):
+            forma, _ = formas.buscar(nombre)
+            for comp in forma.componentes:
+                if comp.centro.startswith("C:") and comp.mascara:
+                    self.assertTrue(comp.apretar, nombre)
+                    con, sin = self._dy(comp), self._dy(comp._replace(apretar=False))
+                    self.assertEqual(sorted(con), sorted(sin))
+                    for i, dy in con.items():
+                        cerca = abs(self.pts[i][1] - y_boca)
+                        if cerca >= formas.BANDA_APRETAR * D:
+                            self.assertAlmostEqual(dy, sin[i])
+                        else:
+                            self.assertLessEqual(abs(dy), abs(sin[i]) + 1e-12)
+                        if cerca < 0.01 * D:
+                            self.assertLess(abs(dy), 0.05 * abs(sin[i]) + 1e-12)
+
+    def test_lejos_del_borde(self):
+        self.assertEqual(formas._lejos_del_borde(0, (0.0, 1.0, 0.0), None, 1.0, 0.1), 0.0)
+        self.assertEqual(formas._lejos_del_borde(0, (0.0, 1.2, 0.0), None, 1.0, 0.1), 1.0)
+        self.assertAlmostEqual(formas._lejos_del_borde(0, (0.0, 0.95, 0.0), None, 1.0, 0.1), 0.5)
+
+
 if __name__ == "__main__":
     unittest.main()

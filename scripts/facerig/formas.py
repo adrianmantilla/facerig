@@ -25,17 +25,23 @@ from facerig import controles, nombres, pesos, plantillas
 #   a su distancia al eje (dx = -k·x·W, con W = 1 hasta las comisuras): nada cruza el centro ni se dobla, por
 #   ancha o estrecha que sea la boca. Va con centro «C:boca»; radios: caída por fuera de las comisuras (X), en
 #   alto (Y) y hacia atrás (Z)
-Componente = namedtuple("Componente", "centro radios delta normal mascara desplazar fuera_mandibula encoger")
+# apretar: los labios ya se tocan (en reposo están cerrados): lo que la componente acerca un labio al otro no
+#   mueve su borde, aprieta el labio (el borde se queda y lo de más arriba o más abajo baja o sube), así no se
+#   cruzan. Solo para componentes con máscara de labio
+Componente = namedtuple("Componente",
+                        "centro radios delta normal mascara desplazar fuera_mandibula encoger apretar")
 Forma = namedtuple("Forma", "base lateral zona modulo componentes")
 
 
 def C(centro, radios, delta=(0.0, 0.0, 0.0), normal=0.0, mascara=None, desplazar=(0.0, 0.0, 0.0),
-      fuera_mandibula=False, encoger=0.0):
-    return Componente(centro, radios, delta, normal, mascara, desplazar, fuera_mandibula, encoger)
+      fuera_mandibula=False, encoger=0.0, apretar=False):
+    return Componente(centro, radios, delta, normal, mascara, desplazar, fuera_mandibula, encoger, apretar)
 
 
 # encoger: la boca se estrecha como mucho hasta el 40 % de su ancho (k ≤ 0,6)
 ENCOGER_MAX = 0.6
+# apretar: el borde de los labios no se mueve y lo que está a esta distancia (en D, por la piel) se mueve del todo
+BANDA_APRETAR = 0.1
 
 
 LS, LI = "C:labio_sup", "C:labio_inf"
@@ -99,8 +105,8 @@ FORMAS = (
         C(LS, (0.50, 0.18, 0.30), (0.0, 0.02, 0.05), mascara="sup"),
         C(LI, (0.50, 0.18, 0.30), (0.0, -0.05, 0.05), mascara="inf"))),
     Forma("vis_M", False, "boca", "boca", (
-        C(LS, (0.55, 0.15, 0.30), (0.0, -0.03, 0.0), mascara="sup"),
-        C(LI, (0.55, 0.15, 0.30), (0.0, 0.03, 0.0), mascara="inf"))),
+        C(LS, (0.55, 0.15, 0.30), (0.0, -0.03, 0.0), mascara="sup", apretar=True),
+        C(LI, (0.55, 0.15, 0.30), (0.0, 0.03, 0.0), mascara="inf", apretar=True))),
     Forma("vis_F", False, "boca", "boca", (C(LI, (0.50, 0.20, 0.30), (0.0, 0.05, -0.05), mascara="inf"),)),
     # correctivos
     Forma("boca_abierta_corr", False, "boca", "mandibula", (
@@ -161,8 +167,8 @@ FORMAS = (
     Forma("comisura_fuera", True, "boca", "boca", (C("comisura", (0.30, 0.28, 0.30), (-0.03, 0.0, 0.05)),)),
     # labios apretados: finos, uno contra otro, y la barbilla sube un poco
     Forma("labios_apretar", False, "boca", "boca", (
-        C(LS, (0.55, 0.15, 0.30), (0.0, -0.02, -0.025), mascara="sup"),
-        C(LI, (0.55, 0.15, 0.30), (0.0, 0.02, -0.025), mascara="inf"),
+        C(LS, (0.55, 0.15, 0.30), (0.0, -0.02, -0.025), mascara="sup", apretar=True),
+        C(LI, (0.55, 0.15, 0.30), (0.0, 0.02, -0.025), mascara="inf", apretar=True),
         C("comisura", (0.30, 0.30, 0.30), (-0.01, 0.0, -0.01)),
         C("C:menton", (0.40, 0.30, 0.35), (0.0, 0.015, 0.01), desplazar=(0.0, 0.1, 0.0)))),
 )
@@ -328,6 +334,15 @@ def _hacia_fuera(normales, pesos_):
     return (sx / largo, sy / largo, sz / largo) if largo > 1e-9 else None
 
 
+def _lejos_del_borde(i, p, mapa, y_boca, banda):
+    """0 en el borde de los labios (la línea donde se tocan), 1 a ``banda`` o más, con caída suave. Por la piel si
+    hay ``mapa``; si no, por la altura."""
+    d = mapa.borde_boca(i) if mapa is not None else None
+    if d is None:
+        d = abs(p[1] - y_boca)
+    return _suave(0.0, banda, d)
+
+
 def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None):
     if comp.encoger:
         _encoger(comp, puntos, pos, med, salida)
@@ -339,6 +354,8 @@ def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None):
     dx, dy, dz = comp.delta[0] * D * s, comp.delta[1] * D, comp.delta[2] * D
     empuje = comp.normal * D if normales is not None else 0.0
     y_boca = med["y_boca"]
+    mapa = zonas.lados.mapa if comp.apretar and zonas is not None and zonas.con_boca() else None
+    banda = BANDA_APRETAR * D
     pesos_ = []
     for i, p in enumerate(puntos):
         ux, uy, uz = (p[0] - cx) / rx, (p[1] - cy) / ry, (p[2] - cz) / rz
@@ -368,7 +385,7 @@ def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None):
         if d is None:
             d = salida[i] = [0.0, 0.0, 0.0]
         d[0] += dx * w
-        d[1] += dy * w
+        d[1] += dy * w * (_lejos_del_borde(i, puntos[i], mapa, y_boca, banda) if comp.apretar else 1.0)
         d[2] += dz * w
         if empuje:
             n = suaves[i]
