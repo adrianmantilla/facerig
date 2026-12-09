@@ -1,10 +1,16 @@
 """Lo que une las partes de FaceRig, sin Maya (o con lo de Maya hecho a mano): la boca del mapa a la altura de los
-dientes y una sola lista de caras de piel."""
+dientes y una sola lista de caras de piel y la plantilla de las escenas de antes."""
 
+import json
+import shutil
+import tempfile
 import unittest
+from unittest import mock
 
 import cara_malla
-from facerig import plantillas, reparar, zonas
+import sintetica
+from facerig import api, escena, plantillas, reparar, zonas
+from facerig.ajustes import Ajustes
 
 OJOS = cara_malla.ojos()
 
@@ -57,6 +63,81 @@ class MapaConDientes(unittest.TestCase):
         self.assertTrue(mapa.tapados(caja, 0.05))
         mapa.caras_piel = []
         self.assertEqual(mapa.tapados(caja, 0.05), set())
+
+
+class _CmdsDatos(object):
+    """Lo de ``maya.cmds`` que usa ``escena``: el nodo de datos con su texto."""
+
+    def __init__(self, guardado=None):
+        self.texto = None if guardado is None else json.dumps(guardado)
+
+    def objExists(self, nodo):
+        return self.texto is not None
+
+    def getAttr(self, plug):
+        return self.texto
+
+    def createNode(self, tipo, name=None):
+        self.texto = ""
+        return name
+
+    def addAttr(self, *args, **kwargs):
+        pass
+
+    def setAttr(self, plug, valor, type=None):
+        self.texto = valor
+
+
+class EscenasDeAntes(unittest.TestCase):
+    """Escenas guardadas antes de ``plantilla_elegida``: la plantilla guardada cuenta como elegida."""
+
+    def _leer(self, guardado):
+        with mock.patch.object(escena, "cmds", _CmdsDatos(guardado)):
+            return escena.leer()
+
+    def test_la_plantilla_guardada_cuenta_como_elegida(self):
+        for plantilla in ("realista", "cartoon"):
+            datos = self._leer({"plantilla": plantilla, "guias": {"C_cuello": [0, 1, 2]}})
+            self.assertEqual(datos["plantilla"], plantilla)
+            self.assertTrue(datos["plantilla_elegida"])
+
+    def test_las_de_ahora_se_quedan_como_estan(self):
+        self.assertFalse(self._leer({"plantilla": "realista", "plantilla_elegida": False})["plantilla_elegida"])
+        self.assertTrue(self._leer({"plantilla": "cartoon", "plantilla_elegida": True})["plantilla_elegida"])
+        self.assertFalse(self._leer(None)["plantilla_elegida"])          # sin nodo de datos
+        self.assertFalse(self._leer({})["plantilla_elegida"])            # nodo vacío
+        self.assertFalse(self._leer({"paso": 1})["plantilla_elegida"])   # sin plantilla guardada
+
+    def _colocar(self, guardado):
+        """``colocar_guias`` en una escena con esos datos, con una cabeza que sugiere claramente cartoon."""
+        cmds_ = _CmdsDatos(guardado)
+        pos = sintetica.guias()
+        sugerencia = {"plantilla": "cartoon", "r_D": 0.3, "abertura_D": 0.5, "dudosa": False}
+        carpeta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        c = api.Controlador(Ajustes(carpeta))
+        with mock.patch.object(escena, "cmds", cmds_), \
+                mock.patch.object(api.deteccion_maya, "resolver", lambda d: d), \
+                mock.patch.object(api.guias_maya, "rasgos", lambda mallas: {}), \
+                mock.patch.object(api.guias_maya, "estimar", lambda mallas, plantilla, medidos=None: (pos, None)), \
+                mock.patch.object(api.guias_maya, "sugerencia", lambda medidos, p: dict(sugerencia)), \
+                mock.patch.object(api.guias_maya, "crear", lambda *a, **k: None), \
+                mock.patch.object(api.guias_maya, "mostrar_zona", lambda *a, **k: None), \
+                mock.patch.object(api.Controlador, "_cabeza", lambda self: "cabeza"), \
+                mock.patch.object(api.Controlador, "construido", lambda self: False), \
+                mock.patch.object(api.Controlador, "_encuadrar_guias", lambda self: None):
+            c.colocar_guias()
+            return escena.leer()
+
+    def test_colocar_guias_no_cambia_sola_la_plantilla_de_antes(self):
+        datos = self._colocar({"plantilla": "realista", "mallas": {"cabeza": "cabeza"}})
+        self.assertEqual(datos["plantilla"], "realista")
+        self.assertTrue(datos["plantilla_elegida"])
+        self.assertEqual(datos["sugerencia"]["plantilla"], "cartoon")  # se sigue enseñando en el panel
+        # una escena de ahora sin plantilla elegida sí toma la sugerida
+        datos = self._colocar({"plantilla": "realista", "plantilla_elegida": False, "mallas": {"cabeza": "cabeza"}})
+        self.assertEqual(datos["plantilla"], "cartoon")
+        self.assertFalse(datos["plantilla_elegida"])
 
 
 if __name__ == "__main__":
