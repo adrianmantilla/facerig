@@ -472,17 +472,10 @@ class Controlador(object):
         return [comprobaciones.Resultado(c, e, v, None) for c, e, v in (self.datos().get("comprobacion") or [])]
 
     def volver_a_guias(self):
-        self._soltar_vistas()
-        if self.construido():
-            self._nombres_al_dia()
-            rig_maya.desmontar(conservar=True)
-
-    def reconstruir(self):
-        """Rehace el rig conservando pesos y formas, y lo comprueba como al construir (recorrido de los párpados,
-        rendija del ojo cerrado, pesos de los labios). Con el rig hecho, las guías vuelven antes a donde estaban al
+        """Quita el rig guardando los pesos y las formas (para construir otra vez) y deja las guías donde estaban al
         construirlo: mientras está hecho, las de la piel van pegadas a la cara deformada y se mueven con ella (al
-        posar, o con la boca que cierra el rig en reposo). Sin el rig (después de «Volver a guías»), con las guías
-        como estén y los pesos y las formas que se guardaron al quitarlo."""
+        posar, o con la boca que cierra el rig en reposo), y al quitarlo no vuelven solas. En escenas sin todas las
+        guías guardadas, se quedan como estén."""
         self._soltar_vistas()
         if self.construido():
             self._nombres_al_dia()
@@ -490,6 +483,13 @@ class Controlador(object):
             rig_maya.desmontar(conservar=True)  # deja guardados los pesos y las formas para construir
             if guias is not None:
                 _devolver_guias(guias)
+
+    def reconstruir(self):
+        """Rehace el rig conservando pesos y formas, y lo comprueba como al construir (recorrido de los párpados,
+        rendija del ojo cerrado, pesos de los labios). Con el rig hecho, lo quita como «Volver a guías» (las guías
+        vuelven a donde estaban al construirlo); sin el rig (después de «Volver a guías»), con las guías como
+        estén y los pesos y las formas que se guardaron al quitarlo."""
+        self.volver_a_guias()
         return self.construir()
 
     def borrar_todo(self):

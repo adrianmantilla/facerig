@@ -1,7 +1,8 @@
 """Lo que une las partes de FaceRig, sin Maya (o con lo de Maya hecho a mano): la boca del mapa a la altura de los
 dientes y una sola lista de caras de piel, la plantilla de las escenas de antes, las formas que FaceRig rehace solo
 (ni se exportan ni se importan), las que salen de los pesos (se rehacen como al construir), restablecer una forma
-con las guías y las normales de construir, reconstruir comprobando el rig y los avisos de «Reconocer piezas»."""
+con las guías y las normales de construir, volver a guías y reconstruir con las guías de construir (comprobando el
+rig) y los avisos de «Reconocer piezas»."""
 
 import json
 import os
@@ -279,7 +280,7 @@ class Reconstruir(unittest.TestCase):
         self.guias = {k: tuple(v) for k, v in sintetica.guias().items()}
         self.datos = {"guias": {k: list(v) for k, v in self.guias.items()}, "modulos": ["mandibula"]}
 
-    def _reconstruir(self, construido):
+    def _reconstruir(self, construido, metodo="reconstruir"):
         ll = _Llamadas()
         datos = self.datos
         with mock.patch.object(api.Controlador, "construido", lambda self: construido), \
@@ -293,8 +294,20 @@ class Reconstruir(unittest.TestCase):
                 mock.patch.object(api.rig_maya, "leer_respaldo", lambda: "respaldo"), \
                 mock.patch.object(api.rig_maya, "construir", ll("construir", {"joints": 3})), \
                 mock.patch.object(api, "_devolver_guias", ll("devolver_guias")):
-            hecho = self.c.reconstruir()
+            hecho = getattr(self.c, metodo)()
         return hecho, ll.lista
+
+    def test_volver_a_guias(self):
+        # al quitar el rig, las guías vuelven a donde estaban al construir (la piel deformada las arrastra: con la
+        # boca abierta, la del labio de abajo baja hacia la barbilla), y construir después hace el mismo rig
+        _, llamadas = self._reconstruir(True, "volver_a_guias")
+        self.assertEqual([x[0] for x in llamadas], ["desmontar", "devolver_guias"])
+        self.assertEqual(llamadas[0][2], {"conservar": True})
+        self.assertEqual(llamadas[1][1], (self.guias,))
+        # sin todas las guías guardadas (escenas de antes), se quedan como estén; sin el rig, no hace nada
+        self.datos = {"guias": {"C_cuello": [0.0, 1.0, 2.0]}, "modulos": ["mandibula"]}
+        self.assertEqual([x[0] for x in self._reconstruir(True, "volver_a_guias")[1]], ["desmontar"])
+        self.assertEqual(self._reconstruir(False, "volver_a_guias")[1], [])
 
     def test_con_el_rig_hecho(self):
         hecho, llamadas = self._reconstruir(True)
