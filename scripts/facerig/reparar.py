@@ -771,6 +771,402 @@ def simetria(m, tol=None):
     return pareja / float(max(len(m.puntos), 1))
 
 
+# --- centrar: el plano de simetría de la propia cabeza ---------------------------------------------
+
+# (lo que se hace según el plano, centrar o parar, lo decide ``comprobaciones``)
+# para ajustar el plano basta una muestra de los vértices
+MUESTRA_PLANO = 1500
+
+
+def _norma(v):
+    largo = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+    return (v[0] / largo, v[1] / largo, v[2] / largo) if largo > 1e-12 else None
+
+
+def _punto_plano(p, n):
+    return p[0] * n[0] + p[1] * n[1] + p[2] * n[2]
+
+
+def _cruz(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def reflejar(p, plano):
+    """El reflejo de ``p`` en ``plano`` (``(normal, d)``: los puntos con normal·p = d)."""
+    n, d = plano
+    k = 2.0 * (_punto_plano(p, n) - d)
+    return (p[0] - k * n[0], p[1] - k * n[1], p[2] - k * n[2])
+
+
+def _rejilla(puntos):
+    from facerig import espejo
+    return espejo.Rejilla(puntos, espejo._tamano_celda(puntos))
+
+
+def _rejilla_fina(puntos, tolerancia):
+    from facerig import espejo
+    return espejo.rejilla_fina(puntos, tolerancia)
+
+
+def normales_vertices(puntos, caras):
+    """La normal de cada vértice: la suma de las de sus caras (la de cada cara por Newell, que ya pesa su área), o
+    (0, 0, 0) si no está en ninguna."""
+    suma = [[0.0, 0.0, 0.0] for _ in puntos]
+    for cara in caras:
+        nx = ny = nz = 0.0
+        for k in range(len(cara)):
+            a, b = puntos[cara[k]], puntos[cara[(k + 1) % len(cara)]]
+            nx += (a[1] - b[1]) * (a[2] + b[2])
+            ny += (a[2] - b[2]) * (a[0] + b[0])
+            nz += (a[0] - b[0]) * (a[1] + b[1])
+        for v in cara:
+            acum = suma[v]
+            acum[0] += nx
+            acum[1] += ny
+            acum[2] += nz
+    return [_norma(n) or (0.0, 0.0, 0.0) for n in suma]
+
+
+class _NormalesLocales(object):
+    """Sin caras: la normal de un vértice por los que tiene alrededor (la dirección en que menos se reparten), a
+    medida que se pide."""
+
+    def __init__(self, puntos, rejilla, radio):
+        self.puntos, self.rejilla, self.radio = puntos, rejilla, radio
+        self.hechas = {}
+
+    def __getitem__(self, i):
+        if i not in self.hechas:
+            self.hechas[i] = self._calcular(i)
+        return self.hechas[i]
+
+    def _calcular(self, i):
+        p, r2 = self.puntos[i], self.radio * self.radio
+        cerca = []
+        anillos = int(math.ceil(self.radio / self.rejilla.celda))
+        cx, cy, cz = self.rejilla._clave(p)
+        for dx in range(-anillos, anillos + 1):
+            for dy in range(-anillos, anillos + 1):
+                for dz in range(-anillos, anillos + 1):
+                    for j in self.rejilla.celdas.get((cx + dx, cy + dy, cz + dz), ()):
+                        q = self.puntos[j]
+                        if (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 + (q[2] - p[2]) ** 2 <= r2:
+                            cerca.append(q)
+        if len(cerca) < 3:
+            return (0.0, 0.0, 0.0)
+        m = [sum(q[k] for q in cerca) / len(cerca) for k in range(3)]
+        c = [[sum((q[a] - m[a]) * (q[b] - m[b]) for q in cerca) for b in range(3)] for a in range(3)]
+        e1 = _eje_mayor(c, (1.0, 0.0, 0.0) if c[0][0] >= max(c[1][1], c[2][2]) else
+                        ((0.0, 1.0, 0.0) if c[1][1] >= c[2][2] else (0.0, 0.0, 1.0)))
+        traza = c[0][0] + c[1][1] + c[2][2]
+        l1 = sum(e1[a] * c[a][b] * e1[b] for a in range(3) for b in range(3))
+        c2 = [[c[a][b] - l1 * e1[a] * e1[b] for b in range(3)] for a in range(3)]
+        prueba = _norma(_cruz(e1, (0.0, 0.0, 1.0) if abs(e1[2]) < 0.9 else (1.0, 0.0, 0.0)))
+        e2 = _eje_mayor(c2, prueba)
+        n = _norma(_cruz(e1, e2))
+        return n if n is not None and traza > 0 else (0.0, 0.0, 0.0)
+
+
+def _eje_mayor(m, inicial):
+    """El vector propio de la matriz simétrica ``m`` (3×3) de valor mayor, empezando por ``inicial`` (y con su
+    sentido)."""
+    v = inicial
+    for _ in range(100):
+        w = _norma([m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2] for i in range(3)])
+        if w is None:
+            return inicial
+        if _punto_plano(w, v) < 0:
+            w = (-w[0], -w[1], -w[2])
+        if _punto_plano(w, v) > 1.0 - 1e-15:
+            return w
+        v = w
+    return v
+
+
+def _a_la_superficie(r, q, m, hueco):
+    """Lo que se aparta ``r`` de la superficie junto al vértice ``q`` (normal ``m``): lo que queda por encima o por
+    debajo de su plano tangente y, si cae más lejos que ``hueco`` a lo largo de la superficie, lo que pasa."""
+    dx, dy, dz = r[0] - q[0], r[1] - q[1], r[2] - q[2]
+    normal = dx * m[0] + dy * m[1] + dz * m[2]
+    lejos = max(math.sqrt(max(dx * dx + dy * dy + dz * dz - normal * normal, 0.0)) - hueco, 0.0)
+    return math.sqrt(normal * normal + lejos * lejos)
+
+
+class _Superficie(object):
+    """Los vértices de la cabeza como superficie: el más cercano a un punto (``rejilla``; ``fina`` cerca) y lo que
+    se aparta el punto de la superficie allí (``distancia``), por la normal del vértice."""
+
+    def __init__(self, puntos, caras=None, tolerancia=None):
+        self.puntos = puntos
+        self.rejilla = _rejilla(puntos)
+        self.fina = _rejilla_fina(puntos, tolerancia) if tolerancia else None
+        self.hueco = espaciado(puntos, self.rejilla)
+        self.normales = normales_vertices(puntos, caras) if caras else \
+            _NormalesLocales(puntos, self.rejilla, 2.5 * max(self.hueco, 1e-9))
+
+    def cercano(self, p, hasta):
+        buscar = self.fina if self.fina is not None and hasta <= 4.0 * self.fina.celda else self.rejilla
+        return buscar.cercano(p, max_anillos=40, hasta=hasta)
+
+    def distancia(self, r, hasta):
+        """(vértice, distancia a la superficie) del punto ``r``, o (-1, ``hasta``) si no hay ninguno a menos de
+        ``hasta``."""
+        i, _ = self.cercano(r, hasta)
+        if i < 0:
+            return -1, hasta
+        return i, min(_a_la_superficie(r, self.puntos[i], self.normales[i], self.hueco), hasta)
+
+
+def ajustar_plano(puntos, plano, superficie=None, muestra=MUESTRA_PLANO, vueltas=40):
+    """Lleva ``plano`` (``(normal, d)``, cerca del plano de simetría de ``puntos``) al plano de simetría: cada vuelta
+    refleja una muestra de los puntos, busca el vértice más cercano a cada reflejo y gira y mueve el plano lo que
+    mejor deja los reflejos sobre la superficie (en el plano tangente de esos vértices: así no importa que los vértices
+    de un lado no tengan pareja exacta en el otro), sin las parejas que peor casan (de lo que no es simétrico).
+    Devuelve ``(normal, d)``; la normal va hacia el mismo lado que la de partida."""
+    sup = superficie or _Superficie(puntos)
+    paso = max(1, len(puntos) // max(muestra, 1))
+    elegidos = puntos[::paso]
+    n, d = _norma(plano[0]), plano[1]
+    proy = [_punto_plano(p, n) for p in elegidos]
+    tam = max(max(proy) - min(proy), 1e-9)
+    radio = max(0.1 * tam, 4.0 * sup.hueco)
+    # el plano pasa por el punto del plano más cercano al centro de la muestra (gira alrededor de él)
+    m_ = [sum(p[k] for p in elegidos) / len(elegidos) for k in range(3)]
+    for _ in range(vueltas):
+        dist = _punto_plano(m_, n) - d
+        c = (m_[0] - dist * n[0], m_[1] - dist * n[1], m_[2] - dist * n[2])
+        u = _norma(_cruz(n, (0.0, 1.0, 0.0) if abs(n[1]) < 0.9 else (0.0, 0.0, 1.0)))
+        v = _cruz(n, u)
+        filas = []
+        for p in elegidos:
+            pt = (p[0] - c[0], p[1] - c[1], p[2] - c[2])
+            s = _punto_plano(pt, n)
+            r = (p[0] - 2.0 * s * n[0], p[1] - 2.0 * s * n[1], p[2] - 2.0 * s * n[2])
+            i, _ = sup.cercano(r, radio)
+            if i < 0:
+                continue
+            q, m = puntos[i], sup.normales[i]
+            mn = _punto_plano(m, n)
+            resto = (r[0] - q[0]) * m[0] + (r[1] - q[1]) * m[1] + (r[2] - q[2]) * m[2]
+            filas.append((abs(resto) + max(math.dist(r, q) - sup.hueco, 0.0), resto,
+                          (-2.0 * _punto_plano(pt, u) * mn - 2.0 * s * _punto_plano(m, u),
+                           -2.0 * _punto_plano(pt, v) * mn - 2.0 * s * _punto_plano(m, v), 2.0 * mn)))
+        if len(filas) < 10:
+            break
+        filas.sort(key=lambda f: f[0])
+        filas = filas[:max(10, int(0.8 * len(filas)))]  # las peores, fuera: son de lo que no es simétrico
+        A = [[sum(f[2][a] * f[2][b] for f in filas) for b in range(3)] for a in range(3)]
+        B = [-sum(f[2][a] * f[1] for f in filas) for a in range(3)]
+        x = _resolver3(A, B)
+        if x is None:
+            break
+        a, b, e = x
+        n2 = _norma((n[0] + a * u[0] + b * v[0], n[1] + a * u[1] + b * v[1], n[2] + a * u[2] + b * v[2]))
+        c2 = (c[0] + e * n[0], c[1] + e * n[1], c[2] + e * n[2])
+        d2 = _punto_plano(c2, n2)
+        cambio = math.acos(max(-1.0, min(1.0, _punto_plano(n, n2)))) * tam + abs(e)
+        n, d = n2, d2
+        radio = max(min(radio, 6.0 * filas[len(filas) // 2][0]), 4.0 * sup.hueco)
+        if cambio <= 1e-9 * tam:
+            break
+    return n, d
+
+
+def _resolver3(A, B):
+    """La solución de A·x = B (3×3) o None si A no tiene inversa."""
+    det = (A[0][0] * (A[1][1] * A[2][2] - A[1][2] * A[2][1]) - A[0][1] * (A[1][0] * A[2][2] - A[1][2] * A[2][0])
+           + A[0][2] * (A[1][0] * A[2][1] - A[1][1] * A[2][0]))
+    escala = max(abs(A[i][j]) for i in range(3) for j in range(3))
+    if escala <= 0 or abs(det) <= 1e-14 * escala ** 3:
+        return None
+    salida = []
+    for k in range(3):
+        M = [[B[i] if j == k else A[i][j] for j in range(3)] for i in range(3)]
+        salida.append((M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) - M[0][1] * (M[1][0] * M[2][2] - M[1][2] *
+                       M[2][0]) + M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0])) / det)
+    return salida
+
+
+def simetria_plano(puntos, plano, tolerancia, rejilla=None, todos=None):
+    """Fracción de ``puntos`` con un vértice (de ``todos``, si se dan; si no, de ``puntos``) a menos de ``tolerancia``
+    de su reflejo en ``plano``. ``rejilla``: una de ``espejo.rejilla_fina`` con ``todos``."""
+    if not puntos:
+        return 1.0
+    rejilla = rejilla or _rejilla_fina(todos or puntos, tolerancia)
+    return sum(1 for p in puntos
+               if rejilla.cercano(reflejar(p, plano), max_anillos=40, hasta=tolerancia)[0] >= 0) / float(len(puntos))
+
+
+def _giro(n, eje, grados):
+    """``n`` girado ``grados`` alrededor del eje del mundo ``eje`` (0 = X, 1 = Y, 2 = Z)."""
+    c, s = math.cos(math.radians(grados)), math.sin(math.radians(grados))
+    a, b = [k for k in range(3) if k != eje]
+    salida = list(n)
+    salida[a], salida[b] = c * n[a] - s * n[b], s * n[a] + c * n[b]
+    return tuple(salida)
+
+
+def espaciado(puntos, rejilla=None, muestra=300):
+    """Distancia típica (la mediana) de un vértice al más cercano de los demás."""
+    rejilla = rejilla or _rejilla(puntos)
+    ds = []
+    for i in range(0, len(puntos), max(1, len(puntos) // muestra)):
+        p = puntos[i]
+        mejor = float("inf")
+        for clave in rejilla._cascara(rejilla._clave(p), 1):
+            for j in rejilla.celdas.get(clave, ()):
+                if j != i:
+                    q = puntos[j]
+                    mejor = min(mejor, (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 + (q[2] - p[2]) ** 2)
+        for j in rejilla.celdas.get(rejilla._clave(p), ()):
+            if j != i:
+                q = puntos[j]
+                mejor = min(mejor, (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 + (q[2] - p[2]) ** 2)
+        if mejor < float("inf"):
+            ds.append(math.sqrt(mejor))
+    ds.sort()
+    return ds[len(ds) // 2] if ds else 0.0
+
+
+def asimetria(puntos, plano, ancho, superficie=None, muestra=300):
+    """Lo que no casa la forma con su reflejo en ``plano``: la mediana de lo que se aparta de la superficie el
+    reflejo de cada vértice (de una muestra), en anchos. No depende de que los vértices tengan pareja exacta en
+    espejo: en una cabeza simétrica sale casi 0 con cualquier topología."""
+    sup = superficie or _Superficie(puntos)
+    tope = 0.1 * ancho
+    ds = sorted(sup.distancia(reflejar(p, plano), tope)[1] for p in puntos[::max(1, len(puntos) // muestra)])
+    return ds[len(ds) // 2] / max(ancho, 1e-9)
+
+
+# sin ojos, cuántos de los mejores giros de la búsqueda gruesa se afinan (el plano de verdad casa mucho mejor que
+# los de al lado, pero a 5° de él puede casar peor que otro plano que no es: el de delante a atrás de la cabeza)
+CANDIDATOS_PLANO = 5
+
+
+def _buscar_plano(puntos, superficie, ancho):
+    """Sin ojos: el plano de simetría entre los giros de X (de lado hasta 90° e inclinado hasta 40°, y también
+    tumbada del todo: Y) que pasan por el centro de los vértices, por lo que no casa la forma con su reflejo
+    (``asimetria``): de 10 en 10° y, los ``CANDIDATOS_PLANO`` mejores (de hondonadas distintas), de 4 en 4, de 2 en 2
+    y de 1 en 1."""
+    n_ = float(len(puntos))
+    centro = (sum(p[0] for p in puntos) / n_, sum(p[1] for p in puntos) / n_, sum(p[2] for p in puntos) / n_)
+    valores = {}
+
+    def plano(giros):
+        n = _giro(_giro((1.0, 0.0, 0.0), 2, giros[1]), 1, giros[0])
+        return n, _punto_plano(centro, n)
+
+    def valor(giros):
+        if giros not in valores:
+            valores[giros] = asimetria(puntos, plano(giros), ancho, superficie, muestra=120)
+        return valores[giros]
+
+    rejilla = [(y, z) for y in range(-80, 91, 10) for z in range(-40, 41, 10)]
+    # de cada hondonada, solo lo más hondo: los giros de alrededor de un plano que casa (aunque no sea el bueno) casan
+    # todos algo y no dejarían sitio a los demás
+    hondos = [g for g in rejilla if all(valor(g) <= valor((g[0] + a, g[1] + b)) for a in (-10, 0, 10)
+                                        for b in (-10, 0, 10) if (g[0] + a, g[1] + b) in rejilla)]
+    gruesos = sorted(hondos + [(0, 90)], key=valor)
+    afinados = []
+    for mejor in gruesos[:CANDIDATOS_PLANO]:
+        for paso in (4, 2, 1):
+            mejor = min(((mejor[0] + a * paso, mejor[1] + b * paso) for a in (-1, 0, 1) for b in (-1, 0, 1)),
+                        key=valor)
+        afinados.append(mejor)
+    return plano(min(afinados, key=valor))
+
+
+# lo que no casa la forma de una cabeza con su reflejo en su plano de simetría (``asimetria``, en anchos) para fiarse
+# de ese plano: en las 8 de prueba, como mucho 0,0002; con el plano girado 1°, ya 0,0025-0,0046 (y 0,011-0,017 si se
+# inclina 1°)
+ASIMETRIA_PLANO = 0.002
+
+_ULTIMO = {}
+
+
+def plano_propio(puntos, ojos=None, tolerancia=None, caras=None):
+    """El plano de simetría de la propia cabeza: ``{"normal", "d", "simetria", "asimetria", "fiable", "giro", "x",
+    "centro", "ancho"}``. ``normal`` va hacia la izquierda del personaje (+X si está recta), ``simetria`` es la
+    fracción de vértices con pareja exacta en él, ``asimetria`` lo que no casa su forma con su reflejo (en anchos) y
+    ``fiable`` si es poco (``ASIMETRIA_PLANO``), ``giro`` lo que se aparta su normal de X (grados) y ``x`` dónde corta
+    X a la altura del centro de la caja. ``caras`` (las de la malla) dan la normal de cada vértice; sin ellas, se
+    calcula por los vértices de alrededor.
+
+    Con los dos ojos (``{lado: (centro, radio)}``) se parte del plano entre ellos; sin ojos, de X = 0 si ya refleja
+    la forma y, si no, del giro de X que mejor la refleja (``_buscar_plano``). La última respuesta se guarda: revisar
+    varias veces la misma malla no la vuelve a calcular."""
+    if not puntos:
+        return None
+    clave = (len(puntos), tuple(puntos[::max(1, len(puntos) // 64)]), repr(sorted((ojos or {}).items())), tolerancia,
+             len(caras) if caras else None)
+    if _ULTIMO.get("clave") == clave:
+        return dict(_ULTIMO["valor"])
+    if tolerancia is None:
+        tolerancia = max(max(abs(p[0]) for p in puntos), 1e-6) * 2e-3
+    sup = _Superficie(puntos, caras, tolerancia)
+    xs, ys, zs = [p[0] for p in puntos], [p[1] for p in puntos], [p[2] for p in puntos]
+    centro = ((min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0, (min(zs) + max(zs)) / 2.0)
+    ancho = max(max(xs) - min(xs), 1e-9)
+    inicial = None
+    con_ojos = bool(ojos and "L" in ojos and "R" in ojos)
+    if con_ojos:
+        (cl, _), (cr, _) = ojos["L"], ojos["R"]
+        n = _norma((cl[0] - cr[0], cl[1] - cr[1], cl[2] - cr[2]))
+        if n is not None:
+            inicial = (n, _punto_plano(((cl[0] + cr[0]) / 2.0, (cl[1] + cr[1]) / 2.0, (cl[2] + cr[2]) / 2.0), n))
+    if inicial is None:
+        con_ojos = False
+        inicial = ((1.0, 0.0, 0.0), centro[0])
+        if asimetria(puntos, ((1.0, 0.0, 0.0), 0.0), ancho, sup) <= ASIMETRIA_PLANO:
+            inicial = ((1.0, 0.0, 0.0), 0.0)
+        elif asimetria(puntos, inicial, ancho, sup) > ASIMETRIA_PLANO:
+            inicial = _buscar_plano(puntos, sup, ancho)
+    n, d = ajustar_plano(puntos, inicial, sup)
+    # hacia la izquierda del personaje: con los ojos, del derecho al izquierdo; si no, hacia +X
+    if not con_ojos and n[0] < 0:
+        n, d = (-n[0], -n[1], -n[2]), -d
+    giro = math.degrees(math.acos(max(-1.0, min(1.0, abs(n[0])))))
+    # dónde corta el plano la recta horizontal (X) que pasa por el centro de la caja
+    x = (d - n[1] * centro[1] - n[2] * centro[2]) / n[0] if abs(n[0]) > 1e-9 else float("inf")
+    asim = asimetria(puntos, (n, d), ancho, sup)
+    valor = {"normal": n, "d": d, "simetria": simetria_plano(puntos, (n, d), tolerancia, sup.fina),
+             "asimetria": asim, "fiable": asim <= ASIMETRIA_PLANO, "giro": giro, "x": x, "centro": centro,
+             "ancho": ancho}
+    _ULTIMO.update(clave=clave, valor=valor)
+    return dict(valor)
+
+
+def transformacion_centrar(plano, centro):
+    """La transformación rígida que deja ``plano`` (``(normal, d)``, normal hacia +X) en X = 0: el giro más pequeño
+    que lleva la normal a X, alrededor del punto del plano más cercano a ``centro`` (la cabeza se endereza donde está),
+    y luego el paso en X. Devuelve ``(R, t)`` (``p' = R·p + t``, R por filas)."""
+    n, d = plano
+    if n[0] < 0:
+        n, d = (-n[0], -n[1], -n[2]), -d
+    eje = (0.0, n[2], -n[1])  # n × X
+    s = math.sqrt(eje[1] ** 2 + eje[2] ** 2)
+    c = n[0]
+    if s < 1e-12:
+        R = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+    else:
+        k = (0.0, eje[1] / s, eje[2] / s)
+        # Rodrigues: R = I + sin K + (1 - cos) K²
+        K = ((0.0, -k[2], k[1]), (k[2], 0.0, -k[0]), (-k[1], k[0], 0.0))
+        K2 = [[sum(K[i][m] * K[m][j] for m in range(3)) for j in range(3)] for i in range(3)]
+        R = tuple(tuple((1.0 if i == j else 0.0) + s * K[i][j] + (1.0 - c) * K2[i][j] for j in range(3))
+                  for i in range(3))
+    distancia = _punto_plano(centro, n) - d
+    p0 = (centro[0] - distancia * n[0], centro[1] - distancia * n[1], centro[2] - distancia * n[2])
+    rp0 = tuple(sum(R[i][j] * p0[j] for j in range(3)) for i in range(3))
+    t = (p0[0] - rp0[0] - p0[0], p0[1] - rp0[1], p0[2] - rp0[2])  # tras girar, el plano pasa por p0: X = p0.x -> 0
+    return R, t
+
+
+def aplicar_transformacion(puntos, transformacion):
+    R, t = transformacion
+    return [tuple(R[i][0] * p[0] + R[i][1] * p[1] + R[i][2] * p[2] + t[i] for i in range(3)) for p in puntos]
+
+
 # --- ojos ------------------------------------------------------------------------------------------
 
 # lo que se aleja de la esfera del ojo la piel que lo tapa (en veces la distancia al centro de donde lo tapa)
