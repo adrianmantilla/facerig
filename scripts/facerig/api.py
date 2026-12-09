@@ -192,18 +192,19 @@ class Controlador(object):
                                cmds.ls(malla_maya.transform_de(n), long=True)[0] not in fuera]
         deteccion_maya.limpiar_ids(datos)
 
-    def _reconocer_accesorios(self, datos, seleccion=None, vistas=None, a_mano=False):
+    def _reconocer_accesorios(self, datos, seleccion=None, vistas=None, a_mano=False, avisos=None):
         """Pone en ``datos`` los accesorios, con las piezas y las partes ya puestas: los que se ven pegados a la cabeza
         (``deteccion_maya.accesorios``). Mirando toda la escena se vuelven a buscar todos; con una selección
         (``seleccion``, con ``vistas`` las mallas que se han mirado) solo cambia lo seleccionado. Si se han tocado a
-        mano (``a_mano``) se quedan como estaban, sin lo que es ahora una pieza o una parte."""
+        mano (``a_mano``) se quedan como estaban, sin lo que es ahora una pieza o una parte. En ``avisos`` (una lista),
+        los de la búsqueda: lo que toca la cabeza pero no la seguirá y los trozos sueltos diminutos."""
         datos["accesorios"] = datos.get("accesorios") or []
         self._accesorios_sin_piezas(datos)
         previos = [cmds.ls(malla_maya.transform_de(n), long=True)[0] for n in datos["accesorios"]]
         if a_mano:
             return
         encontrados = deteccion_maya.accesorios(datos["mallas"].get("cabeza"), deteccion_maya.no_accesorios(datos),
-                                                seleccion if vistas is not None else None)
+                                                seleccion if vistas is not None else None, avisos=avisos)
         if vistas is not None:
             encontrados += [p for p in previos if p not in vistas]
         deteccion_maya.poner_accesorios(datos, sorted(set(encontrados)))
@@ -294,7 +295,8 @@ class Controlador(object):
             partes = deteccion_maya.buscar_partes({k: v for k, v in final.items() if v})
         deteccion_maya.poner_partes(datos, partes)
         datos["a_mano"] = [k for k in a_mano if final[k] and final[k] == previas[k]]
-        self._reconocer_accesorios(datos, seleccion, vistas, accesorios_a_mano)
+        de_accesorios = []
+        self._reconocer_accesorios(datos, seleccion, vistas, accesorios_a_mano, de_accesorios)
         if accesorios_a_mano:
             datos["a_mano"].append("accesorios")
         if final["lengua"] and "lengua" not in datos["modulos"]:
@@ -302,7 +304,8 @@ class Controlador(object):
         elif not final["lengua"] and "lengua" in datos["modulos"]:
             datos["modulos"].remove("lengua")
         escena.escribir(datos)
-        self._avisos_piezas = avisos_mallas(vacias, separadas) + avisos_deteccion(reconocidas, final, avisos)
+        self._avisos_piezas = avisos_mallas(vacias, separadas) + avisos_deteccion(reconocidas, final, avisos) + \
+            de_accesorios
         for texto in self._avisos_piezas:
             cmds.warning("FaceRig: " + texto)
         return {k: datos["mallas"][k] for k in deteccion.PIEZAS if final[k] and final[k] == reconocidas.get(k)}
@@ -310,7 +313,8 @@ class Controlador(object):
     def avisos_piezas(self):
         """Los avisos del último «Reconocer piezas» (textos): los nodos de malla vacíos que no se han mirado, las
         piezas y las mallas que han pasado a su propio nodo, lo asignado a mano que se queda aunque se haya reconocido
-        otra malla, y las piezas que se quedan vacías porque su malla es la de otra asignada a mano."""
+        otra malla, las piezas que se quedan vacías porque su malla es la de otra asignada a mano, y de los accesorios,
+        lo que toca la cabeza pero no la seguirá y los trozos sueltos diminutos."""
         return list(self._avisos_piezas)
 
     def cambiar(self, **cambios):

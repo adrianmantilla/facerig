@@ -1,6 +1,6 @@
 """Accesorios: lo que va pegado a la cabeza sin ser una pieza ni una parte (pelo, cejas, pestañas, barba, unas gafas,
 un sombrero, un cigarro...). Cuáles son lo decide ``deteccion.accesorios``; aquí, cómo siguen a la cara. No depende de
-Maya (lo de Maya está en ``rig_maya``, sus skins y sus formas).
+Maya (lo de Maya está en ``rig_maya``, sus skins y sus formas, y en ``deteccion_maya``, buscarlos).
 
 - Rígidos y blandos (``rigido``): unas gafas, un sombrero o un cigarro no se doblan. Van enteros con un solo peso, el
   de la cabeza o el de la mandíbula, el que más pesa donde tocan la piel (``peso_rigido``), y no siguen a las formas.
@@ -9,6 +9,8 @@ Maya (lo de Maya está en ``rig_maya``, sus skins y sus formas).
 - Formas (``formas_accesorio``): lo que mueve cada forma de la cabeza (cejas, párpados, tamaño del ojo, boca...) el
   punto de la piel más cercano a cada vértice de un accesorio blando. Lo sigue entero si está pegado a la piel y nada si
   está lejos (``acercamiento``): las cejas suben con las cejas y el pelo junto al ojo crece con él.
+- Lo que toca la piel aunque se salga de la caja de la cabeza (``grande``): un sombrero de ala ancha, un cigarro.
+- Trozos sueltos diminutos (``diminuto``), para avisar: pueden ser restos del modelo.
 
 Las distancias van por el alto de la cabeza (``alto``), como las de ``deteccion.pesos_accesorio``.
 """
@@ -40,6 +42,13 @@ FORMAS_CERCA = 0.03         # un vértice a menos de esto de la piel sigue enter
 FORMAS_LEJOS = 0.08         # ... y a más de esto, nada (suave en medio; como deteccion.SUELTO_ACCESORIO)
 FORMAS_MINIMO = 1e-5        # lo que una forma mueve menos que esto no cuenta (los blendShapes, con la precisión de
                             # los puntos)
+TOCA_PIEL = 0.01            # lo que se acerca a la piel a menos de esto la toca (como deteccion.RAIZ_ACCESORIO)
+GRANDE = 3.0                # lo que toca la piel y se sale de su caja sigue a la cabeza si no mide más de tantas veces
+                            # lo que mide ella (el sombrero de ala ancha de prueba, 2,2 anchos)...
+DEBAJO = 0.5                # ... ni queda por debajo de ella más de esta parte de sus vértices (un cuerpo, ropa)
+DIMINUTO_VERTICES = 16      # un trozo suelto diminuto tiene pocos vértices...
+DIMINUTO = 0.05             # ... y no mide más de esto (O2: tripo_part_9, 4 vértices y 0,025 del alto)
+DIMINUTOS_UNO_A_UNO = 3     # con más, un solo aviso para todos (pestañas sueltas, pecas: seguramente queridos)
 
 
 def rigido(nombre, distancias, alto, n_trozos=1, delante_ojo=False):
@@ -200,3 +209,24 @@ def formas_accesorio(cercanos, distancias, formas_cabeza, cerca, lejos, matriz=N
         if idx:
             salida[nombre] = (idx, dts)
     return salida
+
+
+def grande(cabeza, caja, puntos):
+    """¿Puede seguir a la cabeza (de caja ``cabeza``) una malla que toca su piel aunque se salga de su caja ampliada
+    (``deteccion.es_accesorio``), de caja ``caja`` y vértices ``puntos``? Sí si no mide más de GRANDE veces lo que mide
+    la cabeza y no queda por debajo de ella más de DEBAJO de sus vértices: un sombrero de ala ancha o un cigarro que
+    sale de la boca, sí; un cuerpo, ropa, un suelo o un decorado, no."""
+    if not puntos:
+        return False
+    tam = max(cabeza[1][k] - cabeza[0][k] for k in range(3))
+    if max(caja[1][k] - caja[0][k] for k in range(3)) > GRANDE * tam:
+        return False
+    return sum(1 for p in puntos if p[1] < cabeza[0][1]) <= DEBAJO * len(puntos)
+
+
+def diminuto(puntos, alto):
+    """¿Es un trozo suelto diminuto: pocos vértices (DIMINUTO_VERTICES como mucho) y no mide más de DIMINUTO·``alto``?
+    Sigue a la cabeza, pero puede ser un resto del modelo (el cuadrado suelto del cuero cabelludo de O2)."""
+    if not puntos or len(puntos) > DIMINUTO_VERTICES:
+        return False
+    return max(max(p[k] for p in puntos) - min(p[k] for p in puntos) for k in range(3)) <= DIMINUTO * alto
