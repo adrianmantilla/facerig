@@ -42,11 +42,18 @@ GUIAS = (
 ZONAS = ("ojos", "cejas", "nariz", "boca", "mejillas", "mandibula", "lengua", "orejas")
 
 PLANTILLAS = {
-    # proporciones respecto a D (distancia vertical ojo-boca) y r (radio del ojo)
+    # proporciones respecto a D (distancia vertical ojo-boca) y r (radio del ojo). D_cabeza, comisura, menton y
+    # nariz solo cuentan si no se encuentran en la malla la boca, el mentón o la nariz; ceja_alto es la altura de la
+    # ceja sobre el párpado y lo menos que sube (``altura_ceja``)
     "realista": {"D_cabeza": 0.21, "ceja_alto": 0.13, "comisura": 0.36, "labio": 0.09, "menton": 0.62,
                  "mejilla": 0.48, "nariz": 0.42, "aleta": 0.17},
-    "cartoon": {"D_cabeza": 0.20, "ceja_alto": 0.09, "comisura": 0.42, "labio": 0.10, "menton": 0.55,
-                "mejilla": 0.5, "nariz": 0.45, "aleta": 0.2},
+    # labio, mejilla y aleta, como la realista: con los de antes (0,10, 0,5 y 0,2), en las cuatro cabezas cartoon (N2,
+    # N3, O3, O4) fruncir en U y el visema U empeoraban hasta 0,7 frente a la realista (N2 4,96 -> 5,68) y la risa de
+    # O4 0,9 (7,46 -> 8,32); lo que ganaban (hasta 0,28 en los controles de los labios y 0,44 en la risa de O3) queda
+    # como con la realista. ceja_alto, también como la realista: con 0,09 las cejas caían en el pliegue del párpado
+    # (ver ``arco_ceja``)
+    "cartoon": {"D_cabeza": 0.20, "ceja_alto": 0.13, "comisura": 0.42, "labio": 0.09, "menton": 0.55,
+                "mejilla": 0.48, "nariz": 0.45, "aleta": 0.17},
 }
 
 
