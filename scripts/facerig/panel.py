@@ -669,9 +669,15 @@ class PanelFaceRig(QtWidgets.QWidget):
             self.avisar(t("revisar_bloquea"), "aviso")
             self._reconocer_otra_vez = True
             return
-        if "centrar" in comprobaciones.pendientes(resultados) and self.hacer(self.c.hay_guias):
+        # sin centrar, las guías del lado derecho y las del centro saldrían fuera de su sitio: con guías puestas no se
+        # arregla, y si «Arreglar todo» no ha podido (una pieza conectada...), lo dice su error (no es de los labios)
+        if "centrar" in comprobaciones.pendientes(resultados) and (sin_labios or self.hacer(self.c.hay_guias)):
             sitio = next(r for r in resultados if r.clave == "chk_centrada")
-            filas += [("error", t("n_centrar_con_guias", **sitio.valores)), (None, t("n_problemas"))]
+            if sin_labios:
+                filas += [("error", sin_labios), ("aviso", t("chk_centrada_aviso", **sitio.valores))]
+            else:
+                filas.append(("error", t("n_centrar_con_guias", **sitio.valores)))
+            filas.append((None, t("n_problemas")))
             self._estado(self.capa_estado_cabeza, filas)
             self.avisar(t("revisar_bloquea"), "aviso")
             return
