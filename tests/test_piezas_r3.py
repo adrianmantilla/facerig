@@ -339,6 +339,23 @@ class DosPiezasEnUnNodo(unittest.TestCase):
         self.assertEqual(salida, {"dientes_sup": "|sup", "dientes_inf": "|D"})
         self.assertEqual(hechos, [("separar", "|D|supShape")])
 
+    def test_se_queda_la_que_se_llama_como_el_nodo(self):
+        """Aunque no sea la primera forma: así ningún nodo se queda con el nombre de otra pieza."""
+        piezas = {"dientes_sup": "|DENTADURA_SUP|DENTADURA_SUPShape",
+                  "dientes_inf": "|DENTADURA_SUP|DENTADURA_INFShape"}
+        salida, _, separadas, hechos = self._elegir(piezas, {},
+                                                    {"|DENTADURA_SUP": "|DENTADURA_SUP|DENTADURA_INFShape"})
+        self.assertEqual(salida, {"dientes_sup": "|DENTADURA_SUP", "dientes_inf": "|DENTADURA_INF"})
+        self.assertEqual(separadas, [("dientes_inf", "|DENTADURA_SUP", "|DENTADURA_INF")])
+        self.assertEqual(hechos, [("separar", "|DENTADURA_SUP|DENTADURA_INFShape"),
+                                  ("reorder", "|DENTADURA_SUP|DENTADURA_SUPShape")])
+
+    def test_nombre_del_nodo_nuevo(self):
+        _, dm = _maya()
+        self.assertEqual(dm._sin_shape("|cara|ns:DENTADURA_INFShape"), "DENTADURA_INF")
+        self.assertEqual(dm._sin_shape("|cara|DENTADURA_INFShape1"), "DENTADURA_INF1")
+        self.assertEqual(dm._sin_shape("|cara|polySurface3"), "polySurface3_malla")
+
     def test_dientes_juntos_y_una_pieza_con_otra_forma(self):
         """Las dos arcadas en una misma forma no se separan; una pieza que no es la primera forma de su nodo pasa a
         serlo (como antes)."""

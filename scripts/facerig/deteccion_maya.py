@@ -325,10 +325,10 @@ def elegir(piezas, partes):
 
     Una pieza que es una de varias formas de un transform pasa a ser su primera forma, la que mira FaceRig
     (``malla_maya.forma_de``). Si un transform lleva varias piezas (las dos arcadas como dos formas del mismo nodo), una
-    se queda en él (la que ya era su primera forma, si es una de ellas) y las demás pasan a un transform propio
-    (``separar``, que antes guarda una copia): ``separadas`` es ``[(pieza, transform de antes, transform nuevo)]``. Así
-    cada pieza es una malla, como la quieren los arreglos y el rig. Las partes que están en el transform de una pieza o
-    de otra parte no cuentan: van con él."""
+    se queda en él (``_la_que_queda``) y las demás pasan a un transform propio (``separar``, que antes guarda una
+    copia): ``separadas`` es ``[(pieza, transform de antes, transform nuevo)]``. Así cada pieza es una malla, como la
+    quieren los arreglos y el rig. Las partes que están en el transform de una pieza o de otra parte no cuentan: van
+    con él."""
     padres = {}
 
     def transform(forma):
@@ -344,7 +344,7 @@ def elegir(piezas, partes):
     nuevos = {}
     for t, formas in sorted(por_transform.items()):
         primera = (cmds.ls(malla_maya.forma_de(t), long=True) or [None])[0]
-        queda = primera if primera in formas else formas[0]
+        queda = _la_que_queda(t, formas, primera)
         for forma in formas:
             if forma != queda:
                 nuevos[forma] = separar(forma)
@@ -366,6 +366,25 @@ def elegir(piezas, partes):
     return salida, salida_partes, separadas
 
 
+def _sin_shape(forma):
+    """El nombre de un transform para la forma ``forma``: el suyo sin «Shape» (DENTADURA_INFShape: DENTADURA_INF), o
+    con «_malla» si no lo lleva. Sin grupos ni espacio de nombres."""
+    corto = forma.split("|")[-1].split(":")[-1]
+    i = corto.rfind("Shape")
+    return corto[:i] + corto[i + 5:] if i > 0 else corto + "_malla"
+
+
+def _la_que_queda(transform, formas, primera):
+    """De las ``formas`` de ``transform`` que son piezas, la que se queda en él: la que se llama como él
+    (DENTADURA_SUP: DENTADURA_SUPShape), para que ningún nodo se quede con el nombre de otra pieza; si ninguna, la que
+    ya era su primera forma (``primera``), y si tampoco, la primera de la lista."""
+    corto = transform.split("|")[-1].split(":")[-1]
+    for forma in formas:
+        if _sin_shape(forma) == corto:
+            return forma
+    return primera if primera in formas else formas[0]
+
+
 def separar(forma):
     """Pasa ``forma`` (una de las formas de malla de un transform que lleva varias) a un transform propio, en el mismo
     grupo, en el mismo sitio y en las mismas capas, y lo devuelve (ruta larga). La forma es el mismo nodo: se queda con
@@ -375,9 +394,7 @@ def separar(forma):
     forma = cmds.ls(forma, long=True)[0]
     t = cmds.listRelatives(forma, parent=True, fullPath=True)[0]
     malla_maya.respaldo(t)
-    corto = forma.split("|")[-1].split(":")[-1]
-    i = corto.rfind("Shape")
-    nombre = corto[:i] + corto[i + 5:] if i > 0 else corto + "_malla"
+    nombre = _sin_shape(forma)
     padre = cmds.listRelatives(t, parent=True, fullPath=True)
     opciones = {"parent": padre[0]} if padre else {}
     nuevo = cmds.ls(cmds.createNode("transform", name=nombre, skipSelect=True, **opciones), long=True)[0]
