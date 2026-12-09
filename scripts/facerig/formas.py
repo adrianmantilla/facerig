@@ -472,13 +472,17 @@ class Dientes(object):
         zs = [v for v in zs if v is not None]
         return max(zs) if zs else None
 
-    def falta(self, p, d):
+    def falta(self, p, d, suelo=True):
         """Lo que hay que adelantar el punto ``p`` movido ``d`` para que no se meta en los dientes (0 si no hace
         falta). La holgura que tenía en reposo (con los dientes de alrededor) se conserva hasta el margen: lo que
         estaba a un margen o más de lo de delante de los dientes se queda a un margen, y lo que estaba más cerca
         o algo metido (menos que el margen), igual que estaba: la forma no lo mete más, pero tampoco lo saca. Lo
         que estaba más metido (el saco de la boca) no cuenta. Y nunca más de lo que la forma mueve el punto: así
-        no hay saltos entre un vértice que la forma apenas mueve y su vecino."""
+        no hay saltos entre un vértice que la forma apenas mueve y su vecino.
+
+        Con ``suelo``, lo que solo quedaba por detrás de los dientes de una celda vecina (junto a un canto, o
+        donde la arcada se curva) no estaba metido en los que tiene detrás: al moverse tampoco acaba por detrás
+        de los que tenga detrás entonces (lo justo para no atravesarlos, sin margen)."""
         antes = self.z(p[0], p[1], alrededor=1)
         if antes is not None and p[2] < antes - self.margen:  # ya estaba por detrás (dentro de la boca)
             return 0.0
@@ -488,19 +492,25 @@ class Dientes(object):
             return 0.0
         hueco = self.margen if antes is None else min(self.margen, p[2] - antes)
         f = ahora + hueco - z
+        if suelo and hueco < 0.0:
+            suyos = self.z(p[0], p[1], alrededor=0)
+            if suyos is None or p[2] >= suyos:
+                detras = self.z(x, y, alrededor=0)
+                if detras is not None:
+                    f = max(f, detras - z)
         if f <= 0.0:
             return 0.0
         return min(f, math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]))
 
-    def apartar(self, salida, puntos, suave=0.12):
+    def apartar(self, salida, puntos, suave=0.12, suelo=True):
         """Corrige los deltas de ``salida`` para que la piel que estaba delante de los dientes no acabe
-        detrás: la adelanta lo justo (:meth:`falta`), y a los vecinos (hasta ``suave`` D) un poco menos, para
-        que no quede un escalón."""
+        detrás: la adelanta lo justo (:meth:`falta`, con su ``suelo``), y a los vecinos (hasta ``suave`` D) un
+        poco menos, para que no quede un escalón."""
         falta = {}
         for i, d in salida.items():
             if i in self.interiores:
                 continue
-            f = self.falta(puntos[i], d)
+            f = self.falta(puntos[i], d, suelo)
             if f > 0.0:
                 falta[i] = f
         if not falta:
@@ -546,7 +556,9 @@ def generar(nombre, puntos, pos, normales=None, med=None, dientes=None, zonas=No
                 for l in nombres.LADOS:
                     _componente(comp, l, puntos, normales, pos, med, salida, zonas)
     if dientes is not None and forma.zona == "boca" and forma.modulo != "mandibula":
-        dientes.apartar(salida, puntos)
+        # cerrar_labios está puesta en reposo: su empuje es la cara en reposo, y se queda con la holgura de
+        # alrededor tal cual (con el suelo de los dientes de detrás cambia el reposo, y con él todas las poses)
+        dientes.apartar(salida, puntos, suelo=forma.base != "cerrar_labios")
     indices = sorted(i for i, d in salida.items() if abs(d[0]) + abs(d[1]) + abs(d[2]) > 1e-7)
     return indices, [tuple(salida[i]) for i in indices]
 

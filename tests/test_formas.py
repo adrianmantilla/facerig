@@ -34,6 +34,26 @@ class Dientes(unittest.TestCase):
         self.assertAlmostEqual(self.dientes.falta((0.0, 0.0, -0.02), (0.0, 0.0, -0.01)), 0.01)
         self.assertEqual(self.dientes.falta((0.0, 0.0, -0.02), (0.05, 0.0, 0.0)), 0.0)
 
+    def test_lo_que_solo_parece_metido_no_acaba_dentro(self):
+        # un escalón en los dientes: de x = 0,22 en adelante están 0,05 más adelante. El punto en x = 0,19 está
+        # delante de los dientes que tiene detrás (z = 0) y solo por detrás de los de la celda de al lado: al
+        # moverse hasta x = 0,25 acaba justo delante de los que tiene detrás entonces, no 0,035 dentro
+        dientes = formas.Dientes([(x * 0.01, y * 0.01, 0.05 if x >= 22 else 0.0) for x in range(-50, 51)
+                                  for y in range(-20, 21)], 1.0)
+        p = (0.19, 0.0, 0.015)
+        self.assertAlmostEqual(dientes.falta(p, (0.06, 0.0, 0.0)), 0.035)
+        self.assertAlmostEqual(dientes.falta(p, (0.06, 0.0, 0.0), suelo=False), 0.0)  # sin suelo: 0,035 dentro
+        self.assertEqual(dientes.falta(p, (0.0, 0.01, 0.0)), 0.0)  # si los de detrás siguen igual, nada
+        # lo que sí estaba metido en sus dientes se queda igual de metido
+        self.assertEqual(dientes.falta((0.25, 0.0, 0.04), (0.03, 0.0, 0.0)), 0.0)
+        self.assertAlmostEqual(dientes.falta((0.25, 0.0, 0.04), (0.03, 0.0, -0.02)), 0.02)
+        # apartar lo lleva igual
+        salida = {0: [0.06, 0.0, 0.0]}
+        dientes.apartar(salida, [p], suelo=False)
+        self.assertEqual(salida[0], [0.06, 0.0, 0.0])
+        dientes.apartar(salida, [p])
+        self.assertAlmostEqual(salida[0][2], 0.035)
+
     def test_nunca_mas_de_lo_que_la_forma_lo_mueve(self):
         # los dientes de al lado están más adelantados: se adelanta hasta un margen, pero no más de lo que se mueve
         dientes = formas.Dientes([(x * 0.01, 0.0, 0.3 if x > 20 else 0.0) for x in range(-50, 51)], 1.0)
