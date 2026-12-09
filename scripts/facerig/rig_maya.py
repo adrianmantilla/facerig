@@ -388,11 +388,13 @@ def ojos_de(mallas):
 
 def zonas_cabeza(mallas, cabeza, puntos, pos, med):
     """``zonas.Lados`` de la cabeza (con su mapa por la piel) sobre ``puntos`` (los de reposo, en el orden
-    de la malla). Si algo falla al medir, se queda con la línea de la boca sacada de las guías."""
+    de la malla). La boca es el borde a la altura de los dientes, como al revisar la cabeza. Si algo falla al
+    medir, se queda con la línea de la boca sacada de las guías."""
     try:
         m = malla_maya.leer(cabeza, con_uv=False)
         m.puntos = [tuple(p) for p in puntos]
-        mapa = zonas.Mapa(m, ojos_de(mallas))
+        ojos = ojos_de(mallas)
+        mapa = zonas.Mapa(m, ojos, malla_maya.y_dientes(mallas, ojos, reposo=True))
     except Exception:  # noqa: BLE001 - sin mapa, los pesos siguen siendo los de siempre
         mapa = None
     return zonas.Lados(puntos, pos, med, mapa)
@@ -400,10 +402,12 @@ def zonas_cabeza(mallas, cabeza, puntos, pos, med):
 
 def mapa_cabeza(mallas, cabeza):
     """``zonas.Mapa`` de la cabeza en reposo (la malla de antes de las formas y el skin, en el mundo): con el
-    rig puesto, los labios en reposo están juntos (cerrar_labios) y no se distinguiría cuál es el de arriba."""
+    rig puesto, los labios en reposo están juntos (cerrar_labios) y no se distinguiría cuál es el de arriba.
+    La boca es el borde a la altura de los dientes en reposo, como al revisar la cabeza."""
     m = malla_maya.leer(cabeza, con_uv=False)
     m.puntos = [tuple(p) for p in malla_maya.puntos_base(cabeza, om.MSpace.kWorld)]
-    return zonas.Mapa(m, ojos_de(mallas))
+    ojos = ojos_de(mallas)
+    return zonas.Mapa(m, ojos, malla_maya.y_dientes(mallas, ojos, reposo=True))
 
 
 def _puntos_mundo(cabeza):
@@ -479,8 +483,9 @@ def cambiar_recorrido_parpado(lado, nuevo):
 
 def autocomprobar(cabeza, mapa, pos, med, corregir=True, vueltas=3):
     """Pone la cara en las poses de prueba (``autocomprobar.POSES``), mide y, con ``corregir``, corrige lo
-    que puede y vuelve a medir; al final, también con ``corregir``, vuelve a hacer las formas de la rendija de
-    los ojos cerrados (``_rellenar_rendijas``). Devuelve ``(medidas, corregido)`` (ver ``autocomprobar``)."""
+    que puede y vuelve a medir; al final, también con ``corregir``, rehace lo que sale de los pesos con los de
+    ahora (``formas_maya.rehacer_de_pesos``) y las formas de la rendija de los ojos cerrados
+    (``_rellenar_rendijas``). Devuelve ``(medidas, corregido)`` (ver ``autocomprobar``)."""
     corregido = {"a_cabeza": [], "a_mandibula": [], "parpados": {}}
     medidas = None
     _ajustar_cierres(mapa, pos)
@@ -521,6 +526,13 @@ def autocomprobar(cabeza, mapa, pos, med, corregir=True, vueltas=3):
             corregido["parpados"][lado] = corregido["parpados"].get(lado, 0.0) + max(faltas, key=abs)
         if not (a_cabeza or a_mandibula or c["parpados"] or c["reparto"]):
             break  # no se ha podido cambiar nada: volver a medir daría lo mismo
+    if corregir and cmds.objExists(nombres.SKIN):
+        # lo que sale de los pesos (labios pegajosos, correctivos de la mandíbula) se rehace con los de ahora, que
+        # han podido cambiar al corregir los labios (o al pintarlos); si cambia algo, se vuelve a medir
+        if formas_maya.rehacer_de_pesos(cabeza, mapa, leer_pesos(nombres.SKIN, cabeza)):
+            reposo = _puntos_mundo(cabeza)
+            poses = {nombre: posar_y_leer(cabeza, valores) for nombre, valores in autocomprobar_.POSES}
+            medidas = autocomprobar_.medir(reposo, poses, mapa, pos, med)
     if rendijas and mapa is not None:
         # cada forma con el ojo cerrado a la altura de siempre y solo con su párpado (si están esas poses)
         cerrados = poses["parpadeo"]

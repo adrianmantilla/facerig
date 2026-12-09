@@ -53,8 +53,11 @@ def leer():
             datos["mallas"].update(valor)
         elif clave in datos:
             datos[clave] = valor
-    if guardado and "plantilla_elegida" not in guardado:  # escenas de antes: otra plantilla que la de siempre
-        datos["plantilla_elegida"] = datos["plantilla"] != DEFECTO["plantilla"]  # solo la pudo poner el usuario
+    if guardado and "plantilla_elegida" not in guardado:
+        # escenas de antes de saber si la eligió el usuario: la plantilla guardada es con la que se trabajó (con
+        # ella se colocaron las guías o se hizo el rig), así que cuenta como elegida y no cambia sola al volver a
+        # colocar las guías; la que sugiere la cabeza se sigue enseñando
+        datos["plantilla_elegida"] = "plantilla" in guardado
     return datos
 
 

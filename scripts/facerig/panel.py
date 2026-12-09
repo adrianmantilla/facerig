@@ -572,15 +572,18 @@ class PanelFaceRig(QtWidgets.QWidget):
                 self.ir_normal(1)
                 return
         mallas = (self.hacer(self.c.datos) or {}).get("mallas", {})
+        avisos = []  # de «Reconocer piezas», junto a las piezas
         if not mallas.get("cabeza"):
             self.hacer(self.c.detectar)
+            avisos = self.hacer(self.c.avisos_piezas) or []
             mallas = (self.hacer(self.c.datos) or {}).get("mallas", {})
         piezas = [t("pieza_" + k) for k in PIEZAS if mallas.get(k)]
         if not mallas.get("cabeza"):
-            self._estado(self.capa_estado_cabeza, [("error", t("ninguna_reconocida"))])
+            self._estado(self.capa_estado_cabeza, [("error", t("ninguna_reconocida"))] + [("aviso", a) for a in avisos])
             self.avisar(t("ninguna_reconocida"), "aviso")
             return
         filas.append(("bien", t("n_estado_piezas", piezas=", ".join(piezas))))
+        filas += [("aviso", a) for a in avisos]
         sin_labios = None
         resultados = self.hacer(self.c.revisar) or []
         if comprobaciones.pendientes(resultados) and not self.hacer(self.c.hay_guias):
@@ -590,8 +593,9 @@ class PanelFaceRig(QtWidgets.QWidget):
             resultados = self.hacer(self.c.revisar) or []
             if hechos and "reiniciar" in hechos:  # datos viejos: las piezas se han vuelto a reconocer
                 mallas = (self.hacer(self.c.datos) or {}).get("mallas", {})
-                filas[0] = ("bien", t("n_estado_piezas", piezas=", ".join(t("pieza_" + k) for k in PIEZAS
-                                                                          if mallas.get(k))))
+                piezas_ = ("bien", t("n_estado_piezas", piezas=", ".join(t("pieza_" + k) for k in PIEZAS
+                                                                         if mallas.get(k))))
+                filas[:1 + len(avisos)] = [piezas_] + [("aviso", a) for a in self.hacer(self.c.avisos_piezas) or []]
             if hechos:
                 filas.append(("bien", t("n_estado_arreglos", lista=", ".join(t("arreglo_" + h) for h in hechos))))
         malos = [r for r in resultados if r.estado == "error" and r.arreglo != "labios"]
@@ -821,10 +825,12 @@ class PanelFaceRig(QtWidgets.QWidget):
         piezas = self.hacer(self.c.detectar)
         if piezas is None:
             return
+        avisos = self.hacer(self.c.avisos_piezas) or []  # lo asignado a mano que se queda, las piezas que se vacían
         if piezas:
-            self.avisar(t("reconocidas", n=len(piezas), piezas=", ".join(t("pieza_" + k) for k in piezas)))
+            texto = t("reconocidas", n=len(piezas), piezas=", ".join(t("pieza_" + k) for k in piezas))
+            self.avisar(" ".join([texto] + avisos), "aviso" if avisos else "bien")
         else:
-            self.avisar(t("ninguna_reconocida"), "aviso")
+            self.avisar(" ".join([t("ninguna_reconocida")] + avisos), "aviso")
         self._refrescar_preparar()
 
     def _asignar(self, clave):

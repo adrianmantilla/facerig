@@ -25,6 +25,7 @@ class Controlador(object):
         self.biblioteca = poses.Biblioteca(ajustes.ruta_poses)
         self._deslizador = None
         self._vistas = {}  # forma -> conexión que la movía (mientras se ve o se esculpe)
+        self._avisos_piezas = []  # lo que avisó el último «Reconocer piezas» (``avisos_piezas``)
 
     # --- estado ------------------------------------------------------------------------------------
 
@@ -110,8 +111,10 @@ class Controlador(object):
         sus partes. Mirando toda la escena, las que no aparecen quedan vacías; con una selección solo cambia lo que
         se reconoce en ella (si lo seleccionado cabe dentro de la cabeza que ya había, se reconoce junto a ella: unos
         dientes o unos ojos nuevos sustituyen a los de antes). Se respeta lo asignado a mano que sigue en la escena
-        (y se avisa si se ha reconocido otra malla). Pone o quita el módulo de la lengua según haya lengua. Devuelve
+        (y se avisa si se ha reconocido otra malla, o si otra pieza se queda vacía porque se ha reconocido en esa
+        malla: ``avisos_piezas``). Pone o quita el módulo de la lengua según haya lengua. Devuelve
         ``{pieza: nombre}`` con lo reconocido."""
+        self._avisos_piezas = []  # si falla, que no queden los de la vez anterior
         seleccion = cmds.ls(selection=True, long=True) or []
         datos = self.datos()
         # con una selección cuenta también lo que está oculto (se esconde la cabeza para llegar a los dientes)
@@ -132,10 +135,15 @@ class Controlador(object):
         elif not final["lengua"] and "lengua" in datos["modulos"]:
             datos["modulos"].remove("lengua")
         escena.escribir(datos)
-        for k, previa, otra in avisos:
-            cmds.warning("FaceRig: " + t("aviso_pieza_a_mano", pieza=t("pieza_" + k), nombre=previa.split("|")[-1],
-                                         otra=otra.split("|")[-1]))
+        self._avisos_piezas = avisos_deteccion(reconocidas, final, avisos)
+        for texto in self._avisos_piezas:
+            cmds.warning("FaceRig: " + texto)
         return {k: datos["mallas"][k] for k in deteccion.PIEZAS if final[k] and final[k] == reconocidas.get(k)}
+
+    def avisos_piezas(self):
+        """Los avisos del último «Reconocer piezas» (textos): lo asignado a mano que se queda aunque se haya
+        reconocido otra malla, y las piezas que se quedan vacías porque su malla es la de otra asignada a mano."""
+        return list(self._avisos_piezas)
 
     def cambiar(self, **cambios):
         return escena.cambiar(**cambios)
@@ -184,7 +192,7 @@ class Controlador(object):
 
     def revisar(self):
         """Comprobaciones de la cabeza y auditoría del modelo (todas sus piezas). Si la boca está entreabierta,
-        lo apunta (con su hueco)."""
+        lo apunta (con su hueco); con el rig hecho se quedan la boca y el hueco con los que se hizo."""
         datos = self.datos()
         cabeza = datos["mallas"].get("cabeza")
         viejos = self._datos_viejos(datos)
@@ -192,17 +200,18 @@ class Controlador(object):
             return comprobaciones.revisar({"es_malla": False, "datos_viejos": viejos})
         ojos = self._ojos(datos["mallas"])
         y_dientes = malla_maya.y_dientes(datos["mallas"], ojos)
-        if not self.construido():  # el saco de la boca y las cuencas, aunque hayan perdido su conjunto
+        construido = self.construido()
+        if not construido:  # el saco de la boca y las cuencas, aunque hayan perdido su conjunto
             datos["interior"] = reparar_maya.interior(cabeza, ojos, y_dientes, datos.get("interior"))
         info = malla_maya.datos(cabeza, ojos, y_dientes)
         info["datos_viejos"] = viejos
-        if not self.construido():  # con el rig hecho, las piezas llevan sus deformadores y sus grupos
+        if not construido:  # con el rig hecho, las piezas llevan sus deformadores y sus grupos
             info.update(self._auditoria(datos["mallas"]))
-        boca = (info.get("bordes") or {}).get("boca")
-        if boca:
-            datos.update({"boca": "entreabierta", "hueco": boca["hueco"]})
-        else:
-            datos.update({"boca": "cerrada", "hueco": 0.0})
+        # con el rig hecho, la cara que se mira es la deformada, con los labios juntos en reposo (cerrar_labios): su
+        # hueco no es el de la malla, y el rig (reconstruir, restablecer cerrar_labios) sigue con el que se hizo
+        if not construido:
+            boca = (info.get("bordes") or {}).get("boca")
+            datos.update({"boca": "entreabierta" if boca else "cerrada", "hueco": boca["hueco"] if boca else 0.0})
         escena.escribir(datos)
         return comprobaciones.revisar(info)
 
@@ -465,17 +474,25 @@ class Controlador(object):
         return [comprobaciones.Resultado(c, e, v, None) for c, e, v in (self.datos().get("comprobacion") or [])]
 
     def volver_a_guias(self):
+        """Quita el rig guardando los pesos y las formas (para construir otra vez) y deja las guías donde estaban al
+        construirlo: mientras está hecho, las de la piel van pegadas a la cara deformada y se mueven con ella (al
+        posar, o con la boca que cierra el rig en reposo), y al quitarlo no vuelven solas. En escenas sin todas las
+        guías guardadas, se quedan como estén."""
         self._soltar_vistas()
         if self.construido():
             self._nombres_al_dia()
-            rig_maya.desmontar(conservar=True)
+            guias = formas_maya.guias_del_rig(self.datos())
+            rig_maya.desmontar(conservar=True)  # deja guardados los pesos y las formas para construir
+            if guias is not None:
+                _devolver_guias(guias)
 
     def reconstruir(self):
-        self._soltar_vistas()
-        self._nombres_al_dia()
-        if guias_maya.existen():
-            self.guardar_guias_en_escena()
-        return rig_maya.reconstruir(self.ajustes["tamano_controles"])
+        """Rehace el rig conservando pesos y formas, y lo comprueba como al construir (recorrido de los párpados,
+        rendija del ojo cerrado, pesos de los labios). Con el rig hecho, lo quita como «Volver a guías» (las guías
+        vuelven a donde estaban al construirlo); sin el rig (después de «Volver a guías»), con las guías como
+        estén y los pesos y las formas que se guardaron al quitarlo."""
+        self.volver_a_guias()
+        return self.construir()
 
     def borrar_todo(self):
         """Quita el rig, las guías y los datos de FaceRig de la escena (las mallas quedan como estaban)."""
@@ -569,20 +586,30 @@ class Controlador(object):
         formas_maya.simetrizar(nombre, self._cabeza(), desde)
         self._marcar(nombre, "esculpida")
 
+    def _guias_del_rig(self, datos, con_lengua, con_orejas=False):
+        """Las guías con las que se hizo el rig (``formas_maya.guias_del_rig``): las de la escena se mueven con la
+        piel deformada. En escenas sin ellas guardadas, las de la escena."""
+        claves = plantillas.todas(con_lengua, con_orejas)
+        guias = formas_maya.guias_del_rig(datos, claves)
+        if guias is None:
+            return guias_maya.leer(con_lengua, con_orejas)
+        return {k: guias[k] for k in claves}
+
     def restablecer_forma(self, nombre):
-        """Vuelve a la forma de partida que genera el plugin."""
+        """Vuelve a la forma de partida que genera el plugin: la de construir (con las guías, las normales de la cara
+        en reposo y los dientes de entonces) y los pesos que tenga ahora el skin (pueden estar pintados)."""
         datos = self.datos()
         cabeza = self._cabeza()
-        pos = guias_maya.leer("lengua" in datos["modulos"])
-        med = plantillas.medidas(pos)
-        med["hueco"] = datos.get("hueco", 0.0) if datos.get("boca") == "entreabierta" else 0.0
+        pos = self._guias_del_rig(datos, "lengua" in datos["modulos"])
+        med = formas_maya.medidas_del_rig(datos, pos)
         puntos = malla_maya.puntos_base(cabeza)
         dientes = rig_maya.dientes_para_formas(datos["mallas"], cabeza, med["D"])
         lados = rig_maya.zonas_cabeza(datos["mallas"], cabeza, puntos, pos, med)
         mandibula = None
         if cmds.objExists(nombres.SKIN):  # con los pesos que tenga ahora (pueden estar pintados), retoques incluidos
             mandibula = rig_maya.leer_pesos(nombres.SKIN, cabeza)
-        indices, deltas = formas.generar(nombre, puntos, pos, None, med, dientes, formas.Zonas(lados, mandibula))
+        indices, deltas = formas.generar(nombre, puntos, pos, malla_maya.normales_base(cabeza), med, dientes,
+                                         formas.Zonas(lados, mandibula))
         formas_maya.escribir(nombre, indices, deltas)
         self._marcar(nombre, "partida")
 
@@ -621,23 +648,29 @@ class Controlador(object):
         cmds.copySkinWeights(sourceSkin=nombres.SKIN, destinationSkin=nombres.SKIN, mirrorMode="YZ",
                              mirrorInverse=(desde == "R"), surfaceAssociation="closestPoint",
                              influenceAssociation=["label", "closestJoint"], normalize=True)
+        cabeza = self._cabeza()
+        formas_maya.rehacer_de_pesos(cabeza, rig_maya.mapa_cabeza(self.datos()["mallas"], cabeza),
+                                     rig_maya.leer_pesos(nombres.SKIN, cabeza))
 
     def restablecer_pesos(self):
-        """Vuelve a los pesos iniciales por regiones."""
+        """Vuelve a los pesos iniciales por regiones (los que calcula construir, con las guías de entonces, sin lo que
+        luego corrige en los labios «Comprobar y corregir») y rehace lo que sale de ellos
+        (``formas_maya.rehacer_de_pesos``: labios pegajosos y correctivos de la mandíbula)."""
         if not cmds.objExists(nombres.SKIN):
             raise ErrorFaceRig("error_sin_rig")
         datos = self.datos()
         cabeza = self._cabeza()
         infl = set(self.influencias())
         con_orejas = pesos.oreja("L", 1) in infl
-        pos = guias_maya.leer("lengua" in datos["modulos"], con_orejas)
+        pos = self._guias_del_rig(datos, "lengua" in datos["modulos"], con_orejas)
         retoque = [r for r in controles.puntos_retoque(pos) if controles.joint_retoque(r[0], r[1]) in infl]
         puntos = malla_maya.puntos_base(cabeza)
-        lados = rig_maya.zonas_cabeza(datos["mallas"], cabeza, puntos, pos, plantillas.medidas(pos))
+        lados = rig_maya.zonas_cabeza(datos["mallas"], cabeza, puntos, pos, formas_maya.medidas_del_rig(datos, pos))
         tabla = pesos.calcular(puntos, pos,
                                con_parpados=pesos.parpado("L", "sup") in infl, con_mandibula=pesos.MANDIBULA in infl,
                                con_orejas=con_orejas, retoque=retoque, lados=lados)
         rig_maya.poner_pesos(nombres.SKIN, cabeza, tabla)
+        formas_maya.rehacer_de_pesos(cabeza, lados.mapa, tabla, datos)
 
     def tamano_controles(self, valor):
         """Cambia el tamaño de las curvas de los controles (no mueve nada)."""
@@ -787,6 +820,34 @@ class Controlador(object):
     def visores_paso(self, n):
         mallas = self.datos()["mallas"]
         espacio_maya.paso(PASOS[int(n)], mallas.get("cabeza"))
+
+
+def avisos_deteccion(reconocidas, final, avisos):
+    """Los avisos de «Reconocer piezas» (textos), de lo que da ``deteccion.combinar`` (``final`` y ``avisos``) con
+    lo reconocido (``reconocidas``): cada pieza asignada a mano que se queda aunque se haya reconocido otra malla y
+    cada pieza que se queda vacía porque la malla en la que se ha reconocido es la de otra asignada a mano."""
+    salida = [t("aviso_pieza_a_mano", pieza=t("pieza_" + k), nombre=previa.split("|")[-1], otra=otra.split("|")[-1])
+              for k, previa, otra in avisos]
+    for k in deteccion.PIEZAS:
+        malla = reconocidas.get(k)
+        if not malla or final.get(k):
+            continue
+        for duena in deteccion.PIEZAS:
+            if duena != k and final.get(duena) == malla:
+                salida.append(t("aviso_pieza_vaciada", pieza=t("pieza_" + k), nombre=malla.split("|")[-1],
+                                otra=t("pieza_" + duena)))
+                break
+    return salida
+
+
+def _devolver_guias(posiciones):
+    """Pone las guías en ``posiciones`` (``{clave: (x, y, z)}``, en el mundo). Las R que van en espejo de las L no
+    se tocan: las siguen."""
+    for clave, p in posiciones.items():
+        g = guias_maya.nodo(clave)
+        if not cmds.objExists(g) or cmds.listConnections(g + ".translate", source=True, destination=False):
+            continue
+        cmds.xform(g, worldSpace=True, translation=list(p))
 
 
 def carpeta_por_defecto(ajustes):

@@ -94,6 +94,13 @@ def normales(nombre):
     return [(n.x, n.y, n.z) for n in fn.getVertexNormals(False, om.MSpace.kWorld)]
 
 
+def normales_base(nombre):
+    """Normales de la malla en reposo (la de ``forma_original``), en el mundo: las mismas que daba ``normales``
+    al construir, antes de las formas y el skin, aunque el rig esté en una pose."""
+    fn = om.MFnMesh(dag(forma_original(nombre)))
+    return [(n.x, n.y, n.z) for n in fn.getVertexNormals(False, om.MSpace.kWorld)]
+
+
 def caja(nombre):
     """Caja en el mundo de la malla que se ve: sin otras formas que cuelguen del mismo nodo (una forma
     intermedia que queda al congelar o al unir mallas puede ser mucho mayor que la pieza)."""
@@ -621,14 +628,16 @@ def vista_frontal(cabeza, z_min=None):
     return z_en
 
 
-def y_dientes(mallas, ojos=None):
+def y_dientes(mallas, ojos=None, reposo=False):
     """Altura del hueco entre los incisivos de arriba y los de abajo (``labios.hueco_incisivos``), o None si
     faltan los dientes o no cuadran con los ojos (la boca tiene que quedar entre 0,4 y 2,5 veces la separación
-    de los ojos por debajo de ellos)."""
+    de los ojos por debajo de ellos). Con ``reposo``, la de los dientes sin deformar (``puntos_base``): con el
+    rig hecho, los de abajo van con la mandíbula y en una pose el hueco estaría en otro sitio."""
     sup, inf = (mallas or {}).get("dientes_sup"), (mallas or {}).get("dientes_inf")
     if not es_malla(sup) or not es_malla(inf) or transform_de(sup) == transform_de(inf):
         return None
-    y = labios.hueco_incisivos(puntos(sup), puntos(inf))
+    leer_ = (lambda m: puntos_base(m, om.MSpace.kWorld)) if reposo else puntos
+    y = labios.hueco_incisivos(leer_(sup), leer_(inf))
     if y is None or not ojos:
         return y
     y_ojo = sum(c[1] for c, _ in ojos.values()) / len(ojos)
