@@ -5,7 +5,9 @@ La cara se reparte entre cuatro tipos de influencia:
 * ``C_cabeza_jnt``: todo lo que no se mueve con nada más (frente, nariz, labio superior, cuello).
 * ``C_mandibula_jnt``: por debajo de la línea de la boca y por encima de la línea mandíbula-mentón,
   delante del pivote. Junto a los labios el corte es seco (el labio de abajo va con la mandíbula,
-  el de arriba no); hacia las mejillas la transición se abre.
+  el de arriba no); hacia las mejillas la transición se abre. La línea acaba en el fondo de la barbilla
+  aunque la guía del mentón quede en la punta (barbillas cartoon altas), y con la piel entera el peso se
+  suaviza por ella (sin saltos de un vértice a otro junto a las comisuras), salvo en el corte de los labios.
 * ``L/R_parpadoSup_jnt`` y ``L/R_parpadoInf_jnt``: el anillo de piel alrededor del hueco de cada ojo,
   partido en mitad de arriba y mitad de abajo.
 * ``L/R_oreja01_jnt`` y ``L/R_oreja02_jnt`` (si hay orejas): lo que sobresale de la cabeza alrededor de
@@ -66,9 +68,45 @@ def _distancia(a, b):
     return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
 
 
+def fondo_menton(puntos, pos, D, valido=None):
+    """Altura (y) del fondo de la barbilla: la piel más baja de la franja del centro (|x| < 0,06 D) entre 0,1 y
+    0,6 D por detrás de la guía del mentón, y de 1 D por debajo a 0,1 D por encima de ella. Se toma la más baja
+    de cada una de 5 franjas de z y la mediana, para que no mande un vértice suelto (ni el cuello, que empieza
+    detrás). ``valido(i)``: solo esos vértices (la piel, sin lo de dentro). None si ahí no hay piel o si no hay
+    fondo: la piel sigue bajando hacia el cuello sin barbilla (las franjas del medio a más de
+    ``FONDO_PLANO`` D de alto unas de otras)."""
+    m = pos["C_menton"]
+    z0, z1 = m[2] - 0.6 * D, m[2] - 0.1 * D
+    y0, y1 = m[1] - D, m[1] + 0.1 * D
+    franjas = [None] * 5
+    for i, p in enumerate(puntos):
+        if abs(p[0]) >= 0.06 * D or not z0 < p[2] < z1 or not y0 < p[1] < y1:
+            continue
+        if valido is not None and not valido(i):
+            continue
+        k = min(int((p[2] - z0) / (z1 - z0) * 5.0), 4)
+        if franjas[k] is None or p[1] < franjas[k]:
+            franjas[k] = p[1]
+    ys = sorted(y for y in franjas if y is not None)
+    if not ys:
+        return None
+    n = len(ys)
+    if ys[(3 * n) // 4] - ys[n // 4] > FONDO_PLANO * D:
+        return None
+    return ys[n // 2] if n % 2 else (ys[n // 2 - 1] + ys[n // 2]) / 2.0
+
+
+# el fondo de la barbilla manda (y no la guía) si queda más de esto por debajo de la guía del mentón (en D)
+FONDO_MENTON = 0.15
+# lo más que puede subir y bajar el fondo de la barbilla de una franja a otra (las del medio), en D
+FONDO_PLANO = 0.15
+
+
 def peso_mandibula(p, pos, med, fy=None):
     """Peso de la mandíbula en un punto. ``fy``: cuánto va del lado del labio de abajo (de
-    ``zonas.Lados.abajo``); sin él, se corta por la altura de la boca."""
+    ``zonas.Lados.abajo``); sin él, se corta por la altura de la boca. Con ``med["y_fondo_menton"]`` (de
+    ``fondo_menton``), la línea mandíbula-mentón acaba en el fondo de la barbilla si queda más abajo que la
+    guía."""
     D = med["D"]
     x, y, z = p
     ax = abs(x)
@@ -80,6 +118,9 @@ def peso_mandibula(p, pos, med, fy=None):
     pivote = pos["L_mandibula"]
     xp, zp = abs(pivote[0]), pivote[2]
     ym, zm = pos["C_menton"][1] - 0.1 * D, pos["C_menton"][2]
+    y_fondo = med.get("y_fondo_menton")
+    if y_fondo is not None and pos["C_menton"][1] - y_fondo > FONDO_MENTON * D:
+        ym = min(ym, y_fondo)
     # ángulo de la mandíbula: un poco por encima del mentón y algo por delante del pivote
     yg, zg = ym + 0.35 * (y_boca - ym), zp + 0.15 * D
     t = min(max((z - zg) / max(zm - zg, 1e-6), 0.0), 1.0)  # 0 en el ángulo de la mandíbula, 1 en el mentón
@@ -91,6 +132,57 @@ def peso_mandibula(p, pos, med, fy=None):
     fz = suave(zp - 0.3 * D, zp + 0.2 * D, z)
     fx = suave(xp * 1.3, xp * 1.05, ax)
     return fy * fl * fz * fx
+
+
+# suavizado del peso de la mandíbula por la piel: vueltas del laplaciano y cuánto se acerca cada una a la media
+VUELTAS_SUAVE, PASO_SUAVE = 6, 0.5
+
+
+def suavizar(valores, grafo, fijos=(), vueltas=VUELTAS_SUAVE, paso=PASO_SUAVE):
+    """Laplaciano uniforme por las aristas de ``grafo`` (``{v: [(vecino, largo), ...]}``, la piel): en cada
+    vuelta, cada vértice que no esté en ``fijos`` se acerca ``paso`` a la media de sus vecinos. Quita los saltos
+    de un vértice a otro y deja las transiciones anchas casi como estaban. Devuelve una lista nueva."""
+    w = list(valores)
+    libres = [(v, [u for u, _ in vecinos]) for v, vecinos in grafo.items() if v not in fijos and vecinos]
+    for _ in range(vueltas):
+        nuevos = [(v, (1.0 - paso) * w[v] + paso * sum(w[u] for u in vec) / len(vec)) for v, vec in libres]
+        for v, x in nuevos:
+            w[v] = x
+    return w
+
+
+def fijos_mandibula(lados, D, hasta=0.9, alcance=0.2):
+    """Vértices en los que no se suaviza el peso de la mandíbula, para que el corte entre los labios siga
+    seco: el borde de los dos labios y la piel del labio de arriba a menos de ``alcance`` D de su borde (por la
+    piel), salvo junto a las comisuras (más allá de ``hasta`` · media boca), donde sí se suaviza."""
+    mapa = lados.mapa
+    if mapa is None or not mapa.boca:
+        return set()
+    cx = mapa.media_boca() or lados.cx
+    arriba, abajo, _ = mapa.boca
+    fijos = {v for v in list(arriba) + list(abajo) if abs(mapa.puntos[v][0]) < hasta * cx}
+    for i in mapa.piel:
+        if abs(mapa.puntos[i][0]) >= hasta * cx:
+            continue
+        s, d = mapa.lado_boca(i), mapa.borde_boca(i)
+        if s is not None and s < 0.0 and d is not None and d < alcance * D:
+            fijos.add(i)
+    return fijos
+
+
+def pesos_mandibula(puntos, pos, med, lados):
+    """Peso de la mandíbula en cada vértice (``peso_mandibula`` con el lado de la boca de ``lados``). Si se tiene
+    la piel (``lados.mapa``), la línea mandíbula-mentón acaba en el fondo de la barbilla cuando la guía del mentón
+    se queda en la punta, y el peso se suaviza por la piel (``suavizar``, sin tocar el corte de los labios)."""
+    D = med["D"]
+    mapa = lados.mapa
+    med = dict(med)
+    if mapa is not None:
+        med["y_fondo_menton"] = fondo_menton(puntos, pos, D, lambda i: i in mapa.piel and not mapa.dentro(i))
+    w = [peso_mandibula(p, pos, med, lados.abajo(i, banda_mandibula(p[0], D, lados.cx))) for i, p in enumerate(puntos)]
+    if mapa is not None:
+        w = suavizar(w, mapa.piel, fijos_mandibula(lados, D))
+    return w
 
 
 def radio_parpado(pos, lado):
@@ -175,11 +267,11 @@ def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=Fals
     radios = {lado: radio_parpado(pos, lado) for lado in ("L", "R")} if con_parpados else {}
     lista = influencias(con_parpados, con_mandibula, con_orejas, retoque)
     salida = {n: [0.0] * len(puntos) for n in lista}
+    mandibula = pesos_mandibula(puntos, pos, med, lados) if con_mandibula else None
     for i, p in enumerate(puntos):
         valores = {}
         if con_mandibula:
-            fy = lados.abajo(i, banda_mandibula(p[0], D, lados.cx))
-            valores[MANDIBULA] = peso_mandibula(p, pos, med, fy)
+            valores[MANDIBULA] = mandibula[i]
         if con_parpados:
             for lado in ("L", "R"):
                 arriba = lados.arriba_ojo(lado, i, 0.2 * radios[lado])

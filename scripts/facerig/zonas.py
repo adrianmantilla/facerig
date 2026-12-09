@@ -132,7 +132,8 @@ class Mapa(object):
     def __init__(self, m, ojos=None):
         self.puntos = m.puntos
         n = self.n = len(m.puntos)
-        piel = grafo(m, m.piel)
+        # la piel como grafo ({v: [(vecino, largo)]}): para medir y suavizar los pesos por ella
+        piel = self.piel = grafo(m, m.piel)
         _, ciclos, indices = reparar.reconocer(m, ojos)
         dentro = {}
         for i, e in enumerate(m.etiquetas):
