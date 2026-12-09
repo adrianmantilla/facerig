@@ -1915,7 +1915,7 @@ def preparar_accesorio(nombre, A0, caras, esc, k=32):
             "N0": normales_caras(A0, malla), "A0": A0, "vertices": int(len(A0))}
 
 
-def leer_pose(esc, cmds, om):
+def leer_pose_completa(esc, cmds, om):
     """Puntos de la cabeza, de los ojos (``(centro, puntos, M)``: adonde lleva la deformación del ojo el centro de
     reposo y su parte lineal, ``deformacion_ojo``; el joint no va con el squash de «estirar»), de los dientes y de los
     accesorios en la pose actual."""
@@ -1929,6 +1929,14 @@ def leer_pose(esc, cmds, om):
     dientes = np.concatenate([_puntos(f, om) for f in esc.fn_dientes]) if esc.fn_dientes else None
     accesorios = {k: _puntos(f, om) for k, f in getattr(esc, "fn_accesorios", {}).items()}
     return P, ojos, dientes, accesorios
+
+
+def leer_pose(esc, cmds, om):
+    """Lo de antes de la ronda 3, para los scripts que ya lo usan: puntos de la cabeza, de los ojos (``(centro,
+    puntos)``, con el centro del ojo deformado) y de los dientes en la pose actual (lo demás,
+    ``leer_pose_completa``)."""
+    P, ojos, dientes, _ = leer_pose_completa(esc, cmds, om)
+    return P, {lado: o[:2] for lado, o in ojos.items()}, dientes
 
 
 def _rango_canal(c, cmds, control, canal):
@@ -2060,7 +2068,7 @@ def medir_escena(ruta, rapido=False, imagenes=None):
         c.restablecer()
         antes = posar(c, cmds, vals, nombre[5:] if vals is None else None)
         try:
-            P, ojos, dientes, accesorios = leer_pose(esc, cmds, om)
+            P, ojos, dientes, accesorios = leer_pose_completa(esc, cmds, om)
         finally:
             deshacer(c, cmds, antes)
         cerrada = boca_cerrada(vals if vals is not None else poses_facerig.INCLUIDAS.get(nombre[5:], {}))

@@ -7,6 +7,7 @@ import importlib.util
 import math
 import os
 import sys
+import types
 import unittest
 
 import numpy as np
@@ -63,6 +64,20 @@ def direcciones(n, z_min=0.3):
     d = rng.normal(size=(4 * n, 3))
     d /= np.linalg.norm(d, axis=1)[:, None]
     return d[d[:, 2] > z_min][:n]
+
+
+class _Fn:
+    """Lo que lee leer_pose de un MFnMesh: sus puntos en el mundo."""
+
+    def __init__(self, puntos):
+        self.puntos = np.asarray(puntos, dtype=float)
+
+    def getPoints(self, espacio):
+        assert espacio == OM.MSpace.kWorld
+        return [tuple(p) + (1.0,) for p in self.puntos]
+
+
+OM = types.SimpleNamespace(MSpace=types.SimpleNamespace(kWorld="mundo"))
 
 
 class CentroAfin(unittest.TestCase):
@@ -153,6 +168,31 @@ class OjoDeformado(unittest.TestCase):
         m = md.medir_pose(esc, P, {"L": (md.centro_afin(self.V0, V, self.c0), V)})
         self.assertLess(m["penetracion"]["ojo_L"]["max_D"], 1e-3)
         self.assertEqual(m["penetracion"]["ojo_L"]["n"], 0)
+
+
+class LeerPose(unittest.TestCase):
+    """leer_pose devuelve lo de antes de la ronda 3 (la cabeza, los ojos con su centro y los dientes), para los
+    scripts que ya lo usan; leer_pose_completa, también la parte lineal de la deformación del ojo y los accesorios."""
+
+    def test_como_antes_y_completa(self):
+        V0, _ = esfera(0.5, 8, 16, centro=(0.3, 1.0, 0.2))
+        c0 = np.array([0.3, 1.0, 0.2])
+        S = np.diag([1.0, 1.3, 1.0])  # el squash de «estirar»: el joint se queda quieto
+        V = (V0 - c0) @ S + c0 + [0.0, 0.2, 0.0]
+        cabeza, dientes, pelo = np.ones((5, 3)), np.zeros((4, 3)), np.full((3, 3), 2.0)
+        esc = types.SimpleNamespace(fn=_Fn(cabeza), fn_ojos={"L": (_Fn(V), "L_ojo_JNT", c0)}, ojos={"L": {"V0": V0}},
+                                    fn_dientes=[_Fn(dientes)], fn_accesorios={"pelo": _Fn(pelo)})
+        P, ojos, D = md.leer_pose(esc, None, OM)
+        centro, puntos = ojos["L"]  # dos cosas, como antes
+        np.testing.assert_allclose(P, cabeza)
+        np.testing.assert_allclose(centro, c0 + [0.0, 0.2, 0.0], atol=1e-9)
+        np.testing.assert_allclose(puntos, V)
+        np.testing.assert_allclose(D, dientes)
+        P, ojos, D, acc = md.leer_pose_completa(esc, None, OM)
+        self.assertEqual(len(ojos["L"]), 3)
+        np.testing.assert_allclose(ojos["L"][0], c0 + [0.0, 0.2, 0.0], atol=1e-9)
+        np.testing.assert_allclose(ojos["L"][2], S, atol=1e-9)
+        np.testing.assert_allclose(acc["pelo"], pelo)
 
 
 class ParpadoDespegado(unittest.TestCase):
