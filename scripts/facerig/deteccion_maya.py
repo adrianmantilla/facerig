@@ -456,31 +456,47 @@ def _cambia(curva):
     return len(valores) > 1 and max(valores) - min(valores) > 1e-6
 
 
-def atada(nodo):
+def _movido(nodo):
+    """¿Mueve a ``nodo`` otra cosa por la posición, el giro, la escala o la matriz del padre (``_MUEVEN``): una
+    restricción, una expresión o una animación que cambia (las curvas fijas de un FBX, no)? Una sola pregunta a Maya
+    por nodo: sus conexiones de entrada, cada una con el atributo al que llega."""
+    conexiones = cmds.listConnections(nodo, source=True, destination=False, connections=True, plugs=True) or []
+    for destino, fuente in zip(conexiones[0::2], conexiones[1::2]):
+        if destino.split(".", 1)[-1] in _MUEVEN:
+            origen = fuente.split(".", 1)[0]
+            if not cmds.nodeType(origen).startswith("animCurve") or _cambia(origen):
+                return True
+    return False
+
+
+def _con_otro_rig(nodo, vistos):
+    """¿Va con otro rig el grupo ``nodo`` (de encima de una malla)? Es un joint o un control (una curva), lo mueve otra
+    cosa (``_movido``) o le pasa a uno de los de encima. ``vistos`` guarda lo ya mirado de cada nodo: los grupos de
+    encima se miran una vez aunque lleven dentro muchas mallas."""
+    if nodo not in vistos:
+        padre = cmds.listRelatives(nodo, parent=True, fullPath=True)
+        vistos[nodo] = cmds.nodeType(nodo) == "joint" or \
+            bool(cmds.listRelatives(nodo, shapes=True, type="nurbsCurve")) or _movido(nodo) or \
+            bool(padre and _con_otro_rig(padre[0], vistos))
+    return vistos[nodo]
+
+
+def atada(nodo, vistos=None):
     """¿Ya mueve otra cosa a esta malla? Un deformador de otro rig en su historial (un skin, un wrap...; un blendShape
     no la cambia de sitio y lo de FaceRig no cuenta) o, en ella o en un grupo de encima, una restricción, una expresión
     o una animación que cambia (las curvas fijas de un FBX, no) en la posición, el giro, la escala o la matriz del
-    padre, o un joint o un control (una curva) por encima: va con otro rig."""
+    padre, o un joint o un control (una curva) por encima: va con otro rig. Para mirar muchas mallas, ``vistos`` (un
+    dict) guarda lo ya mirado de los grupos de encima (``_con_otro_rig``)."""
     t = cmds.ls(malla_maya.transform_de(nodo), long=True)[0]
     forma = malla_maya.forma_de(t)
     for d in cmds.ls(cmds.listHistory(forma, pruneDagObjects=True) or [], type="geometryFilter") if forma else []:
         if cmds.nodeType(d) not in ("blendShape", "tweak") and not d.startswith("frn_") and \
                 d not in (nombres.SKIN, nombres.BLENDSHAPE):
             return True
-    actual = t
-    while actual:
-        if actual != t and (cmds.nodeType(actual) == "joint" or
-                            cmds.listRelatives(actual, shapes=True, type="nurbsCurve")):
-            return True
-        for canal in _MUEVEN:
-            if not cmds.attributeQuery(canal, node=actual, exists=True):
-                continue
-            for fuente in cmds.listConnections(actual + "." + canal, source=True, destination=False) or []:
-                if not cmds.nodeType(fuente).startswith("animCurve") or _cambia(fuente):
-                    return True
-        padre = cmds.listRelatives(actual, parent=True, fullPath=True)
-        actual = padre[0] if padre else None
-    return False
+    if _movido(t):
+        return True
+    padre = cmds.listRelatives(t, parent=True, fullPath=True)
+    return bool(padre) and _con_otro_rig(padre[0], {} if vistos is None else vistos)
 
 
 def no_accesorios(datos):
@@ -503,10 +519,10 @@ def accesorios(cabeza, excluir=(), seleccion=None):
         return []
     caja = malla_maya.caja(cabeza)
     c = Candidatas(seleccion)
-    mallas = {}
+    mallas, vistos = {}, {}
     for clave in sorted(c.info):
         t = c.transformes[clave]
-        if clave != t or t in excluir or not deteccion.toca_cabeza(caja, c.info[clave][0]) or atada(t):
+        if clave != t or t in excluir or not deteccion.toca_cabeza(caja, c.info[clave][0]) or atada(t, vistos):
             continue
         mallas[t] = (c.info[clave][0], malla_maya.puntos(c.formas[clave]))
     return deteccion.accesorios(caja, mallas)

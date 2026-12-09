@@ -265,6 +265,35 @@ class NodosQueSeVen(unittest.TestCase):
         self.assertEqual(mirados.count("|ropa"), 4)  # visibility, lodVisibility, template, overrideEnabled
         self.assertEqual(mirados.count("|ropa|capa"), 4)
 
+    def test_atada_mira_los_grupos_una_vez(self):
+        """``atada`` con ``vistos``: mil mallas dentro de los mismos grupos preguntan una vez por cada grupo; una
+        restricción en un grupo de encima ata a todas las de dentro."""
+        _, dm = _maya()
+        preguntas = []
+
+        def conexiones(nodo, **_):
+            preguntas.append(nodo)
+            if nodo == "|rig":  # una restricción en el grupo de arriba del todo
+                return ["|rig.translateX", "rig_parentConstraint1.constraintTranslateX"]
+            return ["{}.drawOverride".format(nodo), "capa.drawInfo"] if nodo.endswith("capa") else []
+
+        with mock.patch.object(dm.cmds, "listConnections", conexiones, create=True), \
+                mock.patch.object(dm.cmds, "listHistory", lambda *a, **k: [], create=True), \
+                mock.patch.object(dm.cmds, "ls", lambda n, **k: [n] if isinstance(n, str) else [], create=True), \
+                mock.patch.object(dm.cmds, "nodeType", lambda n: "parentConstraint" if "Constraint" in n
+                                  else "transform", create=True), \
+                mock.patch.object(dm.cmds, "listRelatives", lambda n, **k: None if k.get("shapes") else
+                                  ([n.rsplit("|", 1)[0]] if n.count("|") > 1 else None), create=True), \
+                mock.patch.object(dm.malla_maya, "transform_de", lambda n: n), \
+                mock.patch.object(dm.malla_maya, "forma_de", lambda t: t + "|" + t.split("|")[-1] + "Shape"):
+            vistos = {}
+            self.assertFalse(any(dm.atada("|ropa|capa|m{}".format(i), vistos) for i in range(1000)))
+            self.assertTrue(dm.atada("|rig|brazo|pulsera", vistos))
+            self.assertFalse(dm.atada("|ropa|capa|otra"))  # sin ``vistos``, como antes
+        self.assertEqual(preguntas.count("|ropa"), 2)  # una con ``vistos`` y otra sin
+        self.assertEqual(preguntas.count("|ropa|capa"), 2)
+        self.assertEqual(preguntas.count("|rig"), 1)
+
     def test_respaldos_y_grupos_de_facerig(self):
         _, dm = _maya()
         respaldos = {"|originales_facerig_GRP|cara_frRespaldo", "|copia_marcada"}
