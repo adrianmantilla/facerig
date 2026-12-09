@@ -602,13 +602,17 @@ def _abrir(m, arriba, abajo, linea, D, abrir):
 
 
 def separar_labios(m, pos=None, ojos=None, y_dientes=None):
-    """Todo junto: la línea (de las guías ``pos`` si valen, ``linea_valida``; si no, buscada con ``ojos`` y
-    ``y_dientes``), afinada; camino; corte. Devuelve cuántos vértices se cortaron (0 si no se pudo)."""
+    """Todo junto: la línea (de las guías ``pos``; si no valen, ``linea_valida``, buscada con ``ojos`` y
+    ``y_dientes``), afinada; camino; corte. Devuelve cuántos vértices se cortaron (0 si no se pudo).
+
+    Las guías solo se descartan con los dientes: entonces hay una línea buena junto a ellos. Sin dientes, unos
+    labios lisos (sin muesca) con las guías bien puestas acabarían cortados por otro pliegue (la barbilla) o sin
+    cortar; las guías son lo mejor que hay."""
     linea = None
     if pos is not None:
         linea = Linea.de_guias(pos)
         D = max(pos["L_ojo"][1] - linea.y_centro, 1e-3)
-        if not linea_valida(m, linea, D, y_dientes):
+        if y_dientes is not None and not linea_valida(m, linea, D, y_dientes):
             linea = None
     if linea is None:
         linea = buscar_linea(m, ojos or {}, y_dientes)

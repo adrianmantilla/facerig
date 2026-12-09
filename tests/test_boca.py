@@ -132,6 +132,14 @@ class Linea(unittest.TestCase):
         boca = reparar.reconocer(m, OJOS)[0]["boca"]
         self.assertAlmostEqual((boca["arriba"][1] + boca["abajo"][1]) / 2.0, 7.3, delta=0.15)
 
+    def test_sin_dientes_las_guias_en_labios_lisos(self):
+        # sin muesca entre los labios y con un pliegue en la barbilla: se corta por las guías, no por la barbilla
+        for pliegues in (((6.0, 2.4, 0.25),), ()):
+            m = _cara(pliegues)
+            self.assertGreater(labios.separar_labios(m, _guias(8.5), OJOS), 10)
+            boca = reparar.reconocer(m, OJOS)[0]["boca"]
+            self.assertAlmostEqual((boca["arriba"][1] + boca["abajo"][1]) / 2.0, 8.5, delta=0.15)
+
 
 class Comisura(unittest.TestCase):
     BORDE = ([(2.4 * math.cos(math.pi * k / 24), 8.5 + 0.15 * math.sin(math.pi * k / 24), 8.6) for k in range(48)])
