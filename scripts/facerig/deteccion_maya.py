@@ -392,15 +392,25 @@ def _la_que_queda(transform, formas, primera):
     return primera if primera in formas else formas[0]
 
 
+def _sin_nombres_repetidos(copia):
+    """Las formas de la copia de respaldo ``copia`` que se llaman como otro nodo pasan a llamarse como ella: al
+    duplicar un nodo de varias formas, solo la primera toma el nombre de la copia, y con dos nodos con el mismo nombre
+    corto (DENTADURA_INFShape, la de la copia y la que pasa a su propio nodo) no se pueden seleccionar por su nombre."""
+    corto = copia.split("|")[-1]
+    for f in cmds.listRelatives(copia, shapes=True, fullPath=True) or []:
+        if len(cmds.ls(f.split("|")[-1]) or []) > 1:
+            cmds.rename(f, corto + "Shape#")
+
+
 def separar(forma):
     """Pasa ``forma`` (una de las formas de malla de un transform que lleva varias) a un transform propio, en el mismo
     grupo, en el mismo sitio y en las mismas capas, y lo devuelve (ruta larga). La forma es el mismo nodo: se queda con
     su material, su historial y sus deformadores. Antes se guarda una copia del transform tal como estaba
-    (``malla_maya.respaldo``). El transform nuevo se llama como la forma sin «Shape» (DENTADURA_INFShape:
-    DENTADURA_INF)."""
+    (``malla_maya.respaldo``, con sus formas con nombres propios: ``_sin_nombres_repetidos``). El transform nuevo se
+    llama como la forma sin «Shape» (DENTADURA_INFShape: DENTADURA_INF)."""
     forma = cmds.ls(forma, long=True)[0]
     t = cmds.listRelatives(forma, parent=True, fullPath=True)[0]
-    malla_maya.respaldo(t)
+    _sin_nombres_repetidos(malla_maya.respaldo(t))
     nombre = _sin_shape(forma)
     padre = cmds.listRelatives(t, parent=True, fullPath=True)
     opciones = {"parent": padre[0]} if padre else {}

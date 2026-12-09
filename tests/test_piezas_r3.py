@@ -423,6 +423,20 @@ class DosPiezasEnUnNodo(unittest.TestCase):
         self.assertEqual(separadas, [("dientes_inf", "|DENTADURA_SUP", "|DENTADURA_INF")])
         self.assertEqual(hechos, [("separar", "|DENTADURA_SUP|DENTADURA_INFShape")])
 
+    def test_copia_sin_nombres_repetidos(self):
+        """En la copia de respaldo de un nodo de dos formas, la que se llama como la que pasa a su propio nodo cambia de
+        nombre (dos nodos con el mismo nombre corto no se pueden seleccionar por su nombre); la otra, no."""
+        _, dm = _maya()
+        copia = "|originales_facerig_GRP|DENTADURA_SUP_frRespaldo"
+        formas = [copia + "|DENTADURA_SUP_frRespaldoShape", copia + "|DENTADURA_INFShape"]
+        cuantos = {"DENTADURA_SUP_frRespaldoShape": 1, "DENTADURA_INFShape": 2}
+        renombradas = []
+        with mock.patch.object(dm.cmds, "listRelatives", lambda n, **k: list(formas), create=True), \
+                mock.patch.object(dm.cmds, "ls", lambda n, **k: ["x"] * cuantos[n], create=True), \
+                mock.patch.object(dm.cmds, "rename", lambda a, b: renombradas.append((a, b)), create=True):
+            dm._sin_nombres_repetidos(copia)
+        self.assertEqual(renombradas, [(copia + "|DENTADURA_INFShape", "DENTADURA_SUP_frRespaldoShape#")])
+
     def test_nombre_del_nodo_nuevo(self):
         _, dm = _maya()
         self.assertEqual(dm._sin_shape("|cara|ns:DENTADURA_INFShape"), "DENTADURA_INF")
