@@ -262,6 +262,27 @@ def rejilla_ojo(cabeza, ojo, centro, radio, n=N_ABERTURA):
     return {"x": xs, "y": ys, "visible": visible, "z_piel": z_piel}
 
 
+def perfiles_ceja(cabeza, ojo, radio, D, z_min):
+    """La piel que se ve de frente en la columna de cada guía de la ceja izquierda, para ``plantillas.arco_ceja``:
+    ``{nombre: [(y, z)]}`` con las Y de ``plantillas.PERFIL_CEJA`` (en D desde el centro del ojo ``ojo``, de radio
+    ``radio``), de abajo arriba. Z None donde no se ve piel (sin lo que FaceRig añade por dentro) o queda por detrás
+    de ``z_min``."""
+    rayos = _Rayos(cabeza, malla_maya.caras_interiores(cabeza))
+    delante = malla_maya.caja(cabeza)[1][2] + radio
+    desde, hasta, paso = plantillas.PERFIL_CEJA
+    n = int(round((hasta - desde) / paso)) + 1
+    salida = {}
+    for nombre, x in plantillas.x_cejas(ojo, radio):
+        perfil = []
+        for i in range(n):
+            y = ojo[1] + (desde + paso * i) * D
+            cortes = rayos.cortes((x, y, delante), (0.0, 0.0, -1.0))
+            z = cortes[0][2] if cortes else None
+            perfil.append((y, z if z is not None and z >= z_min else None))
+        salida[nombre] = perfil
+    return salida
+
+
 def rasgos(mallas):
     """Rasgos de la malla para ``plantillas.estimar``."""
     cabeza = mallas["cabeza"]
@@ -322,9 +343,12 @@ def rasgos(mallas):
                 # el bucle elegido no es el borde que se ve (o no hay): el borde de la abertura
                 salida["parpados"]["L"] = plantillas.parpados_de_abertura(abertura, ojo_l)
                 salida["parpados_de_abertura"] = True
+    # cejas: la piel que se ve de frente en la columna de cada guía de la ceja (plantillas.arco_ceja)
+    (x0, y0, z0), (x1, y1, z1) = c
+    ojo_l, r_l = plantillas.ojo_izquierdo(ojos, c)
+    salida["perfiles_ceja"] = perfiles_ceja(cabeza, ojo_l, r_l, D, (z0 + z1) / 2.0)
     # orejas vistas de lado, detrás de los ojos (delante, párpados, nariz y labios también cortan dos veces); sin
     # mallas de ojos, detrás de donde los pone plantillas.estimar
-    (x0, y0, z0), (x1, y1, z1) = c
     centro, r = (ojos.get("L") or ojos["R"]) if ojos else plantillas.ojo_de_caja(c)
     z_ojo = centro[2] - r
     # el paso va en D, pero con una D absurda (una boca mal reconocida) la rejilla no puede crecer sin fin

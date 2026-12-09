@@ -106,6 +106,118 @@ def _mezcla(a, b, t):
     return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
 
 
+# Cejas (``arco_ceja``). Cada guía va por la plantilla (y = borde del párpado + ceja_alto D), salvo que ahí caiga en el
+# pliegue del párpado, a menos de ``altura_ceja`` sobre el borde del párpado de su columna o hundida en la cuenca:
+# entonces va al arco de la ceja de su columna de la cara vista de frente (lo que más sale hacia delante por encima
+# del ojo). Solo por la plantilla caían en el pliegue del párpado en las cabezas cartoon (con ceja_alto 0,09 D:
+# 0,10-0,13 D por debajo del arco y hundidas en la cuenca al pegarlas a la piel; con 0,13 D, la de fuera aún en el
+# pliegue), y subir la ceja arrastraba el párpado de arriba (en las cuatro cabezas cartoon, 0,02-0,05 D de media y
+# hasta 0,07 D con la cartoon; 0,009-0,014 D con la realista; ahora 0,0013 D como mucho). Donde la
+# plantilla ya iba bien no se mueven: subirlas siempre al arco empeoraba la rabia de CHICO_REALISTA y
+# CABEZA_HUMANA_HOMBRE (dos caras al revés más en el entrecejo, nota +0,5 y +1,2), y empezar desde ``altura_ceja``
+# en vez de ceja_alto, fruncir con las cejas abajo en CABEZA_3D_C (1,62 -> 2,41).
+# Por guía: x respecto al centro del ojo (en radios), y respecto a la altura de la ceja (en D) y z delante del ojo (en
+# radios; las que no van al arco se pegan luego a la piel desde delante)
+_CEJA = {"L_ceja_int": ("int", -0.8, -0.05, 1.0), "L_ceja_med": ("med", 0.05, 0.03, 1.0),
+         "L_ceja_ext": ("ext", 0.95, -0.04, 0.5)}
+CEJA_SOBRE_PARPADO = 0.6    # en radios del ojo: la ceja queda al menos así de alta sobre el borde del párpado de arriba
+CEJA_BUSCAR = 0.4           # en D: el arco se busca hasta esto por encima de lo más bajo que puede ir
+CEJA_PENDIENTE = 0.3        # la frente que aún sale hacia delante menos que esto por unidad de altura ya no es el arco
+CEJA_PLIEGUE = 0.04         # en D: un pliegue del párpado (la piel baja al menos esto y vuelve a subir) queda debajo
+CEJA_PLIEGUE_HASTA = 0.3    # en D sobre el borde del párpado: más arriba ya no hay pliegue del párpado
+# en D: la ceja de la plantilla vale si ahí la piel sale como mucho esto menos que el arco. En las cabezas de prueba
+# (como en el panel) las que se quedan están como mucho 0,049 D detrás (la de dentro de CHICO_REALISTA) y las que
+# suben, al menos 0,063 (la de dentro de CHICO_CARTOON): a medio camino. Se mide de frente: inclinar la cabeza 4°
+# hacia delante o atrás mueve la de dentro hasta 0,044 D y en esas dos y en CABEZA_HUMANA_HOMBRE la cambia de lado;
+# la de en medio y la de fuera, como mucho 0,019 y 0,006 D, sin cambiarlas
+CEJA_HUNDIDA = 0.055
+PERFIL_CEJA = (-0.1, 1.0, 0.01)  # perfiles que mide ``guias_maya.rasgos``: de y_ojo - 0,1 D a y_ojo + 1 D, cada 0,01 D
+
+
+def x_cejas(ojo, r):
+    """``[(nombre, x)]`` de las guías de la ceja izquierda (de dentro a fuera), con el ojo izquierdo ``(ojo, r)``."""
+    return [(n, ojo[0] + _CEJA[n][1] * r) for n in ("L_ceja_int", "L_ceja_med", "L_ceja_ext")]
+
+
+def altura_ceja(prop, D, r):
+    """Lo menos que sube la ceja sobre el borde del párpado de arriba: ``ceja_alto`` D de la plantilla o
+    ``CEJA_SOBRE_PARPADO`` radios del ojo, lo que sea más (con ojos grandes, el párpado es más alto)."""
+    return max(prop["ceja_alto"] * D, CEJA_SOBRE_PARPADO * r)
+
+
+def borde_columna(abertura, x, por_defecto):
+    """Y del borde del párpado de arriba en la columna ``x`` de la abertura vista de frente (fuera de ella, el de la
+    esquina más cercana); sin abertura, ``por_defecto``."""
+    if not abertura or not abertura.get("columnas"):
+        return por_defecto
+    return abertura["columnas"][_columna(abertura, x)][0]
+
+
+def arco_ceja(perfil, borde, y_min, D, y_propia=None):
+    """Arco de la ceja en una columna de la cara vista de frente: ``(y, z)``, o None si no hay piel o si la ceja ya
+    está bien en ``y_propia``.
+
+    ``perfil``: ``[(y, z)]`` de abajo arriba, con la z de la piel que se ve de frente en cada y (None si no se ve).
+    Se busca entre ``y_min`` (lo más bajo que puede ir la ceja: ``borde`` del párpado + ``altura_ceja``) y
+    ``CEJA_BUSCAR`` D más arriba el punto que más sale hacia delante, contando la subida de la frente solo mientras
+    sale más de ``CEJA_PENDIENTE`` por unidad de altura (en una frente recta o que aún avanza, se queda en el arco y
+    no sube por ella). Si por encima del borde hay un pliegue (la piel del párpado sale, baja al menos
+    ``CEJA_PLIEGUE`` D y vuelve a subir otro tanto), se busca por encima de su fondo: lo de debajo es el párpado.
+    Con ``y_propia`` (la altura de la ceja por proporciones), la ceja no se mueve si ahí ya está bien: por encima de
+    lo más bajo que puede ir y del pliegue, y con la piel saliendo como mucho ``CEJA_HUNDIDA`` D menos que en el arco
+    (no hundida en la cuenca). Así no cambian las cabezas en las que las proporciones ya funcionaban.
+    """
+    hasta = y_min + CEJA_BUSCAR * D
+    puntos = [(y, z) for y, z in perfil if z is not None and borde <= y]
+    if not puntos:
+        return None
+    desde = y_min
+    for i, (y, z) in enumerate(puntos):
+        if y > borde + CEJA_PLIEGUE_HASTA * D or y > hasta:
+            break
+        antes = max(q for _, q in puntos[:i + 1])
+        despues = max([q for p, q in puntos[i:] if p <= hasta] + [z])
+        if antes - z >= CEJA_PLIEGUE * D and despues - z >= CEJA_PLIEGUE * D and y > desde:
+            desde = y
+            hasta = max(hasta, desde + CEJA_BUSCAR * D)
+    mejor = None
+    for y, z in puntos:
+        if desde <= y <= hasta:
+            v = z - CEJA_PENDIENTE * (y - desde)
+            if mejor is None or v > mejor[0]:
+                mejor = (v, y, z)
+    if mejor is None:
+        return None
+    if y_propia is not None and desde <= y_propia <= hasta:
+        z = _z_perfil(puntos, y_propia)
+        if z is not None and z >= mejor[2] - CEJA_HUNDIDA * D:
+            return None
+    return (mejor[1], mejor[2])
+
+
+def _z_perfil(puntos, y):
+    """Z de la piel en ``y`` entre los puntos ``[(y, z)]`` del perfil (de abajo arriba) que la rodean; None si ``y``
+    se sale de ellos o cae en un hueco sin piel de más de dos pasos."""
+    for (ya, za), (yb, zb) in zip(puntos, puntos[1:]):
+        if ya <= y <= yb:
+            if yb - ya > 2.5 * (puntos[1][0] - puntos[0][0]):
+                return None
+            return za if yb == ya else za + (zb - za) * (y - ya) / (yb - ya)
+    return None
+
+
+def ojo_izquierdo(ojos, caja):
+    """El ojo izquierdo ``(centro, radio)`` de los ojos medidos (``{"L": (centro, radio)}``; con solo el derecho, su
+    espejo; sin ninguno, por la caja de la cabeza), con la X positiva."""
+    if "L" in ojos:
+        ojo, r = ojos["L"]
+    elif "R" in ojos:
+        ojo, r = espejar(ojos["R"][0]), ojos["R"][1]
+    else:
+        ojo, r = ojo_de_caja(caja)
+    return (abs(ojo[0]), ojo[1], ojo[2]), r
+
+
 def ojo_de_caja(caja):
     """Ojo izquierdo ``(centro, radio)`` por las proporciones de la caja de la cabeza, cuando no hay mallas de ojos."""
     (x0, y0, z0), (x1, y1, z1) = caja
@@ -138,13 +250,7 @@ def estimar(rasgos, plantilla="realista"):
     exactas = set()
 
     ojos = rasgos.get("ojos") or {}
-    if "L" in ojos:
-        ojo, r = ojos["L"]
-    elif "R" in ojos:
-        ojo, r = espejar(ojos["R"][0]), ojos["R"][1]
-    else:
-        ojo, r = ojo_de_caja(rasgos["caja"])
-    ojo = (abs(ojo[0]), ojo[1], ojo[2])
+    ojo, r = ojo_izquierdo(ojos, rasgos["caja"])
 
     boca = rasgos.get("boca")
     if boca:
@@ -171,10 +277,22 @@ def estimar(rasgos, plantilla="realista"):
         pos["L_parpado_inf"] = (ojo[0], ojo[1] - 0.9 * r, ojo[2] + 0.45 * r)
         borde_alto = ojo[1] + r
 
-    y_ceja = borde_alto + prop["ceja_alto"] * D
-    pos["L_ceja_int"] = (ojo[0] - 0.8 * r, y_ceja - 0.05 * D, ojo[2] + r)
-    pos["L_ceja_med"] = (ojo[0] + 0.05 * r, y_ceja + 0.03 * D, ojo[2] + r)
-    pos["L_ceja_ext"] = (ojo[0] + 0.95 * r, y_ceja - 0.04 * D, ojo[2] + 0.5 * r)
+    # cejas: por la plantilla (ceja_alto D sobre el párpado), salvo que ahí caigan en el pliegue del párpado, más bajas
+    # que ``altura_ceja`` sobre el borde del párpado de su columna o hundidas: entonces, en el arco de la ceja de la
+    # propia cabeza (``arco_ceja``). Sin perfiles de la cabeza, a ``altura_ceja`` (lo mínimo)
+    perfiles = rasgos.get("perfiles_ceja") or {}
+    for nombre, x in x_cejas(ojo, r):
+        _, _, fy, fz = _CEJA[nombre]
+        z = ojo[2] + fz * r
+        if not perfiles.get(nombre):
+            pos[nombre] = (x, borde_alto + altura_ceja(prop, D, r) + fy * D, z)
+            continue
+        pos[nombre] = (x, borde_alto + (prop["ceja_alto"] + fy) * D, z)
+        borde = borde_columna(rasgos.get("abertura"), x, borde_alto)
+        arco = arco_ceja(perfiles[nombre], borde, borde + altura_ceja(prop, D, r), D, pos[nombre][1])
+        if arco is not None:
+            pos[nombre] = (x, arco[0], arco[1])
+            exactas.add(nombre)
 
     nariz = rasgos.get("nariz")
     if nariz:

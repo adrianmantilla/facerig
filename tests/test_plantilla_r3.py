@@ -1,9 +1,169 @@
-"""La plantilla (ronda 3): la plantilla que sugiere la cabeza (un índice con su duda)."""
+"""La plantilla (ronda 3): las cejas en el arco de la ceja de la propia cabeza y la plantilla que sugiere la
+cabeza (un índice con su duda)."""
 
 import math
 import unittest
 
 from facerig import plantillas
+
+import sintetica
+
+D = 1.0
+
+
+def perfil(z_de_y, y0=-0.1, y1=1.0, paso=0.01):
+    """Un perfil como los de ``guias_maya.perfiles_ceja``: ``[(y, z)]`` de abajo arriba."""
+    n = int(round((y1 - y0) / paso)) + 1
+    return [(y0 + paso * i, z_de_y(y0 + paso * i)) for i in range(n)]
+
+
+def con_pliegue(y):
+    """Párpado que sale hasta y 0,08, pliegue hondo en 0,14 y el arco de la ceja en 0,32; la frente se va atrás."""
+    if y < 0.0:
+        return None
+    if y <= 0.08:
+        return 1.0 + 0.5 * y                      # el párpado sale hacia delante
+    if y <= 0.14:
+        return 1.04 - 2.0 * (y - 0.08)            # baja al pliegue: 0,92 en 0,14
+    if y <= 0.32:
+        return 0.92 + 1.5 * (y - 0.14)            # sube al arco: 1,19 en 0,32
+    return 1.19 - 0.8 * (y - 0.32)                # la frente se va hacia atrás
+
+
+class ArcoCeja(unittest.TestCase):
+    def test_sube_por_encima_del_pliegue_hasta_el_arco(self):
+        y, z = plantillas.arco_ceja(perfil(con_pliegue), 0.0, 0.10, D)
+        self.assertAlmostEqual(y, 0.32, delta=0.011)
+        self.assertAlmostEqual(z, 1.19, delta=0.02)
+
+    def test_frente_lisa_lo_mas_bajo_que_puede_ir(self):
+        y, _ = plantillas.arco_ceja(perfil(lambda y: 1.0), 0.0, 0.15, D)
+        self.assertAlmostEqual(y, 0.15, delta=0.011)
+        y, _ = plantillas.arco_ceja(perfil(lambda y: 1.0 - 0.5 * y), 0.0, 0.15, D)  # frente que se va atrás
+        self.assertAlmostEqual(y, 0.15, delta=0.011)
+
+    def test_frente_que_sale_poco_no_es_arco(self):
+        # sale hacia delante menos que CEJA_PENDIENTE por unidad de altura: se queda abajo
+        y, _ = plantillas.arco_ceja(perfil(lambda y: 1.0 + 0.2 * y), 0.0, 0.15, D)
+        self.assertAlmostEqual(y, 0.15, delta=0.011)
+        # sale más: sube con ella hasta donde se busca
+        y, _ = plantillas.arco_ceja(perfil(lambda y: 1.0 + 0.5 * y), 0.0, 0.15, D)
+        self.assertAlmostEqual(y, 0.15 + plantillas.CEJA_BUSCAR * D, delta=0.011)
+
+    def test_no_busca_mas_arriba(self):
+        lejos = 0.15 + plantillas.CEJA_BUSCAR * D + 0.1
+
+        def con_bulto(y):
+            return 1.0 + (0.5 if abs(y - lejos) < 0.03 else 0.0)
+        y, _ = plantillas.arco_ceja(perfil(con_bulto), 0.0, 0.15, D)
+        self.assertAlmostEqual(y, 0.15, delta=0.011)
+
+    def test_se_queda_por_proporciones_si_ya_esta_bien(self):
+        # en la subida al arco, saliendo menos de CEJA_HUNDIDA D menos que él: no se mueve (None)
+        y_bien = 0.32 - 0.5 * plantillas.CEJA_HUNDIDA / 1.5
+        self.assertIsNone(plantillas.arco_ceja(perfil(con_pliegue), 0.0, 0.10, D, y_bien))
+        self.assertIsNone(plantillas.arco_ceja(perfil(lambda y: 1.0), 0.0, 0.15, D, 0.2))  # frente lisa
+        # más abajo en la subida (hundida en la cuenca), en el pliegue o por debajo de lo mínimo: al arco
+        y_hundida = 0.32 - 2.0 * plantillas.CEJA_HUNDIDA / 1.5
+        for y_propia in (y_hundida, 0.12, 0.05):
+            y, _ = plantillas.arco_ceja(perfil(con_pliegue), 0.0, 0.10, D, y_propia)
+            self.assertAlmostEqual(y, 0.32, delta=0.011, msg=y_propia)
+        # sin piel en esa altura (un agujero en el perfil): al arco
+        con_hueco = [(y, None if abs(y - y_bien) < 0.015 else z) for y, z in perfil(con_pliegue)]
+        y, _ = plantillas.arco_ceja(con_hueco, 0.0, 0.10, D, y_bien)
+        self.assertAlmostEqual(y, 0.32, delta=0.011)
+
+    def test_sin_piel_encima_del_parpado(self):
+        self.assertIsNone(plantillas.arco_ceja(perfil(lambda y: None), 0.0, 0.1, D))
+        self.assertIsNone(plantillas.arco_ceja([(-0.05, 1.0)], 0.0, 0.1, D))
+
+    def test_altura_minima(self):
+        prop = {"ceja_alto": 0.13}
+        self.assertAlmostEqual(plantillas.altura_ceja(prop, 10.0, 1.0), 1.3)
+        self.assertAlmostEqual(plantillas.altura_ceja(prop, 10.0, 3.0), plantillas.CEJA_SOBRE_PARPADO * 3.0)
+
+    def test_borde_de_la_columna(self):
+        abertura = {"x": [0.0, 1.0, 2.0, 3.0], "columnas": {1: (5.0, 4.0, None, None), 2: (5.4, 4.1, None, None)}}
+        self.assertEqual(plantillas.borde_columna(abertura, 2.2, 9.0), 5.4)
+        self.assertEqual(plantillas.borde_columna(abertura, 0.0, 9.0), 5.0)  # fuera: la esquina más cercana
+        self.assertEqual(plantillas.borde_columna(None, 2.2, 9.0), 9.0)
+        self.assertEqual(plantillas.x_cejas((2.0, 0.0, 0.0), 1.0),
+                         [("L_ceja_int", 1.2), ("L_ceja_med", 2.05), ("L_ceja_ext", 2.95)])
+
+
+class EstimarCejas(unittest.TestCase):
+    """``plantillas.estimar`` con los perfiles de la ceja de la cabeza sintética y un arco encima del ojo."""
+
+    def rasgos(self, con_perfiles=True, arco=None, caida=1.5):
+        """Con el arco de la ceja en ``arco`` (1,4 por encima del párpado si no se da; D = 5): un bulto de 0,6 que
+        cae ``caida`` por unidad de altura."""
+        r = sintetica.rasgos()
+        (ojo, radio) = r["ojos"]["L"]
+        r["parpados"] = {"L": {"sup": (ojo[0], ojo[1] + 0.9 * radio, ojo[2] + 0.5 * radio),
+                               "inf": (ojo[0], ojo[1] - 0.9 * radio, ojo[2] + 0.5 * radio)}}
+        self.borde = ojo[1] + 0.9 * radio
+        self.arco = self.borde + 1.4 if arco is None else arco
+        if con_perfiles:
+            perfiles = {}
+            for nombre, x in plantillas.x_cejas(ojo, radio):
+                pts = []
+                for i in range(111):
+                    y = ojo[1] - 0.5 + 0.05 * i
+                    z = sintetica.sobre(x, y)[2] + max(0.0, 0.6 - caida * abs(y - self.arco))
+                    pts.append((y, z))
+                perfiles[nombre] = pts
+            r["perfiles_ceja"] = perfiles
+        return r
+
+    def test_en_el_arco_y_exactas(self):
+        pos, exactas = plantillas.estimar(self.rasgos())
+        for lado in ("L", "R"):
+            for tramo in ("int", "med", "ext"):
+                nombre = "{}_ceja_{}".format(lado, tramo)
+                self.assertAlmostEqual(pos[nombre][1], self.arco, delta=0.06, msg=nombre)
+                self.assertIn(nombre, exactas)
+        self.assertEqual(pos["R_ceja_med"][0], -pos["L_ceja_med"][0])
+
+    def test_por_la_plantilla_si_ahi_ya_esta_el_arco(self):
+        # el arco a la altura de la plantilla (ceja_alto D sobre el párpado) y el párpado más bajo en las esquinas
+        # (como en las cabezas reales): las guías no se mueven y se pegan a la piel desde delante como las demás (no
+        # son exactas)
+        r = self.rasgos(con_perfiles=False)
+        D_ = r["ojos"]["L"][0][1] - (r["boca"]["arriba"][1] + r["boca"]["abajo"][1]) / 2.0  # la D de ``estimar``
+        alto = plantillas.PLANTILLAS["realista"]["ceja_alto"]
+        x = dict(plantillas.x_cejas(*r["ojos"]["L"]))
+        y = {n: self.borde + (alto + plantillas._CEJA[n][2]) * D_ for n in x}
+        abertura = {"x": [x["L_ceja_int"], x["L_ceja_med"], x["L_ceja_ext"]],
+                    "columnas": {0: (self.borde - 0.5, None), 1: (self.borde, None), 2: (self.borde - 0.5, None)}}
+        r = self.rasgos(arco=y["L_ceja_med"], caida=0.5)
+        r["abertura"] = abertura
+        pos, exactas = plantillas.estimar(r)
+        for nombre in x:
+            self.assertEqual(pos[nombre][0], x[nombre])
+            self.assertAlmostEqual(pos[nombre][1], y[nombre], places=6, msg=nombre)
+            self.assertNotIn(nombre, exactas)
+        # un arco más marcado 0,5 más arriba: la ceja de la plantilla queda hundida y sube a él
+        r = self.rasgos(arco=y["L_ceja_med"] + 0.5)
+        r["abertura"] = abertura
+        pos, exactas = plantillas.estimar(r)
+        for nombre in x:
+            self.assertIn(nombre, exactas)
+            self.assertAlmostEqual(pos[nombre][1], self.arco, delta=0.06, msg=nombre)
+
+    def test_las_dos_plantillas_iguales_con_perfiles(self):
+        a, _ = plantillas.estimar(self.rasgos(), "realista")
+        b, _ = plantillas.estimar(self.rasgos(), "cartoon")
+        for nombre in ("L_ceja_int", "L_ceja_med", "L_ceja_ext"):
+            self.assertEqual(a[nombre], b[nombre])
+
+    def test_sin_perfiles_por_proporciones_y_al_menos_lo_minimo(self):
+        r = self.rasgos(con_perfiles=False)
+        pos, exactas = plantillas.estimar(r, "cartoon")
+        D_ = plantillas.medidas(pos)["D"]
+        (_, radio) = r["ojos"]["L"]
+        minimo = plantillas.altura_ceja(plantillas.PLANTILLAS["cartoon"], D_, radio)
+        self.assertNotIn("L_ceja_med", exactas)
+        self.assertGreaterEqual(pos["L_ceja_med"][1] - self.borde, minimo)
 
 
 class Sugerencia(unittest.TestCase):
