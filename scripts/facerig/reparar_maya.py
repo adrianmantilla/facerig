@@ -152,7 +152,7 @@ def interior(cabeza, ojos=None, y_dientes=None, guardado=None):
 
 def labios(cabeza, pos=None, ojos=None, y_dientes=None):
     """Separa los labios unidos por la línea de la boca: la de las guías ``pos`` (las de los labios y las
-    comisuras) si caen entre los labios y a la altura de los dientes, o la que se ve en la malla cerca del hueco
+    comisuras; con dientes, solo si caen entre los labios y a su altura), o la que se ve en la malla cerca del hueco
     entre los incisivos (``y_dientes``). Antes mira si la boca ya tiene interior (un saco o una cavidad que ha
     perdido su conjunto): entonces la boca ya tiene su borde. Devuelve cuántos vértices cortó; 0 si la boca ya
     tenía su borde."""
