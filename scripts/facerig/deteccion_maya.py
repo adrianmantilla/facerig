@@ -147,8 +147,9 @@ def limpiar_ids(datos):
 
 # --- las mallas que pueden ser piezas ----------------------------------------------------------------------
 
-def _formas_visibles(seleccion=None):
-    """Formas de malla (ruta larga) que se ven, fuera de lo de FaceRig: las de lo seleccionado o, sin selección, todas."""
+def _formas_visibles(seleccion=None, ademas=()):
+    """Formas de malla (ruta larga) que se ven, fuera de lo de FaceRig: las de lo seleccionado o, sin selección, todas.
+    Y la de cada malla de ``ademas`` (piezas que ya había) aunque esté oculta."""
     if seleccion:
         formas = []
         for n in cmds.ls(seleccion, long=True, objectsOnly=True) or []:
@@ -161,6 +162,11 @@ def _formas_visibles(seleccion=None):
     for f in sorted(set(formas)):
         if not _atributo(f, "intermediateObject", False) and not de_facerig(f) and visible(f):
             salida.append(f)
+    for n in ademas:
+        forma = malla_maya.forma_de(n) if n else None
+        largo = (cmds.ls(forma, long=True) or [None])[0] if forma else None
+        if largo and largo not in salida and not de_facerig(largo):
+            salida.append(largo)
     return salida
 
 
@@ -169,11 +175,11 @@ class Candidatas(object):
 
     ``info`` es ``{clave: (caja, vértices)}``: la clave es el transform (ruta larga) o, si un transform tiene varias
     formas que se ven, cada forma por separado. ``transformes`` y ``formas`` dicen el transform y la forma de cada
-    clave; ``rayo`` y ``forma`` miran la forma de verdad."""
+    clave; ``rayo`` y ``forma`` miran la forma de verdad. Las mallas de ``ademas`` entran aunque estén ocultas."""
 
-    def __init__(self, seleccion=None):
+    def __init__(self, seleccion=None, ademas=()):
         por_transform = {}
-        for f in _formas_visibles(seleccion):
+        for f in _formas_visibles(seleccion, ademas):
             t = cmds.listRelatives(f, parent=True, fullPath=True)[0]
             por_transform.setdefault(t, []).append(f)
         self.info, self.transformes, self.formas = {}, {}, {}
@@ -239,8 +245,9 @@ def reconocer(seleccion=None, cabeza=None):
     no se ve ninguna malla): ``(piezas, partes, vistas)``, con ``{pieza: transform}``, ``{pieza: [transforms]}`` y,
     si se ha mirado solo lo seleccionado, los transforms seleccionados que se han mirado (si no, None). Rutas largas.
 
-    Si todo lo seleccionado cabe dentro de ``cabeza`` (la que ya había, sin seleccionar), se reconoce junto a ella:
-    unos dientes o unos ojos nuevos se reconocen sin seleccionar también la cabeza."""
+    Si todo lo seleccionado cabe dentro de ``cabeza`` (la que ya había, sin seleccionar y aunque esté oculta), se
+    reconoce junto a ella: unos dientes o unos ojos nuevos se reconocen sin seleccionar también la cabeza (o
+    escondiéndola para llegar a ellos)."""
     c = Candidatas(seleccion) if seleccion else None
     vistas = set(c.transformes.values()) if c and c.info else None
     if vistas is None:
@@ -248,7 +255,7 @@ def reconocer(seleccion=None, cabeza=None):
     elif cabeza and cabeza not in vistas and malla_maya.es_malla(cabeza):
         dentro = deteccion._ampliada(malla_maya.caja(cabeza), 1.1)
         if all(deteccion._contiene(dentro, caja) for caja, _ in c.info.values()):
-            c = Candidatas(list(seleccion) + [cabeza])
+            c = Candidatas(seleccion, ademas=[cabeza])
     r = deteccion.reconocer(c.info, c.rayo, c.forma)
     piezas = {p: c.elegir(k) for p, k in sorted(r.piezas.items())}
     usados = set(piezas.values())
@@ -262,8 +269,9 @@ def reconocer(seleccion=None, cabeza=None):
 
 
 def buscar_partes(piezas):
-    """Las partes (``{pieza: [transforms]}``) de unas piezas ya elegidas (``{pieza: nombre}``)."""
-    c = Candidatas()
+    """Las partes (``{pieza: [transforms]}``) de unas piezas ya elegidas (``{pieza: nombre}``), que cuentan aunque
+    estén ocultas (las partes, no)."""
+    c = Candidatas(ademas=[n for p, n in sorted(piezas.items()) if p in deteccion.PIEZAS and n])
     claves = {}
     for p, nombre in piezas.items():
         if p in deteccion.PIEZAS and nombre and malla_maya.es_malla(nombre):
@@ -280,13 +288,13 @@ def buscar_partes(piezas):
     return salida
 
 
-def sigue(nombre):
-    """El transform (ruta larga) de una malla guardada como pieza si sigue en la escena, se ve y no es de FaceRig;
-    si no, None. Para conservar lo asignado a mano al volver a reconocer."""
+def sigue(nombre, ocultas=False):
+    """El transform (ruta larga) de una malla guardada como pieza si sigue en la escena, no es de FaceRig y se ve
+    (con ``ocultas``, aunque no se vea); si no, None. Para conservar lo que ya había al volver a reconocer."""
     if not nombre or not malla_maya.es_malla(nombre):
         return None
     t = cmds.ls(malla_maya.transform_de(nombre), long=True)[0]
-    if de_facerig(t) or not visible(malla_maya.forma_de(t)):
+    if de_facerig(t) or not (ocultas or visible(malla_maya.forma_de(t))):
         return None
     return t
 

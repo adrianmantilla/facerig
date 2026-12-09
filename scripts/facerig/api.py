@@ -114,8 +114,11 @@ class Controlador(object):
         ``{pieza: nombre}`` con lo reconocido."""
         seleccion = cmds.ls(selection=True, long=True) or []
         datos = self.datos()
-        previas = {k: deteccion_maya.sigue(datos["mallas"].get(k)) for k in deteccion.PIEZAS}
+        # con una selección cuenta también lo que está oculto (se esconde la cabeza para llegar a los dientes)
+        previas = {k: deteccion_maya.sigue(datos["mallas"].get(k), ocultas=True) for k in deteccion.PIEZAS}
         reconocidas, partes, vistas = deteccion_maya.reconocer(seleccion, previas["cabeza"])
+        if vistas is None:  # mirando toda la escena, lo que no se ve no se queda, ni lo asignado a mano
+            previas = {k: deteccion_maya.sigue(datos["mallas"].get(k)) for k in deteccion.PIEZAS}
         a_mano = [k for k in datos["a_mano"] if k in deteccion.PIEZAS]
         final, conservadas, avisos = deteccion.combinar(reconocidas, previas, a_mano, vistas)
         for k in deteccion.PIEZAS:
