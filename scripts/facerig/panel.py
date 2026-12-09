@@ -15,6 +15,8 @@ Qt = QtCore.Qt
 OBJETO = "FaceRigPanel"
 PASOS = ("preparar", "guias", "construir", "formas", "ajustar", "probar")
 PIEZAS = ("cabeza", "ojo_L", "ojo_R", "dientes_sup", "dientes_inf", "lengua")
+# las plantillas que se eligen en el panel; «auto» (Automático): la que sugiere la cabeza al colocar las guías
+OPCIONES_PLANTILLA = ("auto", "realista", "cartoon")
 CONTROL_BOCA = "C_boca_CTRL"
 MODULOS = ("mandibula", "ojos", "cejas", "boca", "mejillas", "lengua", "orejas", "piel", "labios_pegajosos",
            "retoque", "cartoon")
@@ -90,6 +92,16 @@ def _rejilla(columnas, *widgets):
     for c in range(columnas):
         capa.setColumnStretch(c, 1)
     return w
+
+
+def _nombre_plantilla(p):
+    """El nombre de la plantilla ``p`` en el panel («auto»: Automático)."""
+    return t("plantilla_auto") if p == "auto" else t("plantilla_" + p)
+
+
+def _plantilla_elegida(datos):
+    """La plantilla que eligió el usuario, o None con «Automático» (la que sugiera la cabeza)."""
+    return datos.get("plantilla") if datos.get("plantilla_elegida") else None
 
 
 def _accesorios(datos):
@@ -442,10 +454,12 @@ class PanelFaceRig(QtWidgets.QWidget):
     def _normal_cabeza(self, capa):
         self._cabeza_de_paso(capa, 1, t("n_cabeza_titulo"), t("n_cabeza_texto"))
         capa.addWidget(estilo.seccion(t("n_estilo")))
-        self.selector_plantilla = estilo.Segmento([(p, t("plantilla_" + p)) for p in ("realista", "cartoon")])
-        self.selector_plantilla.cambiado.connect(
-            lambda p: self.hacer(self.c.cambiar, plantilla=p, plantilla_elegida=True))
+        self.selector_plantilla = estilo.Segmento([(p, _nombre_plantilla(p)) for p in OPCIONES_PLANTILLA])
+        self.selector_plantilla.setToolTip(t("plantilla_ayuda"))
+        self.selector_plantilla.cambiado.connect(self._cambiar_plantilla)
         capa.addWidget(self.selector_plantilla)
+        self.etiqueta_plantilla = estilo.etiqueta("", "tenue", ajuste=True)
+        capa.addWidget(self.etiqueta_plantilla)
         marco, self.capa_estado_cabeza = estilo.hundida(12, 6)
         capa.addWidget(marco)
         capa.addWidget(_boton(t("auditar"), self.auditar, ayuda=t("auditar_ayuda")))
@@ -539,8 +553,8 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.paginas_normal.setCurrentIndex(self.paso_normal)
         self.pasos_normal.poner(self.paso_normal, hechos=range(llegado), habilitados=range(llegado + 1))
         datos = self.hacer(self.c.datos) or {}
-        self.selector_plantilla.poner(datos.get("plantilla") or "realista")
-        self.selector_plantilla.setEnabled(llegado == 0)
+        self._poner_plantilla(datos)
+        self.selector_plantilla.setEnabled(llegado < 2)  # con guías también: se vuelven a colocar con la nueva
         self.boton_preparar.setText(t("n_preparar_otra_vez") if llegado >= 1 else t("n_preparar"))
         if self.paso_normal == 0 and not self.capa_estado_cabeza.count():
             mallas = datos.get("mallas", {})
@@ -623,17 +637,13 @@ class PanelFaceRig(QtWidgets.QWidget):
             self.avisar(t("revisar_bloquea"), "aviso")
             return
         filas.append(("bien", t("n_estado_revisada")))
-        elegida = (self.hacer(self.c.datos) or {}).get("plantilla_elegida")
-        n = self.hacer(self.c.colocar_guias, self.selector_plantilla.valor() if elegida else None)
+        n = self.hacer(self.c.colocar_guias, _plantilla_elegida(self.hacer(self.c.datos) or {}))
         if not n:
             self._estado(self.capa_estado_cabeza, filas)
             return
         n = self._plantilla_dudosa(n)
         filas.append(("bien", t("guias_colocadas", n=n)))
-        datos = self.hacer(self.c.datos) or {}
-        filas.append(("bien", t("n_estado_plantilla", plantilla=t("plantilla_" + (datos.get("plantilla") or "realista")))))
-        if datos.get("sugerencia"):
-            filas.append((None, self._texto_sugerencia(datos["sugerencia"])))
+        filas.append(("bien", self._texto_estado_plantilla(self.hacer(self.c.datos) or {})))
         if sin_labios:
             filas.append(("aviso", t("n_labios_luego")))
         self._estado(self.capa_estado_cabeza, filas)
@@ -652,11 +662,82 @@ class PanelFaceRig(QtWidgets.QWidget):
 
     @staticmethod
     def _valores_sugerencia(s):
+        indice = s.get("indice")
+        if indice is None:  # sugerencia guardada antes de haber índice
+            indice = round(plantillas.indice_ojo(s["r_D"], s["abertura_D"]), 3)
         return {"sugerida": t("plantilla_" + s["plantilla"]), "r": s["r_D"], "abertura": s["abertura_D"],
-                "limite_r": plantillas.SUGERIR_OJO, "limite_abertura": plantillas.SUGERIR_ABERTURA}
+                "indice": indice, "limite_r": plantillas.SUGERIR_OJO, "limite_abertura": plantillas.SUGERIR_ABERTURA}
 
     def _texto_sugerencia(self, s):
         return t("plantilla_sugerida", **self._valores_sugerencia(s))
+
+    @staticmethod
+    def _texto_estado_plantilla(datos):
+        nombre = t("plantilla_" + (datos.get("plantilla") or "realista"))
+        if datos.get("plantilla_elegida"):
+            return t("n_estado_plantilla", plantilla=nombre)
+        return t("n_estado_plantilla_auto", plantilla=nombre)
+
+    def _texto_plantilla(self, datos):
+        """Lo que se ve bajo el selector de la plantilla: con «Automático», qué hará o qué plantilla ha salido; y
+        lo que sugiere la cabeza, si ya se ha mirado."""
+        s = datos.get("sugerencia")
+        partes = []
+        if not datos.get("plantilla_elegida"):
+            partes.append(self._texto_estado_plantilla(datos) if s else t("plantilla_auto_ayuda"))
+        if s:
+            partes.append(self._texto_sugerencia(s))
+        return " ".join(partes)
+
+    def _poner_plantilla(self, datos=None):
+        """El selector de Normal y el de Avanzado con la plantilla de la escena («Automático» si el usuario no ha
+        elegido ninguna) y, debajo, lo que sugiere la cabeza. No avisa de cambios: solo enseña."""
+        if datos is None:
+            datos = self.hacer(self.c.datos) or {}
+        valor = _plantilla_elegida(datos) or "auto"
+        self.selector_plantilla.poner(valor)
+        i = self.combo_plantilla.findData(valor)
+        if i >= 0 and i != self.combo_plantilla.currentIndex():
+            self.combo_plantilla.blockSignals(True)
+            self.combo_plantilla.setCurrentIndex(i)
+            self.combo_plantilla.blockSignals(False)
+        texto = self._texto_plantilla(datos)
+        for etiqueta in (self.etiqueta_plantilla, self.etiqueta_sugerencia):
+            etiqueta.setText(texto)
+            etiqueta.setVisible(bool(texto))
+
+    def _cambiar_plantilla(self, valor):
+        """Elegir plantilla en Normal o en Avanzado («auto»: la que sugiera la cabeza). Sin guías se apunta para
+        cuando se coloquen; con guías (y sin rig) se pregunta, como al preparar otra vez, y se vuelven a colocar con
+        ella. Si dice que no, o ya hay rig, el selector vuelve a lo que había."""
+        datos = self.hacer(self.c.datos) or {}
+        if valor == (_plantilla_elegida(datos) or "auto"):
+            return
+        if self.hacer(self.c.construido):
+            self._poner_plantilla(datos)
+            return
+        elegir = {"plantilla_elegida": False} if valor == "auto" else {"plantilla": valor, "plantilla_elegida": True}
+        if not self.hacer(self.c.hay_guias):
+            self.hacer(self.c.cambiar, **elegir)
+            self._poner_plantilla()
+            return
+        if not self._pregunta("plantilla_cambiar_titulo", "plantilla_cambiar", plantilla=_nombre_plantilla(valor)):
+            self._poner_plantilla(datos)
+            return
+        if valor == "auto":
+            self.hacer(self.c.cambiar, **elegir)
+            n = self.hacer(self.c.colocar_guias)
+            if n:
+                n = self._plantilla_dudosa(n)
+        else:
+            n = self.hacer(self.c.colocar_guias, valor)
+        if n:
+            self.avisar(t("guias_colocadas", n=n))
+            if self.vistas.currentIndex() == 0 and self.capa_estado_cabeza.count():
+                self._estado(self.capa_estado_cabeza, [("bien", t("guias_colocadas", n=n)),
+                                                       ("bien", self._texto_estado_plantilla(
+                                                           self.hacer(self.c.datos) or {}))])
+        self.refrescar()
 
     def construir_normal(self):
         """El botón «Construir rig»: separa los labios si hace falta (ya con las guías), construye y comprueba."""
@@ -814,10 +895,11 @@ class PanelFaceRig(QtWidgets.QWidget):
         s = self._seccion(capa, "sec_estilo")
         formulario = estilo.formulario()
         self.combo_plantilla = QtWidgets.QComboBox()
-        for p in ("realista", "cartoon"):
-            self.combo_plantilla.addItem(t("plantilla_" + p), p)
+        for p in OPCIONES_PLANTILLA:
+            self.combo_plantilla.addItem(_nombre_plantilla(p), p)
+        self.combo_plantilla.setToolTip(t("plantilla_ayuda"))
         self.combo_plantilla.currentIndexChanged.connect(
-            lambda *_: self.hacer(self.c.cambiar, plantilla=self.combo_plantilla.currentData(), plantilla_elegida=True))
+            lambda *_: self._cambiar_plantilla(self.combo_plantilla.currentData()))
         formulario.addRow(t("plantilla"), self.combo_plantilla)
         self.etiqueta_sugerencia = estilo.etiqueta("", "tenue", ajuste=True)
         self.etiqueta_sugerencia.setVisible(False)
@@ -850,15 +932,13 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.campo_accesorios.setText(_accesorios(datos))
         self.campo_accesorios.setPlaceholderText(t("accesorios_al_construir") if accesorios is None
                                                  else t("sin_accesorios"))
-        for combo, valor in ((self.combo_plantilla, datos.get("plantilla")), (self.combo_boca, datos.get("boca"))):
-            i = combo.findData(valor)
-            if i >= 0 and i != combo.currentIndex():
-                combo.blockSignals(True)
-                combo.setCurrentIndex(i)
-                combo.blockSignals(False)
-        s = datos.get("sugerencia")
-        self.etiqueta_sugerencia.setText(self._texto_sugerencia(s) if s else "")
-        self.etiqueta_sugerencia.setVisible(bool(s))
+        i = self.combo_boca.findData(datos.get("boca"))
+        if i >= 0 and i != self.combo_boca.currentIndex():
+            self.combo_boca.blockSignals(True)
+            self.combo_boca.setCurrentIndex(i)
+            self.combo_boca.blockSignals(False)
+        self._poner_plantilla(datos)
+        self.combo_plantilla.setEnabled(not self.hacer(self.c.construido))
 
     def _detectar(self):
         piezas = self.hacer(self.c.detectar)

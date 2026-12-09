@@ -9,6 +9,7 @@ malla (caja de la cabeza, ojos, bordes de párpados y boca, punta de la nariz, l
 Lo que no se sabe se deduce con las proporciones de la plantilla (realista o cartoon).
 """
 
+import math
 from collections import namedtuple
 
 from facerig import nombres
@@ -41,11 +42,18 @@ GUIAS = (
 ZONAS = ("ojos", "cejas", "nariz", "boca", "mejillas", "mandibula", "lengua", "orejas")
 
 PLANTILLAS = {
-    # proporciones respecto a D (distancia vertical ojo-boca) y r (radio del ojo)
+    # proporciones respecto a D (distancia vertical ojo-boca) y r (radio del ojo). D_cabeza, comisura, menton y
+    # nariz solo cuentan si no se encuentran en la malla la boca, el mentón o la nariz; ceja_alto es la altura de la
+    # ceja sobre el párpado y lo menos que sube (``altura_ceja``)
     "realista": {"D_cabeza": 0.21, "ceja_alto": 0.13, "comisura": 0.36, "labio": 0.09, "menton": 0.62,
                  "mejilla": 0.48, "nariz": 0.42, "aleta": 0.17},
-    "cartoon": {"D_cabeza": 0.20, "ceja_alto": 0.09, "comisura": 0.42, "labio": 0.10, "menton": 0.55,
-                "mejilla": 0.5, "nariz": 0.45, "aleta": 0.2},
+    # labio, mejilla y aleta, como la realista: con los de antes (0,10, 0,5 y 0,2), en las cuatro cabezas cartoon (N2,
+    # N3, O3, O4) fruncir en U y el visema U empeoraban hasta 0,7 frente a la realista (N2 4,96 -> 5,68) y la risa de
+    # O4 0,9 (7,46 -> 8,32); lo que ganaban (hasta 0,28 en los controles de los labios y 0,44 en la risa de O3) queda
+    # como con la realista. ceja_alto, también como la realista: con 0,09 las cejas caían en el pliegue del párpado
+    # (ver ``arco_ceja``)
+    "cartoon": {"D_cabeza": 0.20, "ceja_alto": 0.13, "comisura": 0.42, "labio": 0.09, "menton": 0.55,
+                "mejilla": 0.48, "nariz": 0.45, "aleta": 0.17},
 }
 
 
@@ -105,6 +113,144 @@ def _mezcla(a, b, t):
     return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
 
 
+# Cejas (``arco_ceja``). Cada guía va por la plantilla (y = borde del párpado + ceja_alto D), salvo que ahí caiga en el
+# pliegue del párpado, a menos de ``altura_ceja`` sobre el borde del párpado de su columna o hundida en la cuenca:
+# entonces va al arco de la ceja de su columna de la cara vista de frente (lo que más sale hacia delante por encima
+# del ojo). Solo por la plantilla caían en el pliegue del párpado en las cabezas cartoon (con ceja_alto 0,09 D:
+# 0,10-0,13 D por debajo del arco y hundidas en la cuenca al pegarlas a la piel; con 0,13 D, la de fuera aún en el
+# pliegue), y subir la ceja arrastraba el párpado de arriba (en las cuatro cabezas cartoon, 0,02-0,05 D de media y
+# hasta 0,07 D con la cartoon; 0,009-0,014 D con la realista; ahora 0,0013 D como mucho). Donde la
+# plantilla ya iba bien no se mueven: subirlas siempre al arco empeoraba la rabia de CHICO_REALISTA y
+# CABEZA_HUMANA_HOMBRE (dos caras al revés más en el entrecejo, nota +0,5 y +1,2), y empezar desde ``altura_ceja``
+# en vez de ceja_alto, fruncir con las cejas abajo en CABEZA_3D_C (1,62 -> 2,41).
+# Por guía: x respecto al centro del ojo (en radios), y respecto a la altura de la ceja (en D) y z delante del ojo (en
+# radios; las que no van al arco se pegan luego a la piel desde delante)
+_CEJA = {"L_ceja_int": ("int", -0.8, -0.05, 1.0), "L_ceja_med": ("med", 0.05, 0.03, 1.0),
+         "L_ceja_ext": ("ext", 0.95, -0.04, 0.5)}
+CEJA_SOBRE_PARPADO = 0.6    # en radios del ojo: la ceja queda al menos así de alta sobre el borde del párpado de arriba
+CEJA_BUSCAR = 0.4           # en D: el arco se busca hasta esto por encima de lo más bajo que puede ir
+CEJA_PENDIENTE = 0.3        # la frente que aún sale hacia delante menos que esto por unidad de altura ya no es el arco
+CEJA_PLIEGUE = 0.04         # en D: un pliegue del párpado (la piel baja al menos esto y vuelve a subir) queda debajo
+CEJA_PLIEGUE_HASTA = 0.3    # en D sobre el borde del párpado: más arriba ya no hay pliegue del párpado
+# en D: la ceja de la plantilla vale si ahí la piel sale como mucho esto menos que el arco. En las cabezas de prueba
+# (como en el panel) las que se quedan están como mucho 0,049 D detrás (la de dentro de CHICO_REALISTA) y las que
+# suben, al menos 0,063 (la de dentro de CHICO_CARTOON): a medio camino. Se mide de frente, así que depende de lo
+# derecha que esté la cabeza: inclinada 4° hacia delante o hacia atrás, lo que queda detrás la de dentro y la de en
+# medio cambia hasta 0,07 D (la de fuera, 0,01); la de dentro cambia de lado en CHICO_REALISTA, CHICO_CARTOON,
+# CHICA_CARTOON, CABEZA_HUMANA_HOMBRE, CABEZA_3D_DEMO y CABEZA_3D_C, y la de en medio en CHICA_CARTOON y CABEZA_3D_C.
+# Construidas inclinadas 4° hacia atrás, CHICO_REALISTA y CABEZA_HUMANA_HOMBRE suben la de dentro al arco y quedan
+# peor que con la de la plantilla al subir las cejas (sorpresa 0,89 -> 1,27) o al bajarlas (rabia 5,2 -> 6,6)
+CEJA_HUNDIDA = 0.055
+PERFIL_CEJA = (-0.1, 1.0, 0.01)  # perfiles que mide ``guias_maya.rasgos``: de y_ojo - 0,1 D a y_ojo + 1 D, cada 0,01 D
+
+
+def x_cejas(ojo, r):
+    """``[(nombre, x)]`` de las guías de la ceja izquierda (de dentro a fuera), con el ojo izquierdo ``(ojo, r)``."""
+    return [(n, ojo[0] + _CEJA[n][1] * r) for n in ("L_ceja_int", "L_ceja_med", "L_ceja_ext")]
+
+
+def altura_ceja(prop, D, r):
+    """Lo menos que sube la ceja sobre el borde del párpado de arriba: ``ceja_alto`` D de la plantilla o
+    ``CEJA_SOBRE_PARPADO`` radios del ojo, lo que sea más (con ojos grandes, el párpado es más alto)."""
+    return max(prop["ceja_alto"] * D, CEJA_SOBRE_PARPADO * r)
+
+
+def base_perfil_ceja(ojo, parpados):
+    """Y desde la que se cuentan las de ``PERFIL_CEJA``: la del centro del ojo ``ojo`` o, si queda más abajo, la del
+    borde del párpado de arriba (``parpados``: ``{"sup": p, ...}`` del ojo izquierdo, o None). Sin mallas de ojos, el
+    ojo de la caja (``ojo_de_caja``) puede caer muy por encima del párpado que sí se encontró en la malla (en
+    CHICA_CARTOON y CABEZA_3D_C sin sus ojos, 0,36 D): desde él, el perfil empezaría por encima de lo más bajo que
+    puede ir la ceja y no se vería el arco (``arco_ceja``)."""
+    if parpados and parpados.get("sup"):
+        return min(ojo[1], parpados["sup"][1])
+    return ojo[1]
+
+
+def borde_columna_sin_abertura(nombre, borde_alto, D):
+    """Y del borde del párpado de arriba en la columna de la guía de ceja ``nombre`` cuando no hay abertura del ojo:
+    el de arriba (``borde_alto``) bajado lo que baja la ceja de la plantilla en esa columna (la de dentro y la de
+    fuera; la de en medio, no). Con el de arriba, lo más bajo que pueden ir la de dentro y la de fuera queda por
+    encima de la plantilla y se iban siempre al arco: sin sus ojos, en las ocho cabezas de prueba, la de dentro
+    0,06-0,14 D más alta que con ellos; así, como mucho 0,04 D."""
+    return borde_alto + min(_CEJA[nombre][2], 0.0) * D
+
+
+def borde_columna(abertura, x, por_defecto):
+    """Y del borde del párpado de arriba en la columna ``x`` de la abertura vista de frente (fuera de ella, el de la
+    esquina más cercana); sin abertura, ``por_defecto``."""
+    if not abertura or not abertura.get("columnas"):
+        return por_defecto
+    return abertura["columnas"][_columna(abertura, x)][0]
+
+
+def arco_ceja(perfil, borde, y_min, D, y_propia=None):
+    """Arco de la ceja en una columna de la cara vista de frente: ``(y, z)``, o None si no hay piel o si la ceja ya
+    está bien en ``y_propia``.
+
+    ``perfil``: ``[(y, z)]`` de abajo arriba, con la z de la piel que se ve de frente en cada y (None si no se ve).
+    Se busca entre ``y_min`` (lo más bajo que puede ir la ceja: ``borde`` del párpado + ``altura_ceja``) y
+    ``CEJA_BUSCAR`` D más arriba el punto que más sale hacia delante, contando la subida de la frente solo mientras
+    sale más de ``CEJA_PENDIENTE`` por unidad de altura (en una frente recta o que aún avanza, se queda en el arco y
+    no sube por ella). Si por encima del borde hay un pliegue (la piel del párpado sale, baja al menos
+    ``CEJA_PLIEGUE`` D y vuelve a subir otro tanto), se busca por encima de su fondo: lo de debajo es el párpado.
+    Con ``y_propia`` (la altura de la ceja por proporciones), la ceja no se mueve si ahí ya está bien: por encima de
+    lo más bajo que puede ir y del pliegue, y con la piel saliendo como mucho ``CEJA_HUNDIDA`` D menos que en el arco
+    (no hundida en la cuenca). Así no cambian las cabezas en las que las proporciones ya funcionaban.
+    Un perfil que empieza por encima de ``y_min`` no dice dónde está el arco (no se ha medido lo de debajo): None.
+    """
+    if not perfil or perfil[0][0] > y_min:
+        return None
+    hasta = y_min + CEJA_BUSCAR * D
+    puntos = [(y, z) for y, z in perfil if z is not None and borde <= y]
+    if not puntos:
+        return None
+    desde = y_min
+    for i, (y, z) in enumerate(puntos):
+        if y > borde + CEJA_PLIEGUE_HASTA * D or y > hasta:
+            break
+        antes = max(q for _, q in puntos[:i + 1])
+        despues = max([q for p, q in puntos[i:] if p <= hasta] + [z])
+        if antes - z >= CEJA_PLIEGUE * D and despues - z >= CEJA_PLIEGUE * D and y > desde:
+            desde = y
+            hasta = max(hasta, desde + CEJA_BUSCAR * D)
+    mejor = None
+    for y, z in puntos:
+        if desde <= y <= hasta:
+            v = z - CEJA_PENDIENTE * (y - desde)
+            if mejor is None or v > mejor[0]:
+                mejor = (v, y, z)
+    if mejor is None:
+        return None
+    if y_propia is not None and desde <= y_propia <= hasta:
+        z = _z_perfil(puntos, y_propia)
+        if z is not None and z >= mejor[2] - CEJA_HUNDIDA * D:
+            return None
+    return (mejor[1], mejor[2])
+
+
+def _z_perfil(puntos, y):
+    """Z de la piel en ``y`` entre los puntos ``[(y, z)]`` del perfil (de abajo arriba) que la rodean; None si ``y``
+    se sale de ellos o cae en un hueco sin piel de más de dos pasos."""
+    for (ya, za), (yb, zb) in zip(puntos, puntos[1:]):
+        if ya <= y <= yb:
+            if yb - ya > 2.5 * (puntos[1][0] - puntos[0][0]):
+                return None
+            return za if yb == ya else za + (zb - za) * (y - ya) / (yb - ya)
+    return None
+
+
+def ojo_izquierdo(ojos, caja):
+    """El ojo izquierdo ``(centro, radio)`` de los ojos medidos (``{"L": (centro, radio)}``; con solo el derecho, su
+    espejo; sin ninguno, por la caja de la cabeza), con la X positiva."""
+    if "L" in ojos:
+        ojo, r = ojos["L"]
+    elif "R" in ojos:
+        ojo, r = espejar(ojos["R"][0]), ojos["R"][1]
+    else:
+        ojo, r = ojo_de_caja(caja)
+    return (abs(ojo[0]), ojo[1], ojo[2]), r
+
+
 def ojo_de_caja(caja):
     """Ojo izquierdo ``(centro, radio)`` por las proporciones de la caja de la cabeza, cuando no hay mallas de ojos."""
     (x0, y0, z0), (x1, y1, z1) = caja
@@ -137,13 +283,7 @@ def estimar(rasgos, plantilla="realista"):
     exactas = set()
 
     ojos = rasgos.get("ojos") or {}
-    if "L" in ojos:
-        ojo, r = ojos["L"]
-    elif "R" in ojos:
-        ojo, r = espejar(ojos["R"][0]), ojos["R"][1]
-    else:
-        ojo, r = ojo_de_caja(rasgos["caja"])
-    ojo = (abs(ojo[0]), ojo[1], ojo[2])
+    ojo, r = ojo_izquierdo(ojos, rasgos["caja"])
 
     boca = rasgos.get("boca")
     if boca:
@@ -170,10 +310,24 @@ def estimar(rasgos, plantilla="realista"):
         pos["L_parpado_inf"] = (ojo[0], ojo[1] - 0.9 * r, ojo[2] + 0.45 * r)
         borde_alto = ojo[1] + r
 
-    y_ceja = borde_alto + prop["ceja_alto"] * D
-    pos["L_ceja_int"] = (ojo[0] - 0.8 * r, y_ceja - 0.05 * D, ojo[2] + r)
-    pos["L_ceja_med"] = (ojo[0] + 0.05 * r, y_ceja + 0.03 * D, ojo[2] + r)
-    pos["L_ceja_ext"] = (ojo[0] + 0.95 * r, y_ceja - 0.04 * D, ojo[2] + 0.5 * r)
+    # cejas: por la plantilla (ceja_alto D sobre el párpado), salvo que ahí caigan en el pliegue del párpado, más bajas
+    # que ``altura_ceja`` sobre el borde del párpado de su columna o hundidas: entonces, en el arco de la ceja de la
+    # propia cabeza (``arco_ceja``). Sin perfiles de la cabeza, a ``altura_ceja`` (lo mínimo). Sin abertura del ojo
+    # (sin mallas de ojos) no se sabe dónde está el borde del párpado en cada columna: el de arriba, bajado lo que
+    # baja la ceja de la plantilla (``borde_columna_sin_abertura``)
+    perfiles = rasgos.get("perfiles_ceja") or {}
+    for nombre, x in x_cejas(ojo, r):
+        _, _, fy, fz = _CEJA[nombre]
+        z = ojo[2] + fz * r
+        if not perfiles.get(nombre):
+            pos[nombre] = (x, borde_alto + altura_ceja(prop, D, r) + fy * D, z)
+            continue
+        pos[nombre] = (x, borde_alto + (prop["ceja_alto"] + fy) * D, z)
+        borde = borde_columna(rasgos.get("abertura"), x, borde_columna_sin_abertura(nombre, borde_alto, D))
+        arco = arco_ceja(perfiles[nombre], borde, borde + altura_ceja(prop, D, r), D, pos[nombre][1])
+        if arco is not None:
+            pos[nombre] = (x, arco[0], arco[1])
+            exactas.add(nombre)
 
     nariz = rasgos.get("nariz")
     if nariz:
@@ -572,31 +726,45 @@ def parpados_de_abertura(abertura, ojo):
             "inf": (x, y_inf, z_inf if z_inf is not None else ojo[2])}
 
 
-# Plantilla que sugiere la cabeza (``sugerir_plantilla``): cartoon si los ojos son grandes y anchos respecto a D
-SUGERIR_OJO = 0.185         # radio del ojo / D
-SUGERIR_ABERTURA = 0.325    # ancho de la abertura del ojo vista de frente / D
-SUGERIR_DUDA = 0.01         # a menos de esto del límite, se pregunta
+# Plantilla que sugiere la cabeza (``sugerir_plantilla``): cartoon si los ojos son grandes respecto a D, con el radio
+# del ojo y el ancho de su abertura vista de frente juntos en un índice (la media geométrica de los dos, cada uno
+# respecto a su valor en el límite): 1 en el límite. Con las dos medidas por separado, cada una con su límite, una
+# cabeza que pasaba por poco una de ellas quedaba en el aire. Medidas como en el panel (con «Arreglar todo» antes):
+# CHICO REALISTA 0,163 y 0,302 D (índice 0,872), CABEZA_HUMANA_HOMBRE 0,188 y 0,320 (0,965), CHICO_CARTOON 0,200
+# y 0,360 (1,055), DEMO 0,232 y 0,360 (1,137), CHICA_CARTOON 0,243 y 0,389 (1,207), CABEZA_3D_C 0,277 y 0,429 (1,355).
+SUGERIR_OJO = 0.192         # radio del ojo / D en el límite
+SUGERIR_ABERTURA = 0.337    # ancho de la abertura del ojo vista de frente / D en el límite
+# Si el logaritmo del índice queda más cerca de 0 que SUGERIR_DUDA, se pregunta. Ruido de la medida (la misma cabeza
+# escalada, movida o inclinada, con «Arreglar todo» como en el panel): escalarla o moverla no cambia el índice (menos
+# de 1e-6); inclinarla 4° hacia delante o hacia atrás lo cambia hasta 0,031 en CHICO_REALISTA, CHICO_CARTOON y
+# CABEZA_HUMANA_HOMBRE y más en las de ojos más grandes: 0,037 en CABEZA_3D_DEMO, 0,041 en CHICA_CARTOON y 0,060 en
+# CABEZA_3D_C (hacia atrás; la D es vertical: cambia con la inclinación, el ojo no). La duda es más ancha que el ruido
+# de las dos que quedan cerca del límite, así que inclinadas así no pasan de una respuesta a la otra sin dudar; el de
+# CABEZA_3D_C no, pero queda lejos (0,30). El límite deja a CHICO_CARTOON fuera de la duda (0,054) y a
+# CABEZA_HUMANA_HOMBRE dentro (-0,035, que sigue saliendo realista): de las dos, la de menos margen es la que pregunta.
+SUGERIR_DUDA = 0.042
+
+
+def indice_ojo(r_D, abertura_D):
+    """Índice de ojo grande (``sugerir_plantilla``): 1 en el límite entre realista y cartoon; más, cartoon."""
+    return math.sqrt((r_D / SUGERIR_OJO) * (abertura_D / SUGERIR_ABERTURA))
 
 
 def sugerir_plantilla(radio_ojo, abertura, D):
-    """Plantilla que parece la cabeza: ``{"plantilla", "r_D", "abertura_D", "dudosa"}`` o None sin ojo o sin D.
+    """Plantilla que parece la cabeza: ``{"plantilla", "r_D", "abertura_D", "indice", "dudosa"}`` o None sin ojo,
+    sin abertura o sin D.
 
-    Cartoon si el radio del ojo es al menos ``SUGERIR_OJO`` D y la abertura del ojo vista de frente (de esquina a
-    esquina) al menos ``SUGERIR_ABERTURA`` D; si no, realista. Es dudosa (mejor preguntar) si alguna de las dos
-    medidas queda a menos de ``SUGERIR_DUDA`` de su límite y moverla eso cambiaría la respuesta (si la otra medida
-    ya deja claro que es realista, no hace falta preguntar).
+    Cartoon si el índice de ojo grande (``indice_ojo``: radio del ojo / D y ancho de la abertura del ojo vista de
+    frente, de esquina a esquina, / D) es al menos 1; si no, realista. Es dudosa (mejor preguntar) si su logaritmo
+    queda a menos de ``SUGERIR_DUDA`` de 0: más cerca del límite que el ruido de la medida.
     """
     if not radio_ojo or not abertura or not D or D <= 0.0:
         return None
     r_D, a_D = radio_ojo / D, abertura / D
-    margen_r, margen_a = r_D - SUGERIR_OJO, a_D - SUGERIR_ABERTURA
-    cartoon = margen_r >= 0.0 and margen_a >= 0.0
-    if cartoon:
-        dudosa = min(margen_r, margen_a) < SUGERIR_DUDA
-    else:  # realista seguro si alguna queda claramente por debajo
-        dudosa = not (margen_r <= -SUGERIR_DUDA or margen_a <= -SUGERIR_DUDA)
-    return {"plantilla": "cartoon" if cartoon else "realista", "r_D": round(r_D, 3), "abertura_D": round(a_D, 3),
-            "dudosa": dudosa}
+    indice = indice_ojo(r_D, a_D)
+    margen = math.log(indice)
+    return {"plantilla": "cartoon" if margen >= 0.0 else "realista", "r_D": round(r_D, 3),
+            "abertura_D": round(a_D, 3), "indice": round(indice, 3), "dudosa": abs(margen) < SUGERIR_DUDA}
 
 
 def medidas(pos):

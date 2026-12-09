@@ -94,17 +94,18 @@ class _CmdsDatos(object):
 
 
 class EscenasDeAntes(unittest.TestCase):
-    """Escenas guardadas antes de ``plantilla_elegida``: la plantilla guardada cuenta como elegida."""
+    """Escenas guardadas antes de ``plantilla_elegida``: la cartoon (solo se ponía a mano) cuenta como elegida; la
+    realista (la de siempre, también en cabezas cartoon) va en «Automático»."""
 
     def _leer(self, guardado):
         with mock.patch.object(escena, "cmds", _CmdsDatos(guardado)):
             return escena.leer()
 
-    def test_la_plantilla_guardada_cuenta_como_elegida(self):
-        for plantilla in ("realista", "cartoon"):
+    def test_la_cartoon_guardada_cuenta_como_elegida_y_la_realista_no(self):
+        for plantilla, elegida in (("realista", False), ("cartoon", True)):
             datos = self._leer({"plantilla": plantilla, "guias": {"C_cuello": [0, 1, 2]}})
             self.assertEqual(datos["plantilla"], plantilla)
-            self.assertTrue(datos["plantilla_elegida"])
+            self.assertEqual(datos["plantilla_elegida"], elegida)
 
     def test_las_de_ahora_se_quedan_como_estan(self):
         self.assertFalse(self._leer({"plantilla": "realista", "plantilla_elegida": False})["plantilla_elegida"])
@@ -113,11 +114,12 @@ class EscenasDeAntes(unittest.TestCase):
         self.assertFalse(self._leer({})["plantilla_elegida"])            # nodo vacío
         self.assertFalse(self._leer({"paso": 1})["plantilla_elegida"])   # sin plantilla guardada
 
-    def _colocar(self, guardado):
-        """``colocar_guias`` en una escena con esos datos, con una cabeza que sugiere claramente cartoon."""
+    def _colocar(self, guardado, sugerencia=None):
+        """``colocar_guias`` en una escena con esos datos, con una cabeza que sugiere claramente ``sugerencia``
+        (cartoon si no se da)."""
         cmds_ = _CmdsDatos(guardado)
         pos = sintetica.guias()
-        sugerencia = {"plantilla": "cartoon", "r_D": 0.3, "abertura_D": 0.5, "dudosa": False}
+        sugerencia = sugerencia or {"plantilla": "cartoon", "r_D": 0.3, "abertura_D": 0.5, "dudosa": False}
         carpeta = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, carpeta, True)
         c = api.Controlador(Ajustes(carpeta))
@@ -135,14 +137,18 @@ class EscenasDeAntes(unittest.TestCase):
             return escena.leer()
 
     def test_colocar_guias_no_cambia_sola_la_plantilla_de_antes(self):
-        datos = self._colocar({"plantilla": "realista", "mallas": {"cabeza": "cabeza"}})
-        self.assertEqual(datos["plantilla"], "realista")
-        self.assertTrue(datos["plantilla_elegida"])
-        self.assertEqual(datos["sugerencia"]["plantilla"], "cartoon")  # se sigue enseñando en el panel
-        # una escena de ahora sin plantilla elegida sí toma la sugerida
-        datos = self._colocar({"plantilla": "realista", "plantilla_elegida": False, "mallas": {"cabeza": "cabeza"}})
+        # la cartoon de antes se queda aunque la cabeza sugiera otra
+        sugerencia = {"plantilla": "realista", "r_D": 0.1, "abertura_D": 0.2, "dudosa": False}
+        datos = self._colocar({"plantilla": "cartoon", "mallas": {"cabeza": "cabeza"}}, sugerencia)
         self.assertEqual(datos["plantilla"], "cartoon")
-        self.assertFalse(datos["plantilla_elegida"])
+        self.assertTrue(datos["plantilla_elegida"])
+        self.assertEqual(datos["sugerencia"]["plantilla"], "realista")  # se sigue enseñando en el panel
+        # la realista de antes y una escena de ahora sin plantilla elegida toman la sugerida (con su módulo)
+        for guardado in ({"plantilla": "realista"}, {"plantilla": "realista", "plantilla_elegida": False}):
+            datos = self._colocar(dict(guardado, mallas={"cabeza": "cabeza"}))
+            self.assertEqual(datos["plantilla"], "cartoon")
+            self.assertFalse(datos["plantilla_elegida"])
+            self.assertIn("cartoon", datos["modulos"])
 
 
 class FormasAutomaticas(unittest.TestCase):
