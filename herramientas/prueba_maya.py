@@ -464,13 +464,37 @@ def main():
         comprobar(giro < -1, "el párpado inferior sube con su control (rotateX {:.1f})".format(giro))
         cmds.setAttr("L_parpado_CTRL.apretar", 1)
         giros = (cmds.getAttr(pesos.parpado("L", "sup") + ".rotateX"), cmds.getAttr(pesos.parpado("L", "inf") + ".rotateX"))
-        cmds.setAttr("L_parpado_CTRL.parpadeo", 1)
-        cerrado = cmds.getAttr(pesos.parpado("L", "sup") + ".rotateX")
-        cmds.setAttr("L_parpado_CTRL.apretar", 0)
-        abierto_ = cmds.getAttr(pesos.parpado("L", "sup") + ".rotateX")
         reposo()
-        comprobar(giros[0] > 2 and giros[1] < -1 and abs(cerrado - abierto_) < 1e-3,
-                  "apretar cierra los párpados a medias y no suma con el ojo cerrado ({:.1f}, {:.1f})".format(*giros))
+        comprobar(giros[0] > 2 and giros[1] < -1,
+                  "apretar cierra los párpados a medias ({:.1f}, {:.1f})".format(*giros))
+        # con el ojo cerrado, apretar no lo abre ni cruza los párpados (el tope del cierre le quita al parpadeo lo
+        # que cierran sus formas): entre los filos, en el medio y en todo el ojo; sin borde del ojo, el giro del
+        # párpado de arriba no crece
+        from facerig import autocomprobar as autocomprobar_
+        mapa = rig_maya.mapa_cabeza(c.datos()["mallas"], cabeza)
+        guias = guias_maya.leer()
+        centro, radio = guias["L_ojo"], pesos.radio_parpado(guias, "L")
+
+        def cerrado(apretar):
+            valores = {"L_parpado_CTRL.parpadeo": 1.0, "L_parpado_CTRL.apretar": apretar}
+            puntos = rig_maya.posar_y_leer(cabeza, valores)
+            for attr, v in valores.items():
+                cmds.setAttr(attr, v)
+            giro = cmds.getAttr(pesos.parpado("L", "sup") + ".rotateX")
+            reposo()
+            rendija = autocomprobar_.perfil_rendija(puntos, mapa, "L", centro, radio)
+            return (giro, autocomprobar_.medir_parpado(puntos, mapa, "L", centro, radio),
+                    max(rendija[1]) if rendija else None)
+
+        solo, con = cerrado(0.0), cerrado(1.0)
+        if solo[1] is None or con[1] is None:
+            comprobar(con[0] <= solo[0] + 1e-3,
+                      "apretar no suma con el ojo cerrado (giro {:.1f} → {:.1f})".format(solo[0], con[0]))
+        else:
+            comprobar(abs(con[1] - solo[1]) <= autocomprobar_.GRADOS_PARPADO
+                      and con[2] <= max(solo[2], autocomprobar_.GRADOS_RENDIJA) + 0.5,
+                      "apretar con el ojo cerrado ni lo abre ni cruza los párpados (en el medio {:.1f}° → {:.1f}°, "
+                      "rendija {:.1f}° → {:.1f}°)".format(solo[1], con[1], solo[2], con[2]))
 
         def donde(nodo):
             return cmds.xform(nodo, q=True, ws=True, t=True)

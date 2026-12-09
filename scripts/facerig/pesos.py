@@ -397,6 +397,49 @@ def _anillos(semilla, vecinos, llenos, rampa):
     return {v: 1.0 if k <= llenos else 1.0 - float(k - llenos) / (rampa + 1) for v, k in anillo.items()}
 
 
+# Párpados con grosor: el borde del hueco del ojo puede ser el canto de dentro del párpado de arriba, más alto que
+# el filo de delante, que es el que se ve (N1: el ojo R; la malla del L no tiene ese grosor). Alisado, por las caras
+# del forro que van en abanico del lagrimal al medio del párpado, el factor de ese filo bajaba hasta un 22 % hacia el
+# lagrimal, el canto de dentro giraba más que el de fuera y el ojo cerrado se quedaba abierto, con el forro a la
+# vista. La piel del párpado de arriba que queda más baja que el borde a su x, vista de frente (con MARGEN_GROSOR r de
+# margen: lo que está a la altura del borde no cuenta), a menos de GROSOR_PARPADO r del borde por la piel, guarda su
+# factor como el borde; solo si el párpado tiene grosor de verdad (algún vértice GROSOR_MINIMO r más bajo que el
+# borde) y lejos de las esquinas (TRAMO_GROSOR, en fracción del ancho del ojo). Un filo apenas más bajo que el borde
+# (O4: 0,06 r en todo el párpado) se alisa como siempre: guardando su factor, O4 cruzaba los párpados 1,7° en el medio
+# con el parpadeo (antes 0,9°) y 5,7° en la rabia (antes 2,4°). En las esquinas (el párpado de abajo de O4 y O2 junto
+# a la de fuera, el de arriba de N1 R junto al lagrimal) la piel más cerca de la abertura que el borde es la de la
+# esquina, no un grosor del párpado: guardando su factor, en N1 R se daba la vuelta una cara más junto al lagrimal.
+GROSOR_PARPADO = 0.4
+MARGEN_GROSOR = 0.02
+GROSOR_MINIMO = 0.1
+TRAMO_GROSOR = (0.1, 0.9)
+
+
+def _por_delante_del_borde(puntos, mapa, lado, ojo, r):
+    """Vértices del párpado de arriba de ese ojo más bajos que el borde, vistos de frente, cuando el párpado tiene
+    grosor (ver ``GROSOR_PARPADO``). Con un mapa que no sabe de qué párpado es cada vértice, ninguno."""
+    if not hasattr(mapa, "lado_ojo"):
+        return set()
+    arriba, _abajo, (e0, e1) = mapa.ojos[lado]
+    x0, x1 = sorted((puntos[e0][0], puntos[e1][0]))
+    a, b = (x0 + t * (x1 - x0) for t in TRAMO_GROSOR)
+    pares = sorted((puntos[v][0], puntos[v][1]) for v in list(arriba) + [e0, e1])
+    xs, ys = [x for x, _ in pares], [y for _, y in pares]
+    hondo = {}
+    for i, p in enumerate(puntos):
+        if not a < p[0] < b or p[2] <= ojo[2] or mapa.dentro(i):
+            continue
+        d = mapa.borde_ojo(lado, i)
+        if d is None or d <= 0.0 or d > GROSOR_PARPADO * r or (mapa.lado_ojo(lado, i) or 0) <= 0:
+            continue
+        h = interpolar(xs, ys, p[0]) - p[1]
+        if h > MARGEN_GROSOR * r:
+            hondo[i] = h
+    if not hondo or max(hondo.values()) < GROSOR_MINIMO * r:
+        return set()
+    return set(hondo)
+
+
 def factor_parpado(puntos, mapa, lado, ojo, r):
     """Factor (0 a 1) de los pesos de los dos párpados de ese ojo en cada vértice de ``puntos``, o None sin
     el borde de ese ojo en ``mapa`` (un ``zonas.Mapa``; entonces no se toca nada). ``r``: ``radio_parpado``.
@@ -422,7 +465,7 @@ def factor_parpado(puntos, mapa, lado, ojo, r):
         d = mapa.borde_ojo(lado, i)
         alcance.append(1.0 if d is None or d == zonas.INF else 1.0 - suave(cerca, lejos, d))
     arriba, abajo, esquinas = mapa.ojos[lado]
-    fijos = set(arriba) | set(abajo) | set(esquinas)
+    fijos = set(arriba) | set(abajo) | set(esquinas) | _por_delante_del_borde(puntos, mapa, lado, ojo, r)
     zona = set(i for i, p in enumerate(puntos) if _distancia(p, ojo) < 2.0 * r)
     caras = [c for c in mapa.caras_piel if any(v in zona for v in c)]
     vecinos = {}
@@ -556,21 +599,29 @@ def parpados_de_antes(previo, n):
 
 
 # tamaño del ojo (cartoon): la piel de alrededor deja de crecer con el ojo entre estas distancias a su
-# centro (en r)
-TAMANO_OJO_ALCANCE = (2.0, 3.0)
+# centro (en r): hasta la primera crece entera con él y en la segunda ya no se mueve. Entre las dos se aparta
+# lo mismo por cada paso hacia fuera (el apartamiento baja en línea recta), así la piel se encoge igual en toda
+# la franja: con el ojo a 1,8 a un 60 % de su ancho. Antes bajaba como r/d (peso r²/d²) y se apretaba toda
+# junto al borde del ojo (a un 20 % con 1,8): la piel de alrededor se arrugaba (aristas dobladas con el ojo a
+# 1,8: O4 42 → 13, N3 23 → 16) y con el parpadeo se daban la vuelta caras del pliegue y del lagrimal (O4 con
+# 1,8 y el ojo cerrado: 3 → 1, la que ya da el parpadeo solo). Más lejos se aparta casi lo mismo que antes
+TAMANO_OJO_ALCANCE = (1.0, 3.0)
 
 
 def peso_tamano_ojo(p, pos, lado):
     """Cuánto crece con el ojo (alrededor de su centro) la piel en ``p`` cuando el ojo cambia de tamaño: 1
-    dentro de r (la distancia de las guías de los párpados al centro) y r²/d² más lejos (d: distancia al
-    centro), apagándose en ``TAMANO_OJO_ALCANCE``. Con el desplazamiento (s - 1) · peso · (p - centro) la
-    piel no se dobla mientras el ojo no pase del doble (s < 2): de dentro afuera, nada adelanta a nada."""
+    hasta ``TAMANO_OJO_ALCANCE[0]`` · r (r: la distancia de las guías de los párpados al centro) y 0 desde
+    ``TAMANO_OJO_ALCANCE[1]`` · r; entre las dos, lo justo para que el desplazamiento (s - 1) · peso · (p -
+    centro) baje en línea recta con la distancia al centro. Así la piel no se dobla mientras el ojo no pase de
+    1 + (A1 - A0) / A0 veces su tamaño (el triple): de dentro afuera, nada adelanta a nada."""
     ojo = pos[lado + "_ojo"]
-    r = radio_parpado(pos, lado)
+    dentro, fuera = (k * radio_parpado(pos, lado) for k in TAMANO_OJO_ALCANCE)
     d = _distancia(p, ojo)
-    if d <= r:
+    if d <= dentro:
         return 1.0
-    return (r / d) ** 2 * (1.0 - suave(TAMANO_OJO_ALCANCE[0] * r, TAMANO_OJO_ALCANCE[1] * r, d))
+    if d >= fuera:
+        return 0.0
+    return dentro / d * (fuera - d) / (fuera - dentro)
 
 
 def tamano_ojo(puntos, pos, lado):
