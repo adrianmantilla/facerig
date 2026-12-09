@@ -327,5 +327,38 @@ class ParpadoConGrosor(unittest.TestCase):
         self.assertEqual(pesos._por_delante_del_borde(m.puntos, SinLados(), "L", pos["L_ojo"], 1.0), set())
 
 
+class EntrecejoEnLaRabia(unittest.TestCase):
+    """Las formas que bajan y juntan las cejas en la rabia, sumadas en los dos lados: la piel de entre las cejas se
+    encoge sin doblarse (``ceja_int_bajar`` cae en alto con 0,30 D; con 0,25, en O2 se daban la vuelta 6 caras)."""
+
+    PESOS = {"ceja_int_bajar": 1.0, "ceja_juntar": 0.8, "arrugar_nariz": 0.8, "ojo_apretar": 0.4, "ceja_bajar": 0.9}
+
+    def _menor(self):
+        m, pos, med, mapa = _cara()
+        zon = _zonas(m, pos, med, mapa)
+        D = med["D"]
+        P = [list(p) for p in m.puntos]
+        for base, w in self.PESOS.items():
+            for lado in ("L", "R"):
+                indices, deltas = formas.generar(base + "_" + lado, m.puntos, pos, None, med, None, zon)
+                for i, d in zip(indices, deltas):
+                    for k in range(3):
+                        P[i][k] += w * d[k]
+        y_ceja, y_nariz = pos["L_ceja_int"][1], pos["C_nariz"][1]
+        menor = math.inf
+        for cara in m.caras:
+            for k in range(len(cara)):
+                a, b = cara[k], cara[(k + 1) % len(cara)]
+                pa, pb = m.puntos[a], m.puntos[b]
+                if max(abs(pa[0]), abs(pb[0])) < 0.25 * D and y_nariz < min(pa[1], pb[1]) and \
+                        max(pa[1], pb[1]) < y_ceja + 0.1 * D:
+                    menor = min(menor, math.dist(P[a], P[b]) / math.dist(pa, pb))
+        return menor
+
+    def test_el_entrecejo_no_se_encoge_de_golpe(self):
+        # en la cara de prueba: 0,57 con la caída de 0,30 D y 0,54 con la de 0,25
+        self.assertGreater(self._menor(), 0.55)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -77,9 +77,12 @@ FORMAS = (
     Forma("ceja_ext_subir", True, "cejas", "cejas", (
         C("ceja_ext", (0.28, 0.25, 0.30), (0.0, 0.09, 0.0), mascara="tramo"),)),
     Forma("ceja_bajar", True, "cejas", "cejas", (C("ceja_med", (0.60, 0.25, 0.40), (0.0, -0.08, 0.01)),)),
-    # bajar cada tramo por separado (enfado: la punta de dentro baja y la de fuera no)
+    # bajar cada tramo por separado (enfado: la punta de dentro baja y la de fuera no). La de dentro cae en alto con
+    # 0,30 D (no 0,25): en la rabia baja junto con ceja_juntar, la ceja de arrugar_nariz y la de ojo_apretar, y con
+    # la caída más corta la piel de entre las cejas se encogía de golpe y se doblaba (O2: 6 caras dadas la vuelta en
+    # el entrecejo; con 0,30, ninguna, y la guía baja lo mismo)
     Forma("ceja_int_bajar", True, "cejas", "cejas", (
-        C("ceja_int", (0.28, 0.25, 0.30), (-0.015, -0.08, 0.01), mascara="tramo"),)),
+        C("ceja_int", (0.28, 0.30, 0.30), (-0.015, -0.08, 0.01), mascara="tramo"),)),
     Forma("ceja_med_bajar", True, "cejas", "cejas", (
         C("ceja_med", (0.30, 0.25, 0.30), (0.0, -0.08, 0.01), mascara="tramo"),)),
     Forma("ceja_ext_bajar", True, "cejas", "cejas", (
