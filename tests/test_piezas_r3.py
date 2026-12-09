@@ -477,6 +477,65 @@ class UsarSeleccion(unittest.TestCase):
         self.assertEqual(avisos, ["FaceRig: " + t("aviso_malla_separada", nombre="D", nuevo="inf")])
 
 
+class ArreglarFormas(unittest.TestCase):
+    """«Arreglar» las formas de más (``_arreglar_formas``) en una escena de antes en la que las dos arcadas eran dos
+    formas del mismo nodo y las dos piezas, ese nodo: separada la de abajo, se vuelven a reconocer los dientes entre
+    los dos nodos (si no, la de abajo se quedaría fuera del rig y no seguiría a la mandíbula)."""
+
+    def _arreglar(self, mallas_datos, sobrantes):
+        from facerig.ajustes import Ajustes
+        api, dm = _maya()
+        carpeta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        c = api.Controlador(Ajustes(carpeta))
+        datos = {"mallas": dict(mallas_datos), "a_mano": [], "modulos": []}
+        seleccion, avisos, separadas, detectados = ["|otra_cosa"], [], [], []
+
+        def ls(*args, **kwargs):
+            if kwargs.get("selection"):
+                return list(seleccion)
+            return list(args[0]) if isinstance(args[0], list) else [args[0]]
+
+        def select(*args, **kwargs):
+            seleccion[:] = [] if kwargs.get("clear") else list(args[0])
+
+        def separar(forma):
+            separadas.append(forma)
+            return "|" + forma.split("|")[-1].replace("Shape", "")
+
+        with mock.patch.object(api.Controlador, "datos", lambda c: datos), \
+                mock.patch.object(api.Controlador, "detectar", lambda c: detectados.append(list(seleccion))), \
+                mock.patch.object(api.malla_maya, "es_malla", lambda n: True), \
+                mock.patch.object(api.malla_maya, "transform_de", lambda n: n), \
+                mock.patch.object(api.malla_maya, "formas_sobrantes", lambda n: sobrantes.pop(n, [])), \
+                mock.patch.object(api.malla_maya, "respaldo", lambda n: None), \
+                mock.patch.object(dm, "separar", separar), \
+                mock.patch.object(api.cmds, "ls", ls, create=True), \
+                mock.patch.object(api.cmds, "select", select, create=True), \
+                mock.patch.object(api.cmds, "getAttr", lambda a: False, create=True), \
+                mock.patch.object(api.cmds, "warning", avisos.append, create=True):
+            c._arreglar_formas([m for k, m in mallas_datos.items() if k != "union"])
+        return separadas, detectados, avisos, seleccion
+
+    def test_nodo_de_dos_piezas(self):
+        from facerig.i18n import t
+        separadas, detectados, avisos, seleccion = self._arreglar(
+            {"cabeza": "|cab", "dientes_sup": "|D", "dientes_inf": "|D"}, {"|D": ["|D|infShape"]})
+        self.assertEqual(separadas, ["|D|infShape"])
+        self.assertEqual(detectados, [["|D", "|inf"]])  # se reconoce entre los dos nodos
+        self.assertEqual(seleccion, ["|otra_cosa"])  # y la selección vuelve a ser la de antes
+        self.assertIn("FaceRig: " + t("aviso_formas_varias_piezas", nombre="D", piezas="dientes de arriba y dientes "
+                                      "de abajo"), avisos)
+
+    def test_nodo_de_una_pieza(self):
+        """Una malla de más en el nodo de una sola pieza pasa a su nodo, sin volver a reconocer nada."""
+        separadas, detectados, avisos, _ = self._arreglar(
+            {"cabeza": "|cab", "dientes_sup": "|D", "dientes_inf": "|I"}, {"|D": ["|D|restoShape"]})
+        self.assertEqual(separadas, ["|D|restoShape"])
+        self.assertEqual(detectados, [])
+        self.assertEqual(len(avisos), 1)
+
+
 class ConElRigHecho(unittest.TestCase):
     """Con el rig hecho, «Reconocer piezas», «Usar selección» y × no cambian las piezas: antes, volver a guías."""
 

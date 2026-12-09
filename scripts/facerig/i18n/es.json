@@ -139,6 +139,7 @@
  "chk_formas_bien": "Cada pieza tiene una sola forma.",
  "chk_formas_aviso": "{lista}: {n} formas de más colgando del mismo nodo (suelen quedar al congelar o al unir mallas, y en el Outliner no se ven). Hacen que la pieza parezca mucho mayor de lo que es. «Arreglar» borra las intermedias y pasa a su propio nodo las demás, que son mallas (a veces, otra pieza); antes guarda una copia en originales_facerig_GRP.",
  "aviso_formas_separadas": "Formas de más que eran mallas (no intermedias) y han pasado a su propio nodo ({n}): {mallas}. Si alguna es una pieza, vuelve a reconocer las piezas.",
+ "aviso_formas_varias_piezas": "{nombre} era a la vez {piezas} (con dos formas en el mismo nodo): ahora que sus formas de más tienen su propio nodo, las piezas se vuelven a reconocer entre esos nodos.",
  "chk_piezas_congeladas_aviso": "Sin congelar: {lista}. Con traslaciones, giros o escalas pendientes (también en los grupos de encima) las piezas se miden mal. «Arreglar» congela las piezas y sus grupos.",
  "chk_medidas_bien": "Ojos, dientes y lengua con un tamaño y un sitio creíbles.",
  "chk_medidas_error": "{lista}: tamaño o sitio imposibles para esta cabeza (demasiado grande, fuera de la cabeza o en el lado contrario). Las guías saldrían disparadas: revisa esas mallas (formas ocultas, copias sin escalar, piezas mal asignadas).",

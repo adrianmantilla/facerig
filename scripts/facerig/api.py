@@ -381,8 +381,17 @@ class Controlador(object):
     def _arreglar_formas(self, mallas):
         """«Arreglar» las formas de más de las piezas (``malla_maya.formas_sobrantes``) sin perder nada: antes se guarda
         una copia de la pieza como estaba (``malla_maya.respaldo``); las intermedias que no mueven nada se borran y las
-        que son mallas (otra pieza, a veces) pasan a su propio nodo (``deteccion_maya.separar``), y se avisa."""
-        separadas = []
+        que son mallas (otra pieza, a veces) pasan a su propio nodo (``deteccion_maya.separar``), y se avisa.
+
+        Si el nodo era a la vez varias piezas (en una escena de antes, las dos arcadas como dos formas del mismo nodo:
+        los dientes de arriba y los de abajo eran ese nodo), las piezas se vuelven a reconocer entre él y los nodos
+        nuevos (``detectar`` con ellos seleccionados): si no, las dos seguirían en un nodo con una sola arcada, y la
+        otra se quedaría fuera del rig."""
+        piezas_de = {}
+        for clave, m in self.datos()["mallas"].items():
+            if clave != "union" and m and malla_maya.es_malla(m):
+                piezas_de.setdefault(cmds.ls(malla_maya.transform_de(m), long=True)[0], []).append(clave)
+        separadas, otra_vez = [], []
         for m in mallas:
             sobrantes = malla_maya.formas_sobrantes(m)
             if not sobrantes:
@@ -391,10 +400,27 @@ class Controlador(object):
             intermedias = [f for f in sobrantes if cmds.getAttr(f + ".intermediateObject")]
             if intermedias:
                 cmds.delete(intermedias)
-            separadas += [deteccion_maya.separar(f) for f in sobrantes if f not in intermedias]
+            nuevas = [deteccion_maya.separar(f) for f in sobrantes if f not in intermedias]
+            separadas += nuevas
+            nodo = cmds.ls(malla_maya.transform_de(m), long=True)[0]
+            if nuevas and len(piezas_de.get(nodo, [])) > 1:
+                otra_vez += [nodo] + nuevas
+                cmds.warning("FaceRig: " + t("aviso_formas_varias_piezas", nombre=nodo.split("|")[-1],
+                                             piezas=" y ".join(t("pieza_" + k).lower() for k in piezas_de[nodo])))
         if separadas:
             cmds.warning("FaceRig: " + t("aviso_formas_separadas", n=len(separadas),
                                          mallas=", ".join(s.split("|")[-1] for s in separadas)))
+        if otra_vez:
+            antes = cmds.ls(selection=True, long=True) or []
+            cmds.select(otra_vez, replace=True)
+            try:
+                self.detectar()
+            finally:
+                antes = cmds.ls(antes, long=True) if antes else []  # sin lo que ya no está (una forma separada)
+                if antes:
+                    cmds.select(antes, replace=True)
+                else:
+                    cmds.select(clear=True)
 
     def arreglar(self, que):
         """Hace uno de los arreglos que propone ``revisar`` (``Resultado.arreglo``)."""
