@@ -116,6 +116,7 @@ mayapy -u herramientas/exportar_cara.py escena.mb cara.json   # mallas, guías, 
 mayapy -u herramientas/prueba_cabezas.py salida a.mb b.fbx …  # de Preparar al rig en varias cabezas, con medidas
 mayapy -u herramientas/medir_deformaciones.py salida.json a_facerig.mb … [--rapido] [--imagenes carpeta]
                                                           # deformaciones raras del rig en cientos de poses, con nota
+python3 herramientas/comparar_medidas.py --antes a.json --despues b.json   # compara dos tandas de medidas
 mayapy -u herramientas/render_cara.py escena.mb carpeta [--guias] [--pose alegria] [--valores '{...}']
        [--peso C_mandibula_jnt] [--alambre] [--encuadre boca] [--hoja]   # la cabeza en PNG, sin la interfaz
 ```
