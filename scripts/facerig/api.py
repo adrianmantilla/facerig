@@ -270,16 +270,31 @@ class Controlador(object):
     # --- 2 · guías ---------------------------------------------------------------------------------
 
     def colocar_guias(self, plantilla=None):
+        """Coloca las guías automáticas y devuelve cuántas son.
+
+        ``plantilla``: la que elige el usuario; se usa tal cual (y la cartoon trae su módulo). Sin ella se usa la de
+        la escena, salvo que el usuario no haya elegido ninguna (``plantilla_elegida``) y la cabeza diga claramente
+        otra (``guias_maya.sugerencia``, con la boca ya colocada): entonces se usa la sugerida, como si la hubiera
+        elegido. La sugerencia queda en los datos (``sugerencia``) para enseñarla y, si es dudosa, preguntar.
+        """
         datos = self.datos()
         if plantilla:
             datos["plantilla"] = plantilla
+            datos["plantilla_elegida"] = True
         cabeza = self._cabeza()
         if self.construido():
             raise ErrorFaceRig("error_ya_construido")
+        medidos = guias_maya.rasgos(datos["mallas"])
+        pos, _ = guias_maya.estimar(datos["mallas"], datos["plantilla"], medidos)
+        sugerencia = guias_maya.sugerencia(medidos, pos)
+        datos["sugerencia"] = sugerencia
+        if not datos.get("plantilla_elegida") and sugerencia and not sugerencia["dudosa"] \
+                and sugerencia["plantilla"] != datos["plantilla"]:
+            plantilla = datos["plantilla"] = sugerencia["plantilla"]
+            pos, _ = guias_maya.estimar(datos["mallas"], plantilla, medidos)
         if plantilla:  # la plantilla cartoon trae estirar la cabeza, pupilas y tamaño de ojos
             modulos = [m for m in datos["modulos"] if m != "cartoon"]
             datos["modulos"] = modulos + (["cartoon"] if plantilla == "cartoon" else [])
-        pos, _ = guias_maya.estimar(datos["mallas"], datos["plantilla"])
         guias_maya.crear(pos, cabeza, espejo=self.ajustes["espejo_guias"], pegar=self.ajustes["pegar_guias"])
         guias_maya.mostrar_zona("orejas", "orejas" in datos["modulos"])
         datos["guias"] = {k: list(v) for k, v in pos.items()}

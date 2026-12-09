@@ -564,6 +564,33 @@ def parpados_de_abertura(abertura, ojo):
             "inf": (x, y_inf, z_inf if z_inf is not None else ojo[2])}
 
 
+# Plantilla que sugiere la cabeza (``sugerir_plantilla``): cartoon si los ojos son grandes y anchos respecto a D
+SUGERIR_OJO = 0.185         # radio del ojo / D
+SUGERIR_ABERTURA = 0.325    # ancho de la abertura del ojo vista de frente / D
+SUGERIR_DUDA = 0.01         # a menos de esto del límite, se pregunta
+
+
+def sugerir_plantilla(radio_ojo, abertura, D):
+    """Plantilla que parece la cabeza: ``{"plantilla", "r_D", "abertura_D", "dudosa"}`` o None sin ojo o sin D.
+
+    Cartoon si el radio del ojo es al menos ``SUGERIR_OJO`` D y la abertura del ojo vista de frente (de esquina a
+    esquina) al menos ``SUGERIR_ABERTURA`` D; si no, realista. Es dudosa (mejor preguntar) si alguna de las dos
+    medidas queda a menos de ``SUGERIR_DUDA`` de su límite y moverla eso cambiaría la respuesta (si la otra medida
+    ya deja claro que es realista, no hace falta preguntar).
+    """
+    if not radio_ojo or not abertura or not D or D <= 0.0:
+        return None
+    r_D, a_D = radio_ojo / D, abertura / D
+    margen_r, margen_a = r_D - SUGERIR_OJO, a_D - SUGERIR_ABERTURA
+    cartoon = margen_r >= 0.0 and margen_a >= 0.0
+    if cartoon:
+        dudosa = min(margen_r, margen_a) < SUGERIR_DUDA
+    else:  # realista seguro si alguna queda claramente por debajo
+        dudosa = not (margen_r <= -SUGERIR_DUDA or margen_a <= -SUGERIR_DUDA)
+    return {"plantilla": "cartoon" if cartoon else "realista", "r_D": round(r_D, 3), "abertura_D": round(a_D, 3),
+            "dudosa": dudosa}
+
+
 def medidas(pos):
     """Distancias de referencia sacadas de las guías: D (ojo-boca), centro de la boca, ancho de boca."""
     y_boca = (pos["C_labio_sup"][1] + pos["C_labio_inf"][1]) / 2.0

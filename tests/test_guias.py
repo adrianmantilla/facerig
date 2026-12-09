@@ -1,5 +1,5 @@
 """Pruebas de la detección de las guías sin Maya: orejas vistas de lado, lengua por cortes, abertura del ojo y
-párpados."""
+párpados y plantilla sugerida."""
 
 import math
 import unittest
@@ -131,6 +131,94 @@ class Abertura(unittest.TestCase):
         self.assertAlmostEqual(p["inf"][1], -0.6, delta=0.05 + 1e-9)
         self.assertEqual(p["sup"][2], 1.0)   # en la piel del borde del párpado
         self.assertIsNone(plantillas.parpados_de_abertura(None, (0.0, 0.0, 0.0)))
+
+
+class Sugerencia(unittest.TestCase):
+    # radio del ojo / D y abertura / D de las 8 cabezas de prueba (con su D real)
+    CABEZAS = {"N1": (0.164, 0.304, "realista", False), "O2": (0.207, 0.321, "realista", True),
+               "N2": (0.188, 0.329, "cartoon", True), "O5": (0.203, 0.365, "cartoon", False),
+               "O3": (0.235, 0.365, "cartoon", False), "N3": (0.245, 0.391, "cartoon", False),
+               "O4": (0.283, 0.439, "cartoon", False)}
+
+    def test_las_ocho(self):
+        for nombre, (r, a, plantilla, dudosa) in self.CABEZAS.items():
+            s = plantillas.sugerir_plantilla(r * 10.0, a * 10.0, 10.0)
+            self.assertEqual((s["plantilla"], s["dudosa"]), (plantilla, dudosa), nombre)
+            self.assertAlmostEqual(s["r_D"], r)
+            self.assertAlmostEqual(s["abertura_D"], a)
+
+    def test_dudosa_solo_si_puede_cambiar(self):
+        # la abertura queda junto al límite, pero el ojo es tan pequeño que es realista de todas formas
+        self.assertFalse(plantillas.sugerir_plantilla(1.0, 3.3, 10.0)["dudosa"])
+        self.assertTrue(plantillas.sugerir_plantilla(2.0, 3.3, 10.0)["dudosa"])
+
+    def test_sin_datos(self):
+        self.assertIsNone(plantillas.sugerir_plantilla(None, 3.0, 10.0))
+        self.assertIsNone(plantillas.sugerir_plantilla(2.0, 3.0, 0.0))
+
+
+try:
+    from PySide6 import QtWidgets  # noqa: F401
+    HAY_QT = True
+except ImportError:  # python sin Qt: las pruebas del panel se saltan
+    HAY_QT = False
+
+
+@unittest.skipUnless(HAY_QT, "sin PySide6")
+class PanelPlantilla(unittest.TestCase):
+    """El panel con el controlador falso: la plantilla sugerida se enseña y, si es dudosa, se pregunta."""
+
+    def setUp(self):
+        import os
+        import shutil
+        import tempfile
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6 import QtWidgets
+        self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        from falsos import ControladorFalso
+        from facerig.ajustes import Ajustes
+        from facerig.panel import PanelFaceRig
+        self.carpeta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.carpeta, True)
+        ajustes = Ajustes(self.carpeta)
+        ajustes["modo"] = "sencillo"
+        self.c = ControladorFalso(ajustes, os.path.join(self.carpeta, "poses.json"))
+        self.colocadas = []
+        colocar = self.c.colocar_guias
+
+        def colocar_y_sugerir(plantilla=None):
+            self.colocadas.append(plantilla)
+            if plantilla:
+                self.c._datos.update(plantilla=plantilla, plantilla_elegida=True)
+            self.c._datos["sugerencia"] = {"plantilla": "cartoon", "r_D": 0.188, "abertura_D": 0.329, "dudosa": True}
+            return colocar(plantilla)
+        self.c.colocar_guias = colocar_y_sugerir
+        self.p = PanelFaceRig(self.c)
+        self.preguntas = []
+        self.p._pregunta = lambda *a, **k: self.preguntas.append(a) or True
+
+    def tearDown(self):
+        self.p.cerrar()
+        self.p.close()
+        self.p.deleteLater()
+
+    def textos(self):
+        from PySide6 import QtWidgets
+        return [e.text() for e in self.p.findChildren(QtWidgets.QLabel)]
+
+    def test_dudosa_pregunta_y_vuelve_a_colocar(self):
+        self.p.boton_preparar.click()
+        self.assertEqual(self.colocadas, [None, "cartoon"])   # sin elegir, la decide la cabeza; dudosa: se pregunta
+        self.assertEqual(self.preguntas[0][:2], ("plantilla_dudosa_titulo", "plantilla_dudosa"))
+        self.assertEqual(self.c.datos()["plantilla"], "cartoon")
+        self.assertTrue(any("0.188" in x and "0.329" in x for x in self.textos()))
+
+    def test_elegida_no_pregunta(self):
+        self.p.selector_plantilla.botones["realista"].click()
+        self.assertTrue(self.c.datos()["plantilla_elegida"])
+        self.p.boton_preparar.click()
+        self.assertEqual(self.colocadas, ["realista"])
+        self.assertEqual(self.preguntas, [])
 
 
 if __name__ == "__main__":

@@ -324,9 +324,10 @@ def rasgos(mallas):
     return salida, bordes
 
 
-def estimar(mallas, plantilla):
-    """Posiciones de todas las guías, con las de piel proyectadas sobre la cabeza desde delante."""
-    r, bordes = rasgos(mallas)
+def estimar(mallas, plantilla, medidos=None):
+    """Posiciones de todas las guías, con las de piel proyectadas sobre la cabeza desde delante. ``medidos``: lo que
+    devuelve ``rasgos(mallas)``, si ya se ha medido (para no volver a lanzar los rayos)."""
+    r, bordes = medidos or rasgos(mallas)
     pos, exactas = plantillas.estimar(r, plantilla)
     cabeza = mallas["cabeza"]
     (_, _, z0), (_, _, z1) = r["caja"]
@@ -346,6 +347,18 @@ def estimar(mallas, plantilla):
         if p is not None:
             pos["L_comisura"] = p
     return plantillas.completar_espejo(pos), bordes
+
+
+def sugerencia(medidos, pos):
+    """La plantilla que parece la cabeza (``plantillas.sugerir_plantilla``) con los rasgos medidos y la D de las
+    guías ``pos`` (con la boca ya colocada). None sin ojo o sin abertura."""
+    r, _ = medidos
+    ojos = r.get("ojos") or {}
+    ojo = ojos.get("L") or ojos.get("R")
+    abertura = r.get("abertura")
+    if not ojo or not abertura:
+        return None
+    return plantillas.sugerir_plantilla(ojo[1], abertura["ancho"], plantillas.medidas(pos)["D"])
 
 
 def distancia(a, b):
