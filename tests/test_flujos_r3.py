@@ -574,6 +574,9 @@ class LoQueSaleDeLosPesos(unittest.TestCase):
             def skinCluster(self, skin, query=False, geometry=False, influence=False):
                 return skins[skin][0] if geometry else skins[skin][1]
 
+            def attributeQuery(self, atributo, node=None, exists=False):
+                return False  # un rig de antes: ningún skin lleva la marca de los accesorios
+
         def resolver(datos):
             resueltos.append(datos)
             datos["mallas"] = {k: hoy.get(k, v) for k, v in datos["mallas"].items()}

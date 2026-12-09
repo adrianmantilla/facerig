@@ -1497,14 +1497,17 @@ def _mas_cercano(arbol, p, puntos, pista=None):
     return mejor
 
 
-def _desde_la_raiz(copiados, caras, distancias, banda, principal, suelto=None, puntos=None):
+def _desde_la_raiz(copiados, caras, distancias, banda, principal, suelto=None, puntos=None, parpados=(),
+                   pegado=None):
     """Cada trozo suelto del accesorio (``trozos``) se agarra por su raíz: sus vértices hasta ``banda`` más lejos de
     la piel que el más pegado. La raíz se queda con los pesos copiados de la piel; el resto del trozo, con los del
     vértice de la raíz más cercano: en el espacio si se dan los ``puntos`` del accesorio (la cara de fuera de una barba
     o de unas cejas con grosor va como la de dentro, que tiene debajo), si no por la malla (el de menos saltos, que en
     una malla con grosor da la vuelta por el borde y cizalla la cara de fuera). Una influencia que en la raíz no llega
     de media a MINIMO_RAIZ no mueve el trozo, y un trozo que no se acerca a la piel a menos de ``suelto`` (una punta
-    suelta del pelo) va entero con ``principal``."""
+    suelta del pelo) va entero con ``principal``. Con ``pegado``, los ``parpados`` solo mueven los trozos que se
+    acercan a la piel a menos de eso (las pestañas, pegadas al borde del párpado): lo que flota delante del ojo (unas
+    gafas, un brillo) no parpadea."""
     vecinos = {}
     for cara in caras:
         for k, a in enumerate(cara):
@@ -1525,6 +1528,8 @@ def _desde_la_raiz(copiados, caras, distancias, banda, principal, suelto=None, p
             for inf, w in copiados[v].items():
                 reparto[inf] = reparto.get(inf, 0.0) + w / len(raiz)
         quedan = {inf for inf, w in reparto.items() if w >= MINIMO_RAIZ} | {principal}
+        if pegado is not None and dmin > pegado:
+            quedan -= set(parpados) - {principal}
         if quedan == {principal}:  # el trozo entero con la principal (el pelo de N3): no hay nada que buscar
             for v in grupo:
                 salida[v] = {principal: 1.0}
@@ -1544,7 +1549,7 @@ def _desde_la_raiz(copiados, caras, distancias, banda, principal, suelto=None, p
 
 
 def pesos_accesorio(cercanos, pesos, influencias, principal, caras=None, distancias=None, banda=0.0, suelto=None,
-                    puntos=None):
+                    puntos=None, parpados=(), pegado=None):
     """Los pesos de un accesorio, copiados de la piel de la cabeza más cercana: ``cercanos`` dice, por cada vértice del
     accesorio, los vértices de la cabeza del triángulo más cercano y sus baricéntricas (``((i, j, k), (a, b, c))``), y
     ``pesos`` es ``{influencia: [peso por vértice de la cabeza]}``. Solo cuentan las ``influencias`` dadas (la cabeza,
@@ -1556,7 +1561,8 @@ def pesos_accesorio(cercanos, pesos, influencias, principal, caras=None, distanc
     más cercana); el resto del trozo va con el vértice de su raíz más cercano (con los ``puntos`` del accesorio, en el
     espacio), y un trozo que no llega a ``suelto`` de la piel va con ``principal``. Así el pelo va con la cabeza
     aunque roce la mandíbula o caiga junto a un ojo, las pestañas (hasta la punta) con su párpado y una barba con la
-    mandíbula, por dentro y por fuera.
+    mandíbula, por dentro y por fuera. Con ``pegado``, los ``parpados`` solo mueven los trozos pegados a la piel (a
+    menos de eso: las pestañas), no lo que flota delante del ojo.
 
     Devuelve ``{influencia: [peso por vértice del accesorio]}`` con las que reciben algo (``principal``, siempre), en
     el orden de ``influencias``."""
@@ -1564,7 +1570,7 @@ def pesos_accesorio(cercanos, pesos, influencias, principal, caras=None, distanc
     copiados = [_copiar_pesos(vertices, baricentricas, pesos, usadas, principal)
                 for vertices, baricentricas in cercanos]
     if caras is not None and distancias is not None:
-        copiados = _desde_la_raiz(copiados, caras, distancias, banda, principal, suelto, puntos)
+        copiados = _desde_la_raiz(copiados, caras, distancias, banda, principal, suelto, puntos, parpados, pegado)
     if principal not in usadas:
         usadas.append(principal)
     salida = {inf: [c.get(inf, 0.0) for c in copiados] for inf in usadas}
