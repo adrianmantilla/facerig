@@ -286,8 +286,33 @@ def peso_forma(suma, n=1):
     return 1.0 + u - u * u / (4.0 * k)
 
 
+# correctivos de la mandíbula que se aflojan al abrir la boca: lo que queda de su peso con la mandíbula abierta del
+# todo (de 1 con la boca cerrada hasta esto, en línea). «Atrás» solo deja el labio de abajo delante de los dientes
+# de arriba, y con la boca abierta ya no los toca (sin aflojarlo, abierta a 0,3 y atrás, CHICA_CARTOON y
+# CABEZA_3D_C empeoraban 0,4 de nota en la simulación); de lado, la comisura sigue a la mandíbula también con la
+# boca abierta, pero lo que baja y adelanta el labio de abajo ya sobra (del todo, abierta y de lado empeoraban 0,2)
+AFLOJAR_AL_ABRIR = {"mandibula_atras_corr": 0.0, "mandibula_lado_corr": 0.5}
+
+
+def aflojar_al_abrir(forma):
+    """Lo que queda del peso de la forma con la mandíbula abierta del todo (``AFLOJAR_AL_ABRIR``), o None si no se
+    afloja al abrir."""
+    base = forma[:-2] if forma[-2:] in ("_L", "_R") else forma
+    return AFLOJAR_AL_ABRIR.get(base)
+
+
+def factor_al_abrir(forma, ty):
+    """Lo que se multiplica el peso de la forma con la mandíbula en translateY = ``ty``: 1 con la boca cerrada (o
+    más que cerrada, o si la forma no se afloja) y, en línea, ``aflojar_al_abrir(forma)`` abierta del todo."""
+    f = aflojar_al_abrir(forma)
+    if f is None:
+        return 1.0
+    return 1.0 - (1.0 - f) * min(max(-ty, 0.0), 1.0)
+
+
 def conductores(formas_presentes):
-    """``{forma: [(control, canal, factor)]}`` para las formas del rig."""
+    """``{forma: [(control, canal, factor)]}`` para las formas del rig (algunas, además, se aflojan al abrir la
+    boca: ``factor_al_abrir``)."""
     tabla = {}
     for lado in nombres.LADOS:
         s = nombres.SIGNO[lado]

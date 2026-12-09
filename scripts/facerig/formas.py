@@ -123,7 +123,8 @@ FORMAS = (
     Forma("boca_cerrada_corr", False, "boca", "mandibula", ()),
     # correctivos de la mandíbula atrás (translateZ < 0) y de lado (translateX, hacia ese lado): los dientes de
     # arriba no se mueven, así que el labio de abajo no se mete en ellos ni pasa por encima del de arriba; de
-    # lado, la comisura hacia la que va la mandíbula la sigue y la otra se queda (especiales: _mandibula_movida)
+    # lado, la comisura hacia la que va la mandíbula la sigue y la otra se queda (especiales: _mandibula_movida;
+    # se aflojan al abrir la boca: controles.AFLOJAR_AL_ABRIR)
     Forma("mandibula_atras_corr", False, "boca", "mandibula", ()),
     Forma("mandibula_lado_corr", True, "boca", "mandibula", ()),
     # labios por tramos (izquierda y derecha; el del centro mueve el labio entero)

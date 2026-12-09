@@ -256,6 +256,26 @@ class Conductores(unittest.TestCase):
         self.assertIn("mandibula_lado_corr_L", formas.lista(["mandibula"]))
         self.assertNotIn("mandibula_atras_corr", formas.lista(["boca"]))
 
+    def test_se_aflojan_al_abrir(self):
+        # atrás: con la boca abierta el labio de abajo ya no toca los dientes de arriba (se apaga del todo); de
+        # lado, la comisura sigue a la mandíbula también abierta (se queda la mitad)
+        for forma, abierta in (("mandibula_atras_corr", 0.0), ("mandibula_lado_corr_L", 0.5),
+                               ("mandibula_lado_corr_R", 0.5)):
+            self.assertEqual(controles.aflojar_al_abrir(forma), abierta)
+            self.assertEqual(controles.factor_al_abrir(forma, 0.0), 1.0)
+            self.assertEqual(controles.factor_al_abrir(forma, controles.CIERRE_MANDIBULA), 1.0)
+            self.assertAlmostEqual(controles.factor_al_abrir(forma, -1.0), abierta)
+            self.assertAlmostEqual(controles.factor_al_abrir(forma, -0.5), (1.0 + abierta) / 2.0)
+            self.assertAlmostEqual(controles.factor_al_abrir(forma, -3.0), abierta)
+        # las demás formas, no
+        for forma in ("cerrar_labios", "boca_abierta_corr", "boca_cerrada_corr", "sonrisa_L"):
+            self.assertIsNone(controles.aflojar_al_abrir(forma))
+            self.assertEqual(controles.factor_al_abrir(forma, -1.0), 1.0)
+        # y todas las de la tabla son formas del rig
+        todas = formas.lista(["mandibula"], cerrar_labios=True)
+        for base in controles.AFLOJAR_AL_ABRIR:
+            self.assertTrue(any(f == base or f.startswith(base + "_") for f in todas), base)
+
 
 if __name__ == "__main__":
     unittest.main()
