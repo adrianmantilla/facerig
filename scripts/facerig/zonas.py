@@ -126,18 +126,20 @@ def linea_boca(pos):
 class Mapa(object):
     """Zonas de la boca y los ojos de una cabeza (``reparar.Malla`` con las etiquetas de lo de dentro).
 
-    ``ojos``: ``{"L": (centro, radio), ...}`` para reconocer los bordes de los párpados. ``caras_piel``: las
+    ``ojos``: ``{"L": (centro, radio), ...}`` para reconocer los bordes de los párpados. ``y_dientes``: la altura
+    del hueco entre los incisivos (``malla_maya.y_dientes``), si se sabe: la boca es el borde que está a su altura,
+    no un agujero más ancho en otro sitio (como al revisar la cabeza, ``reparar.reconocer``). ``caras_piel``: las
     caras de la piel (sin lo que FaceRig añade por dentro).
     """
 
-    def __init__(self, m, ojos=None):
+    def __init__(self, m, ojos=None, y_dientes=None):
         self.puntos = m.puntos
         n = self.n = len(m.puntos)
         # la piel como grafo ({v: [(vecino, largo)]}): para medir y suavizar los pesos por ella
         piel = self.piel = grafo(m, m.piel)
-        # y sus caras, para saber qué se ve de frente (``tapados``)
-        self._caras_piel = [c for f, c in enumerate(m.caras) if m.piel(f)]
-        _, ciclos, indices = reparar.reconocer(m, ojos)
+        # y sus caras: para saber qué se ve de frente (``tapados``) y por dónde se cierra el ojo (``pesos``)
+        self.caras_piel = [c for f, c in enumerate(m.caras) if m.piel(f)]
+        _, ciclos, indices = reparar.reconocer(m, ojos, y_dientes)
         dentro = {}
         for i, e in enumerate(m.etiquetas):
             if e is not None:
@@ -173,7 +175,6 @@ class Mapa(object):
                 self._completar(sup, distancias(g_cuenca, partes[0], n), g_cuenca)
                 self._completar(inf, distancias(g_cuenca, partes[1], n), g_cuenca)
             self._o[lado] = (sup, inf)
-        self.caras_piel = [m.caras[f] for f in range(len(m.caras)) if m.piel(f)]
         self._dentro = set()
         piel_v = set(piel)
         for caras in dentro.values():
@@ -257,7 +258,7 @@ class Mapa(object):
             return min(max(int((x - x0) / cw), 0), celdas - 1), min(max(int((y - y0) / ch), 0), celdas - 1)
 
         rejilla = {}
-        for c in self._caras_piel:
+        for c in self.caras_piel:
             for k in range(1, len(c) - 1):  # en abanico, por triángulos
                 t = (c[0], c[k], c[k + 1])
                 xs, ys = [P[v][0] for v in t], [P[v][1] for v in t]

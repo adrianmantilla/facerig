@@ -388,11 +388,13 @@ def ojos_de(mallas):
 
 def zonas_cabeza(mallas, cabeza, puntos, pos, med):
     """``zonas.Lados`` de la cabeza (con su mapa por la piel) sobre ``puntos`` (los de reposo, en el orden
-    de la malla). Si algo falla al medir, se queda con la línea de la boca sacada de las guías."""
+    de la malla). La boca es el borde a la altura de los dientes, como al revisar la cabeza. Si algo falla al
+    medir, se queda con la línea de la boca sacada de las guías."""
     try:
         m = malla_maya.leer(cabeza, con_uv=False)
         m.puntos = [tuple(p) for p in puntos]
-        mapa = zonas.Mapa(m, ojos_de(mallas))
+        ojos = ojos_de(mallas)
+        mapa = zonas.Mapa(m, ojos, malla_maya.y_dientes(mallas, ojos, reposo=True))
     except Exception:  # noqa: BLE001 - sin mapa, los pesos siguen siendo los de siempre
         mapa = None
     return zonas.Lados(puntos, pos, med, mapa)
@@ -400,10 +402,12 @@ def zonas_cabeza(mallas, cabeza, puntos, pos, med):
 
 def mapa_cabeza(mallas, cabeza):
     """``zonas.Mapa`` de la cabeza en reposo (la malla de antes de las formas y el skin, en el mundo): con el
-    rig puesto, los labios en reposo están juntos (cerrar_labios) y no se distinguiría cuál es el de arriba."""
+    rig puesto, los labios en reposo están juntos (cerrar_labios) y no se distinguiría cuál es el de arriba.
+    La boca es el borde a la altura de los dientes en reposo, como al revisar la cabeza."""
     m = malla_maya.leer(cabeza, con_uv=False)
     m.puntos = [tuple(p) for p in malla_maya.puntos_base(cabeza, om.MSpace.kWorld)]
-    return zonas.Mapa(m, ojos_de(mallas))
+    ojos = ojos_de(mallas)
+    return zonas.Mapa(m, ojos, malla_maya.y_dientes(mallas, ojos, reposo=True))
 
 
 def _puntos_mundo(cabeza):

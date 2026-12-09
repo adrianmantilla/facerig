@@ -621,14 +621,16 @@ def vista_frontal(cabeza, z_min=None):
     return z_en
 
 
-def y_dientes(mallas, ojos=None):
+def y_dientes(mallas, ojos=None, reposo=False):
     """Altura del hueco entre los incisivos de arriba y los de abajo (``labios.hueco_incisivos``), o None si
     faltan los dientes o no cuadran con los ojos (la boca tiene que quedar entre 0,4 y 2,5 veces la separación
-    de los ojos por debajo de ellos)."""
+    de los ojos por debajo de ellos). Con ``reposo``, la de los dientes sin deformar (``puntos_base``): con el
+    rig hecho, los de abajo van con la mandíbula y en una pose el hueco estaría en otro sitio."""
     sup, inf = (mallas or {}).get("dientes_sup"), (mallas or {}).get("dientes_inf")
     if not es_malla(sup) or not es_malla(inf) or transform_de(sup) == transform_de(inf):
         return None
-    y = labios.hueco_incisivos(puntos(sup), puntos(inf))
+    leer_ = (lambda m: puntos_base(m, om.MSpace.kWorld)) if reposo else puntos
+    y = labios.hueco_incisivos(leer_(sup), leer_(inf))
     if y is None or not ojos:
         return y
     y_ojo = sum(c[1] for c, _ in ojos.values()) / len(ojos)
