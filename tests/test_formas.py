@@ -50,5 +50,55 @@ class Dientes(unittest.TestCase):
         self.assertEqual(salida[2][2], 0.0)  # lejos, nada
 
 
+class Encoger(unittest.TestCase):
+    """La componente que estrecha la boca hacia su eje (fruncir_U, fruncir_O, vis_O)."""
+
+    def setUp(self):
+        self.pos = sintetica.guias()
+        self.med = plantillas.medidas(self.pos)
+
+    def _fila(self, pos, encoger, n=241):
+        """Una fila de puntos a la altura de las comisuras, de 3 medias bocas a un lado a 3 al otro."""
+        izq = pos["L_comisura"]
+        media = abs(izq[0])
+        puntos = [(-3.0 * media + 6.0 * media * k / (n - 1), izq[1], izq[2]) for k in range(n)]
+        salida = {}
+        comp = formas.C("C:boca", (0.45, 0.35, 0.45), encoger=encoger)
+        formas._componente(comp, "C", puntos, None, pos, plantillas.medidas(pos), salida)
+        dx = [salida.get(i, [0.0, 0.0, 0.0])[0] for i in range(n)]
+        return puntos, dx, media
+
+    def test_la_comisura_entra_lo_pedido_y_nada_cruza(self):
+        D = self.med["D"]
+        puntos, dx, media = self._fila(self.pos, 0.2)
+        k = min(0.2 * D / media, formas.ENCOGER_MAX)
+        x = [p[0] + d for p, d in zip(puntos, dx)]
+        self.assertTrue(all(b > a for a, b in zip(x, x[1:])))  # el orden en X no cambia: no se dobla
+        comisura = min(range(len(puntos)), key=lambda i: abs(puntos[i][0] - media))
+        self.assertAlmostEqual(dx[comisura], -k * puntos[comisura][0], places=6)
+        self.assertTrue(all(abs(d) <= k * media + 1e-9 for d in dx))  # por fuera, nunca más que la comisura
+        centro = len(puntos) // 2
+        self.assertAlmostEqual(dx[centro], 0.0, places=9)
+        for i in range(len(puntos)):  # simétrica
+            self.assertAlmostEqual(dx[i], -dx[-1 - i], places=9)
+
+    def test_boca_estrecha_con_tope(self):
+        pos = dict(self.pos)
+        for lado in ("L", "R"):
+            x, y, z = pos[lado + "_comisura"]
+            pos[lado + "_comisura"] = (x * 0.2, y, z)
+        puntos, dx, media = self._fila(pos, 0.2)
+        x = [p[0] + d for p, d in zip(puntos, dx)]
+        self.assertTrue(all(b > a for a, b in zip(x, x[1:])))
+        # la comisura entra como mucho hasta el 40 % del ancho
+        self.assertGreaterEqual(min(dx), -formas.ENCOGER_MAX * media - 1e-9)
+
+    def test_fruncir_lo_usa(self):
+        for nombre in ("fruncir_U", "fruncir_O", "vis_O"):
+            forma, _ = formas.buscar(nombre)
+            self.assertTrue(any(c.encoger > 0.0 for c in forma.componentes), nombre)
+            self.assertFalse(any(c.centro == "comisura" and c.delta[0] < 0.0 for c in forma.componentes), nombre)
+
+
 if __name__ == "__main__":
     unittest.main()

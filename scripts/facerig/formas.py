@@ -21,13 +21,21 @@ from facerig import controles, nombres, pesos, plantillas
 # mascara: None, "sup" (por encima de la línea de la boca) o "inf"
 # desplazar: mover el centro de la zona (en D) respecto a la guía
 # fuera_mandibula: solo mueve lo que no va con la mandíbula (peso de la mandíbula 0 = mueve del todo)
-Componente = namedtuple("Componente", "centro radios delta normal mascara desplazar fuera_mandibula")
+# encoger: estrecha la boca hacia su eje (lo que entra la comisura, en D). Cada punto se mueve en X en proporción
+#   a su distancia al eje (dx = -k·x·W, con W = 1 hasta las comisuras): nada cruza el centro ni se dobla, por
+#   ancha o estrecha que sea la boca. Va con centro «C:boca»; radios: caída por fuera de las comisuras (X), en
+#   alto (Y) y hacia atrás (Z)
+Componente = namedtuple("Componente", "centro radios delta normal mascara desplazar fuera_mandibula encoger")
 Forma = namedtuple("Forma", "base lateral zona modulo componentes")
 
 
 def C(centro, radios, delta=(0.0, 0.0, 0.0), normal=0.0, mascara=None, desplazar=(0.0, 0.0, 0.0),
-      fuera_mandibula=False):
-    return Componente(centro, radios, delta, normal, mascara, desplazar, fuera_mandibula)
+      fuera_mandibula=False, encoger=0.0):
+    return Componente(centro, radios, delta, normal, mascara, desplazar, fuera_mandibula, encoger)
+
+
+# encoger: la boca se estrecha como mucho hasta el 40 % de su ancho (k ≤ 0,6)
+ENCOGER_MAX = 0.6
 
 
 LS, LI = "C:labio_sup", "C:labio_inf"
@@ -62,11 +70,13 @@ FORMAS = (
     Forma("ceja_juntar", True, "cejas", "cejas", (C("ceja_int", (0.35, 0.25, 0.30), (-0.07, -0.02, 0.01)),)),
     # boca (centro)
     Forma("fruncir_O", False, "boca", "boca", (
-        C("comisura", (0.40, 0.35, 0.40), (-0.12, 0.0, 0.04)),
+        C("C:boca", (0.40, 0.35, 0.40), encoger=0.12),
+        C("comisura", (0.40, 0.35, 0.40), (0.0, 0.0, 0.04)),
         C(LS, (0.50, 0.18, 0.30), (0.0, 0.0, 0.06), mascara="sup"),
         C(LI, (0.50, 0.18, 0.30), (0.0, 0.0, 0.06), mascara="inf"))),
     Forma("fruncir_U", False, "boca", "boca", (
-        C("comisura", (0.45, 0.35, 0.45), (-0.20, 0.0, 0.05)),
+        C("C:boca", (0.45, 0.35, 0.45), encoger=0.20),
+        C("comisura", (0.45, 0.35, 0.45), (0.0, 0.0, 0.05)),
         C(LS, (0.50, 0.20, 0.30), (0.0, 0.0, 0.12), mascara="sup"),
         C(LI, (0.50, 0.20, 0.30), (0.0, 0.0, 0.12), mascara="inf"))),
     Forma("labio_sup_arriba", False, "boca", "boca", (C(LS, (0.55, 0.20, 0.35), (0.0, 0.09, 0.02), mascara="sup"),)),
@@ -82,7 +92,8 @@ FORMAS = (
         C("comisura", (0.40, 0.30, 0.40), (0.08, 0.01, -0.03)),
         C(LI, (0.50, 0.20, 0.35), (0.0, -0.04, 0.0), mascara="inf"))),
     Forma("vis_O", False, "boca", "boca", (
-        C("comisura", (0.40, 0.35, 0.40), (-0.10, 0.0, 0.03)),
+        C("C:boca", (0.40, 0.35, 0.40), encoger=0.10),
+        C("comisura", (0.40, 0.35, 0.40), (0.0, 0.0, 0.03)),
         C(LS, (0.50, 0.18, 0.30), (0.0, 0.02, 0.05), mascara="sup"),
         C(LI, (0.50, 0.18, 0.30), (0.0, -0.05, 0.05), mascara="inf"))),
     Forma("vis_M", False, "boca", "boca", (
@@ -231,7 +242,38 @@ def _centro(comp, lado, pos, med):
     return (p[0] + comp.desplazar[0] * D * s, p[1] + comp.desplazar[1] * D, p[2] + comp.desplazar[2] * D)
 
 
+def _encoger(comp, puntos, pos, med, salida):
+    """Componente que estrecha la boca hacia su eje: entre las comisuras, dx = -k·x·W (k = encoger·D / media
+    boca, como mucho ``ENCOGER_MAX``: la comisura entra ``encoger`` D); por fuera, lo que entra la comisura, cada
+    vez menos. W vale 1 entre las comisuras (y delante de ellas) y cae fuera con los radios. Como 1 - k·W > 0 y
+    por fuera el empuje no crece, la X de los puntos sigue en el mismo orden: el labio no se dobla ni cruza el
+    centro, y la mejilla se estira en vez de arrugarse."""
+    D = med["D"]
+    izq, der = pos["L_comisura"], pos["R_comisura"]
+    x0 = (izq[0] + der[0]) / 2.0
+    media = max(abs(izq[0] - der[0]) / 2.0, 1e-3 * D)
+    k = min(comp.encoger * D / media, ENCOGER_MAX)
+    cy = (izq[1] + der[1]) / 2.0 + comp.desplazar[1] * D
+    cz = (izq[2] + der[2]) / 2.0 + comp.desplazar[2] * D
+    rx, ry, rz = (r * D for r in comp.radios)
+    for i, p in enumerate(puntos):
+        x = p[0] - x0
+        ux = max(abs(x) - media, 0.0) / rx
+        uy = (p[1] - cy) / ry
+        uz = min(p[2] - cz, 0.0) / rz
+        q = ux * ux + uy * uy + uz * uz
+        if q >= 1.0:
+            continue
+        d = salida.get(i)
+        if d is None:
+            d = salida[i] = [0.0, 0.0, 0.0]
+        d[0] -= k * math.copysign(min(abs(x), media), x) * (1.0 - q) ** 2
+
+
 def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None):
+    if comp.encoger:
+        _encoger(comp, puntos, pos, med, salida)
+        return
     D = med["D"]
     cx, cy, cz = _centro(comp, lado, pos, med)
     rx, ry, rz = (r * D for r in comp.radios)
