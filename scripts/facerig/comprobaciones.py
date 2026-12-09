@@ -411,7 +411,11 @@ def _mira_sin_ojos(datos, sitio):
     """Sin ojos reconocidos: cuánto se aparta la cara de +Z (grados) si se sabe que no mira hacia allí, o None. Por su
     plano (``sitio`` ``"girada"``), por unos ojos sin reconocer (``ojos_sueltos``: la cabeza girada no deja reconocerlos)
     que quedan detrás o la dejan tumbada (``_tumbada``) o por los bordes grandes (párpados, boca: ``bordes_lados``,
-    ``(delante, detrás)``) si están todos detrás."""
+    ``(delante, detrás)``) si están todos detrás.
+
+    Con su plano («centrada» o «centrar»), lo girada que está lo dice el plano y los ojos sueltos solo si mira hacia
+    delante o hacia atrás: inclinada, el centro de su caja ya no está en su plano (CHICA_CARTOON inclinada 8° en Z: los
+    ojos quedan 2,2 cm a un lado del centro de la caja, como si mirase 26° de lado)."""
     if sitio == "girada":
         return round(datos["plano"]["giro"])
     (x0, y0, z0), (x1, y1, z1) = datos["caja"]
@@ -422,6 +426,8 @@ def _mira_sin_ojos(datos, sitio):
             return tumbada
         mz = sum(c[2] for c, _ in sueltos.values()) / 2.0 - (z0 + z1) / 2.0
         if abs(mz) >= FONDO_OJOS * max(z1 - z0, 1e-6):
+            if sitio in ("centrada", "centrar"):
+                return 180 - round(datos["plano"]["giro"]) if mz < 0 else None
             angulo = _angulo_frente(sueltos, datos["caja"])
             return angulo if angulo > GIRO_MAXIMO else None
         return None

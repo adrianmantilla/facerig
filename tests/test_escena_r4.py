@@ -427,6 +427,18 @@ class Revision(unittest.TestCase):
         res = _por_clave(_datos(ojos={}, ojos_sueltos=ojos_de(OJOS), simetria=0.0, plano=_plano(giro=8.0)))
         self.assertNotIn("chk_orientacion", res)
         self.assertEqual(res["chk_centrada"].arreglo, "centrar")
+        # inclinada 8° en Z, la caja se tuerce: su centro se va 2,2 cm de los ojos (como CHICA_CARTOON). Lo girada que
+        # está lo dice su plano; los ojos, solo que mira hacia delante
+        torcida = ((-9.0, -1.4, -10.0), (12.8, 27.1, 10.0))
+        sueltos = ojos_de(((3.3, 16.3, 4.6), (-4.0, 15.3, 4.6)))
+        self.assertGreater(comprobaciones._angulo_frente(sueltos, torcida), 20)  # por la caja, 26°
+        res = _por_clave(_datos(ojos={}, ojos_sueltos=sueltos, caja=torcida, simetria=0.0, plano=_plano(giro=8.0)))
+        self.assertNotIn("chk_orientacion", res)
+        self.assertEqual(res["chk_centrada"].arreglo, "centrar")
+        # y con los ojos detrás, de espaldas
+        detras = {lado: ((c[0], c[1], -c[2]), r) for lado, (c, r) in sueltos.items()}
+        res = _por_clave(_datos(ojos={}, ojos_sueltos=detras, caja=torcida, simetria=0.0, plano=_plano(giro=8.0)))
+        self.assertEqual((res["chk_orientacion"].estado, res["chk_orientacion"].valores), ("error", {"grados": 172}))
 
     def test_tumbada(self):
         # la cabeza de prueba (caja 17 x 22 x 23, como CAJA), girada +90° en X: boca abajo, más honda que alta y con los
