@@ -1,0 +1,236 @@
+"""Correctivos de la mandíbula atrás y de lado (sin Maya): el labio de abajo no se mete en los dientes de arriba ni
+pasa por encima del de arriba, y las comisuras siguen a la mandíbula de lado como toca."""
+
+import math
+import unittest
+
+import cara_malla
+import sintetica
+from facerig import controles, espejo, formas, pesos, plantillas, zonas
+
+HOLGURA = 0.06  # dientes de arriba de prueba: así por detrás de la piel de la línea de la boca (en D)
+
+
+class _Cara(object):
+    """La cara de prueba con boca (``cara_malla``), sus pesos y, si se pide, unos dientes: los de arriba a
+    HOLGURA por detrás de la piel de la línea de la boca, de la línea hacia arriba; los de abajo, algo más atrás y
+    por debajo."""
+
+    def __init__(self, curva=0.0, con_dientes=True):
+        m = cara_malla.cara(curva=curva)
+        self.puntos = m.puntos
+        self.caras = m.caras
+        self.pos = cara_malla.guias(curva)
+        self.med = dict(plantillas.medidas(self.pos))
+        self.med["hueco"] = 0.3
+        self.D = self.med["D"]
+        mapa = zonas.Mapa(m, cara_malla.ojos())
+        self.lados = zonas.Lados(self.puntos, self.pos, self.med, mapa)
+        tabla = pesos.calcular(self.puntos, self.pos, lados=self.lados)
+        self.zonas = formas.Zonas(self.lados, tabla)
+        n = len(self.puntos)
+        self.w = formas._sigue_mandibula(self.puntos, range(n), self.pos, self.med, self.zonas.mandibula, self.lados)
+        # en reposo, los labios juntos («Cerrar labios» está puesta)
+        ind, ds = formas.generar("cerrar_labios", self.puntos, self.pos, None, self.med, None, self.zonas)
+        junta = dict(zip(ind, ds))
+        self.reposo = [tuple(p[k] + junta.get(i, (0.0, 0.0, 0.0))[k] for k in range(3))
+                       for i, p in enumerate(self.puntos)]
+        self.cx = self.lados.cx
+        self.y_boca = self.med["y_boca"]
+        self.dientes = None
+        if con_dientes:
+            D, yb = self.D, self.y_boca
+            sup, inf = [], []
+            paso = 0.01 * D
+            k = int(0.8 * self.cx / paso)
+            for i in range(-k, k):  # simétricos, sin caer en el borde de una celda de la rejilla de Dientes
+                x = (i + 0.5) * paso
+                z = self.frente(x)
+                for j in range(int(0.2 * D / paso)):
+                    sup.append((x, yb - 0.02 * D + j * paso, z))
+                    inf.append((x, yb - 0.04 * D - j * paso, z - 0.02 * D))
+            # las celdas de Dientes van de 0,03 D en 0,03 D desde x = 0, y la rejilla de la cara de prueba, de 0,05 D:
+            # algunos vértices caerían justo en el borde de una celda (y un lado miraría unas celdas y el otro,
+            # otras); con celdas un poco más grandes, ninguno
+            self.dientes = formas.Dientes(sup + inf, 1.01 * D)
+
+    def frente(self, x):
+        """Z de lo de delante de los dientes de arriba de prueba en ``x``."""
+        return sintetica.sobre(x, self.y_boca)[2] - HOLGURA * self.D
+
+    def forma(self, nombre):
+        ind, ds = formas.generar(nombre, self.puntos, self.pos, None, self.med, self.dientes, self.zonas)
+        return dict(zip(ind, ds))
+
+    def posar(self, tx=0.0, tz=0.0, deltas=None):
+        """La cara en reposo con la mandíbula movida (como el skin: cada vértice, lo que la sigue) y, antes del
+        skin, ``deltas``."""
+        piv = self.pos["L_mandibula"]
+        ang = math.radians(controles.ANGULO_LATERAL * tx)
+        co, se = math.cos(ang), math.sin(ang)
+        avance = controles.ADELANTE_MANDIBULA * self.D * tz
+        salida = []
+        for i, r in enumerate(self.reposo):
+            d = (deltas or {}).get(i, (0.0, 0.0, 0.0))
+            x, y, z = r[0] + d[0], r[1] + d[1], r[2] + d[2]
+            j = (x * co + (z - piv[2]) * se, y, -x * se + (z - piv[2]) * co + piv[2] + avance)
+            w = self.w[i]
+            salida.append((x + w * (j[0] - x), y + w * (j[1] - y), z + w * (j[2] - z)))
+        return salida
+
+    def metido(self, posada):
+        """Lo más que un vértice del labio de abajo acaba por detrás de lo de delante de los dientes de arriba (en
+        D; 0 si ninguno)."""
+        peor = 0.0
+        for i, q in enumerate(posada):
+            if self.w[i] < 0.3:
+                continue
+            if abs(q[0]) > 0.75 * self.cx or not self.y_boca - 0.01 * self.D <= q[1] <= self.y_boca + 0.15 * self.D:
+                continue
+            peor = max(peor, (self.frente(q[0]) - q[2]) / self.D)
+        return peor
+
+    def cruce(self, posada):
+        """Lo más que el borde del labio de abajo queda por encima del de arriba (en D) entre las comisuras."""
+        b_sup, b_inf, _ = self.lados.mapa.boca
+        inf = sorted((posada[v][0], posada[v][1], v) for v in b_inf)
+        peor = 0.0
+        for u in b_sup:
+            if abs(self.reposo[u][0]) >= 0.8 * self.cx:
+                continue
+            e = formas._y_en_x(inf, posada[u][0])
+            if e is not None:
+                peor = max(peor, (e[0] - posada[u][1]) / self.D)
+        return peor
+
+
+class Atras(unittest.TestCase):
+    """mandibula_atras_corr: con la mandíbula atrás del todo, el labio de abajo se queda delante de los dientes de
+    arriba (que no se mueven)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cara = _Cara()
+        cls.forma = cls.cara.forma("mandibula_atras_corr")
+
+    def test_sin_correctivo_se_mete(self):
+        # la prueba tiene sentido: la mandíbula atrás mete el labio de abajo en los dientes
+        self.assertGreater(self.cara.metido(self.cara.posar(tz=-1.0)), 0.03)
+
+    def test_con_correctivo_no_se_mete(self):
+        self.assertTrue(self.forma)
+        self.assertLess(self.cara.metido(self.cara.posar(tz=-1.0, deltas=self.forma)), 0.005)
+        # a medias (la forma, a medias), tampoco
+        mitad = {i: tuple(0.5 * c for c in d) for i, d in self.forma.items()}
+        self.assertLess(self.cara.metido(self.cara.posar(tz=-0.5, deltas=mitad)), 0.005)
+
+    def test_solo_adelanta_lo_que_sigue_a_la_mandibula(self):
+        D = self.cara.D
+        tope = controles.ADELANTE_MANDIBULA * D
+        for i, d in self.forma.items():
+            self.assertEqual((d[0], d[1]), (0.0, 0.0))
+            self.assertGreater(d[2], 0.0)
+            # nunca más de lo que la mandíbula lo lleva atrás: no sale por delante de donde estaba (y lo que no la
+            # sigue, el labio de arriba, no se mueve)
+            self.assertLessEqual(d[2], self.cara.w[i] * tope + 1e-9)
+        self.assertGreater(max(d[2] for d in self.forma.values()), 0.5 * HOLGURA * D)
+
+    def test_sin_saltos(self):
+        # lo que se adelanta pasa a los vecinos poco a poco: entre dos vértices de una arista, como mucho la mitad
+        # de lo más que se mueve
+        mas = max(d[2] for d in self.forma.values())
+        peor = 0.0
+        for cara in self.cara.caras:
+            for a, b in zip(cara, cara[1:] + cara[:1]):
+                peor = max(peor, abs(self.forma.get(a, (0, 0, 0))[2] - self.forma.get(b, (0, 0, 0))[2]))
+        self.assertLess(peor, 0.5 * mas)
+        # y llega a más vértices de los que se meterían
+        self.assertGreater(len(self.forma), 20)
+
+    def test_sin_dientes(self):
+        # sin malla de dientes, se suponen los de arriba detrás del labio: lo de cerca de la línea va menos atrás
+        sin = _Cara(con_dientes=False)
+        forma = sin.forma("mandibula_atras_corr")
+        self.assertTrue(forma)
+        tope = controles.ADELANTE_MANDIBULA * sin.D
+        for i, d in forma.items():
+            self.assertEqual((d[0], d[1]), (0.0, 0.0))
+            self.assertLessEqual(d[2], sin.w[i] * tope + 1e-9)
+        self.assertGreater(max(d[2] for d in forma.values()), 0.1 * tope)
+
+
+class Lado(unittest.TestCase):
+    """mandibula_lado_corr: con la mandíbula a un lado del todo, el labio de abajo no se mete en los dientes de
+    arriba ni su borde pasa por encima del de arriba; la comisura de ese lado la sigue y la otra se queda."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cara = _Cara(curva=0.06)
+        cls.L = cls.cara.forma("mandibula_lado_corr_L")
+        cls.R = cls.cara.forma("mandibula_lado_corr_R")
+
+    def test_no_cruza_los_labios(self):
+        c = self.cara
+        self.assertLess(c.cruce(c.reposo), 1e-6)
+        # la boca curvada: de lado, el borde de abajo de la comisura que se aleja pasa por encima del de arriba
+        self.assertGreater(c.cruce(c.posar(tx=1.0)), 0.01)
+        for tx, forma in ((1.0, self.L), (-1.0, self.R)):
+            self.assertLess(c.cruce(c.posar(tx=tx, deltas=forma)), 0.003)
+
+    def test_no_se_mete_en_los_dientes(self):
+        c = self.cara
+        for tx, forma in ((1.0, self.L), (-1.0, self.R)):
+            self.assertLess(c.metido(c.posar(tx=tx, deltas=forma)), 0.005)
+
+    def test_comisuras(self):
+        c = self.cara
+        sin, con = c.posar(tx=1.0), c.posar(tx=1.0, deltas=self.L)
+        hacia, otra = c.pos["L_comisura"], c.pos["R_comisura"]
+
+        def junto(g):
+            return min(range(len(c.reposo)), key=lambda i: sum((c.reposo[i][k] - g[k]) ** 2 for k in range(3)))
+
+        i, j = junto(hacia), junto(otra)
+        lleva = c.posar(tx=1.0)  # lo que la mandíbula mueve cada punto, con lo que la sigue
+        entera = [(q[0] - r[0]) / max(c.w[k], 1e-9) for k, (q, r) in enumerate(zip(lleva, c.reposo))]
+        # la comisura hacia la que va la mandíbula la sigue de lado al menos casi lo que pide ARRASTRE_COMISURA
+        self.assertGreater(con[i][0] - c.reposo[i][0], 0.9 * formas.ARRASTRE_COMISURA * entera[i])
+        self.assertGreater(con[i][0] - c.reposo[i][0], sin[i][0] - c.reposo[i][0])
+        # la otra se mueve menos que sin el correctivo
+        self.assertLess(abs(con[j][0] - c.reposo[j][0]), abs(sin[j][0] - c.reposo[j][0]))
+
+    def test_espejo(self):
+        parejas, exactos = espejo.mapa(self.cara.puntos)
+        self.assertEqual(exactos, 1.0)
+        self.assertEqual({parejas[i] for i in self.L}, set(self.R))
+        for i, d in self.L.items():
+            e = self.R[parejas[i]]
+            self.assertAlmostEqual(d[0], -e[0], places=6)
+            self.assertAlmostEqual(d[1], e[1], places=6)
+            self.assertAlmostEqual(d[2], e[2], places=6)
+
+
+class Conductores(unittest.TestCase):
+
+    def test_canales_de_la_mandibula(self):
+        cond = controles.conductores(formas.lista(cerrar_labios=True))
+        self.assertEqual(cond["mandibula_atras_corr"], [("C_mandibula_CTRL", controles.TZ, -1.0)])
+        self.assertEqual(cond["mandibula_lado_corr_L"], [("C_mandibula_CTRL", controles.TX, 1.0)])
+        self.assertEqual(cond["mandibula_lado_corr_R"], [("C_mandibula_CTRL", controles.TX, -1.0)])
+
+    def test_en_reposo_y_hacia_delante_no_hacen_nada(self):
+        # un conductor: el peso es el canal por su factor recortado a 0..1
+        for valor, atras, izq, der in ((0.0, 0.0, 0.0, 0.0), (1.0, 0.0, 1.0, 0.0), (-1.0, 1.0, 0.0, 1.0),
+                                       (-0.4, 0.4, 0.0, 0.4)):
+            self.assertEqual(controles.peso_forma(-1.0 * valor), atras)
+            self.assertEqual(controles.peso_forma(1.0 * valor), izq)
+            self.assertEqual(controles.peso_forma(-1.0 * valor), der)
+
+    def test_van_con_la_mandibula(self):
+        self.assertIn("mandibula_atras_corr", formas.lista(["mandibula"]))
+        self.assertIn("mandibula_lado_corr_L", formas.lista(["mandibula"]))
+        self.assertNotIn("mandibula_atras_corr", formas.lista(["boca"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

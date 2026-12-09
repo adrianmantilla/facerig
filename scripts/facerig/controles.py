@@ -324,6 +324,7 @@ def conductores(formas_presentes):
         tabla[f("ojo_apretar")] = [(c("parpado"), "apretar", 1.0)]
         tabla[f("comisura_dentro")] = [(c("comisura"), TZ, -1.0)]
         tabla[f("comisura_fuera")] = [(c("comisura"), TZ, 1.0)]
+        tabla[f("mandibula_lado_corr")] = [("C_mandibula_CTRL", TX, s)]
     for a in ATRIBUTOS_BOCA:
         tabla[a] = [("C_boca_CTRL", a, 1.0)]
     tabla["cerrar_labios"] = [("C_boca_CTRL", "cerrar_labios", 1.0)]
@@ -333,6 +334,7 @@ def conductores(formas_presentes):
     tabla["labio_inf_abajo"] = [("C_labio_inf_CTRL", TY, -1.0)]
     tabla["boca_abierta_corr"] = [("C_mandibula_CTRL", TY, -1.0)]
     tabla["boca_cerrada_corr"] = [("C_mandibula_CTRL", TY, 1.0 / CIERRE_MANDIBULA)]
+    tabla["mandibula_atras_corr"] = [("C_mandibula_CTRL", TZ, -1.0)]
     tabla["labio_sup_fuera"] = [("C_labio_sup_CTRL", TZ, 1.0)]
     tabla["labio_sup_dentro"] = [("C_labio_sup_CTRL", TZ, -1.0)]
     tabla["labio_inf_fuera"] = [("C_labio_inf_CTRL", TZ, 1.0)]
