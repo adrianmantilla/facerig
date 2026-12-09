@@ -199,6 +199,37 @@ def factor_lagrimal(puntos, mapa, lado, ojo, de_mas=LAGRIMAL_DE_MAS):
     return salida
 
 
+# tamaño del ojo (cartoon): la piel de alrededor deja de crecer con el ojo entre estas distancias a su
+# centro (en r)
+TAMANO_OJO_ALCANCE = (2.0, 3.0)
+
+
+def peso_tamano_ojo(p, pos, lado):
+    """Cuánto crece con el ojo (alrededor de su centro) la piel en ``p`` cuando el ojo cambia de tamaño: 1
+    dentro de r (la distancia de las guías de los párpados al centro) y r²/d² más lejos (d: distancia al
+    centro), apagándose en ``TAMANO_OJO_ALCANCE``. Con el desplazamiento (s - 1) · peso · (p - centro) la
+    piel no se dobla mientras el ojo no pase del doble (s < 2): de dentro afuera, nada adelanta a nada."""
+    ojo = pos[lado + "_ojo"]
+    r = radio_parpado(pos, lado)
+    d = _distancia(p, ojo)
+    if d <= r:
+        return 1.0
+    return (r / d) ** 2 * (1.0 - suave(TAMANO_OJO_ALCANCE[0] * r, TAMANO_OJO_ALCANCE[1] * r, d))
+
+
+def tamano_ojo(puntos, pos, lado):
+    """``(indices, deltas)`` de la piel con el ojo de ese lado al doble de tamaño (alrededor de su centro).
+    El rig la pone con peso ``tamano_ojo`` - 1 (negativo si el ojo encoge)."""
+    ojo = pos[lado + "_ojo"]
+    indices, deltas = [], []
+    for i, p in enumerate(puntos):
+        w = peso_tamano_ojo(p, pos, lado)
+        if w > 1e-6:
+            indices.append(i)
+            deltas.append(tuple(w * (p[k] - ojo[k]) for k in range(3)))
+    return indices, deltas
+
+
 def borde_parpado(lados, lado, i):
     """Distancia por la piel del vértice ``i`` al borde de ese ojo, o None si no se sabe (sin el mapa de
     la malla o sin llegar por la piel)."""

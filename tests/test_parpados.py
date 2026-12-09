@@ -1,5 +1,6 @@
 """Párpados y ojos sin Maya: el factor del lagrimal, el alcance por la piel, el filo que se ve en la
-autocomprobación y lo que cierran el ojo las formas (para el tope del cierre)."""
+autocomprobación, lo que cierran el ojo las formas (para el tope del cierre) y la piel que crece con el ojo
+(tamano_ojo)."""
 
 import math
 import unittest
@@ -153,6 +154,35 @@ class CierreDeLasFormas(unittest.TestCase):
         tapada = cara_malla.cara(ojos_tapados=True)  # sin borde del párpado
         sin_borde = zonas.Mapa(tapada, cara_malla.ojos())
         self.assertIsNone(autocomprobar.cierre_forma(tapada.puntos, [], [], sin_borde, "L", centro, r))
+
+
+class TamanoOjo(unittest.TestCase):
+    def test_la_piel_crece_sin_doblarse(self):
+        _, pos, _, _ = _cara()
+        e = pos["L_ojo"]
+        r = pesos.radio_parpado(pos, "L")
+        self.assertEqual(pesos.peso_tamano_ojo((e[0], e[1] + 0.9 * r, e[2]), pos, "L"), 1.0)
+        self.assertEqual(pesos.peso_tamano_ojo((e[0], e[1], e[2] + pesos.TAMANO_OJO_ALCANCE[1] * r), pos, "L"), 0.0)
+        for s in (0.5, 1.8, 1.99):
+            for direccion in ((0, 1, 0), (0.6, 0.0, 0.8), (-0.6, -0.48, 0.64)):
+                antes = 0.0
+                for k in range(1, 400):
+                    d = 0.01 * k * r
+                    p = tuple(e[j] + d * direccion[j] for j in range(3))
+                    nuevo = d * (1.0 + (s - 1.0) * pesos.peso_tamano_ojo(p, pos, "L"))
+                    self.assertGreater(nuevo, antes)  # de dentro afuera, nada adelanta a nada
+                    antes = nuevo
+
+    def test_forma_al_doble(self):
+        m, pos, _, _ = _cara()
+        e = pos["L_ojo"]
+        indices, deltas = pesos.tamano_ojo(m.puntos, pos, "L")
+        self.assertTrue(indices)
+        for i, d in zip(indices, deltas):
+            w = pesos.peso_tamano_ojo(m.puntos[i], pos, "L")
+            for k in range(3):
+                self.assertAlmostEqual(d[k], w * (m.puntos[i][k] - e[k]), places=9)
+        self.assertNotIn(_cerca(m, -2.8, 13.5), indices)  # el otro ojo no se mueve
 
 
 if __name__ == "__main__":

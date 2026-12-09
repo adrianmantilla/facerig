@@ -219,6 +219,10 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
             else:
                 estados[nombre] = "partida"
             formas_maya.anadir(cabeza, nombre, indices, deltas, bs)
+        if "cartoon" in modulos:  # la piel de alrededor del ojo crece con él (tamano_ojo; no se esculpe)
+            for lado in ojos_j:
+                indices, deltas = pesos.tamano_ojo(puntos, pos, lado)
+                formas_maya.anadir(cabeza, _TAMANO_OJO.format(lado), indices, deltas, bs)
         pegajosos = controles.con_labios_pegajosos(modulos)
         if pegajosos:  # franjas de labios pegajosos (las mueve la mandíbula, no se esculpen)
             for banda in range(1, formas.N_PEGAR + 1):
@@ -798,6 +802,10 @@ def _espacio_mirada(grupo, ctrl="C_mirada_CTRL"):
     cmds.parent(ofs, espacio)
 
 
+# forma de la cabeza con la piel de alrededor del ojo al doble de tamaño (plantilla cartoon)
+_TAMANO_OJO = "tamano_ojo_{}"
+
+
 def _formas_pupila(lado, ojo, centro_mundo):
     """Pupila más grande y más pequeña en la malla del ojo (blendShape propio, antes de su skin).
     Se calcula en el espacio del objeto, alrededor del centro del ojo (la guía, donde gira): el ojo mira
@@ -834,10 +842,20 @@ def _conectar_pupila_y_tamano(lado, jo):
         cmds.connectAttr(cl + ".outputR", formas_maya.peso("pupila_grande", bs))
         cmds.connectAttr(cl + ".outputG", formas_maya.peso("pupila_pequena", bs))
     if cmds.attributeQuery("tamano_ojo", node=ctrl, exists=True):
-        # el ojo y los dos párpados crecen alrededor del centro del ojo (la piel de alrededor les sigue)
-        for j in (jo, pesos.parpado(lado, "sup"), pesos.parpado(lado, "inf")):
-            for e in "XYZ":
-                cmds.connectAttr(ctrl + ".tamano_ojo", "{}.scale{}".format(j, e))
+        # el ojo crece alrededor de su centro y la piel de alrededor le sigue con su forma (peso tamano_ojo - 1,
+        # pesos.tamano_ojo), sin doblarse; los párpados no crecen: siguen girando sobre el ojo ya grande
+        for e in "XYZ":
+            cmds.connectAttr(ctrl + ".tamano_ojo", "{}.scale{}".format(jo, e))
+        forma = _TAMANO_OJO.format(lado)
+        if formas_maya.existe() and forma in formas_maya.alias():
+            menos = _nodo("addDoubleLinear", "{}_tamano_ojo_adl".format(lado))
+            cmds.connectAttr(ctrl + ".tamano_ojo", menos + ".input1")
+            cmds.setAttr(menos + ".input2", -1.0)
+            cmds.connectAttr(menos + ".output", formas_maya.peso(forma))
+        else:  # sin la forma (no debería pasar): los párpados crecen con el ojo, como antes
+            for j in (pesos.parpado(lado, "sup"), pesos.parpado(lado, "inf")):
+                for e in "XYZ":
+                    cmds.connectAttr(ctrl + ".tamano_ojo", "{}.scale{}".format(j, e))
 
 
 def _estirar(mallas, jc, pos, med, ctrl="C_estirar_CTRL"):
