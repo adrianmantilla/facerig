@@ -4,12 +4,18 @@
   peso: el último control dobla el último cuarto (con el cuarto joint en la punta misma, su control la giraba sobre
   sí misma y casi no movía nada). Al abrir la boca, lo de delante de LENGUA_GIRA_EN sigue a la mandíbula del todo:
   la punta se queda detrás del filo de los incisivos de abajo, como en reposo.
+* La sonrisa y estirar: la comisura sale ensanchando su mitad de la boca por igual (``encoger`` negativo en una
+  forma lateral), en lugar de con la caída de una elipse, que juntaba el estirón en el centro de los labios. Lo que
+  sube la sonrisa llega menos al centro de los labios (con la boca abierta, el labio de abajo tapaba en el centro
+  los dientes de abajo que se veían a los lados).
 """
 
 import math
 import unittest
 
-from facerig import controles, pesos
+from facerig import controles, formas, pesos, plantillas
+
+import sintetica
 
 
 def _girar(p, centro, grados):
@@ -113,6 +119,106 @@ class PesosDeLaCadena(unittest.TestCase):
 
     def test_un_joint(self):
         self.assertEqual(pesos.pesos_cadena([(0, 0, 0), (1, 1, 1)], [(0, 0, 0)]), [[1.0, 1.0]])
+
+
+def _boca_de(media):
+    """Guías de la cabeza sintética con las comisuras a ``media`` D del eje (la boca de la sintética es más ancha
+    que la de las cabezas de prueba: de 0,27 D en N1 a 0,34 D en N2)."""
+    pos = dict(sintetica.guias())
+    D = plantillas.medidas(pos)["D"]
+    for lado, s in (("L", 1.0), ("R", -1.0)):
+        x, y, z = pos[lado + "_comisura"]
+        pos[lado + "_comisura"] = (s * media * D, y, z)
+    return pos, plantillas.medidas(pos)
+
+
+class BocaQueSeEnsancha(unittest.TestCase):
+    """Con ``encoger`` negativo en una forma lateral, la comisura de ese lado sale y su mitad de la boca se estira
+    por igual (sonrisa y estirar)."""
+
+    def _fila(self, pos, med, lado, encoger, n=241):
+        """dx de una fila de puntos a la altura de las comisuras, de 3 medias bocas a un lado a 3 al otro."""
+        media = abs(pos["L_comisura"][0])
+        y, z = pos["L_comisura"][1], pos["L_comisura"][2]
+        puntos = [(-3.0 * media + 6.0 * media * k / (n - 1), y, z) for k in range(n)]
+        salida = {}
+        comp = formas.C("C:boca", (0.45, 0.35, 0.45), encoger=encoger)
+        formas._componente(comp, lado, puntos, None, pos, med, salida)
+        return puntos, [salida.get(i, [0.0, 0.0, 0.0])[0] for i in range(n)], media
+
+    def test_su_mitad_por_igual(self):
+        pos, med = _boca_de(0.27)
+        D = med["D"]
+        puntos, dx, media = self._fila(pos, med, "L", -0.10)
+        for p, d in zip(puntos, dx):
+            if p[0] <= 0.0:
+                self.assertEqual(d, 0.0)  # la otra mitad no se mueve
+            elif p[0] <= media:
+                self.assertAlmostEqual(d, 0.10 * D * p[0] / media, places=9)  # en proporción: se estira igual
+            else:  # por fuera, lo de la comisura, cada vez menos
+                self.assertGreaterEqual(d, 0.0)
+                self.assertLessEqual(d, 0.10 * D + 1e-9)
+        x = [p[0] + d for p, d in zip(puntos, dx)]
+        self.assertTrue(all(b > a for a, b in zip(x, x[1:])))  # el orden en X no cambia: no se dobla
+
+    def test_el_otro_lado_en_espejo(self):
+        pos, med = _boca_de(0.27)
+        _, izq, _ = self._fila(pos, med, "L", -0.14)
+        _, der, _ = self._fila(pos, med, "R", -0.14)
+        for i in range(len(izq)):
+            self.assertAlmostEqual(izq[i], -der[-1 - i], places=9)
+
+    def test_con_las_dos_el_centro_no_se_estira_mas(self):
+        """Estirando las dos comisuras, el labio se estira lo mismo en el centro que junto a la comisura. Con la
+        elipse de antes en cada comisura (radio 0,45 D), el centro se estiraba casi el doble que la media (aquí, 1,8
+        veces; en N1 las aristas del centro de los labios crecían un 75 % al sonreír)."""
+        pos, med = _boca_de(0.27)
+        D = med["D"]
+        puntos, izq, media = self._fila(pos, med, "L", -0.14)
+        _, der, _ = self._fila(pos, med, "R", -0.14)
+        dx = [a + b for a, b in zip(izq, der)]
+        paso = puntos[1][0] - puntos[0][0]
+        estiron = [(dx[i + 1] - dx[i]) / paso for i in range(len(dx) - 1) if abs(puntos[i][0]) < media - paso]
+        media_estiron = 0.14 * D / media
+        for e in estiron:
+            self.assertAlmostEqual(e, media_estiron, places=9)
+        # lo de antes: dx 0,14 D con la caída de una elipse alrededor de cada comisura
+        antes = {}
+        for lado in ("L", "R"):
+            formas._componente(formas.C("comisura", (0.45, 0.30, 0.40), (0.14, 0.0, 0.0)), lado, puntos, None, pos,
+                               med, antes)
+        dx_antes = [antes.get(i, [0.0, 0.0, 0.0])[0] for i in range(len(puntos))]
+        c = len(puntos) // 2
+        self.assertGreater((dx_antes[c + 1] - dx_antes[c - 1]) / (2.0 * paso), 1.7 * media_estiron)
+
+    def test_sonrisa_y_estirar_lo_usan(self):
+        for base, sale in (("sonrisa", 0.10), ("estirar", 0.14)):
+            forma, _ = formas.buscar(base)
+            ensancha = [c for c in forma.componentes if c.encoger < 0.0]
+            self.assertEqual([(c.centro, -c.encoger) for c in ensancha], [("C:boca", sale)], base)
+            # la X ya no va con la caída de la elipse de la comisura
+            self.assertFalse(any(c.centro == "comisura" and c.delta[0] for c in forma.componentes), base)
+
+
+class SonrisaEnElCentroDeLosLabios(unittest.TestCase):
+    def test_sube_poco_el_centro(self):
+        """Con la boca más estrecha de las cabezas de prueba (N1: comisura a 0,27 D del eje), lo que sube la sonrisa
+        de un lado en el centro de los labios es menos de un 30 % de lo que sube su comisura (con la elipse de 0,45 D,
+        un 37 %: con las dos, el centro subía el 73 % de lo que sube la comisura y, con la boca abierta, el labio de
+        abajo tapaba los incisivos de abajo en el centro). La comisura sube lo mismo que antes."""
+        pos, med = _boca_de(0.27)
+        D = med["D"]
+        ls, li = pos["C_labio_sup"], pos["C_labio_inf"]
+        centro = (0.0, (ls[1] + li[1]) / 2.0, (ls[2] + li[2]) / 2.0)
+        forma, _ = formas.buscar("sonrisa")
+        salida = {}
+        for comp in forma.componentes:
+            if comp.centro == "comisura":
+                formas._componente(comp, "L", [pos["L_comisura"], centro], None, pos, med, salida)
+        sube_comisura, sube_centro = salida[0][1], salida.get(1, [0.0, 0.0, 0.0])[1]
+        self.assertAlmostEqual(sube_comisura, 0.16 * D, places=9)
+        self.assertLess(sube_centro, 0.3 * sube_comisura)
+        self.assertGreater(sube_centro, 0.0)  # pero algo sube: con la boca cerrada la línea de la boca no hace pico
 
 
 if __name__ == "__main__":

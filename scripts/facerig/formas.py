@@ -27,7 +27,8 @@ from facerig import controles, nombres, pesos, plantillas
 # encoger: estrecha la boca hacia su eje (lo que entra la comisura, en D). Cada punto se mueve en X en proporción
 #   a su distancia al eje (dx = -k·x·W, con W = 1 hasta las comisuras): nada cruza el centro ni se dobla, por
 #   ancha o estrecha que sea la boca. Va con centro «C:boca»; radios: caída por fuera de las comisuras (X), en
-#   alto (Y) y hacia atrás (Z)
+#   alto (Y) y hacia atrás (Z). En una forma lateral, solo la mitad de la boca de su lado; negativo, la ensancha
+#   (la comisura sale y el labio de ese lado se estira por igual del centro a la comisura)
 # apretar: los labios ya se tocan (en reposo están cerrados): lo que la componente acerca un labio al otro no
 #   mueve su borde, aprieta el labio (el borde se queda y lo de más arriba o más abajo baja o sube), así no se
 #   cruzan. Solo para componentes con máscara de labio
@@ -58,13 +59,20 @@ LS, LI = "C:labio_sup", "C:labio_inf"
 
 FORMAS = (
     # boca (por lado)
+    # sonrisa: la comisura sale (su mitad de la boca se ensancha por igual: ver _encoger), sube y va algo hacia
+    # atrás. Lo que sube cae hacia el centro de la boca en 0,40 D: con 0,45 D, como lo demás, el centro de los labios
+    # subía 0,10 D con las dos, y con la boca abierta el labio de abajo tapaba en el centro los dientes de abajo que
+    # se veían a los lados (la risa)
     Forma("sonrisa", True, "boca", "boca", (
-        C("comisura", (0.45, 0.35, 0.45), (0.10, 0.16, -0.05)),
+        C("C:boca", (0.45, 0.35, 0.45), encoger=-0.10),
+        C("comisura", (0.45, 0.35, 0.45), (0.0, 0.0, -0.05)),
+        C("comisura", (0.40, 0.35, 0.45), (0.0, 0.16, 0.0)),
         C("mejilla", (0.40, 0.30, 0.40), (0.0, 0.05, 0.03)))),
     Forma("tristeza", True, "boca", "boca", (
         C("comisura", (0.40, 0.35, 0.40), (0.02, -0.15, 0.0)),)),
     Forma("estirar", True, "boca", "boca", (
-        C("comisura", (0.45, 0.30, 0.40), (0.14, -0.02, -0.05)),)),
+        C("C:boca", (0.45, 0.30, 0.40), encoger=-0.14),
+        C("comisura", (0.45, 0.30, 0.40), (0.0, -0.02, -0.05)))),
     # mejillas y nariz
     Forma("mejilla_arriba", True, "mejillas", "mejillas", (
         C("mejilla", (0.42, 0.35, 0.42), (0.0, 0.08, 0.02)),)),
@@ -299,7 +307,7 @@ def _centro(comp, lado, pos, med):
     return (p[0] + comp.desplazar[0] * D * s, p[1] + comp.desplazar[1] * D, p[2] + comp.desplazar[2] * D)
 
 
-def _encoger(comp, puntos, pos, med, salida, zonas=None):
+def _encoger(comp, puntos, pos, med, salida, zonas=None, lado="C", parejas=None):
     """Componente que estrecha la boca hacia su eje: entre las comisuras, dx = -k·x·W (k = encoger·D / media
     boca, como mucho ``ENCOGER_MAX``: la comisura entra ``encoger`` D); por fuera, lo que entra la comisura, cada
     vez menos. W vale 1 entre las comisuras (y delante de ellas) y cae fuera con los radios. Como 1 - k·W > 0 y
@@ -311,7 +319,14 @@ def _encoger(comp, puntos, pos, med, salida, zonas=None):
     comisura, cada vez menos. Hacia atrás, ese empuje cae mucho más despacio que lo que entra en X (hasta
     ``ARCO_FONDO`` por detrás de las comisuras): lo de detrás (la mejilla que se curva hacia atrás, el saco de la
     boca) va hacia delante casi como lo de delante, y no se estira de delante a atrás; la nuca y las orejas, a la
-    altura de la boca, no se mueven."""
+    altura de la boca, no se mueven.
+
+    En una forma lateral (``lado`` L o R) mueve solo la mitad de la boca de ese lado, y con ``encoger`` negativo la
+    ensancha: la comisura sale ``-encoger`` D y el labio de ese lado se estira igual del centro a la comisura. Con
+    la caída de una elipse alrededor de la comisura, casi todo el estirón se juntaba en el centro de la boca (donde
+    la elipse cae más deprisa), y con las dos comisuras fuera se sumaban los dos: con las dos sonriendo, las
+    aristas del centro de los labios crecían un 75 %, y estirando del todo, casi el doble. Como las de la elipse, la
+    lateral iguala junto al borde cada punto con su pareja del otro labio (``parejas``, ver :func:`_parejas`)."""
     D = med["D"]
     izq, der = pos["L_comisura"], pos["R_comisura"]
     x0 = (izq[0] + der[0]) / 2.0
@@ -322,27 +337,51 @@ def _encoger(comp, puntos, pos, med, salida, zonas=None):
     cz = (izq[2] + der[2]) / 2.0 + comp.desplazar[2] * D
     rx, ry, rz = (r * D for r in comp.radios)
     fondo = ARCO_FONDO * D
-    for i, p in enumerate(puntos):
+    s = nombres.SIGNO.get(lado) or 0.0  # lateral: solo su mitad de la boca
+    if not s:
+        parejas = None
+
+    def mueve(p):  # (dx, dz) del punto p, o None si no se mueve
         x = p[0] - x0
+        if s and x * s <= 0.0:
+            return None
         ux = max(abs(x) - media, 0.0) / rx
         uy = (p[1] - cy) / ry
         q_xy = ux * ux + uy * uy
         if q_xy >= 1.0:
-            continue
+            return None
         detras = min(p[2] - cz, 0.0)
         q = q_xy + (detras / rz) ** 2
         q_arco = q_xy + (detras / fondo) ** 2 if a else 1.0
         if q >= 1.0 and q_arco >= 1.0:
+            return None
+        xc = min(abs(x), media)
+        dx = dz = 0.0
+        if q < 1.0:
+            dx = -k * math.copysign(xc, x) * (1.0 - q) ** 2
+        if q_arco < 1.0:
+            w = (1.0 - q_arco) ** 2
+            dz = a * xc * xc * k * w * (2.0 - k * w)  # el arco en x·(1 - k·W) menos en x
+        return dx, dz
+
+    for i, p in enumerate(puntos):
+        par = parejas.get(i) if parejas else None
+        if par is None:
+            m = mueve(p)
+        else:  # junto al borde: a medias con lo de la pareja, como en _componente
+            t = par[0]
+            propio, otro = mueve(par[2] if len(par) > 2 else p), mueve(par[1])
+            if propio is None and otro is None:
+                continue
+            propio, otro = propio or (0.0, 0.0), otro or (0.0, 0.0)
+            m = tuple(propio[j] * (1.0 - t / 2.0) + otro[j] * t / 2.0 for j in range(2))
+        if m is None:
             continue
         d = salida.get(i)
         if d is None:
             d = salida[i] = [0.0, 0.0, 0.0]
-        xc = min(abs(x), media)
-        if q < 1.0:
-            d[0] -= k * math.copysign(xc, x) * (1.0 - q) ** 2
-        if q_arco < 1.0:
-            w = (1.0 - q_arco) ** 2
-            d[2] += a * xc * xc * k * w * (2.0 - k * w)  # el arco en x·(1 - k·W) menos en x
+        d[0] += m[0]
+        d[2] += m[1]
 
 
 def _arco_boca(puntos, pos, med, zonas=None):
@@ -673,7 +712,7 @@ def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None, pare
     if comp.mascara is not None:
         parejas = None  # las de un labio solo mueven cada labio por su lado
     if comp.encoger:  # solo mueve en X (hacia el eje): no cruza los labios, cada punto con lo suyo
-        _encoger(comp, puntos, pos, med, salida, zonas)
+        _encoger(comp, puntos, pos, med, salida, zonas, lado, parejas)
         return
     if comp.mascara == "tramo":
         if _tramo_ceja(comp, lado, puntos, pos, med, salida):
