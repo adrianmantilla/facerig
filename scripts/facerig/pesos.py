@@ -17,7 +17,8 @@ La cara se reparte entre cuatro tipos de influencia:
 * Capa de retoque (si la hay): un joint por punto, que se queda con la piel de su alrededor quitándosela
   solo a la influencia con la que viaja (el labio de arriba y las cejas a la cabeza, el de abajo a la
   mandíbula, la comisura a las dos a medias), así que con sus controles quietos la cara se mueve igual que
-  sin ella. Nunca quita peso a los párpados.
+  sin ella. No quita peso a los párpados (salvo a los de un ojo sin borde, que llegan a toda la ceja): si
+  la guía de una ceja cae dentro del párpado, su peso se estira hasta la piel de al lado que ya no es suya.
 
 Junto a los labios y los párpados no se corta por la altura: con ``zonas.Lados`` (y su ``zonas.Mapa``)
 cada vértice sabe, por la piel, si es del labio de arriba o del de abajo, del párpado de arriba o del de
@@ -549,10 +550,62 @@ def radios_retoque(retoque, pos, D, cx):
     return {(lado, sitio): radio_retoque(sitio, lado, pos, D, cx) for lado, sitio, _, _, _ in retoque}
 
 
-def pesos_retoque(p, pos, med, retoque, abajo=None, radios=None):
+# una ceja cuya guía cae dentro del párpado (el vértice de la piel más cercano va con los párpados de su lado más
+# de PARPADO_TRAMO) estira su peso hasta la piel más cercana que ya no es del párpado, si la hay a menos de
+# TRAMO_CEJA alcances de la guía
+PARPADO_TRAMO, TRAMO_CEJA = 0.1, 0.8
+
+
+def tramos_retoque(retoque, puntos, tabla, alcance, pos, D, cx, piel=None):
+    """Tramos de las cejas: ``{(lado, sitio): (fin, alcance_fin)}``.
+
+    El retoque no quita peso a los párpados (el ojo no se cerraría bien), así que una ceja cuya guía cae dentro
+    del párpado apenas se movería con su control: si el vértice de ``piel`` (sin ella, de ``puntos``) más cercano
+    a su guía va con los párpados de su lado (en ``tabla``, aún sin la capa de retoque) más de ``PARPADO_TRAMO``,
+    su peso va por la distancia al tramo que une la guía con el vértice más cercano que ya no va con ellos
+    (``fin``, a menos de ``TRAMO_CEJA`` alcances de la guía; si no hay ninguno, la ceja se queda como está), y el
+    alcance crece por el tramo hasta el que tendría allí su guía (``alcance_fin``). La guía no pierde nada.
+    ``alcance``: el de cada punto (``radios_retoque``)."""
+    salida = {}
+    candidatos = list(piel) if piel is not None else range(len(puntos))
+    for lado, sitio, c, _, _ in retoque:
+        sup, inf = tabla.get(parpado(lado, "sup")), tabla.get(parpado(lado, "inf"))
+        if not sitio.startswith("ceja") or sup is None or inf is None:
+            continue
+        r = alcance[(lado, sitio)]
+        cerca = []
+        for v in candidatos:
+            d = _distancia(puntos[v], c)
+            if d <= TRAMO_CEJA * r:
+                cerca.append((d, v))
+        cerca.sort()
+        if not cerca or sup[cerca[0][1]] + inf[cerca[0][1]] <= PARPADO_TRAMO:
+            continue
+        fuera = next((v for _, v in cerca if sup[v] + inf[v] <= PARPADO_TRAMO), None)
+        if fuera is None:
+            continue
+        fin = tuple(puntos[fuera])
+        otra = dict(pos)
+        otra[nombres.con_lado(lado, sitio)] = fin
+        salida[(lado, sitio)] = (fin, max(r, radio_retoque(sitio, lado, otra, D, cx)))
+    return salida
+
+
+def _a_tramo(p, a, b, ra, rb):
+    """Distancia de ``p`` al tramo a-b y alcance en su punto más cercano (de ``ra`` en a a ``rb`` en b)."""
+    ab = [y - x for x, y in zip(a, b)]
+    largo2 = sum(v * v for v in ab)
+    u = 0.0
+    if largo2 > 0.0:
+        u = min(max(sum((q - x) * v for q, x, v in zip(p, a, ab)) / largo2, 0.0), 1.0)
+    return _distancia(p, [x + u * v for x, v in zip(a, ab)]), ra + u * (rb - ra)
+
+
+def pesos_retoque(p, pos, med, retoque, abajo=None, radios=None, tramos=None):
     """``{joint: peso}`` de la capa de retoque en un punto, antes de repartirlo (``repartir_retoque``; suma ≤ 1).
     ``abajo``: cuánto es del labio de abajo (sin él, por la altura de la boca). ``radios``: el alcance de cada
-    punto (``radios_retoque``; sin él, el de ``radio_retoque`` con la boca de las guías)."""
+    punto (``radios_retoque``; sin él, el de ``radio_retoque`` con la boca de las guías). ``tramos``: los de las
+    cejas (``tramos_retoque``), cuyo peso va por la distancia al tramo."""
     D = med["D"]
     y_boca = med["y_boca"]
     if abajo is None:
@@ -562,7 +615,11 @@ def pesos_retoque(p, pos, med, retoque, abajo=None, radios=None):
     salida = {}
     for lado, sitio, c, _, _ in retoque:
         r = radios[(lado, sitio)]
-        d = _distancia(p, c)
+        tramo = tramos.get((lado, sitio)) if tramos else None
+        if tramo:
+            d, r = _a_tramo(p, c, tramo[0], r, tramo[1])
+        else:
+            d = _distancia(p, c)
         if d >= r:
             continue
         w = (1.0 - (d / r) ** 2) ** 2
@@ -590,11 +647,14 @@ def sigue_a(influencia):
     if influencia == MANDIBULA:
         return "mandibula"
     if controles.es_retoque(influencia):
-        sitio = influencia.split("_retoque_", 1)[1]
-        if sitio.endswith("_jnt"):
-            sitio = sitio[:-4]
-        return _SIGUE_RETOQUE.get(sitio)
+        return _SIGUE_RETOQUE.get(sitio_retoque(influencia)[1])
     return None
+
+
+def sitio_retoque(influencia):
+    """``(lado, sitio)`` de un joint de la capa de retoque (``controles.joint_retoque``)."""
+    lado, sitio = influencia.split("_retoque_", 1)
+    return lado, sitio[:-4] if sitio.endswith("_jnt") else sitio
 
 
 # desde dónde (en medias bocas, |x| / cx) la comisura puede quedarse también piel que no va a medias, hasta
@@ -605,17 +665,21 @@ ESQUINA_RETOQUE = (0.8, 0.95)
 FUERZA_ESQUINA = 0.5
 
 
-def repartir_retoque(valores, extra, esquina=0.0):
+def repartir_retoque(valores, extra, esquina=0.0, parpados=None):
     """Pesos de un vértice con la capa de retoque: cada joint de retoque (``extra``, de ``pesos_retoque``) se
     queda con su parte quitándosela solo a la influencia con la que viaja: el del labio de arriba y los de las
     cejas a la cabeza, el del labio de abajo a la mandíbula y el de la comisura a las dos a medias (sin pasar del
-    doble de la menor). Nunca a los párpados ni a las orejas. Así, con los controles de retoque quietos, la piel
-    se mueve igual que sin la capa. Sin mandíbula, la comisura va con la cabeza.
+    doble de la menor). Nunca a las orejas ni a los párpados (salvo los de ``parpados``). Así, con los controles
+    de retoque quietos, la piel se mueve igual que sin la capa. Sin mandíbula, la comisura va con la cabeza.
 
     ``esquina`` (0 a 1): junto a la esquina de la boca, la comisura puede quedarse además esa parte de lo que le
     falta, de la cabeza y de la mandíbula en proporción (esa piel pasa a ir a medias al abrir, como la propia
     esquina); si no, su control apenas movería la esquina, que va casi entera con la cabeza o con la mandíbula.
-    Devuelve un diccionario nuevo."""
+
+    ``parpados``: ``{lado: (párpado de arriba, párpado de abajo)}`` de los ojos sin borde en el mapa, cuyos
+    párpados llegan a toda la ceja (su alcance no se corta por la piel): lo que la cabeza no le da al retoque de
+    una ceja de ese lado se lo quitan ellos, en proporción. Si no, ese retoque apenas movería la ceja, que además
+    se movería al parpadear. Devuelve un diccionario nuevo."""
     salida = dict(valores)
     con_mandibula = MANDIBULA in salida
     libre = {"cabeza": salida.get(CABEZA, 0.0), "mandibula": salida.get(MANDIBULA, 0.0)}
@@ -646,10 +710,33 @@ def repartir_retoque(valores, extra, esquina=0.0):
         for j, w in grupos[con]:
             salida[j] = w * k
         libre[con] -= total * k
+        if con == "cabeza" and k < 1.0 and parpados:
+            _de_los_parpados(salida, grupos[con], 1.0 - k, parpados)
     salida[CABEZA] = max(libre["cabeza"], 0.0)
     if con_mandibula:
         salida[MANDIBULA] = max(libre["mandibula"], 0.0)
     return salida
+
+
+def _de_los_parpados(salida, grupo, falta, parpados):
+    """La parte ``falta`` de cada retoque de ceja de ``grupo`` (``[(joint, peso)]``) se la quitan los ``parpados``
+    de su lado, en proporción a lo que tiene cada uno (sin pasar de lo que tienen). Cambia ``salida``."""
+    for lado, ps in parpados.items():
+        cejas = []
+        for j, w in grupo:
+            suyo, sitio = sitio_retoque(j)
+            if suyo == lado and sitio.startswith("ceja"):
+                cejas.append((j, w * falta))
+        pide = sum(w for _, w in cejas)
+        hay = sum(salida.get(q, 0.0) for q in ps)
+        toma = min(pide, hay)
+        if toma <= 0.0:
+            continue
+        for q in ps:
+            if q in salida:
+                salida[q] -= toma * salida[q] / hay
+        for j, w in cejas:
+            salida[j] += toma * w / pide
 
 
 def mandibula_efectiva(tabla):
@@ -712,12 +799,18 @@ def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=Fals
             falda_oreja(salida, puntos, pos, lado, lados.mapa.piel)
     if retoque:  # el retoque se queda con su parte de la influencia con la que viaja
         alcance = radios_retoque(retoque, pos, D, lados.cx)
+        tramos = tramos_retoque(retoque, puntos, salida, alcance, pos, D, lados.cx,
+                                lados.mapa.piel if lados.mapa is not None else None)
+        # sin el borde de un ojo, sus párpados llegan a toda la ceja: el retoque de la ceja se queda lo que le falta
+        sin_borde = {lado: (parpado(lado, "sup"), parpado(lado, "inf")) for lado in ("L", "R")
+                     if con_parpados and not factores.get(lado)}
         e0, e1 = ESQUINA_RETOQUE[0] * lados.cx, ESQUINA_RETOQUE[1] * lados.cx
         for i, p in enumerate(puntos):
-            extra = pesos_retoque(p, pos, med, retoque, lados.abajo(i, 0.02 * D, arriba=1.0), alcance)
+            extra = pesos_retoque(p, pos, med, retoque, lados.abajo(i, 0.02 * D, arriba=1.0), alcance, tramos)
             if extra:
                 base = {k: v[i] for k, v in salida.items() if not controles.es_retoque(k)}
-                for k, v in repartir_retoque(base, extra, FUERZA_ESQUINA * suave(e0, e1, abs(p[0]))).items():
+                esquina = FUERZA_ESQUINA * suave(e0, e1, abs(p[0]))
+                for k, v in repartir_retoque(base, extra, esquina, sin_borde).items():
                     salida[k][i] = v
     return salida
 
