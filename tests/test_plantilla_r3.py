@@ -1,10 +1,11 @@
-"""La plantilla (ronda 3): las cejas en el arco de la ceja de la propia cabeza y la plantilla que sugiere la
-cabeza (un índice con su duda)."""
+"""La plantilla (ronda 3): las cejas en el arco de la ceja de la propia cabeza, la plantilla que sugiere la cabeza
+(un índice con su duda), el módulo cartoon que sigue a la plantilla y las escenas de antes."""
 
 import math
 import unittest
+from unittest import mock
 
-from facerig import plantillas
+from facerig import api, escena, plantillas
 
 import sintetica
 
@@ -207,6 +208,84 @@ class Sugerencia(unittest.TestCase):
         self.assertIsNone(plantillas.sugerir_plantilla(None, 3.0, 10.0))
         self.assertIsNone(plantillas.sugerir_plantilla(2.0, None, 10.0))
         self.assertIsNone(plantillas.sugerir_plantilla(2.0, 3.0, 0.0))
+
+
+class ModuloDePlantilla(unittest.TestCase):
+    """``api._modulo_de_plantilla``: el módulo cartoon sigue a la plantilla sin quitar el que puso el usuario."""
+
+    def datos(self, **k):
+        d = {"plantilla": "realista", "modulos": ["mandibula", "ojos"], "plantilla_modulos": None,
+             "cartoon_de_plantilla": False}
+        d.update(k)
+        return d
+
+    def test_pone_y_quita_el_suyo(self):
+        d = self.datos(plantilla="cartoon")
+        api._modulo_de_plantilla(d)
+        self.assertIn("cartoon", d["modulos"])
+        self.assertTrue(d["cartoon_de_plantilla"])
+        self.assertEqual(d["plantilla_modulos"], "cartoon")
+        d["plantilla"] = "realista"
+        api._modulo_de_plantilla(d)
+        self.assertNotIn("cartoon", d["modulos"])
+        self.assertFalse(d["cartoon_de_plantilla"])
+
+    def test_el_del_usuario_se_queda(self):
+        d = self.datos(modulos=["mandibula", "cartoon"], plantilla_modulos="realista")  # lo puso el usuario
+        for plantilla in ("cartoon", "realista", "cartoon", "realista"):
+            d["plantilla"] = plantilla
+            api._modulo_de_plantilla(d)
+            self.assertIn("cartoon", d["modulos"], plantilla)
+            self.assertFalse(d["cartoon_de_plantilla"])
+
+    def test_sin_cambio_de_plantilla_no_toca_nada(self):
+        # el usuario quitó el que puso la plantilla: al volver a colocar con la misma, no vuelve
+        d = self.datos(plantilla="cartoon", plantilla_modulos="cartoon", cartoon_de_plantilla=True)
+        api._modulo_de_plantilla(d)
+        self.assertNotIn("cartoon", d["modulos"])
+        self.assertFalse(d["cartoon_de_plantilla"])
+        # lo vuelve a poner él: es suyo
+        d["modulos"].append("cartoon")
+        d["plantilla"] = "realista"
+        api._modulo_de_plantilla(d)
+        self.assertIn("cartoon", d["modulos"])
+
+
+class _CmdsDatos(object):
+    """Lo justo de ``maya.cmds`` para ``escena.leer``: el nodo de datos con ``guardado`` (None: sin nodo)."""
+
+    def __init__(self, guardado):
+        import json
+        self.texto = None if guardado is None else json.dumps(guardado)
+
+    def objExists(self, nombre):
+        return self.texto is not None
+
+    def getAttr(self, plug):
+        return self.texto
+
+
+class EscenasDeAntes(unittest.TestCase):
+    def leer(self, guardado):
+        with mock.patch.object(escena, "cmds", _CmdsDatos(guardado)):
+            return escena.leer()
+
+    def test_la_realista_de_antes_va_en_automatico_y_la_cartoon_queda_elegida(self):
+        d = self.leer({"plantilla": "realista", "modulos": ["mandibula", "cartoon"]})
+        self.assertFalse(d["plantilla_elegida"])
+        self.assertEqual(d["plantilla_modulos"], "realista")
+        self.assertFalse(d["cartoon_de_plantilla"])  # el módulo cartoon de una escena realista lo puso el usuario
+        d = self.leer({"plantilla": "cartoon", "modulos": ["mandibula", "cartoon"]})
+        self.assertTrue(d["plantilla_elegida"])
+        self.assertTrue(d["cartoon_de_plantilla"])
+
+    def test_las_de_ahora_como_estan(self):
+        d = self.leer({"plantilla": "realista", "plantilla_elegida": True, "plantilla_modulos": "cartoon",
+                       "cartoon_de_plantilla": True})
+        self.assertTrue(d["plantilla_elegida"])
+        self.assertEqual(d["plantilla_modulos"], "cartoon")
+        self.assertTrue(d["cartoon_de_plantilla"])
+        self.assertIsNone(self.leer(None)["plantilla_modulos"])
 
 
 if __name__ == "__main__":

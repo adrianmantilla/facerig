@@ -19,6 +19,27 @@ from facerig.i18n import t
 PASOS = ("preparar", "guias", "construir", "formas", "ajustar", "probar")
 
 
+def _modulo_de_plantilla(datos):
+    """El módulo cartoon (estirar la cabeza, pupilas y tamaño de los ojos) va con la plantilla cartoon. Cuando la
+    plantilla de ``datos`` no es con la que se pusieron los módulos la última vez (``plantilla_modulos``): con la
+    cartoon se pone y, con la realista, se quita si lo puso la plantilla (``cartoon_de_plantilla``); uno que puso el
+    usuario se queda."""
+    plantilla = datos.get("plantilla")
+    modulos = list(datos.get("modulos") or [])
+    if "cartoon" not in modulos:  # lo quitó el usuario: si vuelve a ponerlo, será suyo
+        datos["cartoon_de_plantilla"] = False
+    if datos.get("plantilla_modulos") == plantilla:
+        return
+    if plantilla == "cartoon" and "cartoon" not in modulos:
+        modulos.append("cartoon")
+        datos["cartoon_de_plantilla"] = True
+    elif plantilla != "cartoon" and "cartoon" in modulos and datos.get("cartoon_de_plantilla"):
+        modulos.remove("cartoon")
+        datos["cartoon_de_plantilla"] = False
+    datos["modulos"] = modulos
+    datos["plantilla_modulos"] = plantilla
+
+
 class Controlador(object):
     def __init__(self, ajustes):
         self.ajustes = ajustes
@@ -438,11 +459,12 @@ class Controlador(object):
     def colocar_guias(self, plantilla=None):
         """Coloca las guías automáticas y devuelve cuántas son.
 
-        ``plantilla``: la que elige el usuario; se usa tal cual (y la cartoon trae su módulo). Sin ella se usa la de
-        la escena, salvo que el usuario no haya elegido ninguna (``plantilla_elegida``) y la cabeza diga claramente
-        otra (``guias_maya.sugerencia``, con la boca ya colocada): entonces se usa la sugerida, con su módulo, pero
-        sin darla por elegida (la próxima vez se vuelve a mirar). La sugerencia queda en los datos (``sugerencia``)
-        para enseñarla y, si es dudosa, preguntar.
+        ``plantilla``: la que elige el usuario; se usa tal cual y queda elegida. Sin ella se usa la de la escena,
+        salvo en «Automático» (el usuario no ha elegido ninguna, ``plantilla_elegida``) si la cabeza dice claramente
+        otra (``guias_maya.sugerencia``, con la boca ya colocada): entonces se usa la sugerida, pero sin darla por
+        elegida (la próxima vez se vuelve a mirar). La sugerencia queda en los datos (``sugerencia``) para enseñarla
+        y, si es dudosa, preguntar. Los módulos siguen a la plantilla con la que quedan las guías
+        (``_modulo_de_plantilla``).
         """
         datos = self.datos()
         if plantilla:
@@ -457,11 +479,9 @@ class Controlador(object):
         datos["sugerencia"] = sugerencia
         if not datos.get("plantilla_elegida") and sugerencia and not sugerencia["dudosa"] \
                 and sugerencia["plantilla"] != datos["plantilla"]:
-            plantilla = datos["plantilla"] = sugerencia["plantilla"]
-            pos, _ = guias_maya.estimar(datos["mallas"], plantilla, medidos)
-        if plantilla:  # la plantilla cartoon trae estirar la cabeza, pupilas y tamaño de ojos
-            modulos = [m for m in datos["modulos"] if m != "cartoon"]
-            datos["modulos"] = modulos + (["cartoon"] if plantilla == "cartoon" else [])
+            datos["plantilla"] = sugerencia["plantilla"]
+            pos, _ = guias_maya.estimar(datos["mallas"], datos["plantilla"], medidos)
+        _modulo_de_plantilla(datos)
         guias_maya.crear(pos, cabeza, espejo=self.ajustes["espejo_guias"], pegar=self.ajustes["pegar_guias"])
         guias_maya.mostrar_zona("orejas", "orejas" in datos["modulos"])
         datos["guias"] = {k: list(v) for k, v in pos.items()}

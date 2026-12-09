@@ -18,8 +18,11 @@ DEFECTO = {
     # «accesorios» en a_mano se han tocado a mano y ``Reconocer piezas`` los deja como están
     "accesorios": None,
     "plantilla": "realista",
-    "plantilla_elegida": False,  # la eligió el usuario (si no, al colocar las guías se usa la que sugiere la cabeza)
-    "sugerencia": None,         # la plantilla que sugiere la cabeza: {plantilla, r_D, abertura_D, dudosa}
+    # la eligió el usuario; si no («Automático»), al colocar las guías se usa la que sugiere la cabeza
+    "plantilla_elegida": False,
+    "sugerencia": None,         # la plantilla que sugiere la cabeza: {plantilla, r_D, abertura_D, indice, dudosa}
+    "plantilla_modulos": None,  # la plantilla con la que se pusieron los módulos la última vez (api.colocar_guias)
+    "cartoon_de_plantilla": False,  # el módulo cartoon lo puso la plantilla cartoon (no el usuario)
     "boca": "cerrada",          # cerrada | entreabierta
     "hueco": 0.0,
     "guias": {},
@@ -58,10 +61,16 @@ def leer():
         elif clave in datos:
             datos[clave] = valor
     if guardado and "plantilla_elegida" not in guardado:
-        # escenas de antes de saber si la eligió el usuario: la plantilla guardada es con la que se trabajó (con
-        # ella se colocaron las guías o se hizo el rig), así que cuenta como elegida y no cambia sola al volver a
-        # colocar las guías; la que sugiere la cabeza se sigue enseñando
-        datos["plantilla_elegida"] = "plantilla" in guardado
+        # escenas de antes de saber si la eligió el usuario: la cartoon solo se ponía a mano, así que cuenta como
+        # elegida; la realista era la de siempre (la tienen todas las escenas de antes, también las de cabezas
+        # cartoon), así que va en «Automático»: al volver a colocar las guías se usa la que sugiere la cabeza, y el
+        # panel enseña cuál es y deja elegir otra
+        datos["plantilla_elegida"] = guardado.get("plantilla") == "cartoon"
+    if guardado and "plantilla_modulos" not in guardado:
+        # los módulos de una escena de antes se pusieron con su plantilla; el módulo cartoon de una escena realista
+        # lo puso el usuario
+        datos["plantilla_modulos"] = guardado.get("plantilla")
+        datos["cartoon_de_plantilla"] = guardado.get("plantilla") == "cartoon" and "cartoon" in datos["modulos"]
     return datos
 
 
