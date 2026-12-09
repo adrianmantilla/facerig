@@ -25,6 +25,7 @@ class Controlador(object):
         self.biblioteca = poses.Biblioteca(ajustes.ruta_poses)
         self._deslizador = None
         self._vistas = {}  # forma -> conexión que la movía (mientras se ve o se esculpe)
+        self._avisos_piezas = []  # lo que avisó el último «Reconocer piezas» (``avisos_piezas``)
 
     # --- estado ------------------------------------------------------------------------------------
 
@@ -110,7 +111,8 @@ class Controlador(object):
         sus partes. Mirando toda la escena, las que no aparecen quedan vacías; con una selección solo cambia lo que
         se reconoce en ella (si lo seleccionado cabe dentro de la cabeza que ya había, se reconoce junto a ella: unos
         dientes o unos ojos nuevos sustituyen a los de antes). Se respeta lo asignado a mano que sigue en la escena
-        (y se avisa si se ha reconocido otra malla). Pone o quita el módulo de la lengua según haya lengua. Devuelve
+        (y se avisa si se ha reconocido otra malla, o si otra pieza se queda vacía porque se ha reconocido en esa
+        malla: ``avisos_piezas``). Pone o quita el módulo de la lengua según haya lengua. Devuelve
         ``{pieza: nombre}`` con lo reconocido."""
         seleccion = cmds.ls(selection=True, long=True) or []
         datos = self.datos()
@@ -132,10 +134,15 @@ class Controlador(object):
         elif not final["lengua"] and "lengua" in datos["modulos"]:
             datos["modulos"].remove("lengua")
         escena.escribir(datos)
-        for k, previa, otra in avisos:
-            cmds.warning("FaceRig: " + t("aviso_pieza_a_mano", pieza=t("pieza_" + k), nombre=previa.split("|")[-1],
-                                         otra=otra.split("|")[-1]))
+        self._avisos_piezas = avisos_deteccion(reconocidas, final, avisos)
+        for texto in self._avisos_piezas:
+            cmds.warning("FaceRig: " + texto)
         return {k: datos["mallas"][k] for k in deteccion.PIEZAS if final[k] and final[k] == reconocidas.get(k)}
+
+    def avisos_piezas(self):
+        """Los avisos del último «Reconocer piezas» (textos): lo asignado a mano que se queda aunque se haya
+        reconocido otra malla, y las piezas que se quedan vacías porque su malla es la de otra asignada a mano."""
+        return list(self._avisos_piezas)
 
     def cambiar(self, **cambios):
         return escena.cambiar(**cambios)
@@ -811,6 +818,24 @@ class Controlador(object):
     def visores_paso(self, n):
         mallas = self.datos()["mallas"]
         espacio_maya.paso(PASOS[int(n)], mallas.get("cabeza"))
+
+
+def avisos_deteccion(reconocidas, final, avisos):
+    """Los avisos de «Reconocer piezas» (textos), de lo que da ``deteccion.combinar`` (``final`` y ``avisos``) con
+    lo reconocido (``reconocidas``): cada pieza asignada a mano que se queda aunque se haya reconocido otra malla y
+    cada pieza que se queda vacía porque la malla en la que se ha reconocido es la de otra asignada a mano."""
+    salida = [t("aviso_pieza_a_mano", pieza=t("pieza_" + k), nombre=previa.split("|")[-1], otra=otra.split("|")[-1])
+              for k, previa, otra in avisos]
+    for k in deteccion.PIEZAS:
+        malla = reconocidas.get(k)
+        if not malla or final.get(k):
+            continue
+        for duena in deteccion.PIEZAS:
+            if duena != k and final.get(duena) == malla:
+                salida.append(t("aviso_pieza_vaciada", pieza=t("pieza_" + k), nombre=malla.split("|")[-1],
+                                otra=t("pieza_" + duena)))
+                break
+    return salida
 
 
 def _devolver_guias(posiciones):

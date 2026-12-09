@@ -23,6 +23,7 @@ class ControladorFalso(object):
         self._modo = False
         self._valores = {}
         self.seleccion = []
+        self._avisos_piezas = []  # los de «Reconocer piezas» (las pruebas los ponen)
 
     def _apuntar(self, *args):
         self.llamadas.append(args)
@@ -62,6 +63,9 @@ class ControladorFalso(object):
         piezas = {"cabeza": "CARA", "ojo_L": "L_ojo_geo", "ojo_R": "R_ojo_geo"}
         self._datos["mallas"].update(piezas)
         return piezas
+
+    def avisos_piezas(self):
+        return list(self._avisos_piezas)
 
     def cambiar(self, **cambios):
         self._datos.update(cambios)

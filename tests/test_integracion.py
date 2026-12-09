@@ -1,7 +1,7 @@
 """Lo que une las partes de FaceRig, sin Maya (o con lo de Maya hecho a mano): la boca del mapa a la altura de los
 dientes y una sola lista de caras de piel, la plantilla de las escenas de antes, las formas que FaceRig rehace solo
 (ni se exportan ni se importan), las que salen de los pesos (se rehacen como al construir), restablecer una forma
-con las guías y las normales de construir y reconstruir comprobando el rig."""
+con las guías y las normales de construir, reconstruir comprobando el rig y los avisos de «Reconocer piezas»."""
 
 import json
 import os
@@ -12,8 +12,9 @@ from unittest import mock
 
 import cara_malla
 import sintetica
-from facerig import api, escena, formas, formas_maya, pesos, plantillas, reparar, rig_maya, zonas
+from facerig import api, deteccion, escena, formas, formas_maya, pesos, plantillas, reparar, rig_maya, zonas
 from facerig.ajustes import Ajustes
+from facerig.i18n import t
 
 OJOS = cara_malla.ojos()
 
@@ -354,6 +355,76 @@ class RestablecerForma(unittest.TestCase):
         datos["guias"] = {}
         with mock.patch.object(api.guias_maya, "leer", lambda *a, **k: dict(movidas)):
             self.assertEqual(c._guias_del_rig(datos, False)["C_labio_inf"], movidas["C_labio_inf"])
+
+
+class AvisosPiezas(unittest.TestCase):
+    """Los avisos de «Reconocer piezas» salen en el panel, junto a las piezas reconocidas."""
+
+    def test_asignada_a_mano_y_pieza_vaciada(self):
+        reconocidas = {"cabeza": "|CARA", "dientes_inf": "|grp|DIENTES_B", "lengua": "|grp|MALLA_X"}
+        previas = {"cabeza": "|CARA", "dientes_inf": "|grp|MALLA_X"}
+        final, _, avisos = deteccion.combinar(reconocidas, previas, a_mano=["dientes_inf"])
+        self.assertIsNone(final["lengua"])  # su malla es la de los dientes de abajo, asignada a mano
+        textos = api.avisos_deteccion(reconocidas, final, avisos)
+        self.assertEqual(textos, [
+            t("aviso_pieza_a_mano", pieza=t("pieza_dientes_inf"), nombre="MALLA_X", otra="DIENTES_B"),
+            t("aviso_pieza_vaciada", pieza=t("pieza_lengua"), nombre="MALLA_X", otra=t("pieza_dientes_inf"))])
+        self.assertIn(t("pieza_lengua"), textos[1])
+
+    def test_sin_avisos(self):
+        # las dos arcadas en una malla: los dientes de arriba y los de abajo la comparten sin vaciarse
+        reconocidas = {"cabeza": "|CARA", "dientes_sup": "|DIENTES", "dientes_inf": "|DIENTES"}
+        final, _, avisos = deteccion.combinar(reconocidas, {"dientes_sup": "|DIENTES"}, a_mano=["dientes_sup"])
+        self.assertEqual(api.avisos_deteccion(reconocidas, final, avisos), [])
+        final, _, avisos = deteccion.combinar(reconocidas, {})
+        self.assertEqual(api.avisos_deteccion(reconocidas, final, avisos), [])
+
+
+class AvisosEnElPanel(unittest.TestCase):
+    def setUp(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6 import QtWidgets
+        self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        from falsos import ControladorFalso
+        from facerig.panel import PanelFaceRig
+        self.carpeta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.carpeta, True)
+        self.ajustes = Ajustes(self.carpeta)
+        self.c = ControladorFalso(self.ajustes, os.path.join(self.carpeta, "poses.json"))
+        self.c._avisos_piezas = ["Lengua: se queda vacía (prueba)."]
+        self.Panel = PanelFaceRig
+
+    def _panel(self, modo):
+        self.ajustes["modo"] = modo
+        p = self.Panel(self.c)
+        p._pregunta = lambda *a, **k: True
+        self.addCleanup(p.deleteLater)
+        self.addCleanup(p.close)
+        self.addCleanup(p.cerrar)
+        return p
+
+    def test_en_reconocer_piezas(self):
+        from PySide6 import QtWidgets
+        p = self._panel("avanzado")
+        p.ir_a(0)
+        boton = [b for b in p.findChildren(QtWidgets.QPushButton) if b.text() == t("reconocer_piezas")][0]
+        boton.click()
+        self.assertIn(t("reconocidas", n=3, piezas=", ".join(t("pieza_" + k) for k in ("cabeza", "ojo_L", "ojo_R"))),
+                      p.mensaje.text())
+        self.assertIn("Lengua: se queda vacía (prueba).", p.mensaje.text())
+        self.c._avisos_piezas = []
+        boton.click()
+        self.assertNotIn("se queda vacía", p.mensaje.text())
+
+    def test_en_preparar_cabeza(self):
+        from PySide6 import QtWidgets
+        p = self._panel("sencillo")
+        p.boton_preparar.click()
+        textos = [e.text() for e in p.findChildren(QtWidgets.QLabel)]
+        fila = [x for x in textos if "se queda vacía (prueba)" in x]
+        self.assertEqual(fila, ["!  Lengua: se queda vacía (prueba)."])
+        piezas = [i for i, x in enumerate(textos) if x.startswith("✓  " + t("n_estado_piezas", piezas="")[:6])]
+        self.assertTrue(piezas)
 
 
 if __name__ == "__main__":
