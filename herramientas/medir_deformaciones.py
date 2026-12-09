@@ -97,7 +97,8 @@ try:
 except AttributeError:
     pass
 
-RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# FaceRig: el de FACERIG_CLON si se da (para medir con las herramientas de un clon y el código de otro)
+RAIZ = os.path.abspath(os.environ.get("FACERIG_CLON") or os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if os.path.join(RAIZ, "scripts") not in sys.path:
     sys.path.insert(0, os.path.join(RAIZ, "scripts"))
 
