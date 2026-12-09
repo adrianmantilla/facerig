@@ -523,6 +523,65 @@ class Avisos(unittest.TestCase):
         self.assertIn("…", muchas[0])
 
 
+class OjosConSusPartes(unittest.TestCase):
+    """El arreglo de los ojos (``reparar_maya.ojos``) mueve y escala con cada ojo sus partes (córnea, iris...)."""
+
+    def setUp(self):
+        from facerig import reparar_maya
+        self.rm = reparar_maya
+
+    def test_lo_que_se_mueve_con_el_ojo(self):
+        """El ojo y sus partes, una vez cada uno; lo que cuelga de otro de ellos va con él."""
+        with mock.patch.object(self.rm.cmds, "ls", lambda n, **k: [n], create=True), \
+                mock.patch.object(self.rm.malla_maya, "transform_de", lambda n: n):
+            self.assertEqual(self.rm._con_el_ojo("|g|OJO", ["|g|cornea", "|g|OJO|iris", "|g|cornea"]),
+                             ["|g|OJO", "|g|cornea"])
+            self.assertEqual(self.rm._con_el_ojo("|g|OJO"), ["|g|OJO"])
+
+    def test_las_partes_se_escalan_y_mueven_con_el(self):
+        """Con copia de cada una; el ojo, con el pivote en su centro nuevo; la parte, con el suyo donde iba."""
+        hechos = []
+        pivotes = {"|iris": (1.0, 0.0, 1.0)}
+
+        def xform(t, query=False, **k):
+            if query:
+                return list(pivotes[t])
+            hechos.append(("pivote", t, [round(x, 6) for x in k["pivots"]]))
+
+        with mock.patch.object(self.rm.cmds, "ls", lambda n, **k: [n], create=True), \
+                mock.patch.object(self.rm.cmds, "xform", xform, create=True), \
+                mock.patch.object(self.rm.cmds, "scale", lambda f, *a, **k: hechos.append(("escala", a[2], f)),
+                                  create=True), \
+                mock.patch.object(self.rm.cmds, "move", lambda x, y, z, t, **k: hechos.append(("mover", t, (x, y, z))),
+                                  create=True), \
+                mock.patch.object(self.rm.cmds, "makeIdentity", lambda *a, **k: None, create=True), \
+                mock.patch.object(self.rm.malla_maya, "transform_de", lambda n: n), \
+                mock.patch.object(self.rm.malla_maya, "respaldo", lambda t: hechos.append(("copia", t))), \
+                mock.patch.object(self.rm.malla_maya, "soltar_animacion", lambda t: None):
+            self.rm._mover_ojo("|OJO", ((1.0, 0.0, 0.0), 1.0), ((2.0, 0.0, 0.0), 0.5), ["|iris"])
+        for t in ("|OJO", "|iris"):
+            self.assertIn(("copia", t), hechos)
+            self.assertIn(("escala", t, 0.5), hechos)
+            self.assertIn(("mover", t, (1.0, 0.0, 0.0)), hechos)
+        self.assertEqual([h for h in hechos if h[0] == "pivote"][-3:],
+                         [("pivote", "|OJO", [2.0, 0.0, 0.0]), ("pivote", "|iris", [1.0, 0.0, 0.0]),
+                          ("pivote", "|iris", [2.0, 0.0, 0.5])])
+
+    def test_parte_conectada_no_se_mueve_nada(self):
+        """Una parte con una restricción no se puede congelar: error antes de mover ningún ojo."""
+        movidos = []
+        with mock.patch.object(self.rm.cmds, "ls", lambda n, **k: [n], create=True), \
+                mock.patch.object(self.rm.malla_maya, "transform_de", lambda n: n), \
+                mock.patch.object(self.rm, "_movida", lambda t: t == "|iris_R"), \
+                mock.patch.object(self.rm, "_base", lambda c: movidos.append(("base", c))), \
+                mock.patch.object(self.rm, "_mover_ojo", lambda *a: movidos.append(a)):
+            with self.assertRaises(ErrorFaceRig) as e:
+                self.rm.ojos("|cabeza", {"L": "|OJO_L", "R": "|OJO_R"}, {"R": ["|iris_R"]})
+        self.assertEqual(e.exception.clave, "error_pieza_conectada")
+        self.assertEqual(e.exception.valores, {"nombre": "iris_R"})
+        self.assertEqual(movidos, [])
+
+
 class PanelConElRigHecho(unittest.TestCase):
     def setUp(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
