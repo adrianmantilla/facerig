@@ -362,3 +362,47 @@ class EntrecejoEnLaRabia(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TamanoSinApretar(unittest.TestCase):
+    """La piel de alrededor del ojo se aparta con el tamaño del ojo en línea recta (``pesos.TAMANO_OJO_ALCANCE``):
+    se encoge lo mismo en toda la franja y no toda junto al borde del ojo, donde con el parpadeo se daban la vuelta
+    caras del pliegue y del lagrimal."""
+
+    def _radial(self, s, direccion):
+        """``[(d, d')]``: la distancia al centro del ojo de puntos de la cara de prueba antes y con el ojo a ``s``."""
+        _, pos, _, _ = _cara()
+        e, r = pos["L_ojo"], pesos.radio_parpado(pos, "L")
+        salida = []
+        for k in range(1, 400):
+            d = 0.01 * k * r
+            p = tuple(e[j] + d * direccion[j] for j in range(3))
+            salida.append((d, d * (1.0 + (s - 1.0) * pesos.peso_tamano_ojo(p, pos, "L"))))
+        return salida
+
+    def test_se_encoge_poco_con_el_ojo_grande(self):
+        a0, a1 = pesos.TAMANO_OJO_ALCANCE
+        for direccion in ((0, 1, 0), (0.6, 0.0, 0.8), (-0.6, -0.48, 0.64)):
+            pares = self._radial(1.8, direccion)
+            menor = min((b1 - b0) / (d1 - d0) for (d0, b0), (d1, b1) in zip(pares, pares[1:]))
+            self.assertAlmostEqual(menor, 1.0 - 0.8 * a0 / (a1 - a0), delta=0.02)
+            self.assertGreater(menor, 0.55)  # con r²/d², 0,2 junto al borde del ojo
+
+    def test_sin_doblarse_hasta_casi_el_triple(self):
+        for s in (0.3, 2.5, 2.9):
+            for direccion in ((0, 1, 0), (-0.6, -0.48, 0.64)):
+                pares = self._radial(s, direccion)
+                for (_, b0), (_, b1) in zip(pares, pares[1:]):
+                    self.assertGreater(b1, b0)
+
+    def test_dentro_entera_y_fuera_nada(self):
+        _, pos, _, _ = _cara()
+        e, r = pos["L_ojo"], pesos.radio_parpado(pos, "L")
+        a0, a1 = pesos.TAMANO_OJO_ALCANCE
+        self.assertEqual(pesos.peso_tamano_ojo((e[0], e[1] + 0.99 * a0 * r, e[2]), pos, "L"), 1.0)
+        self.assertAlmostEqual(pesos.peso_tamano_ojo((e[0], e[1] + 1.001 * a0 * r, e[2]), pos, "L"), 1.0, delta=0.01)
+        self.assertEqual(pesos.peso_tamano_ojo((e[0], e[1], e[2] + a1 * r), pos, "L"), 0.0)
+        # el apartamiento baja en línea recta: a medio camino, la mitad del del borde de dentro
+        medio = 0.5 * (a0 + a1) * r
+        w = pesos.peso_tamano_ojo((e[0], e[1], e[2] + medio), pos, "L")
+        self.assertAlmostEqual(w * medio, 0.5 * a0 * r, places=9)

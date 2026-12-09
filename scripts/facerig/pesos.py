@@ -599,21 +599,29 @@ def parpados_de_antes(previo, n):
 
 
 # tamaño del ojo (cartoon): la piel de alrededor deja de crecer con el ojo entre estas distancias a su
-# centro (en r)
-TAMANO_OJO_ALCANCE = (2.0, 3.0)
+# centro (en r): hasta la primera crece entera con él y en la segunda ya no se mueve. Entre las dos se aparta
+# lo mismo por cada paso hacia fuera (el apartamiento baja en línea recta), así la piel se encoge igual en toda
+# la franja: con el ojo a 1,8 a un 60 % de su ancho. Antes bajaba como r/d (peso r²/d²) y se apretaba toda
+# junto al borde del ojo (a un 20 % con 1,8): la piel de alrededor se arrugaba (aristas dobladas con el ojo a
+# 1,8: O4 42 → 13, N3 23 → 16) y con el parpadeo se daban la vuelta caras del pliegue y del lagrimal (O4 con
+# 1,8 y el ojo cerrado: 3 → 1, la que ya da el parpadeo solo). Más lejos se aparta casi lo mismo que antes
+TAMANO_OJO_ALCANCE = (1.0, 3.0)
 
 
 def peso_tamano_ojo(p, pos, lado):
     """Cuánto crece con el ojo (alrededor de su centro) la piel en ``p`` cuando el ojo cambia de tamaño: 1
-    dentro de r (la distancia de las guías de los párpados al centro) y r²/d² más lejos (d: distancia al
-    centro), apagándose en ``TAMANO_OJO_ALCANCE``. Con el desplazamiento (s - 1) · peso · (p - centro) la
-    piel no se dobla mientras el ojo no pase del doble (s < 2): de dentro afuera, nada adelanta a nada."""
+    hasta ``TAMANO_OJO_ALCANCE[0]`` · r (r: la distancia de las guías de los párpados al centro) y 0 desde
+    ``TAMANO_OJO_ALCANCE[1]`` · r; entre las dos, lo justo para que el desplazamiento (s - 1) · peso · (p -
+    centro) baje en línea recta con la distancia al centro. Así la piel no se dobla mientras el ojo no pase de
+    1 + (A1 - A0) / A0 veces su tamaño (el triple): de dentro afuera, nada adelanta a nada."""
     ojo = pos[lado + "_ojo"]
-    r = radio_parpado(pos, lado)
+    dentro, fuera = (k * radio_parpado(pos, lado) for k in TAMANO_OJO_ALCANCE)
     d = _distancia(p, ojo)
-    if d <= r:
+    if d <= dentro:
         return 1.0
-    return (r / d) ** 2 * (1.0 - suave(TAMANO_OJO_ALCANCE[0] * r, TAMANO_OJO_ALCANCE[1] * r, d))
+    if d >= fuera:
+        return 0.0
+    return dentro / d * (fuera - d) / (fuera - dentro)
 
 
 def tamano_ojo(puntos, pos, lado):
