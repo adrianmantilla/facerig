@@ -13,6 +13,9 @@ import maya.api.OpenMaya as om
 import maya.api.OpenMayaAnim as oma
 from maya import cmds
 
+import array
+import hashlib
+
 import facerig
 from facerig import (autocomprobar as autocomprobar_, controles, deshacer_maya, deteccion, escena, formas, formas_maya,
                      guias_maya, i18n, malla_maya, nombres, pesos, pesos_pintados, plantillas, zonas)
@@ -1920,21 +1923,54 @@ def respaldo_actual(datos, formas_de_antes=False):
     return salida
 
 
+def _id_accesorio(t):
+    """Con qué se apunta un accesorio en los datos: su UUID (o su ruta, si no lo tiene)."""
+    return (cmds.ls(t, uuid=True) or [t])[0]
+
+
+def firma_accesorio(skin, malla):
+    """La firma de los pesos de ``skin`` en ``malla`` (un accesorio): sus influencias y sus pesos, redondeados a 1e-6.
+    La misma de una sesión a otra (se guarda en la escena: ``firmas_accesorios``)."""
+    fn, d, obj, _ = _skin_y_malla(skin, malla)
+    valores, _ = fn.getWeights(d, obj)
+    firma = hashlib.sha1("|".join(p.partialPathName() for p in fn.influenceObjects()).encode("utf-8"))
+    firma.update(array.array("q", [int(round(v * 1e6)) for v in valores]).tobytes())
+    return firma.hexdigest()
+
+
+def firmas_accesorios(datos):
+    """``{UUID del accesorio: firma de sus pesos}`` (``firma_accesorio``) de los accesorios unidos
+    (``_accesorios_unidos``): para apuntar los pesos que FaceRig acaba de copiarles de la piel
+    (``api.Controlador._apuntar_accesorios``)."""
+    salida = {}
+    for t in _accesorios_unidos(datos):
+        skin = _skin_propio(t)
+        if skin:
+            salida[_id_accesorio(t)] = firma_accesorio(skin, t)
+    return salida
+
+
 def _accesorios_pintados(datos, cabeza, tabla):
     """Los accesorios unidos (``_accesorios_unidos``) cuyos pesos no son los que copian de la piel de la cabeza
     (``tabla``, como ``refrescar_accesorios``): pintados a mano. ``[{"uuid", "largo", "n", "pesos"}]``, para devolverlos
-    al construir otra vez (``poner_accesorios_pintados``)."""
+    al construir otra vez (``poner_accesorios_pintados``). Uno que sigue con los pesos que FaceRig le copió la última
+    vez (su firma, ``datos["firmas_accesorios"]``) no está pintado, aunque no sean la copia de los de ahora: la cabeza
+    se pintó después sin pasar por FaceRig (el pincel desde el menú de Maya) y al construir los copia otra vez."""
     salida = []
     try:
         alturas = [p[1] for p in malla_maya.puntos_base(cabeza, om.MSpace.kWorld)]
         unidos = _accesorios_unidos(datos)
     except Exception:  # noqa: BLE001 - sin ellos se queda como antes: los accesorios copian de la piel al construir
         return salida
+    firmas = datos.get("firmas_accesorios") or {}
     for t in unidos:
         skin = _skin_propio(t)
         puntos = malla_maya.puntos_base(t, om.MSpace.kWorld) if skin else None
         if not puntos:
             continue
+        firma = firmas.get(_id_accesorio(t))
+        if firma and firma == firma_accesorio(skin, t):
+            continue  # los que copió FaceRig, sin tocar
         actuales = leer_pesos(skin, t)
         copiados = _pesos_accesorio(t, cabeza, tabla, list(tabla), puntos, (min(alturas), max(alturas)))
         if not _mismos_pesos(copiados, actuales):
@@ -2012,6 +2048,7 @@ def desmontar(conservar=True, formas_de_antes=False):
         guias_maya.mostrar(True)
         datos["construido"] = False
         datos["version_rig"] = None
+        datos["firmas_accesorios"] = {}
         escena.escribir(datos)
         if respaldo is not None:
             guardar_respaldo(respaldo)

@@ -760,7 +760,8 @@ class Controlador(object):
             if self.construido() or rig_maya.restos():
                 rig_maya.desmontar(conservar=False)  # sin un rig a medias; lo guardado al quitarlo se queda
             raise
-        self._comprobar_al_construir()
+        if not self._comprobar_al_construir():  # la comprobación los apunta al copiar los accesorios
+            self._apuntar_accesorios()
         if respaldo:  # después de comprobar, que copia otra vez de la piel los pesos de los accesorios
             rig_maya.poner_accesorios_pintados(respaldo)
         return hecho
@@ -821,6 +822,8 @@ class Controlador(object):
             medidas, corregido = rig_maya.autocomprobar(cabeza, mapa, pos, med, corregir)
             if corregir and rig_maya.refrescar_accesorios(cabeza):
                 rig_maya.accesorios_en_arco()  # con sus pesos nuevos
+        if corregir:
+            self._apuntar_accesorios()
         res = autocomprobar.resultados(medidas, corregido, self._partes_del_rig())
         escena.cambiar(comprobacion=[[r.clave, r.estado, r.valores] for r in res])
         return res
@@ -1134,8 +1137,22 @@ class Controlador(object):
             return None
         datos = self.datos()
         cabeza = self._cabeza()
-        return rig_maya.rehacer_de_los_pesos(cabeza, rig_maya.mapa_cabeza(datos["mallas"], cabeza),
-                                             self._guias_del_rig(datos, False))
+        hecho = rig_maya.rehacer_de_los_pesos(cabeza, rig_maya.mapa_cabeza(datos["mallas"], cabeza),
+                                              self._guias_del_rig(datos, False))
+        self._apuntar_accesorios()
+        return hecho
+
+    def _apuntar_accesorios(self):
+        """Apunta en los datos (``firmas_accesorios``) la firma de los pesos que FaceRig acaba de copiar de la piel a
+        cada accesorio (``rig_maya.firmas_accesorios``): al quitar el rig, uno que siga con ellos no se toma por
+        pintado a mano (``rig_maya._accesorios_pintados``) aunque la cabeza se haya pintado después sin pasar por
+        FaceRig, y al construir se copia otra vez. Sin accesorios (ni firmas de antes), no escribe nada."""
+        try:
+            firmas = rig_maya.firmas_accesorios(self.datos())
+        except Exception:  # noqa: BLE001 - sin firmas, el respaldo los compara con la copia de la piel, como antes
+            return
+        if firmas or self.datos().get("firmas_accesorios"):
+            escena.cambiar(firmas_accesorios=firmas)
 
     def _boca_comprobada(self):
         """El resultado de la boca (``rig_boca``) de una comprobación del rig sin corregir nada, o None."""

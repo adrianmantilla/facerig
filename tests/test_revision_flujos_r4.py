@@ -8,6 +8,8 @@
   cola): ya no se queda calculado con los pesos de una pincelada deshecha.
 * La pregunta de un rig de otra versión (J): por defecto «Rehacerlas», como antes de preguntar. Las formas que se
   conservan quedan como esculpidas y no siguen a las guías si se mueven: con Intro se congelaban las 75 de partida.
+* Al quitar el rig, un accesorio que sigue con los pesos que FaceRig le copió de la piel (su firma, en los datos) no
+  se toma por pintado a mano aunque la cabeza se pintara después sin pasar por FaceRig: al construir se copia otra vez.
 
 Sin Maya: lo de Maya hecho a mano.
 """
@@ -22,7 +24,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from facerig import api, deshacer_maya, nombres, pesos, rig_maya  # noqa: E402
 
-from test_flujos_r4 import _CmdsDeshacer, _controlador  # noqa: E402
+from test_flujos_r4 import _CmdsDeshacer, _Llamadas, _controlador  # noqa: E402
 
 
 # --- espejo: el más cercano, con la cara en reposo --------------------------------------------------------------
@@ -368,6 +370,155 @@ class PreguntaOtraVersion(unittest.TestCase):
     def test_el_texto_dice_que_no_siguen_a_las_guias(self):
         from facerig.i18n import t
         self.assertIn("no se adaptan si mueves las guías", t("rig_otra_version_texto"))
+
+
+# --- R2C-02: un accesorio con los pesos que le copió FaceRig no está pintado --------------------------------------
+
+
+class _Inf(object):
+    def __init__(self, nombre):
+        self.nombre = nombre
+
+    def partialPathName(self):
+        return self.nombre
+
+
+class _SkinPesos(object):
+    def __init__(self, valores, influencias):
+        self.valores, self.influencias = valores, influencias
+
+    def getWeights(self, d, obj):
+        return list(self.valores), len(self.influencias)
+
+    def influenceObjects(self):
+        return [_Inf(n) for n in self.influencias]
+
+
+class FirmasAccesorios(unittest.TestCase):
+    """Al quitar el rig, un accesorio que sigue con los pesos que FaceRig le copió de la piel la última vez (su firma,
+    apuntada en los datos) no se toma por pintado a mano aunque ya no sean la copia de los de la cabeza (la cabeza se
+    pintó después con el pincel del menú de Maya, sin el gancho): al construir se copia otra vez, como antes de la
+    rama. Uno pintado a mano sí."""
+
+    def _firma(self, valores, influencias=("C_cabeza_jnt", "C_mandibula_jnt")):
+        skin = _SkinPesos(valores, influencias)
+        with mock.patch.object(rig_maya, "_skin_y_malla", lambda s, m: (skin, None, None, len(valores) // 2)):
+            return rig_maya.firma_accesorio("frn_skin", "|barba")
+
+    def test_firma(self):
+        a = self._firma([0.25, 0.75, 1.0, 0.0])
+        self.assertEqual(a, self._firma([0.25 + 2e-7, 0.75 - 2e-7, 1.0, 0.0]))  # lo que cambia al guardar y leer
+        self.assertNotEqual(a, self._firma([0.3, 0.7, 1.0, 0.0]))
+        self.assertNotEqual(a, self._firma([0.25, 0.75, 1.0, 0.0], ("C_cabeza_jnt", "L_parpado_inf_jnt")))
+        self.assertEqual(len(a), 40)
+
+    def test_firmas_de_los_unidos(self):
+        with mock.patch.object(rig_maya, "_accesorios_unidos", lambda datos: ["|pelo", "|barba", "|suelto"]), \
+                mock.patch.object(rig_maya, "_skin_propio", lambda t: None if t == "|suelto" else "frn_" + t[1:]), \
+                mock.patch.object(rig_maya, "firma_accesorio", lambda skin, t: "F" + skin), \
+                mock.patch.object(rig_maya.cmds, "ls", lambda t, uuid=False: ["UUID" + t], create=True):
+            self.assertEqual(rig_maya.firmas_accesorios({}), {"UUID|pelo": "Ffrn_pelo", "UUID|barba": "Ffrn_barba"})
+
+    def test_respaldo_con_firmas(self):
+        tabla = {"C_cabeza_jnt": [1.0, 1.0]}
+        actuales = {"|pelo": {"C_cabeza_jnt": [0.3], "C_mandibula_jnt": [0.7]},
+                    "|barba": {"C_cabeza_jnt": [0.4], "C_mandibula_jnt": [0.6]}}
+        copiados = {"|pelo": {"C_cabeza_jnt": [1.0]}, "|barba": {"C_cabeza_jnt": [1.0]}}
+        # el pelo sigue con lo que le copió FaceRig (la cabeza cambió después); la barba se pintó a mano
+        firmas_ahora = {"|pelo": "copia_de_antes", "|barba": "pintada"}
+        datos = {"firmas_accesorios": {"UUID|pelo": "copia_de_antes", "UUID|barba": "copia_de_antes"}}
+        with mock.patch.object(rig_maya.malla_maya, "puntos_base", lambda m, espacio=None: [(0.0, 1.0, 0.0)]), \
+                mock.patch.object(rig_maya, "_accesorios_unidos", lambda datos: ["|pelo", "|barba"]), \
+                mock.patch.object(rig_maya, "_skin_propio", lambda t: "frn_skin"), \
+                mock.patch.object(rig_maya, "leer_pesos", lambda skin, t: actuales[t]), \
+                mock.patch.object(rig_maya, "_pesos_accesorio", lambda t, *a: copiados[t]), \
+                mock.patch.object(rig_maya, "firma_accesorio", lambda skin, t: firmas_ahora[t]), \
+                mock.patch.object(rig_maya.cmds, "ls", lambda t, uuid=False: ["UUID" + t], create=True):
+            con_firmas = rig_maya._accesorios_pintados(datos, "cab", tabla)
+            sin_firmas = rig_maya._accesorios_pintados({}, "cab", tabla)  # escenas de antes: como hasta ahora
+        self.assertEqual([a["largo"] for a in con_firmas], ["|barba"])
+        self.assertEqual([a["largo"] for a in sin_firmas], ["|pelo", "|barba"])
+
+    def _controlador(self):
+        c, carpeta = _controlador()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        return c
+
+    def test_apuntar(self):
+        c = self._controlador()
+        for firmas, guardadas, escribe in (({"U": "F"}, {}, {"U": "F"}), ({}, {}, None), ({}, {"U": "F"}, {}),
+                                            (RuntimeError("sin Maya"), {"U": "F"}, None)):
+            escritos = []
+
+            def calcular(datos, firmas=firmas):
+                if isinstance(firmas, Exception):
+                    raise firmas
+                return firmas
+
+            with mock.patch.object(api.Controlador, "datos", lambda self: {"firmas_accesorios": guardadas}), \
+                    mock.patch.object(api.rig_maya, "firmas_accesorios", calcular), \
+                    mock.patch.object(api.escena, "cambiar", lambda **k: escritos.append(k)):
+                c._apuntar_accesorios()
+            self.assertEqual(escritos, [] if escribe is None else [{"firmas_accesorios": escribe}])
+
+    def test_se_apuntan_al_rehacer_de_los_pesos(self):
+        c = self._controlador()
+        ll = _Llamadas()
+        with mock.patch.object(api.Controlador, "construido", lambda self: True), \
+                mock.patch.object(api.cmds, "objExists", lambda n: True, create=True), \
+                mock.patch.object(api.Controlador, "datos", lambda self: {"mallas": {}}), \
+                mock.patch.object(api.Controlador, "_cabeza", lambda self: "cab"), \
+                mock.patch.object(api.Controlador, "_guias_del_rig", lambda self, d, l: {}), \
+                mock.patch.object(api.rig_maya, "mapa_cabeza", lambda m, c: None), \
+                mock.patch.object(api.rig_maya, "rehacer_de_los_pesos", ll("rehacer", {"arco": 3})), \
+                mock.patch.object(api.Controlador, "_apuntar_accesorios", ll("apuntar")):
+            self.assertEqual(c._rehacer_de_los_pesos(), {"arco": 3})
+        self.assertEqual(ll.nombres(), ["rehacer", "apuntar"])
+
+    def test_se_apuntan_al_construir_antes_de_devolver_los_pintados(self):
+        for comprobado, esperado in ((True, ["comprobar", "pintados"]),
+                                     (False, ["comprobar", "apuntar", "pintados"])):
+            c = self._controlador()
+            ll = _Llamadas()
+            hecho = {"joints": 1}
+            with mock.patch.object(api.Controlador, "construido", lambda self: False), \
+                    mock.patch.object(api.guias_maya, "existen", lambda: True), \
+                    mock.patch.object(api.Controlador, "_nombres_al_dia", lambda self: False), \
+                    mock.patch.object(api.Controlador, "_cabeza", lambda self: "cab"), \
+                    mock.patch.object(api.Controlador, "_una_malla_por_pieza", lambda self: None), \
+                    mock.patch.object(api.Controlador, "_quitar_restos", lambda self: None), \
+                    mock.patch.object(api.Controlador, "datos", lambda self: {"modulos": []}), \
+                    mock.patch.object(api.Controlador, "guardar_guias_en_escena", lambda self: None), \
+                    mock.patch.object(api.rig_maya, "leer_respaldo", lambda: {"accesorios": [{"largo": "|barba"}]}), \
+                    mock.patch.object(api.rig_maya, "construir", lambda *a, **k: hecho), \
+                    mock.patch.object(api.Controlador, "_comprobar_al_construir", ll("comprobar", comprobado)), \
+                    mock.patch.object(api.Controlador, "_apuntar_accesorios", ll("apuntar")), \
+                    mock.patch.object(api.rig_maya, "poner_accesorios_pintados", ll("pintados")):
+                self.assertIs(c.construir(), hecho)
+            self.assertEqual(ll.nombres(), esperado)
+
+    def test_se_apuntan_al_comprobar_y_corregir(self):
+        c = self._controlador()
+        for corregir, esperado in ((True, ["refrescar", "apuntar"]), (False, [])):
+            ll = _Llamadas()
+            with mock.patch.object(api.Controlador, "construido", lambda self: True), \
+                    mock.patch.object(api.Controlador, "datos", lambda self: {"mallas": {}}), \
+                    mock.patch.object(api.Controlador, "_cabeza", lambda self: "cab"), \
+                    mock.patch.object(api.rig_maya, "_cara_en_reposo", contextlib.nullcontext), \
+                    mock.patch.object(api.Controlador, "_guias_del_rig", lambda self, d, l: {}), \
+                    mock.patch.object(api.plantillas, "medidas", lambda pos: {}), \
+                    mock.patch.object(api.rig_maya, "mapa_cabeza", lambda m, c: None), \
+                    mock.patch.object(api.rig_maya, "autocomprobar", lambda *a: ({}, {})), \
+                    mock.patch.object(api.rig_maya, "refrescar_accesorios", ll("refrescar", [])), \
+                    mock.patch.object(api.Controlador, "_apuntar_accesorios", ll("apuntar")), \
+                    mock.patch.object(api.autocomprobar, "resultados", lambda *a: []), \
+                    mock.patch.object(api.Controlador, "_partes_del_rig", lambda self: None), \
+                    mock.patch.object(api.escena, "cambiar", lambda **k: None):
+                self.assertEqual(c.comprobar_rig(corregir=corregir), [])
+            self.assertEqual(ll.nombres(), esperado)
+
+    def test_escena_de_antes_sin_firmas(self):
+        self.assertEqual(api.escena.DEFECTO["firmas_accesorios"], {})
 
 
 if __name__ == "__main__":

@@ -32,6 +32,10 @@ DEFECTO = {
     # la versión de FaceRig que hizo el rig (``facerig.__version__``). None: sin rig, o hecho por un FaceRig de antes de
     # apuntarla (sus formas de partida pueden no ser las que hace esta versión: ``api.rig_de_otra_version``)
     "version_rig": None,
+    # la firma de los pesos que FaceRig copió de la piel a cada accesorio la última vez (UUID -> firma:
+    # ``rig_maya.firmas_accesorios``). Al quitar el rig, uno que siga con ellos no está pintado a mano, aunque la cabeza
+    # se haya pintado después sin pasar por FaceRig
+    "firmas_accesorios": {},
     "formas": {},               # nombre -> partida | esculpida | espejo | importada | edicion | anterior
     "paso": 0,
     "comprobacion": None,       # la última autocomprobación del rig: [[clave, estado, valores], ...]
