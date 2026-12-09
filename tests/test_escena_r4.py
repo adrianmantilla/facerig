@@ -702,6 +702,24 @@ class PanelNormal(unittest.TestCase):
         self.assertTrue(any(t("chk_restos_aviso", lista="pCube1") in x for x in textos))
         self.assertFalse(any(t("n_aviso_simetria") in x for x in textos))
 
+    def test_con_guias_y_sin_centrar_para_antes_de_colocarlas(self):
+        from facerig.i18n import t
+        self.c._guias = True  # guías de antes
+        colocadas = []
+        colocar = self.c.colocar_guias
+        self.c.colocar_guias = lambda plantilla=None: colocadas.append(plantilla) or colocar(plantilla)
+        self.p._pregunta = lambda *a, **k: True  # «¿Volver a colocarlas?»
+        movida = [_resultado("chk_centrada", "aviso", "centrar", x=0.93, grados=0.0)]
+        self.c.revisar = lambda: movida
+        self.p.boton_preparar.click()
+        self.assertNotIn(("arreglar_todo",), self.c.llamadas)
+        self.assertEqual(colocadas, [])
+        self.assertTrue(any(t("n_centrar_con_guias", x=0.93, grados=0.0) in x for x in self._textos()))
+        # centrada, como siempre: se vuelven a colocar
+        self.c.revisar = lambda: [_resultado("chk_centrada", "bien")]
+        self.p.boton_preparar.click()
+        self.assertEqual(len(colocadas), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

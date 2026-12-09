@@ -563,6 +563,7 @@
  "n_problemas": "Esto hay que arreglarlo antes de seguir. En Avanzado, paso Preparar, está cada arreglo por separado.",
  "n_aviso_centrar": "Se ha llevado a X = 0 y se ha enderezado (estaba en X = {x}, girada {grados}°), con todas sus piezas y lo pegado a ella, sin cambiar su forma. Las mallas de antes están ocultas en originales_facerig_GRP.",
  "n_aviso_simetria": "Se ha hecho simétrica: se conserva el lado izquierdo del personaje y se refleja, así que la textura queda en espejo. La malla de antes está oculta en originales_facerig_GRP.",
+ "n_centrar_con_guias": "La cabeza no está en X = 0 o no está recta (centro en X = {x}, girada {grados}°) y ya tiene guías: con las guías puestas no se arregla, y como van por X = 0, las del lado derecho y las del centro saldrían fuera de su sitio. Quita las guías y el rig («Borrar FaceRig de la escena») y vuelve a preparar: se llevará a X = 0, recta, con todas sus piezas y sin cambiar su forma.",
  "n_labios_luego": "Los labios están unidos: se separan por las guías de la boca al construir.",
  "n_guias_titulo": "Revisar las guías",
  "n_guias_texto": "Mueve en el visor las guías que no encajen con la cara (sobre todo ojos, comisuras y mandíbula). Si todas encajan, pulsa Construir.",

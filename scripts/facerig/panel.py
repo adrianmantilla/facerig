@@ -610,7 +610,10 @@ class PanelFaceRig(QtWidgets.QWidget):
         """El botón «Preparar cabeza»: piezas, revisión, arreglos seguros y guías, de una vez. Si la revisión da un
         error que impide seguir (la cara no mira hacia +Z, la cabeza va unida al cuerpo...), no se arregla nada: se
         para y lo dice, y la vez siguiente se vuelven a reconocer las piezas (con la cabeza ya girada, por ejemplo, se
-        reconocen los ojos). Los avisos que conviene saber salen como filas de aviso (``_filas_avisos``)."""
+        reconocen los ojos). Con guías ya puestas no se arregla nada (como siempre): si la cabeza no está en X = 0 o
+        no está recta («centrar»), también se para antes de volver a colocarlas, porque las guías van por X = 0 y las
+        del lado derecho y las del centro saldrían fuera de su sitio. Los avisos que conviene saber salen como filas de
+        aviso (``_filas_avisos``)."""
         filas = []
         if self.hacer(self.c.hay_guias):
             if not self._pregunta("colocar_guias", "colocar_guias_otra_vez"):
@@ -665,6 +668,12 @@ class PanelFaceRig(QtWidgets.QWidget):
             self._estado(self.capa_estado_cabeza, filas)
             self.avisar(t("revisar_bloquea"), "aviso")
             self._reconocer_otra_vez = True
+            return
+        if "centrar" in comprobaciones.pendientes(resultados) and self.hacer(self.c.hay_guias):
+            sitio = next(r for r in resultados if r.clave == "chk_centrada")
+            filas += [("error", t("n_centrar_con_guias", **sitio.valores)), (None, t("n_problemas"))]
+            self._estado(self.capa_estado_cabeza, filas)
+            self.avisar(t("revisar_bloquea"), "aviso")
             return
         filas.append(("bien", t("n_estado_revisada")))
         filas += self._filas_avisos(antes, resultados)
