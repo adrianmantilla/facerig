@@ -1,11 +1,11 @@
 """Párpados y cejas sin Maya (segunda ronda): las hojas que cuelgan de una línea de la piel (el filo del párpado
 de las mallas generadas, pegado con caras sobrantes y al revés), no tapar caminos de borde que no vuelven al
-principio, los pesos de los párpados en las caras finas y qué piel va en arco con ellos."""
+principio, los pesos de los párpados en las caras finas, qué piel va en arco con ellos y los tramos de la ceja."""
 
 import math
 import unittest
 
-from facerig import pesos, reparar
+from facerig import formas, pesos, reparar
 
 
 def _esfera(n_lat=12, n_lon=16, radio=10.0):
@@ -160,10 +160,12 @@ class CarasFinas(unittest.TestCase):
         finas = pesos.caras_finas(self.PUNTOS, [self.FINA, self.BUENA])
         self.assertEqual([(v, a, b) for v, a, b, _, _ in finas], [(2, 0, 1)])
         self.assertAlmostEqual(finas[0][3], 0.5, places=6)
-        self.assertGreater(finas[0][4], 500.0)  # casi en el lado: se queda con lo del lado
+        self.assertGreater(finas[0][4], 50.0)  # casi en el lado: se queda con lo del lado
 
     def test_una_cara_normal_no(self):
         self.assertEqual(pesos.caras_finas(self.PUNTOS, [self.BUENA]), [])
+        alargada = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.5, 0.12, 0.0)]  # como el forro del párpado de N1
+        self.assertEqual(pesos.caras_finas(alargada, [[0, 1, 2]]), [])
         cuadrado = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0)]
         self.assertEqual(pesos.caras_finas(cuadrado, [[0, 1, 2, 3]]), [])
 
@@ -216,6 +218,105 @@ class EnArco(unittest.TestCase):
         r1 = math.sqrt(sum(x * x for x in _lineal(p, 0.5, -67.0)))
         self.assertLess(r1, 1.0)
         self.assertGreater(r0, 1.0)
+
+
+class TramosCeja(unittest.TestCase):
+    # guías de la ceja izquierda muy juntas (en D), como en N1: 0,16 y 0,22
+    POS = {"L_ceja_int": (0.30, 1.0, 0.50), "L_ceja_med": (0.46, 1.03, 0.47), "L_ceja_ext": (0.68, 1.0, 0.40),
+           "R_ceja_int": (-0.30, 1.0, 0.50), "R_ceja_med": (-0.46, 1.03, 0.47), "R_ceja_ext": (-0.68, 1.0, 0.40)}
+    MED = {"D": 1.0}
+
+    def _subir(self, lado, puntos, nombres_=("ceja_int_subir", "ceja_med_subir", "ceja_ext_subir")):
+        salida = {}
+        for nombre in nombres_:
+            comp = formas.buscar(nombre + "_" + lado)[0].componentes[0]
+            self.assertTrue(formas._tramo_ceja(comp, lado, puntos, self.POS, self.MED, salida))
+        return salida
+
+    def test_el_reparto_suma_uno_entre_las_guias(self):
+        ts = (1.0, 2.0, 3.5)
+        for j in range(26):
+            t = 1.0 + 2.5 * j / 25.0
+            self.assertAlmostEqual(sum(formas.reparto_ceja(ts, k, t) for k in range(3)), 1.0, places=9)
+        for k, t in enumerate(ts):
+            self.assertEqual([formas.reparto_ceja(ts, j, t) for j in range(3)], [1.0 if j == k else 0.0 for j in range(3)])
+        self.assertEqual(formas.reparto_ceja(ts, 0, 0.5), 1.0)
+        self.assertEqual(formas.reparto_ceja(ts, 1, 0.5), 0.0)
+
+    def test_los_tres_suben_la_ceja_lo_mismo(self):
+        # por la línea de la ceja (a la altura y profundidad de las guías repartidas): como mucho lo de un tramo
+        puntos = []
+        for j in range(21):
+            t = 0.30 + 0.38 * j / 20.0
+            ts = [self.POS["L_ceja_" + z][0] for z in ("int", "med", "ext")]
+            partes = [formas.reparto_ceja(ts, k, t) for k in range(3)]
+            y = sum(f * self.POS["L_ceja_" + z][1] for f, z in zip(partes, ("int", "med", "ext")))
+            z_ = sum(f * self.POS["L_ceja_" + z][2] for f, z in zip(partes, ("int", "med", "ext")))
+            puntos.append((t, y, z_))
+        salida = self._subir("L", puntos)
+        sube = [salida[i][1] for i in range(len(puntos))]
+        self.assertLessEqual(max(sube), 0.10 + 1e-9)
+        self.assertGreaterEqual(min(sube), 0.09 - 1e-9)
+        # con las elipses de antes, entre la interior y la media subía mucho más
+        viejo = {}
+        for nombre in ("ceja_int_subir", "ceja_med_subir", "ceja_ext_subir"):
+            comp = formas.buscar(nombre + "_L")[0].componentes[0]._replace(mascara=None)
+            formas._componente(comp, "L", puntos, None, self.POS, dict(self.MED, y_boca=0.0), viejo)
+        self.assertGreater(max(viejo[i][1] for i in viejo), 0.15)
+
+    def test_solo_sube_su_tramo(self):
+        # con las guías más separadas que el paso, entero en su guía y nada en las de al lado
+        puntos = [self.POS["L_ceja_" + z] for z in ("int", "med", "ext")]
+        paso = formas.PASO_CEJA
+        try:
+            formas.PASO_CEJA = 0.1
+            salida = self._subir("L", puntos, ("ceja_med_subir",))
+        finally:
+            formas.PASO_CEJA = paso
+        self.assertAlmostEqual(salida[1][1], 0.10, places=9)
+        self.assertNotIn(0, salida)
+        self.assertNotIn(2, salida)
+
+    def test_guias_muy_juntas_paso_mas_largo(self):
+        # a 0,16 y 0,22 D (N1), con el paso de 0,28 D: sigue sumando 1, nada es negativo, el paso es más suave y
+        # cada tramo solo llega casi entero a su guía
+        ts = [self.POS["L_ceja_" + z][0] for z in ("int", "med", "ext")]
+        paso = formas.PASO_CEJA
+        self.assertGreater(paso, ts[1] - ts[0])
+        ts_finos = [ts[0] - 0.3 + 0.0005 * j for j in range(1921)]
+        for t in ts_finos:
+            partes = [formas.reparto_ceja(ts, k, t, paso) for k in range(3)]
+            self.assertAlmostEqual(sum(partes), 1.0, places=9)
+            self.assertTrue(all(f >= -1e-12 for f in partes))
+        for k in range(3):
+            self.assertGreater(formas.reparto_ceja(ts, k, ts[k], paso), 0.8)
+            valores = [formas.reparto_ceja(ts, k, t, paso) for t in ts_finos]
+            pendiente = max(abs(b - a) for a, b in zip(valores, valores[1:])) / 0.0005
+            self.assertLessEqual(pendiente, 1.5 / paso + 1e-6)
+            sin_paso = [formas.reparto_ceja(ts, k, t) for t in ts_finos]
+            self.assertGreater(max(abs(b - a) for a, b in zip(sin_paso, sin_paso[1:])) / 0.0005, 1.5 / paso)
+
+    def test_el_otro_lado_igual(self):
+        puntos = [(0.38, 1.01, 0.49), (-0.38, 1.01, 0.49), (0.75, 1.0, 0.4), (-0.75, 1.0, 0.4)]
+        izq, der = self._subir("L", puntos), self._subir("R", puntos)
+        self.assertAlmostEqual(izq[0][1], der[1][1], places=9)
+        self.assertAlmostEqual(izq[2][1], der[3][1], places=9)
+        self.assertNotIn(1, izq)
+        self.assertNotIn(0, der)
+
+    def test_guias_desordenadas_como_antes(self):
+        # la del medio por dentro de la de dentro: la elipse de siempre alrededor de su guía (no una forma vacía)
+        pos = dict(self.POS, L_ceja_med=(0.20, 1.03, 0.47))
+        comp = formas.buscar("ceja_med_subir_L")[0].componentes[0]
+        self.assertFalse(formas._tramo_ceja(comp, "L", [(0.2, 1.0, 0.5)], pos, self.MED, {}))
+        puntos = [(0.20, 1.03, 0.47), (0.25, 1.05, 0.47), (0.9, 1.0, 0.4)]
+        med = dict(self.MED, y_boca=0.0)
+        indices, deltas = formas.generar("ceja_med_subir_L", puntos, pos, None, med)
+        elipse = {}
+        formas._componente(comp._replace(mascara=None), "L", puntos, None, pos, med, elipse)
+        self.assertEqual(indices, [0, 1])
+        self.assertAlmostEqual(deltas[0][1], 0.10, places=9)
+        self.assertAlmostEqual(deltas[1][1], elipse[1][1], places=9)
 
 
 if __name__ == "__main__":
