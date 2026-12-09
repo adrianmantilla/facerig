@@ -77,6 +77,30 @@ def mueve(cmds, malla, accion, deshacer, tol=1e-3):
     return max(sum((a[k] - b[k]) ** 2 for k in range(3)) ** 0.5 for a, b in zip(antes, despues))
 
 
+def punto_de_la_piel(malla, p):
+    """El punto de la piel de ``malla`` (como esté ahora) más cerca de ``p`` (en el mundo), como ``[(vértice, peso)]``
+    de su triángulo: el que sigue un control pegado a la piel (``rig_maya._pegar``), que no tiene por qué caer en un
+    vértice; el vértice más cercano se puede mover bastante más o menos que él (la ceja de O2: 0,48 cm frente a
+    0,28)."""
+    from maya.api import OpenMaya as om
+    from facerig import malla_maya
+    fn = om.MFnMesh(malla_maya.dag(malla_maya.forma_de(malla)))
+    q, cara = fn.getClosestPoint(om.MPoint(*p), om.MSpace.kWorld)
+    pts = fn.getPoints(om.MSpace.kWorld)
+    mejor = None
+    for k in range(len(fn.getPolygonVertices(cara)) - 2):
+        tri = fn.getPolygonTriangleVertices(cara, k)
+        a, b, c = (pts[v] for v in tri)
+        v0, v1, v2 = b - a, c - a, q - a
+        d00, d01, d11, d20, d21 = v0 * v0, v0 * v1, v1 * v1, v2 * v0, v2 * v1
+        den = (d00 * d11 - d01 * d01) or 1e-12
+        u, w = (d11 * d20 - d01 * d21) / den, (d00 * d21 - d01 * d20) / den
+        pesos_ = (1.0 - u - w, u, w)
+        if mejor is None or -min(pesos_) < mejor[0]:  # el triángulo en el que cae
+            mejor = (-min(pesos_), list(zip(tri, pesos_)))
+    return mejor[1]
+
+
 def main():
     import maya.standalone
     maya.standalone.initialize(name="python")
@@ -250,12 +274,12 @@ def main():
             reposo()
             p0 = cmds.xform(ctrl, query=True, worldSpace=True, translation=True)
             pts0 = malla_maya.puntos(cabeza)
-            k = min(range(len(pts0)), key=lambda i: sum((pts0[i][e] - p0[e]) ** 2 for e in range(3)))
+            donde = punto_de_la_piel(cabeza, p0)
             cmds.setAttr("{}.{}".format(ctrl, canal), valor)
             p1 = cmds.xform(ctrl, query=True, worldSpace=True, translation=True)
-            v1 = malla_maya.puntos(cabeza)[k]
+            pts1 = malla_maya.puntos(cabeza)
             reposo()
-            piel = [v1[e] - pts0[k][e] for e in range(3)]
+            piel = [sum(w * (pts1[k][e] - pts0[k][e]) for k, w in donde) for e in range(3)]
             mov = [p1[e] - p0[e] for e in range(3)]
             dif = sum((mov[e] - piel[e]) ** 2 for e in range(3)) ** 0.5
             largo = sum(x * x for x in piel) ** 0.5
@@ -329,9 +353,12 @@ def main():
         comprobar(True, "espejo de pesos")
         tabla = rig_maya.leer_pesos(nombres.SKIN, cabeza)
         mezcla = rig_maya.leer_mezcla(nombres.SKIN, cabeza)
-        comprobar(cmds.getAttr(nombres.SKIN + ".skinningMethod") == 2 and mezcla[pintado] == 1.0
-                  and mezcla == pesos.mezcla_ojos(tabla),
-                  "los párpados van en arco donde pesan después del espejo ({} vértices)".format(int(sum(mezcla))))
+        if rig_maya._arco_activo():
+            comprobar(cmds.getAttr(nombres.SKIN + ".skinningMethod") == 2 and mezcla[pintado] == 1.0
+                      and mezcla == pesos.mezcla_ojos(tabla),
+                      "los párpados van en arco donde pesan después del espejo ({} vértices)".format(int(sum(mezcla))))
+        else:  # los pesos de los párpados vienen de un rig de antes (O5): sigue lineal hasta «Pesos iniciales»
+            comprobar(not any(mezcla), "los párpados de un rig de antes siguen lineales después del espejo")
         c.restablecer_pesos()
         tabla = rig_maya.leer_pesos(nombres.SKIN, cabeza)
         sumas = [sum(v[i] for v in tabla.values()) for i in range(len(tabla[pesos.CABEZA]))]
@@ -389,7 +416,20 @@ def main():
 
         seccion("Reconstruir conservando el trabajo")
         tabla = rig_maya.leer_pesos(nombres.SKIN, cabeza)
-        i = max(range(len(tabla[pesos.CABEZA])), key=lambda k: tabla[pesos.MANDIBULA][k])
+        # un vértice de la barbilla que va entero con la mandíbula, lejos de los labios: lo pintado en el labio de
+        # abajo lo devuelve a la mandíbula «Comprobar y corregir» al construir (se quedaría atrás al abrir la boca)
+        del_rig = c._guias_del_rig(c.datos(), False)
+        D = plantillas.medidas(del_rig)["D"]
+        reposo()
+        pts = malla_maya.puntos(cabeza)
+
+        def lejos(k, guia):
+            return sum((pts[k][e] - del_rig[guia][e]) ** 2 for e in range(3)) ** 0.5
+
+        barbilla = [k for k in range(len(pts)) if tabla[pesos.MANDIBULA][k] > 0.99 and lejos(k, "C_labio_inf") > 0.3 * D]
+        i = min(barbilla, key=lambda k: lejos(k, "C_menton")) if barbilla else \
+            max(range(len(pts)), key=lambda k: tabla[pesos.MANDIBULA][k])
+        print("  pintado: vértice {} (a {:.2f} D del labio de abajo)".format(i, lejos(i, "C_labio_inf") / D))
         for inf in tabla:
             tabla[inf][i] = 1.0 if inf == pesos.CABEZA else 0.0
         rig_maya.poner_pesos(nombres.SKIN, cabeza, tabla)
@@ -411,13 +451,17 @@ def main():
 
         seccion("Controles nuevos: orejas, retoque y cartoon")
         c.volver_a_guias()
-        c.poner_modulos(c.modulos() + ["orejas", "retoque", "cartoon"])
+        ya = set(c.modulos())  # N2 y O5 ya llevan orejas y retoque
+        c.poner_modulos(c.modulos() + [m for m in ("orejas", "retoque", "cartoon") if m not in ya])
         comprobar(cmds.objExists("L_oreja_guia") and cmds.objExists("L_oreja_punta_guia"), "guías de las orejas")
         print("  oreja:", [round(v, 2) for v in cmds.xform("L_oreja_guia", q=True, ws=True, t=True)],
               [round(v, 2) for v in cmds.xform("L_oreja_punta_guia", q=True, ws=True, t=True)])
         r3 = c.construir()
         print("  ", r3)
-        extra = 4 + len(controles.puntos_retoque(guias_maya.leer())) + 1  # orejas, retoque y estirar
+        del_rig = c._guias_del_rig(c.datos(), False)  # las de la escena se mueven con la piel
+        extra = ((4 if "orejas" not in ya else 0)  # orejas, retoque y estirar, si no los tenía
+                 + (len(controles.puntos_retoque(del_rig)) if "retoque" not in ya else 0)
+                 + (1 if "cartoon" not in ya else 0))
         comprobar(r3["controles"] == r["controles"] + extra,
                   "construye con los extras ({} → {} controles, {} nuevos)".format(r["controles"], r3["controles"], extra))
         for nodo in ("L_oreja01_jnt", "R_oreja03_jnt", "L_oreja_CTRL", "L_oreja_punta_CTRL", "C_estirar_CTRL",
@@ -515,7 +559,7 @@ def main():
             d = mueve(cmds, cabeza, lambda: cmds.setAttr(ctrl + ".rotateZ", 30), reposo)
             comprobar(d > 0.01, "{} mueve la oreja ({:.2f} cm)".format(ctrl, d))
 
-        unidad = controles.UNIDAD_RETOQUE * plantillas.medidas(guias_maya.leer())["D"]
+        unidad = controles.UNIDAD_RETOQUE * plantillas.medidas(c._guias_del_rig(c.datos(), False))["D"]
         j0 = cmds.getAttr("L_retoque_labio_sup_jnt.translateY")
         cmds.setAttr("L_retoque_labio_sup_CTRL.translateY", 1)
         j1 = cmds.getAttr("L_retoque_labio_sup_jnt.translateY")

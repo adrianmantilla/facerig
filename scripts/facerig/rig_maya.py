@@ -4,8 +4,10 @@ Orden de deformación en la cabeza: blendShape (formas) y después skinCluster (
 Todos los nodos auxiliares se llaman ``frn_*`` para poder borrarlos al desmontar.
 """
 
+import contextlib
 import json
 import math
+import re
 
 import maya.api.OpenMaya as om
 import maya.api.OpenMayaAnim as oma
@@ -609,6 +611,55 @@ def _rellenar_rendijas(mapa, pos, cerrado, rendijas):
     return hecho
 
 
+@contextlib.contextmanager
+def _cara_en_reposo():
+    """La cara en reposo mientras dura (todos los canales de los controles a su valor por defecto); después, cada
+    canal como estaba."""
+    from facerig import animacion_maya
+    lista = animacion_maya.todos_los_canales()
+    antes = animacion_maya.leer(lista)
+    animacion_maya.poner(animacion_maya.defectos(lista))
+    try:
+        yield
+    finally:
+        animacion_maya.poner(antes)
+
+
+def rehacer_de_los_pesos(cabeza, mapa, pos):
+    """Lo que sale de los pesos de la cabeza, otra vez con los de ahora y sin tocarlos (como al final de
+    ``autocomprobar``, pero sin corregir nada, que desharía lo pintado): los accesorios (``refrescar_accesorios``), la
+    piel que va en arco (``arco_con_los_pesos``), las formas que salen de los pesos (``formas_maya.rehacer_de_pesos``)
+    y las de la rendija del ojo cerrado (``_rellenar_rendijas``). Con la cara en reposo; después vuelve a la pose en
+    que estuviera. Para después de pintar o espejar los pesos. ``mapa``: el ``zonas.Mapa`` de la cabeza en reposo;
+    ``pos``: las guías con las que se hizo el rig. Devuelve ``{"accesorios": [...], "arco": vértices en arco,
+    "formas": [...], "rendijas": [...]}`` con lo que ha cambiado (las rendijas, las que se han rellenado)."""
+    hecho = {"accesorios": [], "arco": 0, "formas": [], "rendijas": []}
+    if not cmds.objExists(nombres.SKIN):
+        return hecho
+    cmds.undoInfo(openChunk=True, chunkName="facerig_rehacer_de_los_pesos")
+    try:
+        with _cara_en_reposo():
+            tabla = leer_pesos(nombres.SKIN, cabeza)
+            hecho["accesorios"] = refrescar_accesorios(cabeza, tabla)
+            hecho["arco"] = arco_con_los_pesos()  # también los accesorios, con sus pesos nuevos
+            hecho["formas"] = formas_maya.rehacer_de_pesos(cabeza, mapa, tabla)
+            rendijas = _rendijas()
+            if rendijas and mapa is not None:
+                for nombre in rendijas:  # se miden sin ellas
+                    formas_maya.escribir(nombre, [], [])
+                poses = {nombre: posar_y_leer(cabeza, valores) for nombre, valores in autocomprobar_.POSES
+                         if nombre.startswith("parpadeo")}
+                cerrados = poses["parpadeo"]  # como en autocomprobar: cada forma solo con su párpado si se puede
+                if "parpadeo_sup" in poses and "parpadeo_inf" in poses:
+                    cerrados = {"sup": [poses["parpadeo"], poses["parpadeo_sup"]],
+                                "inf": [poses["parpadeo"], poses["parpadeo_inf"]]}
+                if _rellenar_rendijas(mapa, pos, cerrados, rendijas):
+                    hecho["rendijas"] = rendijas
+    finally:
+        cmds.undoInfo(closeChunk=True)
+    return hecho
+
+
 def dientes_para_formas(mallas, cabeza, D):
     """Los dientes vistos de frente (``formas.Dientes``) para que las formas de la boca no los atraviesen,
     o None si no hay dientes (``formas_maya.dientes``)."""
@@ -702,12 +753,23 @@ def _caras(malla):
     return caras
 
 
+def _pesos_accesorio(t, cabeza, tabla, influencias, puntos, alto):
+    """Los pesos de un accesorio (el transform ``t``, con sus ``puntos`` del mundo en reposo) copiados de la piel de la
+    cabeza más cercana a la raíz de cada trozo suyo (``tabla``, los de la cabeza; ``deteccion.pesos_accesorio``).
+    ``alto``: ``(y0, y1)``, de dónde a dónde llega la cabeza en reposo."""
+    cercanos, distancias = _cercanos(cabeza, puntos)
+    y0, y1 = alto
+    return deteccion.pesos_accesorio(cercanos, tabla, influencias_accesorio(influencias), pesos.CABEZA,
+                                     caras=_caras(t), distancias=distancias,
+                                     banda=deteccion.RAIZ_ACCESORIO * (y1 - y0),
+                                     suelto=deteccion.SUELTO_ACCESORIO * (y1 - y0), puntos=puntos)
+
+
 def _skin_accesorio(malla, cabeza, tabla, influencias):
     """Un accesorio con su propio skin y los pesos de la piel de la cabeza más cercana a la raíz de cada trozo suyo
-    (``tabla``, los de la cabeza; ``deteccion.pesos_accesorio``): el pelo va con la cabeza, las pestañas con su
-    párpado y una barba con la mandíbula. Las formas (el blendShape de la cabeza) no le llegan. Si ya lo mueve otra
-    cosa (otro rig, una restricción...) o no se puede unir, se queda como está y se avisa. Devuelve el skin o
-    None."""
+    (``tabla``, los de la cabeza; ``_pesos_accesorio``): el pelo va con la cabeza, las pestañas con su párpado y una
+    barba con la mandíbula. Las formas (el blendShape de la cabeza) no le llegan. Si ya lo mueve otra cosa (otro rig,
+    una restricción...) o no se puede unir, se queda como está y se avisa. Devuelve el skin o None."""
     from facerig import deteccion_maya
     t = cmds.ls(malla_maya.transform_de(malla), long=True)[0]
     corto = t.split("|")[-1].split(":")[-1]
@@ -717,12 +779,8 @@ def _skin_accesorio(malla, cabeza, tabla, influencias):
     puntos = malla_maya.puntos(t)
     if not puntos:
         return None
-    cercanos, distancias = _cercanos(cabeza, puntos)
     (_, y0, _), (_, y1, _) = malla_maya.caja(cabeza)
-    pesos_a = deteccion.pesos_accesorio(cercanos, tabla, influencias_accesorio(influencias), pesos.CABEZA,
-                                        caras=_caras(t), distancias=distancias,
-                                        banda=deteccion.RAIZ_ACCESORIO * (y1 - y0),
-                                        suelto=deteccion.SUELTO_ACCESORIO * (y1 - y0), puntos=puntos)
+    pesos_a = _pesos_accesorio(t, cabeza, tabla, influencias, puntos, (y0, y1))
     try:  # a su forma: un transform con otra forma (una que no se ve) no la arrastra
         skin = cmds.skinCluster(list(pesos_a), malla_maya.forma_de(t), toSelectedBones=True,
                                 name="frn_{}_skin".format(corto), maximumInfluences=4, normalizeWeights=1,
@@ -761,11 +819,17 @@ def _guardar_accesorios(datos, nodos):
 
 def _accesorios_unidos(datos):
     """Las mallas (transform, ruta larga) con un skin de FaceRig que no son piezas ni partes: los accesorios unidos,
-    aunque ya no estén en la lista (quitados a mano después de construir)."""
+    aunque ya no estén en la lista (quitados a mano después de construir). Las piezas y sus partes, con sus nombres de
+    hoy (``deteccion_maya.resolver``, sin tocar ``datos``): renombradas después de construir siguen sin ser accesorios.
+    Un skin con alguna influencia que un accesorio no lleva (``influencias_accesorio``: el de un ojo, el de la lengua)
+    tampoco es el de un accesorio, aunque su malla ya no esté entre las piezas."""
     from facerig import deteccion_maya
-    fuera = deteccion_maya.no_accesorios(datos)
+    fuera = deteccion_maya.no_accesorios(deteccion_maya.resolver(json.loads(json.dumps(datos))))
     unidos = []
     for skin in cmds.ls("frn_*", type="skinCluster"):
+        influencias = cmds.skinCluster(skin, query=True, influence=True) or []
+        if len(influencias_accesorio(influencias)) < len(influencias):
+            continue
         for forma in cmds.skinCluster(skin, query=True, geometry=True) or []:
             t = cmds.ls(malla_maya.transform_de(forma), long=True)[0]
             if t not in fuera and t not in unidos:
@@ -773,22 +837,70 @@ def _accesorios_unidos(datos):
     return unidos
 
 
-def _soltar_accesorios(unidos):
-    """Con sus skins ya borrados (son ``frn_*``), cada accesorio (``unidos``) vuelve a quedar como estaba: si en su
-    historial solo queda la forma de partida que dejó el skin, se quita (los puntos no cambian). Solo el de su forma:
-    borrar el historial del transform borraría también el de las mallas que cuelgan de él (su historial de modelado
-    o el skin de otro rig)."""
-    for n in unidos:
-        if not malla_maya.es_malla(n):
+def _skin_propio(malla):
+    """El skin de FaceRig (``frn_*``) de una malla, o None."""
+    forma = malla_maya.forma_de(malla)
+    for skin in cmds.ls(cmds.listHistory(forma, pruneDagObjects=True) or [], type="skinCluster") if forma else []:
+        if skin.startswith("frn_"):
+            return skin
+    return None
+
+
+def _indice_influencia(skin, joint):
+    """El índice de ``joint`` entre las influencias de ``skin`` (el de su ``matrix`` y su ``bindPreMatrix``), o None."""
+    for plug in cmds.listConnections(joint + ".worldMatrix[0]", source=False, destination=True, plugs=True,
+                                     type="skinCluster") or []:
+        nodo, atributo = plug.split(".", 1)
+        m = re.match(r"matrix\[(\d+)\]$", atributo)
+        if nodo == skin and m:
+            return int(m.group(1))
+    return None
+
+
+def _anadir_influencia(skin, joint, como=nombres.SKIN):
+    """Añade ``joint`` a ``skin`` sin peso y unido en la postura en que lo está en ``como`` (el skin de la cabeza): así
+    da igual en qué pose esté la cara al añadirlo."""
+    cmds.skinCluster(skin, edit=True, addInfluence=joint, weight=0.0)
+    origen, destino = _indice_influencia(como, joint), _indice_influencia(skin, joint)
+    if origen is not None and destino is not None:
+        matriz = cmds.getAttr("{}.bindPreMatrix[{}]".format(como, origen))
+        cmds.setAttr("{}.bindPreMatrix[{}]".format(skin, destino), matriz, type="matrix")
+
+
+def _mismos_pesos(a, b, tolerancia=1e-6):
+    """¿Dos tablas ``{influencia: [peso por vértice]}`` dan lo mismo (lo que falta en una, a 0)?"""
+    n = len(next(iter(a.values()), next(iter(b.values()), [])))
+    cero = [0.0] * n
+    return all(abs(x - y) <= tolerancia for inf in set(a) | set(b) for x, y in zip(a.get(inf, cero), b.get(inf, cero)))
+
+
+def refrescar_accesorios(cabeza, tabla=None):
+    """Los pesos de los accesorios unidos (``_accesorios_unidos``) otra vez con los de la piel de la cabeza de ahora
+    (``tabla``; sin ella, los del skin): se copian al construir (``_skin_accesorio``) y, si después cambian los de la
+    cabeza (pintar, espejo, restablecer, comprobar y corregir), el pelo o las pestañas seguirían con los de antes. Con
+    los puntos en reposo de la cabeza y del accesorio (``malla_maya.puntos_base``), como al construir. Si un accesorio
+    necesita una influencia que no tenía (pestañas que ahora pesan en el párpado de abajo), se le añade. Devuelve los
+    que han cambiado."""
+    if not cmds.objExists(nombres.SKIN) or not malla_maya.es_malla(cabeza):
+        return []
+    tabla = tabla if tabla is not None else leer_pesos(nombres.SKIN, cabeza)
+    alturas = [p[1] for p in malla_maya.puntos_base(cabeza, om.MSpace.kWorld)]
+    cambiados = []
+    for t in _accesorios_unidos(escena.leer()):
+        skin = _skin_propio(t)
+        puntos = malla_maya.puntos_base(t, om.MSpace.kWorld) if skin else None
+        if not puntos:
             continue
-        forma = malla_maya.forma_de(n)
-        entradas = cmds.listConnections(forma + ".inMesh", source=True, destination=False, shapes=True) or []
-        if entradas and not cmds.listHistory(forma, pruneDagObjects=True) and \
-                all(cmds.nodeType(e) == "mesh" and cmds.getAttr(e + ".intermediateObject") for e in entradas):
-            try:
-                cmds.delete(forma, constructionHistory=True)
-            except RuntimeError:  # de una referencia, por ejemplo: la forma de partida se queda, sin mover nada
-                pass
+        nuevos = _pesos_accesorio(t, cabeza, tabla, list(tabla), puntos, (min(alturas), max(alturas)))
+        actuales = leer_pesos(skin, t)
+        if _mismos_pesos(nuevos, actuales):
+            continue
+        for inf in nuevos:
+            if inf not in actuales:  # pesos_accesorio solo da las que pesan
+                _anadir_influencia(skin, inf)
+        poner_pesos(skin, t, nuevos)
+        cambiados.append(t)
+    return cambiados
 
 
 def _pin_piel(cabeza, grupo):
@@ -1461,7 +1573,8 @@ def _rendija_con_tamano(lado, ctrl):
 
 def _estirar(mallas, jc, pos, med, partes=None, ctrl="C_estirar_CTRL", accesorios=()):
     """Estirar y aplastar la cabeza entera (cara, ojos, dientes, lengua, sus partes y los accesorios) con un squash
-    después del skin."""
+    después del skin. Lo que queda por debajo de su base (el cuello, el pelo largo) no se mueve: el squash empieza
+    suave en la base (``startSmoothness``) para que no se doble ahí."""
     if not cmds.objExists(ctrl):
         return None
     piezas = []
@@ -1481,6 +1594,9 @@ def _estirar(mallas, jc, pos, med, partes=None, ctrl="C_estirar_CTRL", accesorio
     cmds.xform(mango, worldSpace=True, scale=(alto, alto, alto))
     cmds.setAttr(deformador + ".lowBound", 0.0)
     cmds.setAttr(deformador + ".highBound", 1.0)
+    # con 0 (lo de Maya) el ensanche empieza de golpe en la base y la piel y el pelo que la cruzan se doblan en ella
+    # (la pendiente salta ~4,7 en un perfil vertical; con 1, ~0,05)
+    cmds.setAttr(deformador + ".startSmoothness", 1.0)
     cmds.parent(mango, jc)
     md = _nodo("multDoubleLinear", "estirar_mdl")
     cmds.connectAttr(ctrl + ".translateY", md + ".input1")
@@ -1653,13 +1769,47 @@ def _crear_conjuntos(definidos):
 
 # --- desmontar y reconstruir -----------------------------------------------------------------------
 
+def _deformadores():
+    """Los deformadores de FaceRig que haya en la escena, estén en la malla que estén: el skin y el blendShape de la
+    cabeza (por su nombre, también con un número detrás si Maya tuvo que cambiárselo) y los ``frn_*`` (los skins de
+    las demás piezas, de sus partes y de los accesorios, las formas de las pupilas, el squash...)."""
+    propios = re.compile(r"({}|{})\d*$".format(re.escape(nombres.SKIN), re.escape(nombres.BLENDSHAPE)))
+    salida = [n for n in cmds.ls(nombres.SKIN + "*", nombres.BLENDSHAPE + "*", type="geometryFilter") or []
+              if propios.match(n)]
+    return salida + [n for n in cmds.ls("frn_*", type="geometryFilter") or [] if n not in salida]
+
+
+def _deformadas(deformadores):
+    """Las mallas (forma, ruta larga) que deforman esos deformadores."""
+    salida = []
+    for nodo in deformadores:
+        for forma in cmds.ls(cmds.deformer(nodo, query=True, geometry=True) or [], long=True):
+            if forma not in salida:
+                salida.append(forma)
+    return salida
+
+
+def _deforma(nodo, malla):
+    """¿Deforma ``nodo`` (el skin o el blendShape de la cabeza) a esa malla?"""
+    forma = malla_maya.forma_de(malla) if malla else None
+    return bool(forma) and cmds.objExists(nodo) and cmds.ls(forma, long=True)[0] in _deformadas([nodo])
+
+
+def restos():
+    """Deformadores de FaceRig sin el rig (``_deformadores``): restos de un rig que no se quitó entero (escenas de
+    antes en las que se quitó o se cambió la cabeza con el rig hecho, un rig a medias...). Con ellos, el rig nuevo no
+    se puede construir (Maya no deja poner dos veces las mismas formas). [] con el rig hecho."""
+    return [] if construido() else _deformadores()
+
+
 def respaldo_actual(datos):
-    """Pesos pintados y formas esculpidas, para volver a ponerlos tras reconstruir."""
+    """Pesos pintados y formas esculpidas, para volver a ponerlos tras reconstruir. Solo los del skin y el blendShape
+    que deforman la cabeza de ahora: si es otra malla (cambiada con el rig hecho), no son suyos."""
     salida = {"pesos": None, "formas": {}, "estados": dict(datos.get("formas", {}))}
     cabeza = datos["mallas"].get("cabeza")
-    if cmds.objExists(nombres.SKIN) and malla_maya.es_malla(cabeza):
+    if _deforma(nombres.SKIN, cabeza):
         salida["pesos"] = leer_pesos(nombres.SKIN, cabeza)
-    if formas_maya.existe():
+    if _deforma(nombres.BLENDSHAPE, cabeza):
         for n, (i, d) in formas_maya.leer_todas().items():
             if salida["estados"].get(n, "partida") != "partida":
                 salida["formas"][n] = {"i": list(i), "d": [list(x) for x in d]}
@@ -1686,26 +1836,26 @@ def leer_respaldo():
 
 
 def desmontar(conservar=True):
-    """Quita el rig y deja las mallas como estaban. Con ``conservar`` guarda pesos y formas."""
+    """Quita el rig y deja las mallas como estaban antes de construirlo. Quita todos los deformadores de FaceRig, estén
+    en la malla que estén (``_deformadores``: también si la cabeza de los datos ya no es la del rig), y en cada malla
+    que deformaban, los restos que dejan al quitarlos (la forma de partida...: ``malla_maya.quitar_restos_de_deformar``),
+    para que no quede historial. Con ``conservar`` guarda pesos y formas (``respaldo_actual``)."""
     datos = escena.leer()
     respaldo = respaldo_actual(datos) if conservar and construido() else None
     cmds.undoInfo(openChunk=True, chunkName="facerig_desmontar")
     try:
         formas_maya.terminar()
-        for clave in ("cabeza", "dientes_sup", "dientes_inf", "ojo_L", "ojo_R", "lengua"):
-            m = datos["mallas"].get(clave)
-            if not m or not malla_maya.es_malla(m):
-                continue
-            forma = malla_maya.forma_de(m)
-            for tipo in ("skinCluster", "blendShape"):
-                for nodo in cmds.ls(cmds.listHistory(forma, pruneDagObjects=True) or [], type=tipo):
-                    if nodo.startswith("frn_") or nodo in (nombres.SKIN, nombres.BLENDSHAPE):
-                        cmds.delete(nodo)
-        unidos = _accesorios_unidos(datos)
+        deformadores = _deformadores()
+        deformadas = _deformadas(deformadores)
+        for nodo in deformadores:
+            if cmds.objExists(nodo):  # el squash se lleva su mango, que también es frn_*
+                cmds.delete(nodo)
         for nodo in [nombres.GRUPO] + cmds.ls("facerig_*_SET") + cmds.ls("frn_*"):
             if cmds.objExists(nodo):
                 cmds.delete(nodo)
-        _soltar_accesorios(unidos)
+        for forma in deformadas:
+            if cmds.objExists(forma):
+                malla_maya.quitar_restos_de_deformar(forma)
         guias_maya.mostrar(True)
         datos["construido"] = False
         escena.escribir(datos)

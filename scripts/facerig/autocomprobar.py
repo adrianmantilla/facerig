@@ -51,7 +51,7 @@ FILO_PARPADO = 0.5
 
 # textos de los resultados (clave_estado)
 TEXTOS = ("rig_boca_bien", "rig_boca_corregida_bien", "rig_boca_aviso", "rig_sin_boca_aviso", "rig_parpado_bien",
-          "rig_parpado_corregido_bien", "rig_parpado_aviso")
+          "rig_parpado_corregido_bien", "rig_parpado_aviso", "rig_sin_parpado_aviso")
 
 
 def regiones_boca(mapa, puntos, D):
@@ -419,13 +419,19 @@ def corregir_pesos(tabla, a_cabeza, a_mandibula):
     return tuple(salida)
 
 
-def resultados(medidas, corregido=None):
+def resultados(medidas, corregido=None, tiene=None):
     """Lista de ``comprobaciones.Resultado`` para enseñar (como las de Preparar). ``corregido``: lo que se
-    corrigió por el camino (``correcciones``)."""
+    corrigió por el camino (``correcciones``). ``tiene``: lo que tiene el rig, ``{"boca": si tiene mandíbula,
+    "parpados": [lados con párpados]}``. De lo que no tiene no se dice nada: sin mandíbula, abrir la boca no mueve
+    nada y saldría que el labio de abajo se queda atrás; sin párpados, que no cierran. De lo que tiene y no se ha
+    podido medir (sin el borde de los labios o del ojo), se avisa. Sin ``tiene``, como si lo tuviera todo y sin
+    avisar de los párpados que no se han podido medir."""
     corregido = corregido or {"a_cabeza": [], "a_mandibula": [], "parpados": {}}
     res = []
     boca = medidas.get("boca")
-    if boca is None:
+    if tiene is not None and not tiene.get("boca"):
+        pass
+    elif boca is None:
         res.append(comprobaciones.Resultado("rig_sin_boca", comprobaciones.AVISO, {}, None))
     else:
         n = len(corregido["a_cabeza"]) + len(corregido["a_mandibula"])
@@ -434,8 +440,12 @@ def resultados(medidas, corregido=None):
         res.append(comprobaciones.Resultado("rig_boca" + ("_corregida" if n and bien else ""),
                                             comprobaciones.BIEN if bien else comprobaciones.AVISO, valores, None))
     for lado in ("L", "R"):
+        if tiene is not None and lado not in tiene.get("parpados", ()):
+            continue
         falta = medidas.get("parpados", {}).get(lado)
         if falta is None:
+            if tiene is not None:
+                res.append(comprobaciones.Resultado("rig_sin_parpado", comprobaciones.AVISO, {"lado": lado}, None))
             continue
         bien = abs(falta) <= GRADOS_PARPADO
         clave = "rig_parpado" + ("_corregido" if bien and lado in corregido["parpados"] else "")

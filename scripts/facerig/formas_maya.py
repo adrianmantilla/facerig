@@ -280,11 +280,15 @@ def rehacer_de_pesos(cabeza, mapa, tabla, datos=None, bs=nombres.BLENDSHAPE):
     """Vuelve a hacer, como al construir, las formas que salen de los pesos (``de_los_pesos``) con los de ``tabla``
     (``{influencia: [peso por vértice]}``, los del skin ahora), las guías con las que se hizo el rig y ``mapa`` (el
     ``zonas.Mapa`` de la cabeza en reposo, o None) y los dientes de sus mallas (``dientes``: los correctivos de la
-    mandíbula atrás y de lado los usan). ``datos``: los de la escena (si no, se leen). Escribe solo las que cambian y
-    devuelve sus nombres. Sin las guías del rig no rehace nada (con otras saldrían otras formas)."""
+    mandíbula atrás y de lado los usan). ``datos``: los de la escena (si no, se leen con los nombres de hoy de las
+    piezas, ``deteccion_maya.resolver``: unos dientes renombrados después de construir siguen siendo los dientes; sin
+    ellos los correctivos de la mandíbula saldrían otros). Escribe solo las que cambian y devuelve sus nombres. Sin las
+    guías del rig no rehace nada (con otras saldrían otras formas)."""
     if not existe():
         return []
-    datos = datos if datos is not None else escena.leer()
+    if datos is None:
+        from facerig import deteccion_maya
+        datos = deteccion_maya.resolver(escena.leer())
     hacer = de_los_pesos(alias(bs), datos.get("formas"))
     pos = guias_del_rig(datos)
     if not hacer or pos is None:
