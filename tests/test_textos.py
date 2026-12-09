@@ -41,7 +41,7 @@ def claves_usadas():
     usadas |= {"zona_" + f.zona for f in formas.FORMAS}
     usadas |= {"guia_" + g.base for g in plantillas.GUIAS}
     usadas |= {"forma_" + n for n in formas.lista(cerrar_labios=True)}
-    usadas |= {"estado_" + e for e in ("partida", "esculpida", "espejo", "importada", "edicion")}
+    usadas |= {"estado_" + e for e in ("partida", "esculpida", "espejo", "importada", "edicion", "anterior")}
     usadas |= {"pose_" + n for n in poses.INCLUIDAS}
     from facerig import picker
     from facerig.panel import ATRIBUTOS_BOCA, ATRIBUTOS_OJOS, ZONAS_PANEL

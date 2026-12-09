@@ -93,7 +93,11 @@ class Pesos(unittest.TestCase):
         self.assertTrue(altos)
         viejos = [pesos.peso_mandibula(m.puntos[i], pos, med) for i in altos]
         self.assertLess(min(viejos), 0.2)
-        self.assertGreater(min(mand[i] for i in altos), 0.9)
+        # junto a la comisura el peso se suaviza por la piel (también el borde de abajo, desde 0,6 medias bocas):
+        # baja algo hacia la comisura, sin saltos
+        cx = zonas.Mapa(m, cara_malla.ojos()).media_boca()
+        self.assertGreater(min(mand[i] for i in altos if abs(m.puntos[i][0]) < 0.75 * cx), 0.9)
+        self.assertGreater(min(mand[i] for i in altos), 0.7)
 
     def test_parpados_por_la_piel(self):
         m = cara_malla.cara()
@@ -174,7 +178,10 @@ class Formas(unittest.TestCase):
 
 class Labios(unittest.TestCase):
     def test_separar_con_guias(self):
-        m = cara_malla.cara(boca="cerrada")
+        # sin dientes las guías valen aunque los labios no tengan muesca (con dientes, ver test_boca)
+        self.assertGreater(labios.separar_labios(cara_malla.cara(boca="cerrada"), cara_malla.guias(),
+                                                 cara_malla.ojos()), 10)
+        m = cara_malla.cara(boca="cerrada", pliegue=0.25)
         ojos = cara_malla.ojos()
         self.assertNotIn("boca", reparar.reconocer(m, ojos)[2])
         cortados = labios.separar_labios(m, cara_malla.guias(), ojos)

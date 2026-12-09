@@ -126,14 +126,20 @@ def linea_boca(pos):
 class Mapa(object):
     """Zonas de la boca y los ojos de una cabeza (``reparar.Malla`` con las etiquetas de lo de dentro).
 
-    ``ojos``: ``{"L": (centro, radio), ...}`` para reconocer los bordes de los párpados.
+    ``ojos``: ``{"L": (centro, radio), ...}`` para reconocer los bordes de los párpados. ``y_dientes``: la altura
+    del hueco entre los incisivos (``malla_maya.y_dientes``), si se sabe: la boca es el borde que está a su altura,
+    no un agujero más ancho en otro sitio (como al revisar la cabeza, ``reparar.reconocer``). ``caras_piel``: las
+    caras de la piel (sin lo que FaceRig añade por dentro).
     """
 
-    def __init__(self, m, ojos=None):
+    def __init__(self, m, ojos=None, y_dientes=None):
         self.puntos = m.puntos
         n = self.n = len(m.puntos)
-        piel = grafo(m, m.piel)
-        _, ciclos, indices = reparar.reconocer(m, ojos)
+        # la piel como grafo ({v: [(vecino, largo)]}): para medir y suavizar los pesos por ella
+        piel = self.piel = grafo(m, m.piel)
+        # y sus caras: para saber qué se ve de frente (``tapados``) y por dónde se cierra el ojo (``pesos``)
+        self.caras_piel = [c for f, c in enumerate(m.caras) if m.piel(f)]
+        _, ciclos, indices = reparar.reconocer(m, ojos, y_dientes)
         dentro = {}
         for i, e in enumerate(m.etiquetas):
             if e is not None:
@@ -237,6 +243,48 @@ class Mapa(object):
     def dentro(self, i):
         """El vértice es solo de lo que FaceRig añadió por dentro (saco de la boca, cuencas)."""
         return i in self._dentro
+
+    def tapados(self, caja, margen, celdas=48):
+        """Vértices de la piel dentro de ``caja`` (``(x0, x1, y0, y1)``) con piel delante, hacia +z, a más de
+        ``margen``: lo que no se ve de frente (el saco de la boca cuando es de la propia malla, por ejemplo)."""
+        x0, x1, y0, y1 = caja
+        P = self.puntos
+        candidatos = [v for v in self.piel if x0 <= P[v][0] <= x1 and y0 <= P[v][1] <= y1]
+        if not candidatos:
+            return set()
+        cw, ch = max((x1 - x0) / celdas, 1e-9), max((y1 - y0) / celdas, 1e-9)
+
+        def celda(x, y):
+            return min(max(int((x - x0) / cw), 0), celdas - 1), min(max(int((y - y0) / ch), 0), celdas - 1)
+
+        rejilla = {}
+        for c in self.caras_piel:
+            for k in range(1, len(c) - 1):  # en abanico, por triángulos
+                t = (c[0], c[k], c[k + 1])
+                xs, ys = [P[v][0] for v in t], [P[v][1] for v in t]
+                if max(xs) < x0 or min(xs) > x1 or max(ys) < y0 or min(ys) > y1:
+                    continue
+                (a0, b0), (a1, b1) = celda(min(xs), min(ys)), celda(max(xs), max(ys))
+                for a in range(a0, a1 + 1):
+                    for b in range(b0, b1 + 1):
+                        rejilla.setdefault((a, b), []).append(t)
+        salida = set()
+        for v in candidatos:
+            x, y, z = P[v]
+            for t in rejilla.get(celda(x, y), ()):
+                if v in t:
+                    continue
+                (ax, ay, az), (bx, by, bz), (cx, cy, cz) = P[t[0]], P[t[1]], P[t[2]]
+                det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+                if abs(det) < 1e-12:
+                    continue
+                l1 = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / det
+                l2 = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / det
+                l3 = 1.0 - l1 - l2
+                if min(l1, l2, l3) >= -1e-6 and l1 * az + l2 * bz + l3 * cz > z + margen:
+                    salida.add(v)
+                    break
+        return salida
 
     def y_linea(self, x):
         """Altura de la línea de la boca en ``x``: a medio camino entre el borde de arriba y el de abajo

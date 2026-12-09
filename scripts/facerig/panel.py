@@ -3,10 +3,11 @@
 Solo habla con el controlador (``api.Controlador`` en Maya, uno falso en las pruebas).
 """
 
+import contextlib
 import os
 
 import facerig
-from facerig import comprobaciones, estilo, miniaturas, nombres, picker
+from facerig import comprobaciones, estilo, miniaturas, nombres, picker, plantillas
 from facerig.errores import ErrorFaceRig
 from facerig.i18n import t
 from facerig.qt import QtCore, QtGui, QtWidgets, sigue_vivo
@@ -15,6 +16,8 @@ Qt = QtCore.Qt
 OBJETO = "FaceRigPanel"
 PASOS = ("preparar", "guias", "construir", "formas", "ajustar", "probar")
 PIEZAS = ("cabeza", "ojo_L", "ojo_R", "dientes_sup", "dientes_inf", "lengua")
+# las plantillas que se eligen en el panel; «auto» (Automático): la que sugiere la cabeza al colocar las guías
+OPCIONES_PLANTILLA = ("auto", "realista", "cartoon")
 CONTROL_BOCA = "C_boca_CTRL"
 MODULOS = ("mandibula", "ojos", "cejas", "boca", "mejillas", "lengua", "orejas", "piel", "labios_pegajosos",
            "retoque", "cartoon")
@@ -90,6 +93,21 @@ def _rejilla(columnas, *widgets):
     for c in range(columnas):
         capa.setColumnStretch(c, 1)
     return w
+
+
+def _nombre_plantilla(p):
+    """El nombre de la plantilla ``p`` en el panel («auto»: Automático)."""
+    return t("plantilla_auto") if p == "auto" else t("plantilla_" + p)
+
+
+def _plantilla_elegida(datos):
+    """La plantilla que eligió el usuario, o None con «Automático» (la que sugiera la cabeza)."""
+    return datos.get("plantilla") if datos.get("plantilla_elegida") else None
+
+
+def _accesorios(datos):
+    """Los accesorios de ``datos`` como texto («PELO, pestañas»), o "" si no hay."""
+    return ", ".join(n.split("|")[-1] for n in datos.get("accesorios") or [])
 
 
 def _fila(*widgets, estirar=True):
@@ -319,14 +337,17 @@ class PanelFaceRig(QtWidgets.QWidget):
             dialogo.avisar(texto, papel)
 
     def hacer(self, funcion, *args, **kwargs):
-        """Llama al controlador y enseña el error (traducido) si lo hay. Devuelve el resultado o None."""
+        """Llama al controlador y enseña el error (traducido) si lo hay. Devuelve el resultado o None. Todo lo que
+        cambia en la escena es un solo paso de la cola de deshacer de Maya (``_bloque_deshacer``): un Ctrl+Z deshace
+        la acción entera."""
         if self._ocupado:
             return None
         self._ocupado = True
         self.fallo = False
         QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            return funcion(*args, **kwargs)
+            with self._bloque_deshacer(funcion):
+                return funcion(*args, **kwargs)
         except ErrorFaceRig as error:
             self.fallo = True
             self.avisar(t(error.clave, **error.valores), "aviso")
@@ -337,6 +358,34 @@ class PanelFaceRig(QtWidgets.QWidget):
             QtWidgets.QApplication.restoreOverrideCursor()
             self._ocupado = False
         return None
+
+    def _bloque_deshacer(self, funcion):
+        """El bloque de deshacer del controlador (``bloque_deshacer``) con el nombre de la acción; uno vacío (una
+        consulta) no deja nada en la cola."""
+        bloque = getattr(self.c, "bloque_deshacer", None)
+        if bloque is None:
+            return contextlib.nullcontext()
+        return bloque(getattr(funcion, "__name__", "accion").strip("_<>") or "accion")
+
+    def _formas_de_antes(self):
+        """Antes de quitar el rig: si lo hizo otra versión de FaceRig (``rig_de_otra_version``), al construir otra vez
+        sus formas de partida se rehacen con esta y la cara cambia. Pregunta si se conservan las de antes. Devuelve
+        True (conservarlas), False (rehacerlas; sin preguntar con un rig de esta versión) o None (no seguir)."""
+        if not self.hacer(self.c.rig_de_otra_version):
+            return False
+        caja = QtWidgets.QMessageBox(self.padre_dialogos)
+        caja.setIcon(QtWidgets.QMessageBox.Question)
+        caja.setWindowTitle(t("rig_otra_version_titulo"))
+        caja.setText(t("rig_otra_version_texto"))
+        conservar = caja.addButton(t("rig_otra_version_conservar"), QtWidgets.QMessageBox.AcceptRole)
+        rehacer = caja.addButton(t("rig_otra_version_rehacer"), QtWidgets.QMessageBox.DestructiveRole)
+        caja.addButton(QtWidgets.QMessageBox.Cancel)
+        # por defecto rehacerlas, como antes de preguntar: las que se conservan quedan como esculpidas y no siguen a
+        # las guías si se mueven (y casi siempre se vuelve a guías para moverlas)
+        caja.setDefaultButton(rehacer)
+        caja.exec()
+        boton = caja.clickedButton()
+        return True if boton is conservar else False if boton is rehacer else None
 
     def _pregunta(self, clave_titulo, clave_texto, **valores):
         r = QtWidgets.QMessageBox.question(self.padre_dialogos, t(clave_titulo), t(clave_texto, **valores))
@@ -437,9 +486,12 @@ class PanelFaceRig(QtWidgets.QWidget):
     def _normal_cabeza(self, capa):
         self._cabeza_de_paso(capa, 1, t("n_cabeza_titulo"), t("n_cabeza_texto"))
         capa.addWidget(estilo.seccion(t("n_estilo")))
-        self.selector_plantilla = estilo.Segmento([(p, t("plantilla_" + p)) for p in ("realista", "cartoon")])
-        self.selector_plantilla.cambiado.connect(lambda p: self.hacer(self.c.cambiar, plantilla=p))
+        self.selector_plantilla = estilo.Segmento([(p, _nombre_plantilla(p)) for p in OPCIONES_PLANTILLA])
+        self.selector_plantilla.setToolTip(t("plantilla_ayuda"))
+        self.selector_plantilla.cambiado.connect(self._cambiar_plantilla)
         capa.addWidget(self.selector_plantilla)
+        self.etiqueta_plantilla = estilo.etiqueta("", "tenue", ajuste=True)
+        capa.addWidget(self.etiqueta_plantilla)
         marco, self.capa_estado_cabeza = estilo.hundida(12, 6)
         capa.addWidget(marco)
         capa.addWidget(_boton(t("auditar"), self.auditar, ayuda=t("auditar_ayuda")))
@@ -516,12 +568,18 @@ class PanelFaceRig(QtWidgets.QWidget):
     def _elegir_normal(self, i):
         """Pulsar un paso ya hecho. Volver de Animar a las guías desmonta el rig (las formas se guardan)."""
         if i < 2 and self._estado_normal() == 2:
-            if not self._pregunta("n_volver_titulo", "n_volver_texto"):
+            if self.hacer(self.c.rig_de_otra_version):  # pregunta si se conservan sus formas (o no sigue)
+                de_antes = self._formas_de_antes()
+                if de_antes is None:
+                    return
+            elif self._pregunta("n_volver_titulo", "n_volver_texto"):
+                de_antes = False
+            else:
                 return
-            self.hacer(self.c.volver_a_guias)
+            self.hacer(self.c.volver_a_guias, de_antes)
             if self.fallo:
                 return
-            self.avisar(t("vuelto_a_guias"))
+            self.avisar(t("vuelto_a_guias_formas_de_antes") if de_antes else t("vuelto_a_guias"))
         self.ir_normal(i)
 
     def _refrescar_normal(self):
@@ -533,14 +591,16 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.paginas_normal.setCurrentIndex(self.paso_normal)
         self.pasos_normal.poner(self.paso_normal, hechos=range(llegado), habilitados=range(llegado + 1))
         datos = self.hacer(self.c.datos) or {}
-        self.selector_plantilla.poner(datos.get("plantilla") or "realista")
-        self.selector_plantilla.setEnabled(llegado == 0)
+        self._poner_plantilla(datos)
+        self.selector_plantilla.setEnabled(llegado < 2)  # con guías también: se vuelven a colocar con la nueva
         self.boton_preparar.setText(t("n_preparar_otra_vez") if llegado >= 1 else t("n_preparar"))
         if self.paso_normal == 0 and not self.capa_estado_cabeza.count():
-            mallas = datos.get("mallas", {})
-            piezas = [t("pieza_" + k) for k in PIEZAS if mallas.get(k)]
-            self._estado(self.capa_estado_cabeza, [("bien", t("n_estado_piezas", piezas=", ".join(piezas)))]
-                         if piezas else [(None, t("n_sin_preparar"))])
+            piezas = [t("pieza_" + k) for k in self.hacer(self.c.piezas_en_escena) or []]  # no las de datos viejos
+            filas = [("bien", t("n_estado_piezas", piezas=", ".join(piezas)))] if piezas else \
+                [(None, t("n_sin_preparar"))]
+            if piezas and _accesorios(datos):
+                filas.append(("bien", t("n_estado_accesorios", mallas=_accesorios(datos))))
+            self._estado(self.capa_estado_cabeza, filas)
         elif self.paso_normal == 1:
             n = sum(len([c for c in claves if not c.startswith("R_")])
                     for claves in (self.hacer(self.c.guias_por_zona) or {}).values())
@@ -563,34 +623,81 @@ class PanelFaceRig(QtWidgets.QWidget):
             marca = {"bien": "\u2713  ", "aviso": "!  ", "error": "\u00d7  "}.get(estado_, "")
             capa.addWidget(estilo.etiqueta(marca + texto, estado_ or "tenue", ajuste=True))
 
+    # avisos de la revisión que se enseñan en Normal: lo que el usuario tiene que saber aunque no pare (los demás se
+    # arreglan solos o no cambian nada para él)
+    AVISOS_NORMAL = ("chk_otra_cabeza", "chk_centrada", "chk_ojos", "chk_simetria", "chk_restos")
+
+    @classmethod
+    def _filas_avisos(cls, antes, despues):
+        """Filas de aviso tras preparar (``antes`` y ``despues``: la revisión de antes y de después de los arreglos):
+        si se ha llevado a X = 0 (la cabeza se ha movido en la escena) o se ha hecho simétrica (la textura queda en
+        espejo) («Arreglar todo» puede no decir lo que ha hecho si al final faltan los labios) y los avisos de
+        ``AVISOS_NORMAL`` que quedan."""
+        hecho = [a for a in comprobaciones.pendientes(antes) if a not in comprobaciones.pendientes(despues)]
+        filas = []
+        if "centrar" in hecho:
+            sitio = next(r for r in antes if r.clave == "chk_centrada")
+            filas.append(("aviso", t("n_aviso_centrar", **sitio.valores)))
+        # sin centrar no se ofrece «simetria» (cortaría por X = 0): «Arreglar todo» vuelve a revisar tras centrar y la
+        # hace entonces, y solo se ve en que la simetría ha pasado de aviso a bien
+        simetria = [next((r.estado for r in lista if r.clave == "chk_simetria"), None) for lista in (antes, despues)]
+        if "simetria" in hecho or ("centrar" in hecho and simetria == ["aviso", "bien"]):
+            filas.append(("aviso", t("n_aviso_simetria")))
+        return filas + [("aviso", t("{}_{}".format(r.clave, r.estado), **r.valores)) for r in despues
+                        if r.estado == "aviso" and r.clave in cls.AVISOS_NORMAL]
+
     def preparar_normal(self):
-        """El botón «Preparar cabeza»: piezas, revisión, arreglos seguros y guías, de una vez."""
+        """El botón «Preparar cabeza»: piezas, revisión, arreglos seguros y guías, de una vez. Si la revisión da un
+        error que impide seguir (la cara no mira hacia +Z, la cabeza va unida al cuerpo...), no se arregla nada: se
+        para y lo dice, y la vez siguiente se vuelven a reconocer las piezas (con la cabeza ya girada, por ejemplo, se
+        reconocen los ojos). Con guías ya puestas no se arregla nada (como siempre): si la cabeza no está en X = 0 o
+        no está recta («centrar»), también se para antes de volver a colocarlas, porque las guías van por X = 0 y las
+        del lado derecho y las del centro saldrían fuera de su sitio. Los avisos que conviene saber salen como filas de
+        aviso (``_filas_avisos``)."""
         filas = []
         if self.hacer(self.c.hay_guias):
             if not self._pregunta("colocar_guias", "colocar_guias_otra_vez"):
                 self.ir_normal(1)
                 return
         mallas = (self.hacer(self.c.datos) or {}).get("mallas", {})
-        if not mallas.get("cabeza"):
+        avisos = []  # de «Reconocer piezas», junto a las piezas
+        if not mallas.get("cabeza") or getattr(self, "_reconocer_otra_vez", False):
+            self._reconocer_otra_vez = False
             self.hacer(self.c.detectar)
+            avisos = self.hacer(self.c.avisos_piezas) or []
             mallas = (self.hacer(self.c.datos) or {}).get("mallas", {})
-        piezas = [t("pieza_" + k) for k in PIEZAS if mallas.get(k)]
+        piezas = [t("pieza_" + k) for k in self.hacer(self.c.piezas_en_escena) or []]
         if not mallas.get("cabeza"):
-            self._estado(self.capa_estado_cabeza, [("error", t("ninguna_reconocida"))])
+            self._estado(self.capa_estado_cabeza, [("error", t("ninguna_reconocida"))] + [("aviso", a) for a in avisos])
             self.avisar(t("ninguna_reconocida"), "aviso")
             return
         filas.append(("bien", t("n_estado_piezas", piezas=", ".join(piezas))))
+        filas += [("aviso", a) for a in avisos]
+        accesorios = _accesorios(self.hacer(self.c.datos) or {})
+        if accesorios:
+            filas.append(("bien", t("n_estado_accesorios", mallas=accesorios)))
+        de_piezas = len(filas)  # las filas de las piezas (y sus avisos y accesorios): cambian si se reconocen otra vez
         sin_labios = None
-        resultados = self.hacer(self.c.revisar) or []
-        if comprobaciones.pendientes(resultados) and not self.hacer(self.c.hay_guias):
+        resultados = antes = self.hacer(self.c.revisar) or []
+        malos = [r for r in resultados if r.estado == "error" and r.arreglo != "labios"]
+        pendientes = comprobaciones.pendientes(resultados)
+        # con un error que impide seguir no se arregla nada (salvo volver a reconocer las piezas, que puede quitarlo)
+        if pendientes and not self.hacer(self.c.hay_guias) and (not malos or "reiniciar" in pendientes):
             hechos = self.hacer(self.c.arreglar_todo)
             if self.fallo:
                 sin_labios = self.mensaje.text()  # se separan luego con las guías (antes de construir)
             resultados = self.hacer(self.c.revisar) or []
-            if hechos and "reiniciar" in hechos:  # datos viejos: las piezas se han vuelto a reconocer
-                mallas = (self.hacer(self.c.datos) or {}).get("mallas", {})
-                filas[0] = ("bien", t("n_estado_piezas", piezas=", ".join(t("pieza_" + k) for k in PIEZAS
-                                                                          if mallas.get(k))))
+            # lo que ya no está pendiente se ha hecho (aunque «Arreglar todo» no lo diga porque faltan los labios)
+            hechas = [a for a in pendientes if a not in comprobaciones.pendientes(resultados)]
+            if "reiniciar" in hechas or "centrar" in hechas:  # las piezas se han vuelto a reconocer
+                datos = self.hacer(self.c.datos) or {}
+                piezas_ = [("bien", t("n_estado_piezas", piezas=", ".join(
+                    t("pieza_" + k) for k in self.hacer(self.c.piezas_en_escena) or [])))]
+                piezas_ += [("aviso", a) for a in self.hacer(self.c.avisos_piezas) or []]
+                accesorios = _accesorios(datos)
+                if accesorios:
+                    piezas_.append(("bien", t("n_estado_accesorios", mallas=accesorios)))
+                filas[:de_piezas] = piezas_
             if hechos:
                 filas.append(("bien", t("n_estado_arreglos", lista=", ".join(t("arreglo_" + h) for h in hechos))))
         malos = [r for r in resultados if r.estado == "error" and r.arreglo != "labios"]
@@ -599,18 +706,123 @@ class PanelFaceRig(QtWidgets.QWidget):
             filas.append((None, t("n_problemas")))
             self._estado(self.capa_estado_cabeza, filas)
             self.avisar(t("revisar_bloquea"), "aviso")
+            self._reconocer_otra_vez = True
+            return
+        # sin centrar, las guías del lado derecho y las del centro saldrían fuera de su sitio: con guías puestas no se
+        # arregla, y si «Arreglar todo» no ha podido (una pieza conectada...), lo dice su error (no es de los labios)
+        if "centrar" in comprobaciones.pendientes(resultados) and (sin_labios or self.hacer(self.c.hay_guias)):
+            sitio = next(r for r in resultados if r.clave == "chk_centrada")
+            if sin_labios:
+                filas += [("error", sin_labios), ("aviso", t("chk_centrada_aviso", **sitio.valores))]
+            else:
+                filas.append(("error", t("n_centrar_con_guias", **sitio.valores)))
+            filas.append((None, t("n_problemas")))
+            self._estado(self.capa_estado_cabeza, filas)
+            self.avisar(t("revisar_bloquea"), "aviso")
             return
         filas.append(("bien", t("n_estado_revisada")))
-        n = self.hacer(self.c.colocar_guias, self.selector_plantilla.valor())
+        filas += self._filas_avisos(antes, resultados)
+        n = self.hacer(self.c.colocar_guias, _plantilla_elegida(self.hacer(self.c.datos) or {}))
         if not n:
             self._estado(self.capa_estado_cabeza, filas)
             return
+        n = self._plantilla_dudosa(n)
         filas.append(("bien", t("guias_colocadas", n=n)))
+        filas.append(("bien", self._texto_estado_plantilla(self.hacer(self.c.datos) or {})))
         if sin_labios:
             filas.append(("aviso", t("n_labios_luego")))
         self._estado(self.capa_estado_cabeza, filas)
         self.avisar(t("guias_colocadas", n=n))
         self.ir_normal(1)
+
+    def _plantilla_dudosa(self, n):
+        """Tras colocar las guías: si el usuario no eligió la plantilla y la cabeza está en el límite entre realista y
+        cartoon, se le pregunta y se vuelven a colocar con su respuesta. Devuelve cuántas guías hay."""
+        datos = self.hacer(self.c.datos) or {}
+        s = datos.get("sugerencia")
+        if not s or not s.get("dudosa") or datos.get("plantilla_elegida"):
+            return n
+        cartoon = self._pregunta("plantilla_dudosa_titulo", "plantilla_dudosa", **self._valores_sugerencia(s))
+        return self.hacer(self.c.colocar_guias, "cartoon" if cartoon else "realista") or n
+
+    @staticmethod
+    def _valores_sugerencia(s):
+        indice = s.get("indice")
+        if indice is None:  # sugerencia guardada antes de haber índice
+            indice = round(plantillas.indice_ojo(s["r_D"], s["abertura_D"]), 3)
+        return {"sugerida": t("plantilla_" + s["plantilla"]), "r": s["r_D"], "abertura": s["abertura_D"],
+                "indice": indice, "limite_r": plantillas.SUGERIR_OJO, "limite_abertura": plantillas.SUGERIR_ABERTURA}
+
+    def _texto_sugerencia(self, s):
+        return t("plantilla_sugerida", **self._valores_sugerencia(s))
+
+    @staticmethod
+    def _texto_estado_plantilla(datos):
+        nombre = t("plantilla_" + (datos.get("plantilla") or "realista"))
+        if datos.get("plantilla_elegida"):
+            return t("n_estado_plantilla", plantilla=nombre)
+        return t("n_estado_plantilla_auto", plantilla=nombre)
+
+    def _texto_plantilla(self, datos):
+        """Lo que se ve bajo el selector de la plantilla: con «Automático», qué hará o qué plantilla ha salido; y
+        lo que sugiere la cabeza, si ya se ha mirado."""
+        s = datos.get("sugerencia")
+        partes = []
+        if not datos.get("plantilla_elegida"):
+            partes.append(self._texto_estado_plantilla(datos) if s else t("plantilla_auto_ayuda"))
+        if s:
+            partes.append(self._texto_sugerencia(s))
+        return " ".join(partes)
+
+    def _poner_plantilla(self, datos=None):
+        """El selector de Normal y el de Avanzado con la plantilla de la escena («Automático» si el usuario no ha
+        elegido ninguna) y, debajo, lo que sugiere la cabeza. No avisa de cambios: solo enseña."""
+        if datos is None:
+            datos = self.hacer(self.c.datos) or {}
+        valor = _plantilla_elegida(datos) or "auto"
+        self.selector_plantilla.poner(valor)
+        i = self.combo_plantilla.findData(valor)
+        if i >= 0 and i != self.combo_plantilla.currentIndex():
+            self.combo_plantilla.blockSignals(True)
+            self.combo_plantilla.setCurrentIndex(i)
+            self.combo_plantilla.blockSignals(False)
+        texto = self._texto_plantilla(datos)
+        for etiqueta in (self.etiqueta_plantilla, self.etiqueta_sugerencia):
+            etiqueta.setText(texto)
+            etiqueta.setVisible(bool(texto))
+
+    def _cambiar_plantilla(self, valor):
+        """Elegir plantilla en Normal o en Avanzado («auto»: la que sugiera la cabeza). Sin guías se apunta para
+        cuando se coloquen; con guías (y sin rig) se pregunta, como al preparar otra vez, y se vuelven a colocar con
+        ella. Si dice que no, o ya hay rig, el selector vuelve a lo que había."""
+        datos = self.hacer(self.c.datos) or {}
+        if valor == (_plantilla_elegida(datos) or "auto"):
+            return
+        if self.hacer(self.c.construido):
+            self._poner_plantilla(datos)
+            return
+        elegir = {"plantilla_elegida": False} if valor == "auto" else {"plantilla": valor, "plantilla_elegida": True}
+        if not self.hacer(self.c.hay_guias):
+            self.hacer(self.c.cambiar, **elegir)
+            self._poner_plantilla()
+            return
+        if not self._pregunta("plantilla_cambiar_titulo", "plantilla_cambiar", plantilla=_nombre_plantilla(valor)):
+            self._poner_plantilla(datos)
+            return
+        if valor == "auto":
+            self.hacer(self.c.cambiar, **elegir)
+            n = self.hacer(self.c.colocar_guias)
+            if n:
+                n = self._plantilla_dudosa(n)
+        else:
+            n = self.hacer(self.c.colocar_guias, valor)
+        if n:
+            self.avisar(t("guias_colocadas", n=n))
+            if self.vistas.currentIndex() == 0 and self.capa_estado_cabeza.count():
+                self._estado(self.capa_estado_cabeza, [("bien", t("guias_colocadas", n=n)),
+                                                       ("bien", self._texto_estado_plantilla(
+                                                           self.hacer(self.c.datos) or {}))])
+        self.refrescar()
 
     def construir_normal(self):
         """El botón «Construir rig»: separa los labios si hace falta (ya con las guías), construye y comprueba."""
@@ -732,8 +944,10 @@ class PanelFaceRig(QtWidgets.QWidget):
     def _pagina_preparar(self, capa):
         s = self._seccion(capa, "sec_mallas")
         s.addWidget(estilo.etiqueta(t("mallas_ayuda"), "tenue", ajuste=True))
-        s.addWidget(_boton(t("reconocer_piezas"), self._detectar, "primario", t("reconocer_piezas_ayuda")))
+        self.boton_reconocer = _boton(t("reconocer_piezas"), self._detectar, "primario", t("reconocer_piezas_ayuda"))
+        s.addWidget(self.boton_reconocer)
         self.campos_malla = {}
+        self.botones_piezas = []  # con el rig hecho no se usan, como Construir (los de los accesorios, sí)
         formulario = estilo.formulario()
         for clave in PIEZAS + ("union",):
             campo = QtWidgets.QLineEdit()
@@ -744,22 +958,37 @@ class PanelFaceRig(QtWidgets.QWidget):
             quitar.setText("×")
             quitar.setToolTip(t("quitar"))
             quitar.clicked.connect(lambda *_, k=clave: self._quitar(k))
+            self.botones_piezas += [usar, quitar]
             fila = _fila(campo, usar, quitar)
             etiqueta = QtWidgets.QLabel(t("pieza_" + clave))
             formulario.addRow(etiqueta, fila)
             self.campos_malla[clave] = campo
             if clave == "union":
                 fila.setToolTip(t("pieza_union_ayuda"))
+        self.campo_accesorios = QtWidgets.QLineEdit()
+        self.campo_accesorios.setReadOnly(True)
+        quitar = QtWidgets.QToolButton()
+        quitar.setText("×")
+        quitar.setToolTip(t("accesorios_quitar_ayuda"))
+        quitar.clicked.connect(lambda *_: self._quitar("accesorios"))
+        fila = _fila(self.campo_accesorios, _boton(t("usar_seleccion"), lambda: self._asignar("accesorios"),
+                                                   papel="icono", ayuda=t("accesorios_anadir_ayuda")), quitar)
+        fila.setToolTip(t("accesorios_ayuda"))
+        formulario.addRow(QtWidgets.QLabel(t("pieza_accesorios")), fila)
         s.addLayout(formulario)
 
         s = self._seccion(capa, "sec_estilo")
         formulario = estilo.formulario()
         self.combo_plantilla = QtWidgets.QComboBox()
-        for p in ("realista", "cartoon"):
-            self.combo_plantilla.addItem(t("plantilla_" + p), p)
+        for p in OPCIONES_PLANTILLA:
+            self.combo_plantilla.addItem(_nombre_plantilla(p), p)
+        self.combo_plantilla.setToolTip(t("plantilla_ayuda"))
         self.combo_plantilla.currentIndexChanged.connect(
-            lambda *_: self.hacer(self.c.cambiar, plantilla=self.combo_plantilla.currentData()))
+            lambda *_: self._cambiar_plantilla(self.combo_plantilla.currentData()))
         formulario.addRow(t("plantilla"), self.combo_plantilla)
+        self.etiqueta_sugerencia = estilo.etiqueta("", "tenue", ajuste=True)
+        self.etiqueta_sugerencia.setVisible(False)
+        formulario.addRow("", self.etiqueta_sugerencia)
         self.combo_boca = QtWidgets.QComboBox()
         for b in ("cerrada", "entreabierta"):
             self.combo_boca.addItem(t("boca_" + b), b)
@@ -779,21 +1008,39 @@ class PanelFaceRig(QtWidgets.QWidget):
         mallas = datos.get("mallas", {})
         for clave, campo in self.campos_malla.items():
             campo.setText(mallas.get(clave, ""))
-        for combo, valor in ((self.combo_plantilla, datos.get("plantilla")), (self.combo_boca, datos.get("boca"))):
-            i = combo.findData(valor)
-            if i >= 0 and i != combo.currentIndex():
-                combo.blockSignals(True)
-                combo.setCurrentIndex(i)
-                combo.blockSignals(False)
+        # con el rig hecho, las piezas no se cambian: antes hay que volver a guías (el controlador tampoco lo deja)
+        construido = bool(self.hacer(self.c.construido))
+        for boton in [self.boton_reconocer] + self.botones_piezas:
+            boton.setEnabled(not construido)
+        self.boton_reconocer.setToolTip(t("rig_construido") if construido else t("reconocer_piezas_ayuda"))
+        accesorios = datos.get("accesorios")
+        self.campo_accesorios.setText(_accesorios(datos))
+        self.campo_accesorios.setPlaceholderText(t("accesorios_al_construir") if accesorios is None
+                                                 else t("sin_accesorios"))
+        i = self.combo_boca.findData(datos.get("boca"))
+        if i >= 0 and i != self.combo_boca.currentIndex():
+            self.combo_boca.blockSignals(True)
+            self.combo_boca.setCurrentIndex(i)
+            self.combo_boca.blockSignals(False)
+        self._poner_plantilla(datos)
+        self.combo_plantilla.setEnabled(not construido)
+        # la boca en reposo es con la que se hizo el rig: cambiarla no haría nada hasta reconstruir
+        self.combo_boca.setEnabled(not construido)
+        self.combo_boca.setToolTip(t("boca_con_rig") if construido else t("boca_ayuda"))
 
     def _detectar(self):
         piezas = self.hacer(self.c.detectar)
         if piezas is None:
             return
+        avisos = self.hacer(self.c.avisos_piezas) or []  # lo asignado a mano que se queda, las piezas que se vacían
         if piezas:
-            self.avisar(t("reconocidas", n=len(piezas), piezas=", ".join(t("pieza_" + k) for k in piezas)))
+            texto = t("reconocidas", n=len(piezas), piezas=", ".join(t("pieza_" + k) for k in piezas))
+            accesorios = _accesorios(self.hacer(self.c.datos) or {})
+            if accesorios:
+                texto += " " + t("reconocidos_accesorios", mallas=accesorios)
+            self.avisar(" ".join([texto] + avisos), "aviso" if avisos else "bien")
         else:
-            self.avisar(t("ninguna_reconocida"), "aviso")
+            self.avisar(" ".join([t("ninguna_reconocida")] + avisos), "aviso")
         self._refrescar_preparar()
 
     def _asignar(self, clave):
@@ -841,7 +1088,9 @@ class PanelFaceRig(QtWidgets.QWidget):
         avisos = len([r for r in resultados if r.estado == "aviso"])
         self.resumen_auditoria.setText(t("auditoria_resumen", errores=errores, avisos=avisos))
         estilo.rol(self.resumen_auditoria, "aviso" if errores or avisos else "bien")
-        if errores:
+        if self.hacer(self.c.construido):  # no propone arreglos (cambiarían la malla del rig)
+            self.avisar(t("revisar_con_rig"), "aviso" if errores or avisos else "bien")
+        elif errores:
             self.avisar(t("revisar_bloquea"), "aviso")
         else:
             self.avisar(t("revisar_ok"))
@@ -885,12 +1134,16 @@ class PanelFaceRig(QtWidgets.QWidget):
         s.addWidget(self.arbol_guias)
 
         s = self._seccion(capa, "sec_guias_archivo")
-        s.addWidget(_fila(_boton(t("exportar_guias"), self._exportar_guias),
-                          _boton(t("importar_guias"), self._importar_guias), 1))
+        self.boton_importar_guias = _boton(t("importar_guias"), self._importar_guias)
+        s.addWidget(_fila(_boton(t("exportar_guias"), self._exportar_guias), self.boton_importar_guias, 1))
 
     def _refrescar_guias(self):
         self.arbol_guias.clear()
         hay = bool(self.hacer(self.c.hay_guias))
+        # con el rig hecho no se importan (como no se colocan): cambiarían las guías del rig sin rehacerlo
+        construido = bool(self.hacer(self.c.construido))
+        self.boton_importar_guias.setEnabled(not construido)
+        self.boton_importar_guias.setToolTip(t("rig_construido") if construido else "")
         zonas = self.hacer(self.c.guias_por_zona) or {}
         for zona, claves in zonas.items():
             padre = QtWidgets.QTreeWidgetItem([t("zona_" + zona)])
@@ -918,8 +1171,10 @@ class PanelFaceRig(QtWidgets.QWidget):
             return
         n = self.hacer(self.c.colocar_guias)
         if n:
+            n = self._plantilla_dudosa(n)
             self.avisar(t("guias_colocadas", n=n))
         self._refrescar_guias()
+        self._refrescar_preparar()
 
     def _exportar_guias(self):
         ruta, _ = QtWidgets.QFileDialog.getSaveFileName(self.padre_dialogos, t("exportar_guias"),
@@ -990,13 +1245,21 @@ class PanelFaceRig(QtWidgets.QWidget):
         self._refrescar_construir()
 
     def _volver(self):
-        self.hacer(self.c.volver_a_guias)
+        """Volver a guías. Devuelve si se ha hecho."""
+        de_antes = self._formas_de_antes()
+        if de_antes is None:
+            return False
+        self.hacer(self.c.volver_a_guias, de_antes)
         if not self.fallo:
-            self.avisar(t("vuelto_a_guias"))
+            self.avisar(t("vuelto_a_guias_formas_de_antes") if de_antes else t("vuelto_a_guias"))
         self._refrescar_construir()
+        return not self.fallo
 
     def _reconstruir(self):
-        r = self.hacer(self.c.reconstruir)
+        de_antes = self._formas_de_antes()
+        if de_antes is None:
+            return
+        r = self.hacer(self.c.reconstruir, de_antes)
         if r:
             self.avisar(t("reconstruido", **r))
         self._refrescar_construir()
@@ -1111,6 +1374,8 @@ class PanelFaceRig(QtWidgets.QWidget):
         nombre = self._forma_actual()
         if nombre and self._pregunta("restablecer_forma", "restablecer_forma_seguro", forma=t("forma_" + nombre)):
             self.hacer(self.c.restablecer_forma, nombre)
+            if not self.fallo:
+                self.avisar(t("forma_restablecida", forma=t("forma_" + nombre)))
             self._refrescar_formas()
 
     def _exportar_formas(self):
@@ -1193,9 +1458,17 @@ class PanelFaceRig(QtWidgets.QWidget):
             self.combo_influencia.setCurrentIndex(i)
 
     def _espejo_pesos(self):
-        self.hacer(self.c.espejar_pesos, "L")
-        if not self.fallo:
-            self.avisar(t("pesos_espejados"))
+        r = self.hacer(self.c.espejar_pesos, "L")
+        if self.fallo:
+            return
+        r = r or {}
+        if r.get("boca_peor"):  # lo comprueba el controlador antes y después: que no pase sin decirlo
+            antes, despues = (r.get("boca") or [None, None])[:2]
+            self.avisar(t("pesos_espejados_boca_peor", antes=antes if antes is not None else "-",
+                          despues=despues if despues is not None else "-"), "aviso")
+        else:
+            self.avisar(t("pesos_espejados", n=r.get("vertices", 0)))
+        self._refrescar_ajustar()
 
     def _restablecer_pesos(self):
         if self._pregunta("restablecer_pesos", "restablecer_pesos_seguro"):
@@ -1204,8 +1477,8 @@ class PanelFaceRig(QtWidgets.QWidget):
                 self.avisar(t("pesos_restablecidos"))
 
     def _volver_desde_ajustar(self):
-        self._volver()
-        self.ir_a(1)
+        if self._volver():
+            self.ir_a(1)
 
     # --- 6 · probar ----------------------------------------------------------------------------------
 
@@ -1494,6 +1767,8 @@ class PanelFaceRig(QtWidgets.QWidget):
     def _quitar_anim(self):
         if self._pregunta("quitar_animacion", "quitar_animacion_seguro"):
             self.hacer(self.c.quitar_animacion)
+            if not self.fallo:
+                self.avisar(t("animacion_quitada"))
             self.picker.leer()
 
     def abrir_expresiones(self):

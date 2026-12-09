@@ -282,6 +282,10 @@ def _escena_abierta():
             espacio_maya.salir()
         except Exception:
             pass
+    try:  # escenas de antes: apunta los ids de las piezas, para seguirlas si se renombran con el rig hecho
+        controlador().al_abrir()
+    except Exception:
+        pass
     _refrescar_luego()
 
 
