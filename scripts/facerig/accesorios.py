@@ -343,7 +343,7 @@ def _con_los_vecinos(mueve, vecinos, siguen, distancias, exacto, pasadas):
     return mueve
 
 
-def grande(cabeza, caja, puntos):
+def puede_seguir(cabeza, caja, puntos):
     """¿Puede seguir a la cabeza (de caja ``cabeza``) una malla que toca su piel aunque se salga de su caja ampliada
     (``deteccion.es_accesorio``), de caja ``caja`` y vértices ``puntos``? Sí si no mide más de GRANDE veces lo que mide
     la cabeza y no queda por debajo de ella más de DEBAJO de sus vértices: un sombrero de ala ancha o un cigarro que

@@ -597,10 +597,10 @@ def accesorios(cabeza, excluir=(), seleccion=None, avisos=None):
     con varias formas que se ven no cuenta.
 
     Lo que se sale de la caja de la cabeza también es un accesorio si toca su piel (``_toca_la_piel``) y no es mucho
-    mayor que ella ni cuelga por debajo (``accesorios.grande``): un sombrero de ala ancha, un cigarro que sale de la
-    boca. Con ``avisos`` (una lista), se le añaden los textos de lo que toca la piel pero no la seguirá (un cuerpo,
-    ropa) y de los accesorios que son un trozo suelto diminuto (``accesorios.diminuto``: puede ser un resto del
-    modelo)."""
+    mayor que ella ni cuelga por debajo (``accesorios.puede_seguir``): un sombrero de ala ancha, un cigarro que sale
+    de la boca. Con ``avisos`` (una lista), se le añaden los textos de lo que toca la piel pero no la seguirá (un
+    cuerpo, ropa) y de los accesorios que son un trozo suelto diminuto (``accesorios.diminuto``: puede ser un resto
+    del modelo)."""
     if not cabeza or not malla_maya.es_malla(cabeza):
         return []
     caja = malla_maya.caja(cabeza)
@@ -621,7 +621,7 @@ def accesorios(cabeza, excluir=(), seleccion=None, avisos=None):
         caja_t, puntos = mallas[t]
         if not _toca_la_piel(piel, puntos, c.forma(claves[t])[1], reglas_accesorios.TOCA_PIEL * alto):
             continue
-        if reglas_accesorios.grande(caja, caja_t, puntos):
+        if reglas_accesorios.puede_seguir(caja, caja_t, puntos):
             salida.append(t)
         elif avisos is not None:
             avisos.append(i18n.t("aviso_accesorio_no_sigue", malla=t.split("|")[-1]))

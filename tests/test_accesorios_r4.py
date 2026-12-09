@@ -533,16 +533,16 @@ CABEZA = ((-10.0, 0.0, -11.0), (10.0, 30.0, 11.0))
 class Grandes(unittest.TestCase):
     def test_sombrero_y_cigarro_si(self):
         ala = [(22.0 * math.cos(a), 26.0, 22.0 * math.sin(a)) for a in (math.pi * k / 8 for k in range(16))]
-        self.assertTrue(accesorios.grande(CABEZA, _caja(ala), ala))
+        self.assertTrue(accesorios.puede_seguir(CABEZA, _caja(ala), ala))
         cigarro = [(1.0, 9.0, 10.0 + k) for k in range(8)]
-        self.assertTrue(accesorios.grande(CABEZA, _caja(cigarro), cigarro))
+        self.assertTrue(accesorios.puede_seguir(CABEZA, _caja(cigarro), cigarro))
 
     def test_cuerpo_suelo_y_decorado_no(self):
         cuerpo = [(0.0, -60.0 + k, 0.0) for k in range(64)]  # casi todo por debajo
-        self.assertFalse(accesorios.grande(CABEZA, _caja(cuerpo), cuerpo))
+        self.assertFalse(accesorios.puede_seguir(CABEZA, _caja(cuerpo), cuerpo))
         suelo = [(-200.0, 0.0, -200.0), (200.0, 0.0, 200.0)]
-        self.assertFalse(accesorios.grande(CABEZA, _caja(suelo), suelo))
-        self.assertFalse(accesorios.grande(CABEZA, CABEZA, []))
+        self.assertFalse(accesorios.puede_seguir(CABEZA, _caja(suelo), suelo))
+        self.assertFalse(accesorios.puede_seguir(CABEZA, CABEZA, []))
 
     def test_diminuto(self):
         cuadrado = [(5.0, 27.0, 2.0), (5.4, 27.0, 2.0), (5.4, 27.5, 2.6), (5.0, 27.5, 2.6)]  # el de O2, a escala
