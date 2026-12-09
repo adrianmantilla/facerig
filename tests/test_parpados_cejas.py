@@ -319,5 +319,25 @@ class TramosCeja(unittest.TestCase):
         self.assertAlmostEqual(deltas[1][1], elipse[1][1], places=9)
 
 
+class DetrasDelOjo(unittest.TestCase):
+    POS = {"L_ojo": (3.0, 20.0, 5.0), "L_parpado_sup": (3.0, 20.8, 6.3), "L_parpado_inf": (3.0, 19.3, 6.3)}
+
+    def _peso(self, z):
+        s, f = pesos.pesos_parpado((4.4, 19.9, z), self.POS, {"D": 7.0}, "L", 0.5)
+        return s + f
+
+    def test_sin_salto_por_detras_del_centro(self):
+        # la piel que se va hacia atrás (la esquina de fuera) deja de ir con los párpados poco a poco
+        r = pesos.radio_parpado(self.POS, "L")
+        corte = 5.0 - pesos.ATRAS_PARPADO[0] * r
+        delante, detras = self._peso(corte + 1e-4), self._peso(corte - 1e-4)
+        self.assertGreater(delante, 0.1)
+        self.assertAlmostEqual(delante, detras, places=3)
+        zs = [corte - k * 0.01 for k in range(200)]
+        valores = [self._peso(z) for z in zs]
+        self.assertTrue(all(b <= a + 1e-12 for a, b in zip(valores, valores[1:])))
+        self.assertEqual(self._peso(5.0 - pesos.ATRAS_PARPADO[1] * r - 1e-6), 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -274,13 +274,21 @@ ANILLOS_SALTO = 3
 RAMPA_SALTO = 6
 
 
+# Por detrás del centro del ojo (en r) los párpados dejan de mover la piel: entera hasta ATRAS_PARPADO[0] y nada
+# desde ATRAS_PARPADO[1]. Cortado de golpe (a 0,2), en la esquina de fuera, donde la piel se va hacia atrás, un
+# vértice iba a medias con el párpado y el de al lado nada (en O2, la arista más «caliente» de la cabeza): al
+# cerrar el ojo con el de abajo la piel se estiraba y hacía un pico (O4: de 5,23 a 4,28 de nota; N1, de 2,32 a 2,02)
+ATRAS_PARPADO = (0.2, 0.6)
+
+
 def pesos_parpado(p, pos, med, lado, arriba=None):
     """(peso del párpado de arriba, del de abajo). ``arriba``: cuánto va con el de arriba (de
     ``zonas.Lados.arriba_ojo``); sin él, se corta a media altura entre las guías de los párpados. Con el
     mapa de la malla, ``calcular`` los multiplica por ``factor_parpado``."""
     ojo = pos[lado + "_ojo"]
     r = radio_parpado(pos, lado)
-    if p[2] < ojo[2] - 0.2 * r:
+    fz = suave(ojo[2] - ATRAS_PARPADO[1] * r, ojo[2] - ATRAS_PARPADO[0] * r, p[2])
+    if fz <= 0.0:
         return 0.0, 0.0
     fr = suave(1.75 * r, 1.05 * r, _distancia(p, ojo))
     if fr <= 0.0:
@@ -289,7 +297,8 @@ def pesos_parpado(p, pos, med, lado, arriba=None):
     if arriba is None:
         corte = (pos[lado + "_parpado_sup"][1] + pos[lado + "_parpado_inf"][1]) / 2.0
         arriba = suave(corte - 0.2 * r, corte + 0.2 * r, p[1])
-    return fr * fh * arriba, fr * fh * (1.0 - arriba) * 0.85
+    f = fr * fh * fz
+    return f * arriba, f * (1.0 - arriba) * 0.85
 
 
 def _angulo_ojo(p, ojo):
