@@ -152,6 +152,26 @@ def altura_ceja(prop, D, r):
     return max(prop["ceja_alto"] * D, CEJA_SOBRE_PARPADO * r)
 
 
+def base_perfil_ceja(ojo, parpados):
+    """Y desde la que se cuentan las de ``PERFIL_CEJA``: la del centro del ojo ``ojo`` o, si queda más abajo, la del
+    borde del párpado de arriba (``parpados``: ``{"sup": p, ...}`` del ojo izquierdo, o None). Sin mallas de ojos, el
+    ojo de la caja (``ojo_de_caja``) puede caer muy por encima del párpado que sí se encontró en la malla (en
+    CHICA_CARTOON y CABEZA_3D_C sin sus ojos, 0,36 D): desde él, el perfil empezaría por encima de lo más bajo que
+    puede ir la ceja y no se vería el arco (``arco_ceja``)."""
+    if parpados and parpados.get("sup"):
+        return min(ojo[1], parpados["sup"][1])
+    return ojo[1]
+
+
+def borde_columna_sin_abertura(nombre, borde_alto, D):
+    """Y del borde del párpado de arriba en la columna de la guía de ceja ``nombre`` cuando no hay abertura del ojo:
+    el de arriba (``borde_alto``) bajado lo que baja la ceja de la plantilla en esa columna (la de dentro y la de
+    fuera; la de en medio, no). Con el de arriba, lo más bajo que pueden ir la de dentro y la de fuera queda por
+    encima de la plantilla y se iban siempre al arco: sin sus ojos, en las ocho cabezas de prueba, la de dentro
+    0,06-0,14 D más alta que con ellos; así, como mucho 0,04 D."""
+    return borde_alto + min(_CEJA[nombre][2], 0.0) * D
+
+
 def borde_columna(abertura, x, por_defecto):
     """Y del borde del párpado de arriba en la columna ``x`` de la abertura vista de frente (fuera de ella, el de la
     esquina más cercana); sin abertura, ``por_defecto``."""
@@ -173,7 +193,10 @@ def arco_ceja(perfil, borde, y_min, D, y_propia=None):
     Con ``y_propia`` (la altura de la ceja por proporciones), la ceja no se mueve si ahí ya está bien: por encima de
     lo más bajo que puede ir y del pliegue, y con la piel saliendo como mucho ``CEJA_HUNDIDA`` D menos que en el arco
     (no hundida en la cuenca). Así no cambian las cabezas en las que las proporciones ya funcionaban.
+    Un perfil que empieza por encima de ``y_min`` no dice dónde está el arco (no se ha medido lo de debajo): None.
     """
+    if not perfil or perfil[0][0] > y_min:
+        return None
     hasta = y_min + CEJA_BUSCAR * D
     puntos = [(y, z) for y, z in perfil if z is not None and borde <= y]
     if not puntos:
@@ -286,7 +309,9 @@ def estimar(rasgos, plantilla="realista"):
 
     # cejas: por la plantilla (ceja_alto D sobre el párpado), salvo que ahí caigan en el pliegue del párpado, más bajas
     # que ``altura_ceja`` sobre el borde del párpado de su columna o hundidas: entonces, en el arco de la ceja de la
-    # propia cabeza (``arco_ceja``). Sin perfiles de la cabeza, a ``altura_ceja`` (lo mínimo)
+    # propia cabeza (``arco_ceja``). Sin perfiles de la cabeza, a ``altura_ceja`` (lo mínimo). Sin abertura del ojo
+    # (sin mallas de ojos) no se sabe dónde está el borde del párpado en cada columna: el de arriba, bajado lo que
+    # baja la ceja de la plantilla (``borde_columna_sin_abertura``)
     perfiles = rasgos.get("perfiles_ceja") or {}
     for nombre, x in x_cejas(ojo, r):
         _, _, fy, fz = _CEJA[nombre]
@@ -295,7 +320,7 @@ def estimar(rasgos, plantilla="realista"):
             pos[nombre] = (x, borde_alto + altura_ceja(prop, D, r) + fy * D, z)
             continue
         pos[nombre] = (x, borde_alto + (prop["ceja_alto"] + fy) * D, z)
-        borde = borde_columna(rasgos.get("abertura"), x, borde_alto)
+        borde = borde_columna(rasgos.get("abertura"), x, borde_columna_sin_abertura(nombre, borde_alto, D))
         arco = arco_ceja(perfiles[nombre], borde, borde + altura_ceja(prop, D, r), D, pos[nombre][1])
         if arco is not None:
             pos[nombre] = (x, arco[0], arco[1])
