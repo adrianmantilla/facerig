@@ -574,14 +574,8 @@ def _rellenar_rendijas(mapa, pos, cerrado, rendijas):
 
 def dientes_para_formas(mallas, cabeza, D):
     """Los dientes vistos de frente (``formas.Dientes``) para que las formas de la boca no los atraviesen,
-    o None si no hay dientes. Usa los dientes en reposo aunque el rig esté en una pose."""
-    puntos = []
-    for clave in ("dientes_sup", "dientes_inf"):
-        if malla_maya.es_malla(mallas.get(clave)):
-            puntos.extend(malla_maya.puntos_base(mallas[clave], om.MSpace.kWorld))
-    if not puntos:
-        return None
-    return formas.Dientes(puntos, D, malla_maya.vertices_interiores(cabeza))
+    o None si no hay dientes (``formas_maya.dientes``)."""
+    return formas_maya.dientes(mallas, cabeza, D)
 
 
 def _skin_fijo(malla, joint):

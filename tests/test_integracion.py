@@ -196,15 +196,19 @@ class FormasDeLosPesos(unittest.TestCase):
     def test_cuales(self):
         presentes = formas.lista(cerrar_labios=True) + [formas.nombre_pegar(b) for b in (1, 2, 3, 4)] + \
             ["rendija_sup_L", "tamano_ojo_R"]
+        # los correctivos de la mandíbula atrás y de lado también salen de lo que sigue a la mandíbula
+        mandibula = ["mandibula_atras_corr", "mandibula_atras_cerrada_corr", "mandibula_lado_corr_L",
+                     "mandibula_lado_corr_R", "mandibula_lado_labios_corr_L", "mandibula_lado_labios_corr_R"]
         self.assertEqual(sorted(formas_maya.de_los_pesos(presentes)),
                          sorted(["boca_abierta_corr", "boca_cerrada_corr", "pegar_labios_1", "pegar_labios_2",
-                                 "pegar_labios_3", "pegar_labios_4"]))
+                                 "pegar_labios_3", "pegar_labios_4"] + mandibula))
         # lo esculpido, importado o en espejo se respeta
         estados = {"boca_cerrada_corr": "esculpida", "boca_abierta_corr": "importada"}
         self.assertEqual(sorted(formas_maya.de_los_pesos(presentes, estados)),
-                         ["pegar_labios_{}".format(b) for b in (1, 2, 3, 4)])
+                         sorted(["pegar_labios_{}".format(b) for b in (1, 2, 3, 4)] + mandibula))
         for n in formas_maya.de_los_pesos(formas.lista(cerrar_labios=True)):
-            # correctivos de la mandíbula: ``formas.generar`` no les aparta los dientes, así que no hacen falta
+            # correctivos de la mandíbula: ``formas.generar`` no les aparta los dientes (los de atrás y de lado los
+            # usan a su manera: ``formas_maya.rehacer_de_pesos`` les da los de construir)
             self.assertEqual(formas.buscar(n)[0].modulo, "mandibula", n)
 
     def test_los_pesos_cambian_lo_que_sale_de_ellos(self):

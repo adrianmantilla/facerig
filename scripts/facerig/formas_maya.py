@@ -6,6 +6,7 @@ import math
 import re
 
 from maya import cmds
+from maya.api import OpenMaya as om
 
 from facerig import escena, espejo, formas, malla_maya, nombres, plantillas, zonas
 from facerig.errores import ErrorFaceRig
@@ -216,9 +217,10 @@ def importar(ruta, n_vertices, bs=nombres.BLENDSHAPE):
 def de_los_pesos(presentes, estados=None):
     """De las formas ``presentes`` (nombres de targets), las que salen de los pesos de la cabeza (de lo que sigue a
     la mandíbula: ``formas.Zonas.mandibula``) y hay que rehacer cuando cambian: las de los labios pegajosos y los
-    correctivos de la mandíbula (el cierre de más, ``boca_cerrada_corr``, y lo que solo mueve lo que no va con la
-    mandíbula, como la garganta de ``boca_abierta_corr``) que siguen como los hizo FaceRig. ``estados``:
-    ``{nombre: estado}`` de la escena; lo esculpido, importado o copiado en espejo se respeta."""
+    correctivos de la mandíbula (``formas.sale_de_los_pesos``: el cierre de más, los de la mandíbula atrás y de lado,
+    y lo que solo mueve lo que no va con la mandíbula, como la garganta de ``boca_abierta_corr``) que siguen como los
+    hizo FaceRig. ``estados``: ``{nombre: estado}`` de la escena; lo esculpido, importado o copiado en espejo se
+    respeta."""
     estados = estados or {}
     salida = []
     for n in presentes:
@@ -231,7 +233,7 @@ def de_los_pesos(presentes, estados=None):
             continue
         if estados.get(n, "partida") != "partida":
             continue
-        if forma.base == "boca_cerrada_corr" or any(c.fuera_mandibula for c in forma.componentes):
+        if formas.sale_de_los_pesos(forma):
             salida.append(n)
     return salida
 
@@ -255,6 +257,18 @@ def medidas_del_rig(datos, pos):
     return med
 
 
+def dientes(mallas, cabeza, D):
+    """Los dientes vistos de frente (``formas.Dientes``) para que las formas de la boca no los atraviesen, o None si
+    no hay dientes. Usa los dientes en reposo aunque el rig esté en una pose."""
+    puntos = []
+    for clave in ("dientes_sup", "dientes_inf"):
+        if mallas.get(clave) and malla_maya.es_malla(mallas[clave]):
+            puntos.extend(malla_maya.puntos_base(mallas[clave], om.MSpace.kWorld))
+    if not puntos:
+        return None
+    return formas.Dientes(puntos, D, malla_maya.vertices_interiores(cabeza))
+
+
 def _iguales(a, b, tolerancia=IGUAL):
     """Dos formas ``(indices, deltas)`` mueven lo mismo (a menos de ``tolerancia`` en cada vértice)."""
     da, db = dict(zip(*a)), dict(zip(*b))
@@ -265,8 +279,9 @@ def _iguales(a, b, tolerancia=IGUAL):
 def rehacer_de_pesos(cabeza, mapa, tabla, datos=None, bs=nombres.BLENDSHAPE):
     """Vuelve a hacer, como al construir, las formas que salen de los pesos (``de_los_pesos``) con los de ``tabla``
     (``{influencia: [peso por vértice]}``, los del skin ahora), las guías con las que se hizo el rig y ``mapa`` (el
-    ``zonas.Mapa`` de la cabeza en reposo, o None). ``datos``: los de la escena (si no, se leen). Escribe solo las
-    que cambian y devuelve sus nombres. Sin las guías del rig no rehace nada (con otras saldrían otras formas)."""
+    ``zonas.Mapa`` de la cabeza en reposo, o None) y los dientes de sus mallas (``dientes``: los correctivos de la
+    mandíbula atrás y de lado los usan). ``datos``: los de la escena (si no, se leen). Escribe solo las que cambian y
+    devuelve sus nombres. Sin las guías del rig no rehace nada (con otras saldrían otras formas)."""
     if not existe():
         return []
     datos = datos if datos is not None else escena.leer()
@@ -278,12 +293,14 @@ def rehacer_de_pesos(cabeza, mapa, tabla, datos=None, bs=nombres.BLENDSHAPE):
     puntos = malla_maya.puntos_base(cabeza)
     normales = malla_maya.normales_base(cabeza)
     en_zonas = formas.Zonas(zonas.Lados(puntos, pos, med, mapa), tabla)
+    # los de construir: sin ellos, los correctivos de la mandíbula atrás y de lado suponen unos (y saldrían otros)
+    con_dientes = dientes(datos.get("mallas") or {}, cabeza, med["D"])
     cambiadas = []
     for n in hacer:
         if n.startswith("pegar_labios_"):
             nueva = formas.pegar_labios(puntos, pos, med, int(n.rsplit("_", 1)[1]), zonas=en_zonas)
-        else:  # correctivos de la mandíbula: los dientes no les cambian nada (``formas.generar``)
-            nueva = formas.generar(n, puntos, pos, normales, med, None, en_zonas)
+        else:  # correctivos de la mandíbula
+            nueva = formas.generar(n, puntos, pos, normales, med, con_dientes, en_zonas)
         if not _iguales(nueva, leer(n, bs)):
             escribir(n, nueva[0], nueva[1], bs)
             cambiadas.append(n)

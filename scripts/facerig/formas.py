@@ -743,6 +743,19 @@ def _iguala_labios(forma):
     return forma.zona in ("boca", "mejillas", "mandibula") and not forma.base.endswith("_corr")
 
 
+# las formas especiales que salen de lo que sigue cada vértice a la mandíbula (``Zonas.mandibula``, de los pesos): el
+# cierre de más (``_boca_cerrada``) y los correctivos de la mandíbula atrás y de lado (``_mandibula_movida``)
+DE_LOS_PESOS = ("boca_cerrada_corr", "mandibula_atras_corr", "mandibula_atras_cerrada_corr", "mandibula_lado_corr",
+                "mandibula_lado_labios_corr")
+
+
+def sale_de_los_pesos(forma):
+    """¿Cambia la forma de partida (una :class:`Forma`) cuando cambian los pesos de la cabeza? Las especiales de
+    ``DE_LOS_PESOS`` y las que solo mueven lo que no va con la mandíbula (``fuera_mandibula``, como la garganta de
+    ``boca_abierta_corr``)."""
+    return forma.base in DE_LOS_PESOS or any(c.fuera_mandibula for c in forma.componentes)
+
+
 def generar(nombre, puntos, pos, normales=None, med=None, dientes=None, zonas=None):
     """Forma de partida: ``(indices, deltas)`` solo de los vértices que se mueven.
 
