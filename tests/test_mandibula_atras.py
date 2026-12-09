@@ -259,16 +259,24 @@ class Lado(unittest.TestCase):
         cls.triste_L = cls.triste.forma("mandibula_lado_corr_L", "mandibula_lado_labios_corr_L")
 
     def test_en_dos_partes(self):
-        # lo que sigue la comisura y adelanta el labio no baja nada; lo de los labios solo baja; juntas, el
-        # correctivo entero
+        # lo que sigue la comisura y adelanta el labio no baja nada; lo de los labios: el borde de abajo solo baja (para
+        # no cruzarse) y el labio de arriba va de lado con el de abajo (los labios juntos), y eso se suelta del todo
+        # al abrir la boca; juntas, el correctivo entero
         c = self.cara
         mueve, labios = c.forma("mandibula_lado_corr_L"), c.forma("mandibula_lado_labios_corr_L")
         self.assertTrue(mueve and labios)
         for d in mueve.values():
             self.assertEqual(d[1], 0.0)
         for d in labios.values():
-            self.assertEqual((d[0], d[2]), (0.0, 0.0))
-            self.assertLess(d[1], 0.0)
+            self.assertLessEqual(d[1], 0.0)
+        b_sup, b_inf, _ = c.lados.mapa.boca
+        entre = [v for v in b_sup if abs(c.reposo[v][0]) < 0.8 * c.cx]
+        self.assertTrue(entre)
+        for v in entre:  # el borde de arriba va hacia donde va la mandíbula, sin subir ni bajar
+            d = labios.get(v, (0.0, 0.0, 0.0))
+            self.assertGreater(d[0], 0.01 * c.D)
+            self.assertAlmostEqual(d[1], 0.0, places=9)
+        self.assertTrue(any(labios.get(v, (0.0, 0.0, 0.0))[1] < 0.0 for v in b_inf))
         entero = {}
         formas._mandibula_movida([list(p) for p in c.puntos], c.pos, c.med, entero, c.zonas, c.dientes, tx=1.0)
         for i in set(entero) | set(self.L):
@@ -277,16 +285,24 @@ class Lado(unittest.TestCase):
 
     def test_sin_mapa_de_la_boca(self):
         # sin mapa de la boca no se sabe dónde está cada borde: se suponen en la línea de la boca, así que de lado no
-        # se cruzan y el de abajo solo baja el margen (por debajo de la línea)
+        # se cruzan y el de abajo solo baja el margen (por debajo de la línea); lo de junto a la línea va de lado
+        # con el labio de abajo
         pts, pos = sintetica.puntos(), sintetica.guias()
         med = dict(plantillas.medidas(pos))
         ind, ds = formas.generar("mandibula_lado_labios_corr_L", pts, pos, None, med)
         self.assertTrue(ind)
+        bajan = de_lado = 0
         for i, d in zip(ind, ds):
-            self.assertEqual((d[0], d[2]), (0.0, 0.0))
-            self.assertLess(d[1], 0.0)
-            self.assertGreaterEqual(d[1], -formas.MARGEN_LABIOS * med["D"] - 1e-9)
-            self.assertLess(pts[i][1], med["y_boca"] + 0.05 * med["D"])
+            if d[1]:
+                bajan += 1
+                self.assertLess(d[1], 0.0)
+                self.assertGreaterEqual(d[1], -formas.MARGEN_LABIOS * med["D"] - 1e-9)
+                self.assertLess(pts[i][1], med["y_boca"] + 0.05 * med["D"])
+            if 0.0 < pts[i][1] - med["y_boca"] < 0.1 * med["D"] and abs(pts[i][0]) < 0.5 * med["ancho_boca"] \
+                    and d[0] > 0.01 * med["D"]:
+                de_lado += 1
+        self.assertGreater(bajan, 0)
+        self.assertGreater(de_lado, 0)
 
     def test_no_cruza_los_labios(self):
         c = self.cara
@@ -316,11 +332,11 @@ class Lado(unittest.TestCase):
 
     def test_lo_que_baja_es_del_labio_de_abajo(self):
         # en reposo el borde de arriba toca al de abajo: lo que baja el de abajo no le llega, aunque a los dos los
-        # arrastre la comisura
+        # arrastre la comisura (con los labios juntos apenas se cruzan: el de abajo baja como poco el margen)
         t, forma = self.triste, self.triste_L
         b_sup, b_inf, _ = t.lados.mapa.boca
         mas = max(-forma.get(v, (0.0, 0.0, 0.0))[1] for v in b_inf)
-        self.assertGreater(mas, 0.01 * t.D)
+        self.assertGreaterEqual(mas, formas.MARGEN_LABIOS * t.D - 1e-9)
         arrastrados = 0
         for v in b_sup:
             if abs(t.reposo[v][0]) < 0.85 * t.cx:
@@ -350,8 +366,13 @@ class Lado(unittest.TestCase):
         minimo = formas.ARRASTRE_COMISURA * formas.ARRASTRE_ARRIBA
         self.assertGreater(con[i][0] - c.reposo[i][0], 0.9 * minimo * entera[i])
         self.assertGreater(con[i][0] - c.reposo[i][0], sin[i][0] - c.reposo[i][0])
-        # la otra se mueve menos que sin el correctivo
-        self.assertLess(abs(con[j][0] - c.reposo[j][0]), abs(sin[j][0] - c.reposo[j][0]))
+        # la otra se queda: con lo que ancla, se mueve menos que sin el correctivo; con los labios juntos, que tiran
+        # de ella, menos que el medio de la boca
+        ancla = c.posar(tx=1.0, deltas=c.forma("mandibula_lado_corr_L"))
+        self.assertLess(abs(ancla[j][0] - c.reposo[j][0]), abs(sin[j][0] - c.reposo[j][0]))
+        b_sup, _, _ = c.lados.mapa.boca
+        medio = min(b_sup, key=lambda v: abs(c.reposo[v][0]))
+        self.assertLess(con[j][0] - c.reposo[j][0], 0.6 * (con[medio][0] - c.reposo[medio][0]))
 
     def test_espejo(self):
         parejas, exactos = espejo.mapa(self.cara.puntos)

@@ -1927,10 +1927,78 @@ def _estirar(mallas, jc, pos, med, partes=None, ctrl="C_estirar_CTRL", accesorio
     return deformador
 
 
+# Labios pegajosos: cada franja se despega en una ventana de apertura centrada en k·despegar (k = 1 en el centro,
+# 0,3 en las comisuras: ``franja_despegue``) que mide DESPEGUE_ANCHO·k·despegar y nunca menos de DESPEGUE_MINIMO
+# (unos 5 pasos de 24). Con [0,6·k, k]·despegar casi todo el peso caía en uno o dos pasos (la franja 3, de 0,24 a
+# 0,03 en uno: el labio de arriba saltaba 0,016-0,023 D) y con «despegar» al mínimo todas se soltaban antes de 0,1
+# de apertura; con un mínimo de 0,12, la franja de las comisuras aún caía casi entera en un paso.
+DESPEGUE_ANCHO = 1.0
+DESPEGUE_MINIMO = 0.2
+# ...y que acaba, como muy tarde, con la mandíbula abierta del todo (translateY = -1): centrada, con «despegar» por
+# encima de 2/3 la ventana del centro se salía del rango y, abierta del todo, la boca seguía pegada (con «despegar» a
+# 1, la franja del centro a 1 y «Cerrar labios» a 0,5: el labio de arriba bajaba en V hasta media boca; en v3, que
+# acababa en despegar, abierta del todo siempre estaba suelta)
+DESPEGUE_FIN = 1.0
+# «Cerrar labios» sigue puesto mientras el centro siga pegado (``_cerrar_labios_pegado``), con la ventana del centro
+# pero de este ancho como poco: se soltaba con la franja del centro y, con «despegar» al mínimo, de golpe
+DESPEGUE_CERRAR_MINIMO = 0.3
+
+
+def franja_despegue(banda, n=None):
+    """El k de la franja ``banda`` (1 el centro, ``N_PEGAR`` las comisuras): se despega hacia k·despegar."""
+    n = formas.N_PEGAR if n is None else n
+    return 1.0 - 0.7 * (banda - 1) / float(max(n - 1, 1))
+
+
+def ventana_despegue(k, despegar, minimo=DESPEGUE_MINIMO):
+    """``(desde, hasta)``: la apertura en que se despega una franja de k (``franja_despegue``), centrada en
+    k·despegar, de DESPEGUE_ANCHO·k·despegar de ancho y nunca menos de ``minimo``, y que acaba como muy tarde en
+    DESPEGUE_FIN, abierta del todo (lo que hace la red de ``_ventana_despegue``)."""
+    centro = k * despegar
+    media = max(0.5 * DESPEGUE_ANCHO * k * despegar, 0.5 * minimo)
+    return centro - media, min(centro + media, DESPEGUE_FIN)
+
+
+def _ventana_despegue(ctrl, apertura, prefijo, k, minimo):
+    """Red de ``ventana_despegue``: un remapValue suave de 1 (pegado) a 0 (suelto) con la apertura; devuelve su
+    salida. La media ventana es un clamp (con el mínimo) de despegar·k·DESPEGUE_ANCHO/2, y el final, otro (hasta
+    DESPEGUE_FIN)."""
+    centro = _nodo("multDoubleLinear", prefijo + "centro_mdl")
+    cmds.connectAttr(ctrl + ".despegar", centro + ".input1")
+    cmds.setAttr(centro + ".input2", k)
+    media = _nodo("multDoubleLinear", prefijo + "media_mdl")
+    cmds.connectAttr(ctrl + ".despegar", media + ".input1")
+    cmds.setAttr(media + ".input2", 0.5 * DESPEGUE_ANCHO * k)
+    tope = _nodo("clamp", prefijo + "media_clamp")
+    cmds.setAttr(tope + ".minR", 0.5 * minimo)
+    cmds.setAttr(tope + ".maxR", 10.0)
+    cmds.connectAttr(media + ".output", tope + ".inputR")
+    desde = _nodo("plusMinusAverage", prefijo + "desde_pma")
+    cmds.setAttr(desde + ".operation", 2)  # resta
+    cmds.connectAttr(centro + ".output", desde + ".input1D[0]")
+    cmds.connectAttr(tope + ".outputR", desde + ".input1D[1]")
+    hasta = _nodo("plusMinusAverage", prefijo + "hasta_pma")
+    cmds.connectAttr(centro + ".output", hasta + ".input1D[0]")
+    cmds.connectAttr(tope + ".outputR", hasta + ".input1D[1]")
+    fin = _nodo("clamp", prefijo + "hasta_clamp")  # otro clamp: con el de la media habría un ciclo entre nodos
+    cmds.setAttr(fin + ".maxR", DESPEGUE_FIN)
+    cmds.connectAttr(hasta + ".output1D", fin + ".inputR")
+    rv = _nodo("remapValue", prefijo + "despegue_rv")
+    cmds.connectAttr(apertura, rv + ".inputValue")
+    cmds.connectAttr(desde + ".output1D", rv + ".inputMin")
+    cmds.connectAttr(fin + ".outputR", rv + ".inputMax")
+    cmds.setAttr(rv + ".outputMin", 1.0)
+    cmds.setAttr(rv + ".outputMax", 0.0)
+    for j in (0, 1):
+        cmds.setAttr("{}.value[{}].value_Interp".format(rv, j), 2)  # suave
+    return rv + ".outValue"
+
+
 def _conectar_pegajosos(bs, ctrl="C_boca_CTRL"):
     """Peso de cada franja = pegajosos · apertura / APERTURA_PEGAR · (1 - despegue de la franja).
 
-    Las comisuras se despegan antes (con «despegar» · 0,3) y el centro el último (con «despegar»).
+    Las comisuras se despegan antes (hacia «despegar» · 0,3) y el centro el último (hacia «despegar»), cada una a lo
+    largo de su ventana (``ventana_despegue``): a medias en k·despegar.
     """
     neg = _nodo("multDoubleLinear", "pegar_apertura_mdl")
     cmds.connectAttr("C_mandibula_CTRL.translateY", neg + ".input1")
@@ -1945,41 +2013,29 @@ def _conectar_pegajosos(bs, ctrl="C_boca_CTRL"):
     fuerza = _nodo("multDoubleLinear", "pegar_fuerza_mdl")
     cmds.connectAttr(ratio + ".output", fuerza + ".input1")
     cmds.connectAttr(ctrl + ".pegajosos", fuerza + ".input2")
-    n = formas.N_PEGAR
-    for banda in range(1, n + 1):
-        k = 1.0 - 0.7 * (banda - 1) / float(max(n - 1, 1))
+    for banda in range(1, formas.N_PEGAR + 1):
         p = "pegar{}_".format(banda)
-        hasta = _nodo("multDoubleLinear", p + "hasta_mdl")
-        cmds.connectAttr(ctrl + ".despegar", hasta + ".input1")
-        cmds.setAttr(hasta + ".input2", k)
-        desde = _nodo("multDoubleLinear", p + "desde_mdl")
-        cmds.connectAttr(ctrl + ".despegar", desde + ".input1")
-        cmds.setAttr(desde + ".input2", 0.6 * k)
-        rv = _nodo("remapValue", p + "despegue_rv")
-        cmds.connectAttr(apertura, rv + ".inputValue")
-        cmds.connectAttr(desde + ".output", rv + ".inputMin")
-        cmds.connectAttr(hasta + ".output", rv + ".inputMax")
-        cmds.setAttr(rv + ".outputMin", 1.0)
-        cmds.setAttr(rv + ".outputMax", 0.0)
-        for j in (0, 1):
-            cmds.setAttr("{}.value[{}].value_Interp".format(rv, j), 2)  # suave
+        pegado = _ventana_despegue(ctrl, apertura, p, franja_despegue(banda), DESPEGUE_MINIMO)
         peso = _nodo("multDoubleLinear", p + "peso_mdl")
         cmds.connectAttr(fuerza + ".output", peso + ".input1")
-        cmds.connectAttr(rv + ".outValue", peso + ".input2")
+        cmds.connectAttr(pegado, peso + ".input2")
         cmds.connectAttr(peso + ".output", formas_maya.peso(formas.nombre_pegar(banda), bs))
-    _cerrar_labios_pegado(ctrl)
+    _cerrar_labios_pegado(ctrl, apertura)
 
 
-def _cerrar_labios_pegado(ctrl):
+def _cerrar_labios_pegado(ctrl, apertura):
     """Con los labios pegajosos, «Cerrar labios» no se suelta al abrir mientras el centro siga pegado:
     peso = suelta + (1 - suelta) · pegajosos · (lo que sigue pegado el centro). Si no, al abrir un poco
-    volvería el hueco del modelo y los labios se separarían aunque estén pegados."""
-    suelta, mdl, centro = "frn_cerrar_labios_suelta_rv", "frn_cerrar_labios_suelta_mdl", "frn_pegar1_despegue_rv"
-    if not all(cmds.objExists(n) for n in (suelta, mdl, centro)):
+    volvería el hueco del modelo y los labios se separarían aunque estén pegados. Lo que sigue pegado el centro, con
+    su propia ventana (la de la franja del centro, de DESPEGUE_CERRAR_MINIMO de ancho como poco): con la de la
+    franja, y «despegar» al mínimo, «Cerrar labios» caía casi del todo en un paso."""
+    suelta, mdl = "frn_cerrar_labios_suelta_rv", "frn_cerrar_labios_suelta_mdl"
+    if not all(cmds.objExists(n) for n in (suelta, mdl)):
         return
+    centro = _ventana_despegue(ctrl, apertura, "cerrar_labios_pegado_", 1.0, DESPEGUE_CERRAR_MINIMO)
     pegado = _nodo("multDoubleLinear", "cerrar_labios_pegado_mdl")
     cmds.connectAttr(ctrl + ".pegajosos", pegado + ".input1")
-    cmds.connectAttr(centro + ".outValue", pegado + ".input2")
+    cmds.connectAttr(centro, pegado + ".input2")
     resto = _nodo("reverse", "cerrar_labios_suelta_rev")
     cmds.connectAttr(suelta + ".outValue", resto + ".inputX")
     extra = _nodo("multDoubleLinear", "cerrar_labios_pegado_extra_mdl")
@@ -1996,8 +2052,10 @@ def _conectar_forma(bs, forma_, conductores, suelta=None):
     con varios, pasa de 1 sin esquina hasta 1 + SATURACION. Las que se aflojan al abrir la boca (los correctivos
     de la mandíbula atrás y de lado), por ``controles.factor_al_abrir``; las que solo hacen algo con la mandíbula
     cerrada más allá del reposo, por ``controles.factor_al_cerrar``. Con ``suelta`` (apertura de la
-    mandíbula, en unidades del control), la forma se apaga al abrir la boca hasta esa apertura: así «Cerrar
-    labios» junta los labios en reposo y los deja como están modelados con la boca abierta."""
+    mandíbula, en unidades del control), la forma se apaga al abrir la boca hasta esa apertura, y nunca en menos de
+    ``formas.SUELTA_MINIMA``, con la curva de ``formas.curva_suelta``: así «Cerrar labios» junta los labios en reposo
+    y los deja como están modelados con la boca abierta, sin tirón del labio de arriba aunque el hueco del modelo sea
+    pequeño, y con la boca apenas abierta suelta como antes."""
     if not conductores:
         return
     pma = _nodo("plusMinusAverage", forma_ + "_suma")
@@ -2064,14 +2122,17 @@ def _conectar_forma(bs, forma_, conductores, suelta=None):
     neg = _nodo("multDoubleLinear", forma_ + "_apertura_mdl")
     cmds.connectAttr("C_mandibula_CTRL.translateY", neg + ".input1")
     cmds.setAttr(neg + ".input2", -1.0)
+    ancho, curva = formas.curva_suelta(suelta)
     rv = _nodo("remapValue", forma_ + "_suelta_rv")
     cmds.connectAttr(neg + ".output", rv + ".inputValue")
     cmds.setAttr(rv + ".inputMin", 0.0)
-    cmds.setAttr(rv + ".inputMax", float(suelta))
-    cmds.setAttr(rv + ".outputMin", 1.0)
-    cmds.setAttr(rv + ".outputMax", 0.0)
-    for j in (0, 1):
-        cmds.setAttr("{}.value[{}].value_Interp".format(rv, j), 2)  # suave
+    cmds.setAttr(rv + ".inputMax", ancho)
+    cmds.setAttr(rv + ".outputMin", 0.0)
+    cmds.setAttr(rv + ".outputMax", 1.0)
+    for j, (t, queda, interp) in enumerate(curva):  # la curva ya es lo que queda puesto, de 1 a 0
+        cmds.setAttr("{}.value[{}].value_Position".format(rv, j), t)
+        cmds.setAttr("{}.value[{}].value_FloatValue".format(rv, j), queda)
+        cmds.setAttr("{}.value[{}].value_Interp".format(rv, j), interp)
     mdl = _nodo("multDoubleLinear", forma_ + "_suelta_mdl")
     cmds.connectAttr(peso, mdl + ".input1")
     cmds.connectAttr(rv + ".outValue", mdl + ".input2")
