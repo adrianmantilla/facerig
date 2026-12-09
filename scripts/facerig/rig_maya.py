@@ -1726,8 +1726,9 @@ def _conectar_forma(bs, forma_, conductores, suelta=None):
     con varios, pasa de 1 sin esquina hasta 1 + SATURACION. Las que se aflojan al abrir la boca (los correctivos
     de la mandíbula atrás y de lado), por ``controles.factor_al_abrir``; las que solo hacen algo con la mandíbula
     cerrada más allá del reposo, por ``controles.factor_al_cerrar``. Con ``suelta`` (apertura de la
-    mandíbula, en unidades del control), la forma se apaga al abrir la boca hasta esa apertura: así «Cerrar
-    labios» junta los labios en reposo y los deja como están modelados con la boca abierta."""
+    mandíbula, en unidades del control), la forma se apaga al abrir la boca hasta esa apertura, y nunca en menos de
+    ``formas.SUELTA_MINIMA``: así «Cerrar labios» junta los labios en reposo y los deja como están modelados con la
+    boca abierta, sin tirón del labio de arriba aunque el hueco del modelo sea pequeño."""
     if not conductores:
         return
     pma = _nodo("plusMinusAverage", forma_ + "_suma")
@@ -1797,7 +1798,7 @@ def _conectar_forma(bs, forma_, conductores, suelta=None):
     rv = _nodo("remapValue", forma_ + "_suelta_rv")
     cmds.connectAttr(neg + ".output", rv + ".inputValue")
     cmds.setAttr(rv + ".inputMin", 0.0)
-    cmds.setAttr(rv + ".inputMax", float(suelta))
+    cmds.setAttr(rv + ".inputMax", max(float(suelta), formas.SUELTA_MINIMA))
     cmds.setAttr(rv + ".outputMin", 1.0)
     cmds.setAttr(rv + ".outputMax", 0.0)
     for j in (0, 1):

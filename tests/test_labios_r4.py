@@ -3,6 +3,8 @@
 * Labios pegajosos: cada franja se despega a lo largo de una ventana centrada en k·despegar, de k·despegar de ancho
   y nunca de menos de ``rig_maya.DESPEGUE_MINIMO`` (antes, [0,6·k, k]·despegar: la franja caía casi entera en uno o
   dos pasos de 24 y el labio de arriba saltaba); «Cerrar labios» sigue al centro con su propia ventana, más ancha.
+* «Cerrar labios» se suelta al abrir la mandíbula a lo largo de ``formas.SUELTA_MINIMA`` como poco (con un hueco del
+  modelo pequeño se soltaba en 4 pasos y el labio de arriba daba un tirón).
 
 La red de nodos se comprueba sin Maya: ``GrafoFalso`` hace de ``cmds`` (crea, conecta y pone valores) y calcula lo
 que darían los nodos (multDL, clamp, plusMinusAverage, reverse y remapValue con la curva suave de dos puntos)."""
@@ -91,7 +93,7 @@ class GrafoFalso(object):
 class Red(unittest.TestCase):
     """La red de los labios pegajosos y de «Cerrar labios», hecha con ``GrafoFalso``."""
 
-    def _red(self, suelta=0.4):
+    def _red(self, suelta=0.165):
         g = GrafoFalso()
         for atributo, valor in (("C_mandibula_CTRL.translateY", 0.0), ("C_boca_CTRL.pegajosos", 1.0),
                                 ("C_boca_CTRL.despegar", 0.5), ("C_boca_CTRL.cerrar_labios", 1.0)):
@@ -153,7 +155,7 @@ class Red(unittest.TestCase):
     def test_cerrar_labios_sigue_al_centro_sin_golpe(self):
         """Con los labios pegajosos, «Cerrar labios» sigue puesto mientras el centro sigue pegado, y se suelta con su
         propia ventana: con «despegar» al mínimo, nunca más de 0,25 en un paso (antes caía casi de 1 a 0 en uno)."""
-        g = self._red()
+        g = self._red(suelta=0.165)
         sueltos = self._barrido(g, 0.5, pegajosos=0.0)
         for despegar in (controles.PEGAJOSOS[1][1], 0.25, 0.5):
             w = [f["cerrar_labios"] for f in self._barrido(g, despegar)]
@@ -164,6 +166,17 @@ class Red(unittest.TestCase):
         a = int(0.5 * PASOS)  # con despegar 0,5 el centro sigue a medias en 0,5 de apertura: «Cerrar labios» también
         self.assertGreater(w[a], 0.4)
         self.assertAlmostEqual(w[-1], 0.0)
+
+    def test_cerrar_labios_se_suelta_en_suelta_minima(self):
+        """Sin labios pegajosos, «Cerrar labios» se suelta a lo largo de max(apertura_suelta, SUELTA_MINIMA)."""
+        for suelta in (0.165, 0.33, 0.6):
+            g = self._red(suelta=suelta)
+            w = [f["cerrar_labios"] for f in self._barrido(g, 0.5, pegajosos=0.0)]
+            ancho = max(suelta, formas.SUELTA_MINIMA)
+            for t, x in enumerate(w):
+                self.assertAlmostEqual(x, 1.0 - suave(t / float(PASOS) / ancho), places=9)
+            # el labio de arriba no se suelta en menos de ~10 pasos: ningún paso de más de 0,16
+            self.assertLess(max(w[t] - w[t + 1] for t in range(PASOS)), 0.16)
 
 
 if __name__ == "__main__":

@@ -1171,9 +1171,16 @@ def pupila(puntos, centro, cantidad, angulo=40.0):
     return indices, deltas
 
 
+# «Cerrar labios» se suelta al abrir la mandíbula a lo largo de esta apertura como poco (rig_maya._conectar_forma):
+# con la de ``apertura_suelta`` (0,165 en las cabezas de hueco pequeño) se soltaba en 4 pasos de 24 y el labio de
+# arriba subía de golpe y se paraba en seco (tirón de 0,009 D al abrir la boca, en el grito, el terror, la sorpresa...)
+SUELTA_MINIMA = 0.4
+
+
 def apertura_suelta(pos, med):
     """Apertura de la mandíbula (en unidades del control, 0 a 1) a la que «Cerrar labios» ya no hace falta:
-    cuando la mandíbula ha bajado el labio de abajo lo que medía el hueco entre los labios. None sin hueco."""
+    cuando la mandíbula ha bajado el labio de abajo lo que medía el hueco entre los labios. None sin hueco. (El rig
+    la suelta a lo largo de ``max(apertura_suelta, SUELTA_MINIMA)``.)"""
     hueco = med.get("hueco", 0.0)
     if hueco <= 0.0:
         return None
