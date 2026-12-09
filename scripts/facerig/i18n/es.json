@@ -561,6 +561,8 @@
  "n_estado_plantilla": "Estilo: {plantilla}",
  "n_estado_plantilla_auto": "Estilo: {plantilla} (automático: el que parece la cabeza)",
  "n_problemas": "Esto hay que arreglarlo antes de seguir. En Avanzado, paso Preparar, está cada arreglo por separado.",
+ "n_aviso_centrar": "Se ha llevado a X = 0 y se ha enderezado (estaba en X = {x}, girada {grados}°), con todas sus piezas y lo pegado a ella, sin cambiar su forma. Las mallas de antes están ocultas en originales_facerig_GRP.",
+ "n_aviso_simetria": "Se ha hecho simétrica: se conserva el lado izquierdo del personaje y se refleja, así que la textura queda en espejo. La malla de antes está oculta en originales_facerig_GRP.",
  "n_labios_luego": "Los labios están unidos: se separan por las guías de la boca al construir.",
  "n_guias_titulo": "Revisar las guías",
  "n_guias_texto": "Mueve en el visor las guías que no encajen con la cara (sobre todo ojos, comisuras y mandíbula). Si todas encajan, pulsa Construir.",

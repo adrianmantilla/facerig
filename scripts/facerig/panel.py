@@ -586,8 +586,31 @@ class PanelFaceRig(QtWidgets.QWidget):
             marca = {"bien": "\u2713  ", "aviso": "!  ", "error": "\u00d7  "}.get(estado_, "")
             capa.addWidget(estilo.etiqueta(marca + texto, estado_ or "tenue", ajuste=True))
 
+    # avisos de la revisión que se enseñan en Normal: lo que el usuario tiene que saber aunque no pare (los demás se
+    # arreglan solos o no cambian nada para él)
+    AVISOS_NORMAL = ("chk_otra_cabeza", "chk_centrada", "chk_ojos", "chk_simetria", "chk_restos")
+
+    @classmethod
+    def _filas_avisos(cls, antes, despues):
+        """Filas de aviso tras preparar (``antes`` y ``despues``: la revisión de antes y de después de los arreglos):
+        si se ha llevado a X = 0 (la cabeza se ha movido en la escena) o se ha hecho simétrica (la textura queda en
+        espejo) («Arreglar todo» puede no decir lo que ha hecho si al final faltan los labios) y los avisos de
+        ``AVISOS_NORMAL`` que quedan."""
+        hecho = [a for a in comprobaciones.pendientes(antes) if a not in comprobaciones.pendientes(despues)]
+        filas = []
+        if "centrar" in hecho:
+            sitio = next(r for r in antes if r.clave == "chk_centrada")
+            filas.append(("aviso", t("n_aviso_centrar", **sitio.valores)))
+        if "simetria" in hecho:
+            filas.append(("aviso", t("n_aviso_simetria")))
+        return filas + [("aviso", t("{}_{}".format(r.clave, r.estado), **r.valores)) for r in despues
+                        if r.estado == "aviso" and r.clave in cls.AVISOS_NORMAL]
+
     def preparar_normal(self):
-        """El botón «Preparar cabeza»: piezas, revisión, arreglos seguros y guías, de una vez."""
+        """El botón «Preparar cabeza»: piezas, revisión, arreglos seguros y guías, de una vez. Si la revisión da un
+        error que impide seguir (la cara no mira hacia +Z, la cabeza va unida al cuerpo...), no se arregla nada: se
+        para y lo dice, y la vez siguiente se vuelven a reconocer las piezas (con la cabeza ya girada, por ejemplo, se
+        reconocen los ojos). Los avisos que conviene saber salen como filas de aviso (``_filas_avisos``)."""
         filas = []
         if self.hacer(self.c.hay_guias):
             if not self._pregunta("colocar_guias", "colocar_guias_otra_vez"):
@@ -595,7 +618,8 @@ class PanelFaceRig(QtWidgets.QWidget):
                 return
         mallas = (self.hacer(self.c.datos) or {}).get("mallas", {})
         avisos = []  # de «Reconocer piezas», junto a las piezas
-        if not mallas.get("cabeza"):
+        if not mallas.get("cabeza") or getattr(self, "_reconocer_otra_vez", False):
+            self._reconocer_otra_vez = False
             self.hacer(self.c.detectar)
             avisos = self.hacer(self.c.avisos_piezas) or []
             mallas = (self.hacer(self.c.datos) or {}).get("mallas", {})
@@ -611,13 +635,18 @@ class PanelFaceRig(QtWidgets.QWidget):
             filas.append(("bien", t("n_estado_accesorios", mallas=accesorios)))
         de_piezas = len(filas)  # las filas de las piezas (y sus avisos y accesorios): cambian si se reconocen otra vez
         sin_labios = None
-        resultados = self.hacer(self.c.revisar) or []
-        if comprobaciones.pendientes(resultados) and not self.hacer(self.c.hay_guias):
+        resultados = antes = self.hacer(self.c.revisar) or []
+        malos = [r for r in resultados if r.estado == "error" and r.arreglo != "labios"]
+        pendientes = comprobaciones.pendientes(resultados)
+        # con un error que impide seguir no se arregla nada (salvo volver a reconocer las piezas, que puede quitarlo)
+        if pendientes and not self.hacer(self.c.hay_guias) and (not malos or "reiniciar" in pendientes):
             hechos = self.hacer(self.c.arreglar_todo)
             if self.fallo:
                 sin_labios = self.mensaje.text()  # se separan luego con las guías (antes de construir)
             resultados = self.hacer(self.c.revisar) or []
-            if hechos and "reiniciar" in hechos:  # datos viejos: las piezas se han vuelto a reconocer
+            # lo que ya no está pendiente se ha hecho (aunque «Arreglar todo» no lo diga porque faltan los labios)
+            hechas = [a for a in pendientes if a not in comprobaciones.pendientes(resultados)]
+            if "reiniciar" in hechas or "centrar" in hechas:  # las piezas se han vuelto a reconocer
                 datos = self.hacer(self.c.datos) or {}
                 mallas = datos.get("mallas", {})
                 piezas_ = [("bien", t("n_estado_piezas", piezas=", ".join(t("pieza_" + k) for k in PIEZAS
@@ -635,8 +664,10 @@ class PanelFaceRig(QtWidgets.QWidget):
             filas.append((None, t("n_problemas")))
             self._estado(self.capa_estado_cabeza, filas)
             self.avisar(t("revisar_bloquea"), "aviso")
+            self._reconocer_otra_vez = True
             return
         filas.append(("bien", t("n_estado_revisada")))
+        filas += self._filas_avisos(antes, resultados)
         n = self.hacer(self.c.colocar_guias, _plantilla_elegida(self.hacer(self.c.datos) or {}))
         if not n:
             self._estado(self.capa_estado_cabeza, filas)
