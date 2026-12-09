@@ -11,8 +11,8 @@ import maya.api.OpenMaya as om
 import maya.api.OpenMayaAnim as oma
 from maya import cmds
 
-from facerig import (autocomprobar as autocomprobar_, controles, escena, formas, formas_maya, guias_maya, malla_maya,
-                     nombres, pesos, plantillas, zonas)
+from facerig import (autocomprobar as autocomprobar_, controles, deteccion, escena, formas, formas_maya, guias_maya,
+                     malla_maya, nombres, pesos, plantillas, zonas)
 from facerig.errores import ErrorFaceRig
 
 PIEL = "facerig_piel_GRP"
@@ -136,6 +136,8 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
     ojos_ok = all(malla_maya.es_malla(mallas.get(k)) for k in ("ojo_L", "ojo_R"))
     if "ojos" in modulos and not ojos_ok:
         modulos.remove("ojos")
+    if "lengua" in modulos and not malla_maya.es_malla(mallas.get("lengua")):  # sin lengua, ni joints ni controles
+        modulos.remove("lengua")
     con_lengua = "lengua" in modulos
     con_orejas = "orejas" in modulos
     pos = guias_maya.leer(con_lengua, con_orejas)
@@ -245,14 +247,20 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
             _normalizar(tabla, len(puntos))
         poner_pesos(skin, cabeza, tabla)
 
-        # skin del resto de mallas
-        _skin_fijo(mallas.get("dientes_sup"), jc)
-        _skin_fijo(mallas.get("dientes_inf"), jm or jc)
+        # skin del resto de mallas (y de sus partes: córnea, iris, encías... con el joint de su pieza)
+        partes = datos.get("partes") or {}
+        _skin_dientes(mallas, jc, jm, med)
+        for parte in partes.get("dientes_sup", []):
+            _skin_fijo(parte, jc)
+        for parte in partes.get("dientes_inf", []):
+            _skin_fijo(parte, jm or jc)
         for lado in nombres.LADOS:
             if lado in ojos_j:
                 if "cartoon" in modulos:  # antes del skin del ojo
                     _formas_pupila(lado, mallas.get("ojo_" + lado), pos[nombres.con_lado(lado, "ojo")])
                 _skin_fijo(mallas.get("ojo_" + lado), ojos_j[lado])
+                for parte in partes.get("ojo_" + lado, []):
+                    _skin_fijo(parte, ojos_j[lado])
         lengua_m = mallas.get("lengua")
         if malla_maya.es_malla(lengua_m):
             if lengua_j:
@@ -290,7 +298,7 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         if "cartoon" in modulos:
             for lado in ojos_j:
                 _conectar_pupila_y_tamano(lado, ojos_j[lado])
-            _estirar(mallas, jc, pos, med)
+            _estirar(mallas, jc, pos, med, partes)
         suelta = formas.apertura_suelta(pos, med) if jm and cmds.objExists("C_mandibula_CTRL") else None
         for forma_, lista_c in controles.conductores(lista).items():
             _conectar_forma(bs, forma_, [c for c in lista_c if cmds.objExists(c[0])],
@@ -472,6 +480,33 @@ def _skin_fijo(malla, joint):
     nombre = "frn_" + malla_maya.transform_de(malla).split("|")[-1] + "_skin"
     return cmds.skinCluster(joint, malla_maya.transform_de(malla), toSelectedBones=True, name=nombre,
                             maximumInfluences=1)[0]
+
+
+def _misma(a, b):
+    """¿Son la misma malla dos nombres (aunque se escriban distinto)?"""
+    la, lb = (cmds.ls(malla_maya.transform_de(n), long=True) if malla_maya.es_malla(n) else [] for n in (a, b))
+    return bool(la) and la == lb
+
+
+def _skin_dientes(mallas, jc, jm, med):
+    """Los dientes de arriba van con la cabeza y los de abajo con la mandíbula. Si las dos arcadas son la misma
+    malla, se reparten sus vértices: la de arriba con la cabeza y la de abajo con la mandíbula (por sus trozos,
+    ``deteccion.reparto_arcadas``; si no se distinguen, por la altura de la boca)."""
+    sup, inf = mallas.get("dientes_sup"), mallas.get("dientes_inf")
+    if not (jm and _misma(sup, inf)):
+        _skin_fijo(sup, jc)
+        if not _misma(sup, inf):
+            _skin_fijo(inf, jm or jc)
+        return None
+    m = malla_maya.leer(sup, om.MSpace.kWorld, con_uv=False)
+    arriba = deteccion.reparto_arcadas(m.puntos, m.caras, med["y_boca"])
+    nombre = "frn_" + malla_maya.transform_de(sup).split("|")[-1] + "_skin"
+    skin = cmds.skinCluster([jc, jm], malla_maya.transform_de(sup), toSelectedBones=True, name=nombre,
+                            maximumInfluences=1, obeyMaxInfluences=True)[0]
+    n = len(m.puntos)
+    poner_pesos(skin, sup, {jc: [1.0 if i in arriba else 0.0 for i in range(n)],
+                            jm: [0.0 if i in arriba else 1.0 for i in range(n)]})
+    return skin
 
 
 def _pin_piel(cabeza, grupo):
@@ -762,13 +797,19 @@ def _conectar_pupila_y_tamano(lado, jo):
                 cmds.connectAttr(ctrl + ".tamano_ojo", "{}.scale{}".format(j, e))
 
 
-def _estirar(mallas, jc, pos, med, ctrl="C_estirar_CTRL"):
-    """Estirar y aplastar la cabeza entera (cara, ojos, dientes y lengua) con un squash después del skin."""
+def _estirar(mallas, jc, pos, med, partes=None, ctrl="C_estirar_CTRL"):
+    """Estirar y aplastar la cabeza entera (cara, ojos, dientes, lengua y sus partes) con un squash después del
+    skin."""
     if not cmds.objExists(ctrl):
         return None
-    piezas = [malla_maya.transform_de(mallas.get(k)) for k in ("cabeza", "ojo_L", "ojo_R", "dientes_sup",
-                                                              "dientes_inf", "lengua")
-              if mallas.get(k) and malla_maya.es_malla(mallas.get(k))]
+    piezas = []
+    nombres_ = [mallas.get(k) for k in ("cabeza", "ojo_L", "ojo_R", "dientes_sup", "dientes_inf", "lengua")]
+    nombres_ += [p for lista in (partes or {}).values() for p in lista]
+    for n in nombres_:
+        if n and malla_maya.es_malla(n):
+            t = cmds.ls(malla_maya.transform_de(n), long=True)[0]
+            if t not in piezas:  # dientes de arriba y de abajo en una malla: una vez
+                piezas.append(t)
     deformador, mango = cmds.nonLinear(piezas, type="squash", name="frn_estirar")
     D = med["D"]
     base = pos["C_menton"][1] - 0.25 * D
