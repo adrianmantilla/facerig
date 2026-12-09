@@ -15,6 +15,7 @@ A_LA_VISTA = ("parpado_sup", "parpado_inf")
 TAPADA = 0.02       # en D: más detrás de la piel de delante que esto, la guía se dibuja en la piel
 # rayos de lado para la oreja: paso y zona alrededor del ojo, en D
 PASO_LATERAL = 0.02
+PASO_LATERAL_MIN = 0.002    # en tamaños de la cabeza: el paso nunca es menor (con una D muy pequeña, por una boca mal)
 LATERAL_ABAJO, LATERAL_ARRIBA = 1.3, 0.7
 # rayos de frente alrededor del ojo para ver su abertura: n × n en ±1,5 radios
 N_ABERTURA = 61
@@ -316,8 +317,10 @@ def rasgos(mallas):
     (x0, y0, z0), (x1, y1, z1) = c
     centro, r = (ojos.get("L") or ojos["R"]) if ojos else plantillas.ojo_de_caja(c)
     z_ojo = centro[2] - r
+    # el paso va en D, pero con una D absurda (una boca mal reconocida) la rejilla no puede crecer sin fin
+    paso = max(PASO_LATERAL * D, PASO_LATERAL_MIN * max(x1 - x0, y1 - y0, z1 - z0))
     lateral = rejilla_lateral(cabeza, y_ojo - LATERAL_ABAJO * D, y_ojo + LATERAL_ARRIBA * D,
-                              (z0 + z1) / 2.0 - 0.5 * (z1 - z0), z_ojo, PASO_LATERAL * D)
+                              (z0 + z1) / 2.0 - 0.5 * (z1 - z0), z_ojo, paso)
     oreja = plantillas.buscar_oreja(lateral, D, x_min=0.25 * (x1 - x0), z_max=z_ojo)
     if oreja:
         salida["oreja"] = oreja
