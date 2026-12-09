@@ -64,9 +64,11 @@ class Controlador(object):
         «Reconocer piezas» la respeta mientras siga en la escena. Se vuelven a buscar las partes de las piezas, y si
         la malla era un accesorio deja de serlo; con otra cabeza, también los accesorios (si no se han tocado a mano:
         los de una cabeza mal reconocida no son los de esta). Con ``clave`` «accesorios», añade lo seleccionado a los
-        accesorios (``_anadir_accesorios``)."""
+        accesorios (``_anadir_accesorios``). Con el rig hecho solo se pueden cambiar los accesorios
+        (``_piezas_sin_rig``)."""
         if clave == "accesorios":
             return self._anadir_accesorios(nombre)
+        self._piezas_sin_rig()
         if nombre is None:
             sel = cmds.ls(selection=True, long=False, objectsOnly=True) or []
             if not sel:
@@ -94,9 +96,12 @@ class Controlador(object):
         return nombre
 
     def quitar(self, clave):
+        """Deja vacía la pieza ``clave`` (sin sus partes), o quita accesorios (``_quitar_accesorios``). Con el rig hecho
+        solo se pueden quitar accesorios (``_piezas_sin_rig``)."""
         if clave == "accesorios":
             self._quitar_accesorios()
             return
+        self._piezas_sin_rig()
         datos = self.datos()
         datos["mallas"][clave] = ""
         if clave in datos["a_mano"]:
@@ -106,6 +111,13 @@ class Controlador(object):
         if clave == "lengua" and "lengua" in datos["modulos"]:
             datos["modulos"].remove("lengua")
         escena.escribir(datos)
+
+    def _piezas_sin_rig(self):
+        """Con el rig hecho, las piezas (y la unión al cuerpo) no se cambian: el rig se ha hecho con ellas y se
+        quedaría con unas y los datos con otras. Antes hay que volver a guías. Los accesorios, sí: cuentan al volver
+        a construir."""
+        if self.construido():
+            raise ErrorFaceRig("error_piezas_con_rig")
 
     def _nombres_al_dia(self):
         """Guarda en la escena los nombres de hoy de las piezas y de sus partes si alguna se ha renombrado o movido
@@ -232,8 +244,8 @@ class Controlador(object):
         malla: ``avisos_piezas``). Pone o quita el módulo de la lengua según haya lengua. Con las piezas, los
         accesorios (``_reconocer_accesorios``). Devuelve ``{pieza: nombre}`` con lo reconocido.
 
-        Una pieza que es una forma más del nodo de otra pasa a su propio nodo (``deteccion_maya.elegir``), y se avisa,
-        como de los nodos de malla vacíos, que no se miran."""
+        Con el rig hecho no cambia nada (``_piezas_sin_rig``). Una pieza que es una forma más del nodo de otra pasa a
+        su propio nodo (``deteccion_maya.elegir``), y se avisa, como de los nodos de malla vacíos, que no se miran."""
         self._avisos_piezas = []  # si falla, que no queden los de la vez anterior
         seleccion = cmds.ls(selection=True, long=True) or []
         datos = self.datos()
@@ -241,6 +253,7 @@ class Controlador(object):
         # con una selección cuenta también lo que está oculto (se esconde la cabeza para llegar a los dientes)
         previas = {k: deteccion_maya.sigue(datos["mallas"].get(k), ocultas=True) for k in deteccion.PIEZAS}
         reconocidas, partes, vistas, vacias = deteccion_maya.reconocer(seleccion, previas["cabeza"])
+        self._piezas_sin_rig()  # hasta aquí solo se ha mirado la escena
         reconocidas, partes, separadas = deteccion_maya.elegir(reconocidas, partes)
         if vistas is None:  # mirando toda la escena, lo que no se ve no se queda, ni lo asignado a mano
             previas = {k: deteccion_maya.sigue(datos["mallas"].get(k)) for k in deteccion.PIEZAS}
