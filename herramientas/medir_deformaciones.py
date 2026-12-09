@@ -13,7 +13,11 @@ desde el reposo (después lo deja todo como estaba):
   que no tiene límites, va hasta donde llega el deslizador del panel (``Controlador.rango``, ±1,5 veces la
   separación del ojo), y los giros libres de las orejas, ±30°;
 * combinaciones exigentes (``COMBINACIONES``): boca abierta con sonrisa, con las comisuras estiradas, con labios
-  pegajosos, de lado y girada; parpadeo con entrecerrar; cejas arriba y ojos muy abiertos; risa; fruncir...
+  pegajosos, de lado y girada; parpadeo con entrecerrar, con las cejas abajo o con una ceja arriba; cejas arriba y
+  ojos muy abiertos; risa; fruncir...;
+* las del módulo cartoon (``COMBINACIONES_CARTOON``, solo si el rig tiene todos sus controles): el ojo pequeño
+  (``tamano_ojo`` 0,5) o grande (1,8) con el ojo cerrado o con la pupila, y «estirar» (``C_estirar_CTRL``) con el ojo
+  cerrado o las cejas arriba. Los canales solos (tamaño del ojo, pupila, estirar) ya salen como canales.
 
 Con ``--rapido``, solo la biblioteca, la boca abierta y el parpadeo.
 
@@ -169,6 +173,22 @@ COMBINACIONES = (
                                    "L_cuello_CTRL.translateY": -1.0}),
     ("mirada_arriba+parpadeo_0.5", {"C_mirada_CTRL.translateY": "arriba", "L_parpado_CTRL.parpadeo": 0.5}),
     ("mirada_abajo+seguimiento_1", {"C_mirada_CTRL.translateY": "abajo", "L_parpado_CTRL.seguimiento": 1.0}),
+    # los párpados cerrados con las cejas que tiran de ellos: las dos abajo, o una arriba (la R: lo de «L_» se copia
+    # en el otro lado y lo de «R_», no)
+    ("parpadeo+cejas_abajo", {"L_parpado_CTRL.parpadeo": 1.0, "L_ceja_CTRL.translateY": -1.0}),
+    ("parpadeo+ceja_arriba", {"L_parpado_CTRL.parpadeo": 1.0, "R_ceja_CTRL.translateY": 1.0}),
+)
+# las del módulo cartoon: solo si el rig tiene todos sus controles (sin él, quedarían repetidas las de arriba): el ojo
+# pequeño o grande, también cerrado, con la pupila, y estirar con el ojo cerrado o las cejas arriba. Los canales
+# solos (tamaño del ojo, pupila, estirar) ya van en los canales.
+COMBINACIONES_CARTOON = (
+    ("tamano_ojo_0.5+parpadeo", {"L_mirada_CTRL.tamano_ojo": 0.5, "L_parpado_CTRL.parpadeo": 1.0}),
+    ("tamano_ojo_1.8+parpadeo", {"L_mirada_CTRL.tamano_ojo": 1.8, "L_parpado_CTRL.parpadeo": 1.0}),
+    ("tamano_ojo_1.8+pupila_1", {"L_mirada_CTRL.tamano_ojo": 1.8, "L_mirada_CTRL.pupila": 1.0}),
+    ("tamano_ojo_0.5+pupila_-1", {"L_mirada_CTRL.tamano_ojo": 0.5, "L_mirada_CTRL.pupila": -1.0}),
+    ("estirar+parpadeo", {"C_estirar_CTRL.translateY": 1.0, "L_parpado_CTRL.parpadeo": 1.0}),
+    ("encoger+parpadeo", {"C_estirar_CTRL.translateY": -1.0, "L_parpado_CTRL.parpadeo": 1.0}),
+    ("estirar+cejas_arriba", {"C_estirar_CTRL.translateY": 1.0, "L_ceja_CTRL.translateY": 1.0}),
 )
 RAPIDAS = (("abrir", {"C_mandibula_CTRL.translateY": -1.0}), ("parpadeo", {"L_parpado_CTRL.parpadeo": 1.0}))
 
@@ -1282,13 +1302,15 @@ def poses_a_medir(c, cmds, rapido=False):
                     if abs(v - reposo) > 1e-6:
                         salida.append(("{}.{}={}".format(control, canal, _r(v)), "canal", {control + "." + canal: v}))
     mirada = c.rango("C_mirada_CTRL", "translateY") if cmds.objExists("C_mirada_CTRL") else (-1.0, 1.0)
-    for nombre, valores in combinaciones:
+    todas = [(n, v, False) for n, v in combinaciones] + ([] if rapido else [(n, v, True) for n, v in
+                                                                         COMBINACIONES_CARTOON])
+    for nombre, valores, enteras in todas:
         completos = poses.simetrica({k: v for k, v in valores.items() if not isinstance(v, str)})
         for k, v in valores.items():
             if isinstance(v, str):  # la mirada: hasta donde llega el panel
                 completos[k] = mirada[1] if v == "arriba" else mirada[0]
         existen = {k: v for k, v in completos.items() if cmds.objExists(k)}
-        if existen:
+        if existen and (not enteras or len(existen) == len(completos)):
             salida.append(("combo:" + nombre, "combinacion", existen))
     return salida
 
