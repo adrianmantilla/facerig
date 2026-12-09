@@ -167,6 +167,35 @@ class Mandibula(unittest.TestCase):
         lados = zonas.Lados(m.puntos, pos, med)
         self.assertEqual(pesos.fijos_mandibula(lados, med["D"]), {})
 
+    def test_labios_unidos(self):
+        """Sin el borde de la boca (labios unidos), el corte sigue seco en la línea de la boca y el resto se suaviza."""
+        m = cara_malla.cara(boca="cerrada")
+        pos = cara_malla.guias()
+        med = plantillas.medidas(pos)
+        D = med["D"]
+        mapa = zonas.Mapa(m, cara_malla.ojos())
+        self.assertFalse(mapa.boca)
+        lados = zonas.Lados(m.puntos, pos, med, mapa)
+        cx = lados.cx
+        w = pesos.pesos_mandibula(m.puntos, pos, med, lados)
+        bruto = [pesos.peso_mandibula(p, pos, med, lados.abajo(i, pesos.banda_mandibula(p[0], D, cx)))
+                 for i, p in enumerate(m.puntos)]
+        cerca = 0
+        for i in mapa.piel:
+            x, y, _ = m.puntos[i]
+            dy = y - lados.linea(x)
+            if abs(x) < 0.6 * cx and 0.04 * D < dy < 0.3 * D:
+                self.assertLess(w[i], 0.01)  # el labio de arriba no baja con la mandíbula
+                cerca += 1
+            elif abs(x) < 0.6 * cx and -0.3 * D < dy < -0.04 * D:
+                self.assertGreater(w[i], 0.95)  # y el de abajo va con ella
+                cerca += 1
+        self.assertGreater(cerca, 20)
+        fijos = pesos.fijos_mandibula(lados, D)
+        self.assertTrue(fijos)
+        self.assertTrue(all(abs(m.puntos[i][0]) < 0.9 * cx for i in fijos))
+        self.assertTrue(any(abs(w[i] - bruto[i]) > 1e-3 for i in mapa.piel))  # lo de lejos sí se suaviza
+
     def test_suave_y_corte_seco_en_los_labios(self):
         m, pos, med, mapa, lados = _cara()
         D = med["D"]

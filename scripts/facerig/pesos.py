@@ -182,12 +182,19 @@ def fijos_mandibula(lados, D, hasta=0.9, alcance=0.2, suelta_abajo=SUELTA_ABAJO)
     quedaba con mucho menos peso que sus vecinos (y la piel se daba la vuelta al mover la mandíbula de lado); poco
     a poco, para que entre lo fijo y lo suavizado no quede un escalón.
 
+    Con los labios unidos (la malla sin el borde de la boca) el corte es la línea de la boca
+    (``zonas.Lados.linea``): se queda la piel a menos de ``alcance`` D de ella, por encima como la del labio de
+    arriba y por debajo como el borde del de abajo. Si no, el suavizado se llevaría el corte de un labio al otro
+    (el de arriba bajaría con la mandíbula y el de abajo se quedaría atrás).
+
     Tampoco se suaviza lo que queda muy por detrás de la piel junto a la boca (``zonas.Mapa.tapados``): si el saco
     de la boca es de la propia malla, su corte entre lo de arriba y lo de abajo se queda como está (suavizado, el
     paladar bajaría con la mandíbula y lo atravesarían los dientes)."""
     mapa = lados.mapa
-    if mapa is None or not mapa.boca:
+    if mapa is None:
         return {}
+    if not mapa.boca:
+        return _fijos_labios_unidos(lados, D, hasta, alcance, suelta_abajo)
     cx = mapa.media_boca() or lados.cx
     arriba, abajo, _ = mapa.boca
     fijos = dict.fromkeys((v for v in arriba if abs(mapa.puntos[v][0]) < hasta * cx), 1.0)
@@ -195,10 +202,7 @@ def fijos_mandibula(lados, D, hasta=0.9, alcance=0.2, suelta_abajo=SUELTA_ABAJO)
         f = 1.0 - suave(suelta_abajo[0] * cx, suelta_abajo[1] * cx, abs(mapa.puntos[v][0]))
         if f > 0.0:
             fijos[v] = f
-    if TAPADO_MARGEN is not None and hasattr(mapa, "tapados"):
-        ys = [mapa.puntos[v][1] for v in list(arriba) + list(abajo)]
-        caja = (-TAPADO_X * cx, TAPADO_X * cx, min(ys) - TAPADO_Y * D, max(ys) + TAPADO_Y * D)
-        fijos.update(dict.fromkeys(mapa.tapados(caja, TAPADO_MARGEN * D), 1.0))
+    fijos.update(dict.fromkeys(_hondos(mapa, cx, [mapa.puntos[v][1] for v in list(arriba) + list(abajo)], D), 1.0))
     for i in mapa.piel:
         if abs(mapa.puntos[i][0]) >= hasta * cx:
             continue
@@ -206,6 +210,31 @@ def fijos_mandibula(lados, D, hasta=0.9, alcance=0.2, suelta_abajo=SUELTA_ABAJO)
         if s is not None and s < 0.0 and d is not None and d < alcance * D:
             fijos[i] = 1.0
     return fijos
+
+
+def _fijos_labios_unidos(lados, D, hasta, alcance, suelta_abajo):
+    """``fijos_mandibula`` sin el borde de la boca: la piel a menos de ``alcance`` D de la línea de la boca."""
+    mapa, cx = lados.mapa, lados.cx
+    fijos = {}
+    for i in mapa.piel:
+        x, y = mapa.puntos[i][0], mapa.puntos[i][1]
+        dy = y - lados.linea(x)
+        if abs(x) >= hasta * cx or abs(dy) >= alcance * D:
+            continue
+        f = 1.0 if dy >= 0.0 else 1.0 - suave(suelta_abajo[0] * cx, suelta_abajo[1] * cx, abs(x))
+        if f > 0.0:
+            fijos[i] = f
+    fijos.update(dict.fromkeys(_hondos(mapa, cx, [lados.linea(x) for x in (-cx, 0.0, cx)], D), 1.0))
+    return fijos
+
+
+def _hondos(mapa, cx, ys, D):
+    """Lo que queda muy por detrás de la piel junto a la boca (``zonas.Mapa.tapados``; ``ys``: alturas de los
+    labios)."""
+    if TAPADO_MARGEN is None or not hasattr(mapa, "tapados"):
+        return set()
+    caja = (-TAPADO_X * cx, TAPADO_X * cx, min(ys) - TAPADO_Y * D, max(ys) + TAPADO_Y * D)
+    return mapa.tapados(caja, TAPADO_MARGEN * D)
 
 
 def pesos_mandibula(puntos, pos, med, lados):
