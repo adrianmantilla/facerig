@@ -5,7 +5,7 @@ import re
 import maya.api.OpenMaya as om
 from maya import cmds
 
-from facerig import comprobaciones, espejo, nombres, reparar
+from facerig import comprobaciones, espejo, labios, nombres, reparar
 from facerig.errores import ErrorFaceRig
 
 
@@ -123,7 +123,7 @@ def contar_caras(nombre):
 def bucles_borde(nombre):
     """Bucles de aristas abiertas de la piel (sin lo que FaceRig añade por dentro), cada uno como
     lista ordenada de puntos del mundo. Dos bucles que se tocan en un vértice salen separados."""
-    m = leer(nombre, espacio=om.MSpace.kWorld, con_uv=False)
+    m = leer_mundo(nombre)
     return [[m.puntos[v] for v in c] for c in reparar.ciclos_borde(m, m.piel)]
 
 
@@ -180,6 +180,11 @@ def leer(nombre, espacio=om.MSpace.kObject, con_uv=True):
             if i < len(etiquetas):
                 etiquetas[i] = etiqueta
     return reparar.Malla([(p.x, p.y, p.z) for p in pts], caras, uvs, caras_uv, materiales, etiquetas)
+
+
+def leer_mundo(nombre):
+    """La malla con los puntos en el mundo y sin UV (para reconocer cosas, no para volver a escribirla)."""
+    return leer(nombre, espacio=om.MSpace.kWorld, con_uv=False)
 
 
 def _rangos(indices):
@@ -313,14 +318,20 @@ def escribir(nombre, m):
             cmds.sets(t, edit=True, forceElement=sg)
         else:
             cmds.sets(caras_componentes(t, caras), edit=True, forceElement=sg)
-    # caras de dentro
+    escribir_etiquetas(t, m)
+    suavizar_normales(t)
+
+
+def escribir_etiquetas(nombre, m):
+    """Los conjuntos de las caras de dentro (``nombres.INTERIOR``) según las etiquetas de ``m``, que tiene que ser
+    la misma malla (mismas caras). No toca la geometría."""
+    t = transform_de(nombre)
     for etiqueta, conjunto in nombres.INTERIOR.items():
         if cmds.objExists(conjunto):
             cmds.delete(conjunto)
         caras = [i for i, e in enumerate(m.etiquetas) if e == etiqueta]
         if caras:
             cmds.sets(caras_componentes(t, caras), name=conjunto)
-    suavizar_normales(t)
 
 
 def _nombre_valido(nombre):
@@ -501,8 +512,9 @@ def puntos_piel(m):
     return [m.puntos[v] for v in sorted(usados)]
 
 
-def datos(cabeza, ojos=None):
-    """Lo que necesita ``comprobaciones.revisar`` (y los rasgos para colocar guías)."""
+def datos(cabeza, ojos=None, y_dientes=None):
+    """Lo que necesita ``comprobaciones.revisar`` (y los rasgos para colocar guías). ``y_dientes``: altura del hueco
+    entre los incisivos (``y_dientes``), si se sabe."""
     if not es_malla(cabeza):
         return {"es_malla": False}
     ojos = ojos or {}
@@ -511,7 +523,7 @@ def datos(cabeza, ojos=None):
     _, simetria = espejo.mapa(pts)
     c = caja(cabeza)
     m = leer(cabeza, espacio=om.MSpace.kWorld)
-    bordes, ciclos, indices = reparar.reconocer(m, ojos)
+    bordes, ciclos, indices = reparar.reconocer(m, ojos, y_dientes)
     bloqueadas, duras = estado_normales(cabeza)
     salida = {"es_malla": True, "caras": total, "tris": tris, "ngons": ngons, "historial": tiene_historial(cabeza),
               "congelada": congelada(cabeza), "pivote_origen": pivote_en_origen(cabeza), "caja": c,
@@ -520,7 +532,8 @@ def datos(cabeza, ojos=None):
               "no_manifold": len(reparar.no_manifold(m))
               + len(set(reparar.vertices_pajarita(m, m.piel)) | set(reparar.vertices_pellizco(m))
                     | set(reparar.vertices_solapa(m))),
-              "boca_interior": reparar.BOCA in m.etiquetas, "uv_no_manifold": reparar.uv_no_manifold(m)}
+              "boca_interior": reparar.BOCA in m.etiquetas, "uv_no_manifold": reparar.uv_no_manifold(m),
+              "y_dientes": y_dientes}
     if bordes.get("boca"):
         salida["comisura_hundida"] = comisura_hundida(cabeza, bordes["boca"])
     if ojos:
@@ -584,6 +597,45 @@ def rayo_frontal(cabeza, x, y, z_min=None):
             return None
         return (p.x, p.y, p.z)
     return None
+
+
+def vista_frontal(cabeza, z_min=None):
+    """Función ``(x, y) -> z`` de lo primero de la piel que se ve desde delante en (x, y), sin lo de dentro (el
+    interior de la boca, las cuencas); None si no se ve piel (o queda por detrás de ``z_min``). Para muchos rayos
+    seguidos: lee la malla y sus conjuntos una sola vez."""
+    fn = om.MFnMesh(dag(forma_de(cabeza)))
+    z_alto = caja(cabeza)[1][2] + 10.0
+    dentro = caras_interiores(cabeza)
+    abajo = om.MFloatVector(0, 0, -1)
+
+    def z_en(x, y):
+        hits = fn.allIntersections(om.MFloatPoint(x, y, z_alto), abajo, om.MSpace.kWorld, 1e6, False,
+                                   sortHits=True)
+        if not hits:
+            return None
+        for p, cara in zip(hits[0], hits[2]):
+            if cara in dentro:
+                continue
+            return None if z_min is not None and p.z < z_min else p.z
+        return None
+    return z_en
+
+
+def y_dientes(mallas, ojos=None):
+    """Altura del hueco entre los incisivos de arriba y los de abajo (``labios.hueco_incisivos``), o None si
+    faltan los dientes o no cuadran con los ojos (la boca tiene que quedar entre 0,4 y 2,5 veces la separación
+    de los ojos por debajo de ellos)."""
+    sup, inf = (mallas or {}).get("dientes_sup"), (mallas or {}).get("dientes_inf")
+    if not es_malla(sup) or not es_malla(inf) or transform_de(sup) == transform_de(inf):
+        return None
+    y = labios.hueco_incisivos(puntos(sup), puntos(inf))
+    if y is None or not ojos:
+        return y
+    y_ojo = sum(c[1] for c, _ in ojos.values()) / len(ojos)
+    sep = abs(ojos["L"][0][0] - ojos["R"][0][0]) if len(ojos) == 2 else 2.0 * abs(list(ojos.values())[0][0][0])
+    if sep > 0.0 and not 0.4 * sep <= y_ojo - y <= 2.5 * sep:
+        return None
+    return y
 
 
 def comisura_hundida(cabeza, boca):

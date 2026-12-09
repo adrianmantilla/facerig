@@ -25,6 +25,11 @@ MAX_RADIO_OJO = 0.2
 MAX_PIEZA_BOCA = 0.6
 # La comisura está hundida si el borde de la boca queda tan por detrás de la piel (en anchos de boca)
 COMISURA_HUNDIDA = 0.15
+# La boca está a la altura de los dientes si su borde llega a tan poco del hueco entre los incisivos (en D)
+CERCA_DIENTES = 0.1
+# Un borde que no llega a esa altura solo puede ser la boca si es al menos así de ancho (en D): una boca de verdad
+# mide 0,5-0,7 D; un desgarro o un agujero pequeño, mucho menos
+ANCHO_BOCA = 0.3
 
 
 def _medir(pts):
@@ -65,23 +70,30 @@ def _frente(puntos, caja):
     return z_en
 
 
-def reconocer_bordes(bordes, caja, ojos=None, puntos=None):
+def reconocer_bordes(bordes, caja, ojos=None, puntos=None, y_dientes=None):
     """Reconoce entre los bordes abiertos la boca, los párpados y el cuello.
 
     ``bordes`` es una lista de listas de puntos (un bucle cada una).
     Devuelve ``{"boca": {...} | None, "parpados": {"L": {...}, "R": {...}}, "cuello": puntos | None,
     "agujeros": [puntos], "indices": {...}}``; ``indices`` dice la posición en ``bordes`` de cada cosa
-    (``"boca"``, ``"cuello"``, ``"L"``, ``"R"`` y la lista ``"agujeros"``). Los agujeros son los bordes pequeños que no son nada de lo anterior
-    (mallas generadas o escaneadas suelen traerlos); no cuentan para la boca ni los párpados.
+    (``"boca"``, ``"cuello"``, ``"L"``, ``"R"`` y las listas ``"agujeros"`` y ``"protegidos"``). Los agujeros son
+    los bordes pequeños que no son nada de lo anterior (mallas generadas o escaneadas suelen traerlos); no cuentan
+    para la boca ni los párpados.
 
     Con ``puntos`` (los de la cabeza), la boca tiene que estar delante, en la cara: un agujero metido
     dentro de la cabeza no es el borde de los labios aunque esté a su altura.
+
+    Con ``y_dientes`` (la altura del hueco entre los incisivos) y los ojos, la boca es el borde que llega a esa
+    altura (con ``CERCA_DIENTES`` D de holgura) si lo hay y, si no, uno lejos de ella solo si es tan ancho como una
+    boca (``ANCHO_BOCA``): un desgarro pequeño en la barbilla no es la boca. Los demás bordes del centro de la cara
+    que llegan a esa altura (de al menos ``MIN_PUNTOS_BORDE`` puntos) no son agujeros que tapar, son
+    ``"protegidos"`` (pueden ser la boca entreabierta).
     """
     (x0, y0, z0), (x1, y1, z1) = caja
     ancho = max(x1 - x0, 1e-6)
     zc = (z0 + z1) / 2.0
     salida = {"boca": None, "parpados": {}, "cuello": None, "agujeros": []}
-    indices = {"agujeros": []}
+    indices = {"agujeros": [], "protegidos": []}
     info = []
     for i, pts in enumerate(bordes):
         if len(pts) < 3:
@@ -113,6 +125,14 @@ def reconocer_bordes(bordes, caja, ojos=None, puntos=None):
             z_cara = z_en(b[0][1])
             return z_cara is None or max(p[2] for p in b[1]) >= z_cara - 0.12 * fondo
         candidatas = [b for b in candidatas if delante(b)]
+    a_la_altura = None  # el borde llega a la altura de los dientes
+    if y_dientes is not None and y_ojos is not None and y_ojos > y_dientes:
+        holgura = CERCA_DIENTES * (y_ojos - y_dientes)
+
+        def a_la_altura(b):
+            return min(p[1] for p in b[1]) - holgura <= y_dientes <= max(p[1] for p in b[1]) + holgura
+        candidatas = [b for b in candidatas if a_la_altura(b)] or \
+            [b for b in candidatas if b[2] >= ANCHO_BOCA * (y_ojos - y_dientes)]
     if candidatas:
         elegido = max(candidatas, key=lambda b: (b[2], b[0][2]))
         usados.append(elegido)
@@ -152,7 +172,14 @@ def reconocer_bordes(bordes, caja, ojos=None, puntos=None):
         salida["parpados"][lado] = {"sup": max(medio, key=lambda p: p[1]),
                                     "inf": min(medio, key=lambda p: p[1]), "centro": c}
     for b in info:
-        if not any(b is u for u in usados) and len(b[1]) <= MAX_PUNTOS_AGUJERO:
+        if any(b is u for u in usados):
+            continue
+        # uno con menos de MIN_PUNTOS_BORDE puntos no puede ser la boca: se tapa, que «Separar labios» no corta
+        # por los bordes y lo dejaría abierto junto a la boca
+        if (a_la_altura is not None and len(b[1]) >= MIN_PUNTOS_BORDE and abs(b[0][0]) < 0.06 * ancho
+                and b[0][2] > zc and a_la_altura(b)):
+            indices["protegidos"].append(b[4])
+        elif len(b[1]) <= MAX_PUNTOS_AGUJERO:
             salida["agujeros"].append(b[1])
             indices["agujeros"].append(b[4])
     salida["indices"] = indices
@@ -165,7 +192,8 @@ def revisar(datos):
     Claves de ``datos``: es_malla, caras, ngons, historial, congelada, pivote_origen, caja,
     simetria (0..1), bordes (reconocidos), ojos ({lado: (centro, radio)}). Si están: normales_bloqueadas,
     aristas_duras, no_manifold, boca_interior, uv_no_manifold, ojos_holgura ({lado: radios}), ojos_espejo
-    (radios), cuencas ({lado: (hueco en radios, hecha)}) y ojos_tapados ({lado: caras de piel sobre el ojo}).
+    (radios), cuencas ({lado: (hueco en radios, hecha)}), ojos_tapados ({lado: caras de piel sobre el ojo}) e
+    y_dientes (altura del hueco entre los incisivos).
 
     Auditoría del modelo (si están): datos_viejos ({"faltan": [piezas], "guias_fuera": n}), formas_sobrantes
     ({malla: n}), sin_congelar ([nodos]), piezas ({pieza: caja}, de todas las piezas menos la cabeza),
@@ -257,12 +285,28 @@ def revisar(datos):
         hundida = datos.get("comisura_hundida")
         if hundida is not None and hundida > COMISURA_HUNDIDA:
             res.append(_r("chk_comisura", AVISO))
+        lejos = _boca_lejos_de_los_dientes(boca, datos.get("y_dientes"), ojos)
+        if lejos:
+            res.append(_r("chk_boca_dientes", AVISO, None, d=round(lejos, 2)))
     else:  # sin borde de los labios: la piel pasa de un labio al otro
         res.append(_r("chk_labios", AVISO, "labios"))
     restos = datos.get("restos")
     if restos is not None:
         res.append(_r("chk_restos", BIEN) if not restos else _r("chk_restos", AVISO, None, lista=", ".join(restos)))
     return res
+
+
+def _boca_lejos_de_los_dientes(boca, y_dientes, ojos):
+    """Cuánto queda el borde de la boca (en D) de la altura del hueco entre los incisivos, si es más de
+    ``CERCA_DIENTES``; si no, o si no se sabe, None."""
+    if y_dientes is None or not ojos:
+        return None
+    D = sum(c[1] for c, _ in ojos.values()) / len(ojos) - y_dientes
+    if D <= 0.0:
+        return None
+    arriba, abajo = max(boca["arriba"][1], boca["abajo"][1]), min(boca["arriba"][1], boca["abajo"][1])
+    lejos = max(y_dientes - arriba, abajo - y_dientes, 0.0) / D
+    return lejos if lejos > CERCA_DIENTES else None
 
 
 def _dentro_de(c, caja, holgura=0.1):

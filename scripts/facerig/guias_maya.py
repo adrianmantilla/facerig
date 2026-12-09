@@ -4,7 +4,7 @@ import math
 
 from maya import cmds
 
-from facerig import comprobaciones, malla_maya, nombres, plantillas
+from facerig import comprobaciones, labios, malla_maya, nombres, plantillas
 from facerig.errores import ErrorFaceRig
 
 COLOR_GUIA = (1.0, 0.55, 0.15)
@@ -166,7 +166,9 @@ def rasgos(mallas):
             centro, radio = malla_maya.centro_y_radio(m)
             ojos["L" if centro[0] >= 0 else "R"] = (centro, radio)
     puntos = malla_maya.puntos(cabeza)
-    bordes = comprobaciones.reconocer_bordes(malla_maya.bucles_borde(cabeza), c, ojos, puntos)
+    y_dientes = malla_maya.y_dientes(mallas, ojos)
+    bucles = malla_maya.bucles_borde(cabeza)
+    bordes = comprobaciones.reconocer_bordes(bucles, c, ojos, puntos, y_dientes)
     salida = {"caja": c, "ojos": ojos, "boca": bordes["boca"]}
     parpados = {lado: {"sup": b["sup"], "inf": b["inf"]} for lado, b in bordes["parpados"].items()}
     if "L" not in parpados and "R" in parpados:
@@ -177,8 +179,16 @@ def rasgos(mallas):
     y_boca = None
     if bordes["boca"]:
         y_boca = (bordes["boca"]["arriba"][1] + bordes["boca"]["abajo"][1]) / 2.0
-    else:
-        y_boca = y_ojo - 0.21 * (y1 - y0)
+        salida["borde_boca"] = bucles[bordes["indices"]["boca"]]
+    else:  # labios unidos: el pliegue junto a los dientes (o a su altura), como al separarlos
+        linea = labios.buscar_linea(malla_maya.leer_mundo(cabeza), ojos, y_dientes)
+        if linea is not None:
+            y_boca = linea.y_centro
+        elif y_dientes is not None:
+            y_boca = y_dientes
+        else:
+            y_boca = y_ojo - 0.21 * (y1 - y0)
+        salida["y_boca"] = y_boca
     salida["nariz"] = malla_maya.punta_nariz(cabeza, y_boca + 0.15 * (y_ojo - y_boca), y_ojo)
     lengua = mallas.get("lengua")
     if lengua and cmds.objExists(lengua):
@@ -211,9 +221,17 @@ def estimar(mallas, plantilla):
         p = malla_maya.rayo_frontal(cabeza, x, y, z_min=zc)
         if p is not None:
             pos[clave] = p
-    # boca hundida (el borde de los labios se mete hacia dentro): la comisura, a la piel que se ve de frente
+    # la comisura, en la esquina de la silueta de los labios vista de frente (el borde de la boca puede seguir más
+    # allá, metido detrás de la piel) y en la piel
     boca = r.get("boca")
-    if boca and (malla_maya.comisura_hundida(cabeza, boca) or 0.0) > comprobaciones.COMISURA_HUNDIDA:
+    if boca and r.get("borde_boca"):
+        D = max(pos["L_ojo"][1] - (boca["arriba"][1] + boca["abajo"][1]) / 2.0, 1e-3)
+        p = labios.comisura(r["borde_boca"], D, malla_maya.vista_frontal(cabeza, z_min=zc))
+        if p is not None:
+            pos["L_comisura"] = p
+    # boca hundida (el borde de los labios se mete hacia dentro): la comisura, a la piel que se ve de frente
+    if boca and (malla_maya.comisura_hundida(cabeza, {"izq": pos["L_comisura"], "der": boca["der"]}) or 0.0) \
+            > comprobaciones.COMISURA_HUNDIDA:
         x, y, _ = pos["L_comisura"]
         p = malla_maya.rayo_frontal(cabeza, x, y, z_min=zc)
         if p is not None:

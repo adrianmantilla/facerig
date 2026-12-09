@@ -24,12 +24,12 @@ def _base(cabeza):
     return t
 
 
-def agujeros(cabeza, ojos=None):
+def agujeros(cabeza, ojos=None, y_dientes=None):
     """Quita las caras sobrantes, tapa los agujeros pequeños, separa los vértices pellizcados y quita las
     arrugas y las solapas. Devuelve (quitadas, tapados, separados, arrugas, solapas)."""
     t = _base(cabeza)
     m = malla_maya.leer(t)
-    hecho = reparar.arreglar_agujeros(m, ojos)
+    hecho = reparar.arreglar_agujeros(m, ojos, y_dientes=y_dientes)
     if any(hecho):
         malla_maya.escribir(t, m)
     return hecho
@@ -161,30 +161,69 @@ def abrir_ojos(cabeza, ojos):
     return hechas
 
 
-def labios(cabeza, pos=None, ojos=None):
+def interior(cabeza, ojos=None, y_dientes=None, guardado=None):
+    """Las caras de dentro que han perdido su conjunto (al duplicar o exportar la cabeza): las que se guardaron
+    en la escena si la malla es la misma (``guardado``, lo que devolvió la vez anterior) o, si no, las que se
+    reconocen por su forma (``reparar.reconocer_interior``). Solo cambia los conjuntos, no la malla.
+
+    Devuelve lo que hay que guardar en la escena: la firma de la malla (vértices y caras), con qué se buscó y las
+    caras de cada etiqueta (en rangos)."""
+    m = malla_maya.leer_mundo(cabeza)
+    firma = [len(m.puntos), len(m.caras)]
+    guardado = guardado or {}
+    antes = list(m.etiquetas)
+    misma = guardado.get("firma") == firma
+    buscar = False
+    for etiqueta in (reparar.BOCA, reparar.CUENCA):
+        if etiqueta in m.etiquetas:
+            continue
+        caras = reparar.de_rangos(guardado.get(etiqueta)) if misma else []
+        if caras and max(caras) < len(m.caras):
+            for f in caras:
+                m.etiquetas[f] = etiqueta
+        elif not misma or guardado.get("y_dientes") != y_dientes or guardado.get("ojos") != len(ojos or {}):
+            buscar = True  # no se ha buscado aún con lo que hay ahora (o la malla ha cambiado)
+    if buscar:
+        y_boca = y_dientes if y_dientes is not None else labios_.boca_abierta(m, ojos)
+        reparar.reconocer_interior(m, ojos, y_boca)
+    if m.etiquetas != antes:
+        malla_maya.escribir_etiquetas(cabeza, m)
+    salida = {"firma": firma, "y_dientes": y_dientes, "ojos": len(ojos or {})}
+    for etiqueta in (reparar.BOCA, reparar.CUENCA):
+        salida[etiqueta] = reparar.rangos(i for i, e in enumerate(m.etiquetas) if e == etiqueta)
+    return salida
+
+
+def labios(cabeza, pos=None, ojos=None, y_dientes=None):
     """Separa los labios unidos por la línea de la boca: la de las guías ``pos`` (las de los labios y las
-    comisuras) o, sin guías, la que se ve en la malla. Devuelve cuántos vértices cortó; 0 si la boca ya
+    comisuras; con dientes, solo si caen entre los labios y a su altura), o la que se ve en la malla cerca del hueco
+    entre los incisivos (``y_dientes``). Antes mira si la boca ya tiene interior (un saco o una cavidad que ha
+    perdido su conjunto): entonces la boca ya tiene su borde. Devuelve cuántos vértices cortó; 0 si la boca ya
     tenía su borde."""
     t = _base(cabeza)
     m = malla_maya.leer(t)
-    _, _, indices = reparar.reconocer(m, ojos)
+    y_boca = y_dientes if y_dientes is not None else labios_.boca_abierta(m, ojos)
+    if reparar.reconocer_interior(m, ojos, y_boca):
+        malla_maya.escribir_etiquetas(t, m)
+    _, _, indices = reparar.reconocer(m, ojos, y_dientes)
     if "boca" in indices:
         return 0
-    hecho = labios_.separar_labios(m, pos, ojos)
+    hecho = labios_.separar_labios(m, pos, ojos, y_dientes)
     if not hecho:
         raise ErrorFaceRig("error_sin_labios")
     malla_maya.escribir(t, m)
     return hecho
 
 
-def boca(cabeza, interiores=(), ojos=None):
-    """Interior de la boca cosido al borde de los labios. ``interiores``: dientes y lengua (si hay)."""
+def boca(cabeza, interiores=(), ojos=None, y_dientes=None):
+    """Interior de la boca cosido al borde de los labios. ``interiores``: dientes y lengua (si hay);
+    ``y_dientes``: el hueco entre los incisivos, para coser al mismo borde que reconoce la auditoría."""
     t = _base(cabeza)
     m = malla_maya.leer(t)
     viejas = [i for i, e in enumerate(m.etiquetas) if e == reparar.BOCA]
     if viejas:
         m.quitar_caras(viejas)
-    rasgos, ciclos, indices = reparar.reconocer(m, ojos)
+    rasgos, ciclos, indices = reparar.reconocer(m, ojos, y_dientes)
     if "boca" not in indices:
         raise ErrorFaceRig("error_sin_boca")
     labios = rasgos["boca"]
