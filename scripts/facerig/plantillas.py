@@ -117,6 +117,7 @@ def estimar(rasgos, plantilla="realista"):
         lengua: caja de la lengua
         oreja: {"raiz": p, "punta": p} — oreja izquierda (ver ``buscar_oreja``)
         menton: p — punto del mentón en el perfil (ver ``buscar_menton``)
+        y_boca: altura de la línea entre los labios si no hay ``boca`` (labios unidos)
     ``caja`` debe ser la de la cabeza: si la malla trae cuello largo u hombros, mejor recortada por
     debajo del mentón (ver ``caja_cabeza``).
     ``exactas`` son las guías sacadas de la propia malla: no hace falta pegarlas a la piel.
@@ -141,8 +142,8 @@ def estimar(rasgos, plantilla="realista"):
         izq = boca["izq"] if boca["izq"][0] >= boca["der"][0] else boca["der"]
         y_boca = (boca["arriba"][1] + boca["abajo"][1]) / 2.0
         z_boca = max(boca["arriba"][2], boca["abajo"][2])
-    else:
-        y_boca = ojo[1] - prop["D_cabeza"] * alto
+    else:  # sin borde de los labios: donde se encontró la línea entre ellos (o por proporciones)
+        y_boca = rasgos["y_boca"] if rasgos.get("y_boca") is not None else ojo[1] - prop["D_cabeza"] * alto
         z_boca = z1 - 0.05 * fondo
     D = max(ojo[1] - y_boca, 1e-3)
 

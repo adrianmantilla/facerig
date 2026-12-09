@@ -1,12 +1,13 @@
 """La boca sin Maya: el hueco entre los dientes, la línea entre los labios cerca de él, cuándo valen las guías
-de los labios y el interior de la boca y las cuencas que han perdido su etiqueta."""
+de los labios, dónde van las de la boca sin su borde y el interior de la boca y las cuencas que han perdido su
+etiqueta."""
 
 import math
 import unittest
 
 import cara_malla
 import sintetica
-from facerig import comprobaciones, labios, reparar
+from facerig import comprobaciones, labios, plantillas, reparar
 
 OJOS = cara_malla.ojos()
 Y_OJOS = cara_malla.OJO[1]
@@ -130,6 +131,21 @@ class Linea(unittest.TestCase):
         self.assertGreater(labios.separar_labios(m, _guias(7.3), OJOS, y_dientes=7.4), 10)
         boca = reparar.reconocer(m, OJOS)[0]["boca"]
         self.assertAlmostEqual((boca["arriba"][1] + boca["abajo"][1]) / 2.0, 7.3, delta=0.15)
+
+
+class Guias(unittest.TestCase):
+    def test_sin_borde_la_boca_donde_se_encontro_la_linea(self):
+        rasgos = sintetica.rasgos()
+        rasgos["boca"] = None  # labios unidos
+        rasgos["y_boca"] = 7.9
+        pos, exactas = plantillas.estimar(rasgos)
+        self.assertAlmostEqual((pos["C_labio_sup"][1] + pos["C_labio_inf"][1]) / 2.0, 7.9)
+        self.assertAlmostEqual(pos["L_comisura"][1], 7.9)
+        self.assertNotIn("L_comisura", exactas)
+        # sin ella, por proporciones (como antes)
+        del rasgos["y_boca"]
+        pos, _ = plantillas.estimar(rasgos)
+        self.assertAlmostEqual(pos["L_comisura"][1], 13.5 - plantillas.PLANTILLAS["realista"]["D_cabeza"] * 22.0)
 
 
 class Rayos(unittest.TestCase):
