@@ -380,7 +380,9 @@ class PanelFaceRig(QtWidgets.QWidget):
         conservar = caja.addButton(t("rig_otra_version_conservar"), QtWidgets.QMessageBox.AcceptRole)
         rehacer = caja.addButton(t("rig_otra_version_rehacer"), QtWidgets.QMessageBox.DestructiveRole)
         caja.addButton(QtWidgets.QMessageBox.Cancel)
-        caja.setDefaultButton(conservar)
+        # por defecto rehacerlas, como antes de preguntar: las que se conservan quedan como esculpidas y no siguen a
+        # las guías si se mueven (y casi siempre se vuelve a guías para moverlas)
+        caja.setDefaultButton(rehacer)
         caja.exec()
         boton = caja.clickedButton()
         return True if boton is conservar else False if boton is rehacer else None

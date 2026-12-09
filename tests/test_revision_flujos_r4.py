@@ -6,6 +6,8 @@
   Pesos iniciales o Espejo después de pintar los párpados ya no deja la mezcla de los pesos deshechos.
 * Después de pintar, un Ctrl+Z o un Rehacer que cambie los pesos vuelve a rehacer lo que sale de ellos (fuera de la
   cola): ya no se queda calculado con los pesos de una pincelada deshecha.
+* La pregunta de un rig de otra versión (J): por defecto «Rehacerlas», como antes de preguntar. Las formas que se
+  conservan quedan como esculpidas y no siguen a las guías si se mueven: con Intro se congelaban las 75 de partida.
 
 Sin Maya: lo de Maya hecho a mano.
 """
@@ -294,6 +296,78 @@ class VigilarDeshacer(unittest.TestCase):
     def test_sin_rig_no_hay_firma(self):
         with mock.patch.object(api.cmds, "objExists", lambda n: n != nombres.SKIN, create=True):
             self.assertIsNone(self.c._firma_pesos())
+
+
+
+# --- J: la pregunta de un rig de otra versión, por defecto rehacer ----------------------------------------------
+
+
+class PreguntaOtraVersion(unittest.TestCase):
+    """``PanelFaceRig._formas_de_antes`` con el QMessageBox de verdad (sin mostrarlo): Intro rehace las formas de
+    partida, Cancelar (y Esc) no sigue y solo «Conservar las de antes» las conserva."""
+
+    def setUp(self):
+        import tempfile
+
+        from PySide6 import QtWidgets
+
+        from facerig.ajustes import Ajustes
+        from facerig.panel import PanelFaceRig
+        from falsos import ControladorFalso
+
+        self.QtWidgets = QtWidgets
+        self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        carpeta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+        ajustes = Ajustes(carpeta)
+        ajustes["modo"] = "avanzado"
+        self.c = ControladorFalso(ajustes, os.path.join(carpeta, "poses.json"))
+        self.p = PanelFaceRig(self.c)
+        self.addCleanup(self.p.deleteLater)
+        self.addCleanup(self.p.close)
+        self.addCleanup(self.p.cerrar)
+        self.c.detectar()
+        self.c.colocar_guias()
+        self.c.construir()
+        self.c.otra_version = True
+
+    def _responder(self, boton):
+        """Contesta la pregunta con ``boton(caja)`` (el botón que se pulsa). Devuelve lo que da ``_formas_de_antes``
+        y el texto del botón por defecto (el de Intro)."""
+        vistos = {}
+
+        def exec_(caja):
+            vistos["defecto"] = caja.defaultButton().text() if caja.defaultButton() else None
+            boton(caja).click()
+            return 0
+
+        with mock.patch.object(self.QtWidgets.QMessageBox, "exec", exec_):
+            return self.p._formas_de_antes(), vistos
+
+    def test_intro_rehace(self):
+        from facerig.i18n import t
+        r, vistos = self._responder(lambda caja: caja.defaultButton())
+        self.assertIs(r, False)
+        self.assertEqual(vistos["defecto"], t("rig_otra_version_rehacer"))
+
+    def test_cancelar_no_sigue(self):
+        r, _ = self._responder(lambda caja: caja.button(self.QtWidgets.QMessageBox.Cancel))
+        self.assertIsNone(r)
+
+    def test_conservar(self):
+        from facerig.i18n import t
+        r, _ = self._responder(lambda caja: next(b for b in caja.buttons()
+                                                 if b.text() == t("rig_otra_version_conservar")))
+        self.assertIs(r, True)
+
+    def test_rig_de_esta_version_sin_preguntar(self):
+        self.c.otra_version = False
+        with mock.patch.object(self.QtWidgets.QMessageBox, "exec", lambda caja: self.fail("no pregunta")):
+            self.assertIs(self.p._formas_de_antes(), False)
+
+    def test_el_texto_dice_que_no_siguen_a_las_guias(self):
+        from facerig.i18n import t
+        self.assertIn("no se adaptan si mueves las guías", t("rig_otra_version_texto"))
 
 
 if __name__ == "__main__":
