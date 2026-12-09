@@ -1114,7 +1114,7 @@ def generar(nombre, puntos, pos, normales=None, med=None, dientes=None, zonas=No
         _mandibula_movida(puntos, pos, med, salida, zonas, dientes, tx=nombres.SIGNO[lado],
                           partes=("arrastre", "adelante"))
     elif forma.base == "mandibula_lado_labios_corr":
-        _mandibula_movida(puntos, pos, med, salida, zonas, dientes, tx=nombres.SIGNO[lado], partes=("baja",))
+        _mandibula_movida(puntos, pos, med, salida, zonas, dientes, tx=nombres.SIGNO[lado], partes=("baja", "labio"))
     else:
         lados = (lado,) if forma.lateral else None
         parejas = _parejas(puntos, med, zonas) if _iguala_labios(forma) else None
@@ -1279,6 +1279,10 @@ RADIO_ARRASTRE = 0.45    # ... y lo de alrededor, menos, hasta aquí...
 ARRASTRE_ARRIBA = 0.5    # ... y lo de encima de la línea de la boca, esta parte (la arrastra el labio de abajo)
 ANCLA_COMISURA = 0.6     # la otra comisura deshace esto de lo que la mueve la mandíbula...
 RADIO_ANCLA = 0.25       # ... y lo de alrededor, menos, hasta aquí
+ARRASTRE_LABIO = 1.0     # de lado, lo de junto a la línea de la boca sigue a la mandíbula al menos esto (juntos)...
+ALTO_ARRASTRE = 0.3      # ... menos cuanto más lejos de la línea, hasta aquí (y nunca hasta la aleta de la nariz)...
+CAIDA_DENTRO = 0.15      # ... y hacia la comisura que arrastra, menos desde aquí por dentro de ella...
+CAIDA_FUERA = 0.45       # ... hasta aquí por fuera (si se apaga antes, se apelotona contra la comisura)
 DIENTES_SUPUESTOS = 0.1  # sin malla de dientes, los de arriba están así por detrás de la piel del labio de abajo
 PASOS_LABIOS = 2         # de lado, los labios se miran en tantos puntos del camino de la mandíbula (a medio y al final)
 
@@ -1335,13 +1339,14 @@ def _tramo(lista, x):
 
 def _y_en_x(borde, x):
     """``(y, a, b)`` del borde (``[(x, y, vértice)]`` ordenado por x) en ``x``, entre sus vértices ``a`` y ``b``, o
-    None si ``x`` se sale."""
+    None si ``x`` se sale. Justo en un vértice, ``a`` y ``b`` son ese (si no, también el de un lado, y un lado y su
+    espejo no darían lo mismo)."""
     tramo = _tramo(borde, x)
     if tramo is None:
         return None
     k, t = tramo
     (_, y0, a), (_, y1, b) = borde[k - 1], borde[k]
-    return y0 + t * (y1 - y0), a, b
+    return y0 + t * (y1 - y0), (a if t < 1.0 else b), (b if t > 0.0 else a)
 
 
 def _perfil_labio(reposo, total, lleva, mapa, cx, D):
@@ -1437,10 +1442,11 @@ def _labio_de_abajo(reposo, total, lleva, mapa, cx, D, indices, de_abajo, tope, 
 
 
 def _mandibula_movida(puntos, pos, med, salida, zonas=None, dientes=None, tx=0.0, tz=0.0,
-                      partes=("arrastre", "adelante", "baja"), cierre=0.0):
+                      partes=("arrastre", "adelante", "baja", "labio"), cierre=0.0):
     """Correctivo de la mandíbula atrás (translateZ = ``tz`` < 0) o de lado (translateX = ``tx``), del todo: de sus
-    ``partes``, lo que sigue la comisura («arrastre»), lo que se adelanta el labio («adelante») y lo que baja
-    («baja»); se suman.
+    ``partes``, lo que sigue la comisura («arrastre»), lo que se adelanta el labio («adelante»), lo que baja
+    («baja») y, de lado, lo que va el labio de arriba con el de abajo (con lo que se adelanta por eso: «labio»); se
+    suman.
 
     La mandíbula se lleva el labio de abajo y los dientes de arriba se quedan: atrás, el labio se mete en ellos;
     de lado, se mete por la comisura hacia la que va la mandíbula y su borde pasa por encima del de arriba. Cada
@@ -1449,7 +1455,10 @@ def _mandibula_movida(puntos, pos, med, salida, zonas=None, dientes=None, tx=0.0
     mandíbula la sigue (al menos ARRASTRE_COMISURA; lo de encima de la línea de la boca, menos: la arrastra el
     labio de abajo), si no, el labio de abajo se le mete por encima y se dobla; y la otra se queda (deshace
     ANCLA_COMISURA de lo que la mueve), así lo de dentro de la comisura, que apenas sigue a la mandíbula, no se
-    dobla contra los dientes. Desde donde queda así:
+    dobla contra los dientes. De lado, también, los labios van juntos: lo de junto a la línea de la boca la sigue
+    al menos ARRASTRE_LABIO (el labio de arriba con el de abajo); si no, el de abajo se desliza bajo el de arriba
+    y, como sus bordes no son rectos, se separan (una rendija larga con los dientes detrás) o se cruzan. Desde
+    donde queda así:
 
     - se adelanta lo justo para quedar delante de los dientes de arriba (:meth:`Dientes.de_arriba`) con la
       holgura que tenía con los dientes, hasta el margen (como :meth:`Dientes.falta`), y nunca más de lo que la
@@ -1522,14 +1531,38 @@ def _mandibula_movida(puntos, pos, med, salida, zonas=None, dientes=None, tx=0.0
                     m = k * (1.0 - u) ** 2 * w[i]
                 if m:
                     arrastre[i] = arrastre.get(i, 0.0) + m
+    # de lado, los labios van juntos: lo de junto a la línea de la boca sigue a la mandíbula al menos ARRASTRE_LABIO (el
+    # labio de arriba, que no va con ella, con el de abajo), menos cuanto más lejos de la línea (ALTO_ARRASTRE, sin
+    # llegar a la nariz), de las comisuras (hacia la que arrastra, CAIDA_DENTRO y CAIDA_FUERA; hacia la otra,
+    # RADIO_ANCLA) y de la boca hacia dentro; junto a la otra comisura, lo que la ancla
+    junto = {}
+    if tx != 0.0:
+        c_otra = pos[nombres.con_lado(otra, "comisura")]
+        r2_ancla = (RADIO_ANCLA * D) ** 2
+        li, com = pos["C_labio_inf"], pos["L_comisura"]
+        hasta = max(min(ALTO_ARRASTRE * D, 0.8 * (pos["L_aleta"][1] - y_boca)), 0.05 * D)
+        for i in indices:
+            x, y, z = reposo[i]
+            dy = y - (mapa.y_linea(x) if mapa is not None else y_boca)
+            alto = 1.0 - _suave(0.0, hasta, abs(dy))
+            if x * tx > 0.0:
+                ancho = 1.0 - _suave(max(cx - CAIDA_DENTRO * D, 0.0), cx + CAIDA_FUERA * D, abs(x))
+            else:
+                ancho = 1.0 - _suave(cx, cx + RADIO_ANCLA * D, abs(x))
+            frente = li[2] + (com[2] - li[2]) * min((x / cx) ** 2, 1.0)
+            hondo = 1.0 - _suave(0.1 * D, 0.3 * D, frente - z)
+            if alto * ancho * hondo <= 0.0:
+                continue
+            u = sum((reposo[i][k] - c_otra[k]) ** 2 for k in range(3)) / r2_ancla
+            ancla = 1.0 - ANCLA_COMISURA * (1.0 - u) ** 2 if u < 1.0 else 1.0
+            m = ARRASTRE_LABIO * alto * ancho * hondo * ancla - w[i] - arrastre.get(i, 0.0)
+            if m > 0.0:
+                junto[i] = m
 
-    # lo que sigue cada vértice a la mandíbula (con el arrastre) y dónde queda: de ahí se mide lo demás
-    total = {i: w[i] + arrastre.get(i, 0.0) for i in indices}
-    movido = {}
-    for i in indices:
-        x, y, z = reposo[i]
-        d = lleva[i]
-        movido[i] = (x + total[i] * d[0], y, z + total[i] * d[2])
+    # lo que sigue cada vértice a la mandíbula (con el arrastre y los labios juntos) y dónde queda: de ahí se mide lo
+    # demás
+    sin_junto = {i: w[i] + arrastre.get(i, 0.0) for i in indices}
+    total = {i: sin_junto[i] + junto.get(i, 0.0) for i in indices}
 
     # dientes de arriba: no se mueven
     def y_corte(x):
@@ -1540,29 +1573,44 @@ def _mandibula_movida(puntos, pos, med, salida, zonas=None, dientes=None, tx=0.0
         arriba = dientes
     else:
         arriba = dientes.de_arriba(y_corte)
-    adelante = {}
-    for i in (indices if "adelante" in partes else ()):
-        if total[i] <= 1e-4 or i in dientes.interiores:
-            continue
-        r, q = reposo[i], movido[i]
-        antes = dientes.z(r[0], r[1])
-        if antes is not None and r[2] < antes - dientes.margen:  # ya estaba detrás (dentro de la boca)
-            continue
-        cerca = dientes.z(r[0], r[1], alrededor=3)
-        if cerca is not None and r[2] < cerca - 0.05 * D:  # detrás de los de al lado (junto a un canto)
-            continue
-        za = arriba.z(q[0], q[1])
-        if za is None:
-            continue
-        hueco = dientes.margen if antes is None else min(dientes.margen, r[2] - antes)
-        f = za + hueco - q[2]
-        if f > 0.0:
-            adelante[i] = min(f, total[i] * largo[i])
+
+    def delante(sigue_):
+        """Lo que se adelanta cada vértice si sigue a la mandíbula ``sigue_`` (repartido a los vecinos)."""
+        salida_ = {}
+        for i in indices:
+            if sigue_[i] <= 1e-4 or i in dientes.interiores:
+                continue
+            r, d = reposo[i], lleva[i]
+            q = (r[0] + sigue_[i] * d[0], r[1], r[2] + sigue_[i] * d[2])
+            antes = dientes.z(r[0], r[1])
+            if antes is not None and r[2] < antes - dientes.margen:  # ya estaba detrás (dentro de la boca)
+                continue
+            cerca = dientes.z(r[0], r[1], alrededor=3)
+            if cerca is not None and r[2] < cerca - 0.05 * D:  # detrás de los de al lado (junto a un canto)
+                continue
+            za = arriba.z(q[0], q[1])
+            if za is None:
+                continue
+            hueco = dientes.margen if antes is None else min(dientes.margen, r[2] - antes)
+            f = za + hueco - q[2]
+            if f > 0.0:
+                salida_[i] = min(f, sigue_[i] * largo[i])
+        return _repartir(salida_, indices, reposo, REPARTO_DIENTES * D, lambda i: sigue_[i] * largo[i])
 
     def tope(i):
         return total[i] * largo[i]
 
-    adelante = _repartir(adelante, indices, reposo, REPARTO_DIENTES * D, tope)
+    # lo que se adelanta con lo demás («adelante») y lo que se adelanta de más con los labios juntos («labio»)
+    adelante = {}
+    if "adelante" in partes or ("labio" in partes and junto):
+        sin = delante(sin_junto)
+        con = delante(total) if "labio" in partes and junto else sin
+        for i in set(sin) | set(con):
+            a = sin.get(i, 0.0) if "adelante" in partes else 0.0
+            if "labio" in partes:
+                a += con.get(i, 0.0) - sin.get(i, 0.0)
+            if a:
+                adelante[i] = a
     # de lado: el borde de abajo no pasa por encima del de arriba (más de lo que ya lo hacía en reposo)
     baja = {}
     if tx != 0.0 and "baja" in partes:
@@ -1573,13 +1621,16 @@ def _mandibula_movida(puntos, pos, med, salida, zonas=None, dientes=None, tx=0.0
                      for x in (cx * (k / 20.0 - 1.0) for k in range(41))]
         baja = _labio_de_abajo(reposo, total, lleva, mapa, cx, D, indices, de_abajo, tope, linea)
 
-    if "arrastre" not in partes:  # sigue contando para dónde queda cada vértice, pero no se mueve con esta forma
+    # lo que no es de esta forma sigue contando para dónde queda cada vértice, pero no se mueve con ella
+    if "arrastre" not in partes:
         arrastre = {}
+    if "labio" not in partes:
+        junto = {}
     # cerrada más allá del reposo, el giro de la mandíbula alrededor de X (positivo baja el mentón)
     ang_x = math.radians(-controles.ANGULO_MANDIBULA * cierre)
     co_x, se_x = math.cos(ang_x), math.sin(ang_x)
-    for i in set(adelante) | set(baja) | set(arrastre):
-        m = arrastre.get(i, 0.0)
+    for i in set(adelante) | set(baja) | set(arrastre) | set(junto):
+        m = arrastre.get(i, 0.0) + junto.get(i, 0.0)
         d = lleva[i]
         t = (m * d[0], -baja.get(i, 0.0), m * d[2] + adelante.get(i, 0.0))
         # antes del skin: (1 - w)·d + w·giro(d) = t

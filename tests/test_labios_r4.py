@@ -5,14 +5,20 @@
   dos pasos de 24 y el labio de arriba saltaba); «Cerrar labios» sigue al centro con su propia ventana, más ancha.
 * «Cerrar labios» se suelta al abrir la mandíbula a lo largo de ``formas.SUELTA_MINIMA`` como poco (con un hueco del
   modelo pequeño se soltaba en 4 pasos y el labio de arriba daba un tirón).
+* De lado, los labios van juntos: el labio de arriba sigue a la mandíbula con el de abajo (``formas.ARRASTRE_LABIO``,
+  en ``mandibula_lado_labios_corr``, que se suelta del todo al abrir la boca); antes el de abajo se deslizaba bajo el
+  de arriba y, como la línea de la boca no es recta, se abría una rendija larga con los dientes detrás.
 
 La red de nodos se comprueba sin Maya: ``GrafoFalso`` hace de ``cmds`` (crea, conecta y pone valores) y calcula lo
 que darían los nodos (multDL, clamp, plusMinusAverage, reverse y remapValue con la curva suave de dos puntos)."""
 
+import contextlib
+import math
 import unittest
 from unittest import mock
 
 from facerig import controles, formas, rig_maya
+from test_mandibula_atras import _Cara
 
 PASOS = 24
 
@@ -177,6 +183,90 @@ class Red(unittest.TestCase):
                 self.assertAlmostEqual(x, 1.0 - suave(t / float(PASOS) / ancho), places=9)
             # el labio de arriba no se suelta en menos de ~10 pasos: ningún paso de más de 0,16
             self.assertLess(max(w[t] - w[t + 1] for t in range(PASOS)), 0.16)
+
+
+class LabiosJuntosDeLado(unittest.TestCase):
+    """Con la mandíbula de lado y la boca cerrada, los labios van juntos (la cara de prueba de los correctivos de la
+    mandíbula, con la boca curvada hacia arriba y hacia abajo)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.caras = [_Cara(curva=curva) for curva in (0.06, -0.06)]
+
+    @staticmethod
+    def _formas(c, **cambios):
+        """Los dos correctivos de la mandíbula hacia L sumados y el de los labios solo, con esas constantes."""
+        with mock.patch.multiple(formas, **cambios) if cambios else contextlib.nullcontext():
+            return (c.forma("mandibula_lado_corr_L", "mandibula_lado_labios_corr_L"),
+                    c.forma("mandibula_lado_labios_corr_L"))
+
+    def test_no_se_separan(self):
+        # sin los labios juntos, el borde de abajo quedaba hasta ~0,03 D por debajo del de arriba (una rendija); ahora,
+        # solo el margen
+        for c in self.caras:
+            juntos, _ = self._formas(c)
+            sueltos, _ = self._formas(c, ARRASTRE_LABIO=0.0)
+            con = c.separacion(c.posar(tx=1.0, deltas=juntos))
+            sin = c.separacion(c.posar(tx=1.0, deltas=sueltos))
+            self.assertGreater(max(sin), 0.02)
+            self.assertLess(max(con), 2.0 * formas.MARGEN_LABIOS)
+            self.assertLess(c.cruce(c.posar(tx=1.0, deltas=juntos)), 1e-9)  # y no se cruzan
+
+    def test_el_de_arriba_va_de_lado(self):
+        # lo del labio de arriba de entre las comisuras va de lado como el de abajo, sin subir ni bajar
+        for c in self.caras:
+            juntos, labios = self._formas(c)
+            posada = c.posar(tx=1.0, deltas=juntos)
+            b_sup, b_inf, _ = c.lados.mapa.boca
+            for v in b_sup:
+                if abs(c.reposo[v][0]) < 0.5 * c.cx:
+                    abajo = min(b_inf, key=lambda u: abs(c.reposo[u][0] - c.reposo[v][0]))
+                    self.assertAlmostEqual(posada[v][0] - c.reposo[v][0], posada[abajo][0] - c.reposo[abajo][0],
+                                           delta=0.01 * c.D)
+                    self.assertAlmostEqual(labios[v][1], 0.0, places=12)
+
+    def test_la_nariz_no_se_mueve(self):
+        for c in self.caras:
+            _, labios = self._formas(c)
+            aleta = c.pos["L_aleta"]
+            nariz = [i for i, r in enumerate(c.reposo) if abs(r[0]) <= aleta[0] and r[1] >= aleta[1] - 0.05 * c.D]
+            self.assertTrue(nariz)
+            for i in nariz:
+                self.assertNotIn(i, labios)
+
+    def test_no_se_apelotona_en_la_comisura(self):
+        # hacia la comisura que arrastra, lo de los labios juntos se apaga despacio (CAIDA_DENTRO, CAIDA_FUERA): si se
+        # apagara de golpe al pasarla, las aristas de allí se encogerían a menos del 10 %
+        for c in self.caras:
+            aristas = {(min(a, b), max(a, b)) for f in c.caras for a, b in zip(f, f[1:] + f[:1])}
+            com = c.pos["L_comisura"]
+            cerca = [(a, b) for a, b in aristas
+                     if math.dist([(c.reposo[a][k] + c.reposo[b][k]) / 2.0 for k in range(3)], com) < 0.35 * c.D]
+            self.assertTrue(cerca)
+
+            def encoge(deltas):
+                posada = c.posar(tx=1.0, deltas=deltas)
+                return min(math.dist(posada[a], posada[b]) / math.dist(c.reposo[a], c.reposo[b]) for a, b in cerca)
+
+            ahora = encoge(self._formas(c)[0])
+            de_golpe = encoge(self._formas(c, CAIDA_DENTRO=0.0, CAIDA_FUERA=formas.RADIO_ANCLA)[0])
+            sin_juntos = encoge(self._formas(c, ARRASTRE_LABIO=0.0)[0])
+            self.assertLess(de_golpe, 0.1)
+            self.assertGreater(ahora, 0.3)
+            self.assertGreater(ahora, sin_juntos)
+
+    def test_se_suelta_al_abrir(self):
+        # al abrir la boca, lo de los labios juntos se suelta del todo (lo de la comisura, a medias)
+        self.assertEqual(controles.aflojar_al_abrir("mandibula_lado_labios_corr_L"), 0.0)
+        self.assertEqual(controles.aflojar_al_abrir("mandibula_lado_corr_L"), 0.5)
+
+    def test_justo_en_un_vertice(self):
+        # un vértice del otro borde que cae justo en uno de este solo le toca a ese, de un lado y de su espejo
+        borde = [(0.0, 0.0, "a"), (1.0, 1.0, "b"), (2.0, 0.0, "c")]
+        espejo = [(-x, y, v) for x, y, v in reversed(borde)]
+        self.assertEqual(formas._y_en_x(borde, 1.0), (1.0, "b", "b"))
+        self.assertEqual(formas._y_en_x(espejo, -1.0), (1.0, "b", "b"))
+        self.assertEqual(formas._y_en_x(borde, 0.5), (0.5, "a", "b"))
 
 
 if __name__ == "__main__":
