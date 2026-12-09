@@ -61,8 +61,9 @@ class Controlador(object):
     def asignar(self, clave, nombre=None):
         """Pone la malla seleccionada (o ``nombre``) como ``clave`` (cabeza, ojo_L...). Queda como asignada a mano:
         «Reconocer piezas» la respeta mientras siga en la escena. Se vuelven a buscar las partes de las piezas, y si
-        la malla era un accesorio deja de serlo. Con ``clave`` «accesorios», añade lo seleccionado a los accesorios
-        (``_anadir_accesorios``)."""
+        la malla era un accesorio deja de serlo; con otra cabeza, también los accesorios (si no se han tocado a mano:
+        los de una cabeza mal reconocida no son los de esta). Con ``clave`` «accesorios», añade lo seleccionado a los
+        accesorios (``_anadir_accesorios``)."""
         if clave == "accesorios":
             return self._anadir_accesorios(nombre)
         if nombre is None:
@@ -80,7 +81,10 @@ class Controlador(object):
             if clave not in datos["a_mano"]:
                 datos["a_mano"].append(clave)
             self._buscar_partes(datos)
-            self._accesorios_sin_piezas(datos)
+            if clave == "cabeza":
+                self._reconocer_accesorios(datos, a_mano="accesorios" in datos["a_mano"])
+            else:
+                self._accesorios_sin_piezas(datos)
         if clave == "lengua" and "lengua" not in datos["modulos"]:
             datos["modulos"].append("lengua")
         escena.escribir(datos)
