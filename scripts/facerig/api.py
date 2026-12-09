@@ -199,13 +199,17 @@ class Controlador(object):
         return ", ".join(n.split("|")[-1] for n in nuevos)
 
     def _quitar_accesorios(self):
-        """× de los accesorios: quita los seleccionados (o los que lleva dentro un grupo seleccionado) o, si no hay
-        ninguno seleccionado, todos. Quedan como tocados a mano: «Reconocer piezas» no los vuelve a poner."""
+        """× de los accesorios: quita los seleccionados (o los que lleva dentro un grupo seleccionado) o, sin nada
+        seleccionado, todos. Si lo seleccionado no es ningún accesorio (la cabeza, un control...) no quita nada y lo
+        dice. Quedan como tocados a mano: «Reconocer piezas» no los vuelve a poner."""
         datos = self.datos()
-        seleccionados = set(self._largos(cmds.ls(selection=True, long=True, objectsOnly=True) or []))
+        seleccion = cmds.ls(selection=True, long=True, objectsOnly=True) or []
+        seleccionados = set(self._largos(seleccion))
         lista = datos.get("accesorios") or []
         quitar = [n for n in lista if malla_maya.es_malla(n) and
                   cmds.ls(malla_maya.transform_de(n), long=True)[0] in seleccionados]
+        if seleccion and not quitar:
+            raise ErrorFaceRig("error_no_accesorio", nombre=seleccion[0].split("|")[-1])
         datos["accesorios"] = [n for n in lista if n not in quitar] if quitar else []
         if "accesorios" not in datos["a_mano"]:
             datos["a_mano"].append("accesorios")

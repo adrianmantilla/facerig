@@ -422,6 +422,7 @@
  "error_pieza_conectada": "«{nombre}» tiene la posición, el giro o la escala conectados (una restricción o una expresión): suéltalos y vuelve a probar.",
  "error_accesorio_atado": "«{nombre}» ya se mueve con otra cosa (otro rig, una restricción o una animación): no puede seguir a la cara.",
  "error_accesorio_pieza": "«{nombre}» es una pieza de la cara o una parte de una pieza: no puede ser un accesorio.",
+ "error_no_accesorio": "«{nombre}» no es un accesorio: selecciona los que quieras quitar, o nada para quitarlos todos.",
  "zona_todo": "Todo",
  "zona_panel_ayuda": "Trabaja solo esta zona: el resto del panel se apaga y Poses y Animar pasan a esta zona.",
  "leyenda_clave": "clave en este fotograma",
