@@ -189,8 +189,9 @@ def desplegar(m, limite=-0.95, vueltas=10, rondas=3):
             break
         tocadas = {tuple(m.puntos[v]) for f in quitar for v in m.caras[f]}  # quitar_caras renumera
         m.quitar_caras(sorted(quitar))
+        ec = aristas(m, m.piel)
         for ciclo in ciclos_borde(m, m.piel):
-            if len(ciclo) <= 16 and any(tuple(m.puntos[v]) in tocadas for v in ciclo):
+            if len(ciclo) <= 16 and any(tuple(m.puntos[v]) in tocadas for v in ciclo) and cerrado(ec, ciclo):
                 tapar(m, ciclo)
         quitar_solapas(m)  # tapar junto a una cara que se queda puede doblar una sobre otra
     return al_principio
@@ -239,13 +240,73 @@ def no_manifold(m, valida=None):
     return [e for e, fs in aristas(m, valida).items() if len(fs) > 2]
 
 
+# una hoja colgada es como mucho esta parte de las caras de la malla (o HOJA_MIN_CARAS, si es más)
+HOJA_MAX = 0.01
+HOJA_MIN_CARAS = 20
+
+
+def hojas_colgadas(m, maximo=HOJA_MAX):
+    """Caras de las «hojas» que cuelgan de una línea de la piel: trozos unidos por aristas de dos caras que solo se
+    tocan con el resto por aristas con más de dos caras (y bordes). En las mallas generadas el filo del párpado puede
+    venir hecho aparte y pegado así, con las caras al revés que la piel. Solo cuentan los trozos pequeños (como mucho
+    ``maximo`` de las caras) que, quitados enteros, dejan cada una de esas aristas con dos caras bien orientadas (una
+    en cada sentido). Quitar solo las caras sueltas de la línea (lo que haría ``caras_sobrantes`` cara a cara) dejaría
+    la hoja colgando, con agujeritos en la línea y unas caras al revés que ningún ciclo de borde rodea."""
+    sentido = {}
+    for f, c in enumerate(m.caras):
+        n = len(c)
+        for k in range(n):
+            a, b = c[k], c[(k + 1) % n]
+            sentido.setdefault(_clave(a, b), []).append((f, a < b))
+    exceso = {e: l for e, l in sentido.items() if len(l) > 2}
+    if not exceso:
+        return []
+    padre = list(range(len(m.caras)))
+
+    def raiz(x):
+        while padre[x] != x:
+            padre[x] = padre[padre[x]]
+            x = padre[x]
+        return x
+
+    for l in sentido.values():
+        if len(l) == 2:
+            a, b = raiz(l[0][0]), raiz(l[1][0])
+            if a != b:
+                padre[a] = b
+    trozos = {}
+    for f in range(len(m.caras)):
+        trozos.setdefault(raiz(f), []).append(f)
+    toca = {}
+    for e, l in exceso.items():
+        for f, _ in l:
+            toca.setdefault(raiz(f), set()).add(e)
+    tope = max(HOJA_MIN_CARAS, maximo * len(m.caras))
+    quitadas = set()
+    for r in sorted(toca, key=lambda r: (len(trozos[r]), r)):
+        caras = trozos[r]
+        if len(caras) > tope or len(caras) * 2 > len(m.caras):
+            continue
+        dentro = set(caras)
+        bien = True
+        for e in toca[r]:
+            quedan = [s for f, s in exceso[e] if f not in dentro and f not in quitadas]
+            if len(quedan) != 2 or quedan[0] == quedan[1]:
+                bien = False
+                break
+        if bien:
+            quitadas |= dentro
+    return sorted(quitadas)
+
+
 def caras_sobrantes(m):
     """Caras que sobran para que ninguna arista tenga más de dos (las «aletas» de las mallas generadas).
 
-    Va quitando la cara que toca más aristas con exceso; a igualdad, la de menos lados y menos área.
+    Primero las hojas colgadas enteras (``hojas_colgadas``); después va quitando la cara que toca más aristas con
+    exceso; a igualdad, la de menos lados y menos área.
     """
-    vivas = set(range(len(m.caras)))
-    quitar = []
+    quitar = hojas_colgadas(m)
+    vivas = set(range(len(m.caras))) - set(quitar)
     while True:
         ec = aristas(m, lambda i: i in vivas)
         malas = [e for e, fs in ec.items() if len(fs) > 2]
@@ -533,6 +594,14 @@ def _uv_y_material_del_borde(m, ciclo, valida=None):
     return uvs, material
 
 
+def cerrado(ec, ciclo):
+    """El ciclo da la vuelta entera por aristas de borde de ``ec`` (lo que da ``aristas``), también del último
+    vértice al primero. Con caras al revés junto a un borde, ``ciclos_borde`` puede dar un trozo de camino que no
+    vuelve al principio: taparlo haría un abanico por encima de la piel y un agujero en la arista que se inventa."""
+    n = len(ciclo)
+    return n >= 3 and all(len(ec.get(_clave(ciclo[k], ciclo[(k + 1) % n]), ())) == 1 for k in range(n))
+
+
 def tapar(m, ciclo, etiqueta=None):
     """Tapa un agujero: una cara si tiene 3 o 4 lados; si no, un abanico de triángulos desde el centro."""
     uvs, material = _uv_y_material_del_borde(m, ciclo, m.piel)
@@ -569,9 +638,10 @@ def arreglar_agujeros(m, ojos=None, max_puntos=comprobaciones.MAX_PUNTOS_AGUJERO
     for _ in range(6):
         _, ciclos, indices = reconocer(m, ojos, y_dientes)
         guardar = {indices.get(k) for k in ("boca", "cuello", "L", "R")} | set(indices.get("protegidos", ()))
+        ec = aristas(m, m.piel)
         hechos = 0
         for i, ciclo in enumerate(ciclos):
-            if i in guardar or len(ciclo) > max_puntos:
+            if i in guardar or len(ciclo) > max_puntos or not cerrado(ec, ciclo):
                 continue
             tapar(m, ciclo)
             hechos += 1
