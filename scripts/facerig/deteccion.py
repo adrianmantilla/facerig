@@ -75,7 +75,16 @@ ALCANCE = 20.0              # en radios del ojo: un choque más lejos no cuenta 
 MAX_TROZOS_CABEZA = 2       # sin ojos aparte, la cabeza tiene uno o dos trozos (el pelo de prueba, 76)
 MUCHOS_TROZOS = 10          # una malla con más trozos es pelo, pestañas o restos sueltos, no una cabeza
 CAJA_PARTE_OJO = 1.3        # una parte del ojo cabe en su caja ampliada tanto...
-TAPA_PARTE_OJO = 1.3        # ... y el rayo hacia delante desde su centro la toca antes de tantos radios
+TAPA_PARTE_OJO = 1.3        # ... y el rayo hacia delante desde su centro la toca antes de tantos radios; o es un trozo
+                            # del globo (como en O2, que viene partido):
+SOBRE_ESFERA = (0.9, 1.15)  # ... casi todos sus vértices (FRACCION_ESFERA) a tantos radios del centro de su esfera (los
+FRACCION_ESFERA = 0.9       # de O2, de 0,97 a 1,01 en el FBX y de 1,03 a 1,12 tras mover el ojo sin ellos)...
+BORDE_GLOBO = 0.15          # ... y su borde abierto, junto al del globo: a menos de tantos radios (soldado, 0; O2
+                            # preparado sin ellos, hasta 0,13); o es un brillo:
+BRILLO_OJO = 0.2            # ... todo a menos de tantos radios por fuera del ojo (de lo que más sale de él: en N1, la
+                            # córnea sale hasta 1,05 r de su esfera y el brillo de prueba llega a 1,23 r)...
+BRILLO_TAM = 0.5            # ... pequeño (lo que más mide, en radios: unas pestañas o una ceja miden más de 2)...
+BRILLO_FRENTE = 35.0        # ... y delante, sobre el iris: su centro a menos de tantos grados de +Z (un lagrimal, a 65)
 
 # --- boca (en D, la distancia vertical ojo-boca estimada, y en anchos de la cabeza) ---
 ALTO_PIEZA_BOCA = 0.9       # la arcada de arriba con paladar de O2 mide 0,65 D
@@ -827,26 +836,151 @@ def _cabeza_sin_ojos(esc, nombres):
     return min(grandes, key=orden)
 
 
+def _resolver(a, b):
+    """La solución de ``a·x = b`` (``a`` cuadrada, por filas) por Gauss con pivote, o None si es singular."""
+    n = len(b)
+    m = [[float(v) for v in a[i]] + [float(b[i])] for i in range(n)]
+    escala = max(abs(v) for fila in m for v in fila[:n]) or 1.0
+    for c in range(n):
+        p = max(range(c, n), key=lambda i: abs(m[i][c]))
+        if abs(m[p][c]) <= 1e-12 * escala:
+            return None
+        m[c], m[p] = m[p], m[c]
+        for i in range(c + 1, n):
+            f = m[i][c] / m[c][c]
+            for j in range(c, n + 1):
+                m[i][j] -= f * m[c][j]
+    x = [0.0] * n
+    for i in range(n - 1, -1, -1):
+        x[i] = (m[i][n] - sum(m[i][j] * x[j] for j in range(i + 1, n))) / m[i][i]
+    return x
+
+
+def esfera(puntos):
+    """``(centro, radio)`` de la esfera que mejor pasa por ``puntos`` (mínimos cuadrados), o None si no la hay (menos
+    de cuatro puntos, o todos en un plano). Un globo partido o con agujero da la esfera entera; su caja, no."""
+    n = len(puntos)
+    if n < 4:
+        return None
+    m = [sum(p[k] for p in puntos) / n for k in range(3)]
+    ata = [[0.0] * 4 for _ in range(4)]
+    atb = [0.0] * 4
+    for p in puntos:  # |q|² = 2·c·q + (r² - |c|²), con q = p - m y c el centro respecto a m
+        fila = (2.0 * (p[0] - m[0]), 2.0 * (p[1] - m[1]), 2.0 * (p[2] - m[2]), 1.0)
+        b = (fila[0] * fila[0] + fila[1] * fila[1] + fila[2] * fila[2]) / 4.0
+        for i in range(4):
+            atb[i] += fila[i] * b
+            for j in range(4):
+                ata[i][j] += fila[i] * fila[j]
+    x = _resolver(ata, atb)
+    if x is None:
+        return None
+    r2 = x[3] + x[0] * x[0] + x[1] * x[1] + x[2] * x[2]
+    if r2 <= 0.0:
+        return None
+    return (x[0] + m[0], x[1] + m[1], x[2] + m[2]), math.sqrt(r2)
+
+
+def borde_abierto(caras):
+    """Los vértices del borde abierto de una malla (los de las aristas de una sola cara), por orden."""
+    cuenta = {}
+    for cara in caras:
+        for k, a in enumerate(cara):
+            b = cara[(k + 1) % len(cara)]
+            if a != b:
+                clave = (a, b) if a < b else (b, a)
+                cuenta[clave] = cuenta.get(clave, 0) + 1
+    return sorted({v for arista, n in cuenta.items() if n == 1 for v in arista})
+
+
+def _globo(esc, ojo):
+    """El globo del ojo, para buscar sus trozos y sus brillos: ``(centro, radio, puntos de su borde abierto, fuera)``,
+    con la esfera que mejor pasa por sus puntos (``esfera``; sin ella, la de su caja) y lo que más se aleja de su centro
+    (``fuera``: una córnea que sale del globo), o None sin la malla."""
+    f = esc.forma(ojo)
+    if not f or not f[0]:
+        return None
+    centro_radio = esfera(f[0])
+    if centro_radio is None:
+        m = esc.mallas[ojo]
+        centro_radio = (m.centro, m.radio)
+    c, r = centro_radio
+    fuera = math.sqrt(max(_distancia2(p, c) for p in f[0]))
+    return c, r, [f[0][v] for v in borde_abierto(f[1])], max(fuera, r)
+
+
+def _trozo_del_globo(esc, n, globo):
+    """¿Es ``n`` un trozo del globo del ojo (``_globo``) partido en varias mallas? Casi entero sobre su esfera
+    (FRACCION_ESFERA de sus vértices entre SOBRE_ESFERA radios del centro) y con al menos la mitad de su borde abierto
+    junto al del globo (a menos de BORDE_GLOBO radios: tapa un agujero suyo). Un globo cerrado no tiene trozos: lo que
+    va pegado a él sin tapar su centro (una capa de sombra, la lágrima) no gira con el ojo."""
+    c, r, borde, _ = globo
+    f = esc.forma(n)
+    if not borde or not f or not f[0]:
+        return False
+    puntos, caras = f
+    lo, hi = (SOBRE_ESFERA[0] * r) ** 2, (SOBRE_ESFERA[1] * r) ** 2
+    if sum(1 for p in puntos if lo <= _distancia2(p, c) <= hi) < FRACCION_ESFERA * len(puntos):
+        return False
+    suyo = [puntos[v] for v in borde_abierto(caras)]
+    tope = (BORDE_GLOBO * r) ** 2
+    junto = sum(1 for p in suyo if any(_distancia2(p, q) <= tope for q in borde))
+    return bool(suyo) and junto >= 0.5 * len(suyo)
+
+
+def _brillo(esc, n, globo):
+    """¿Es ``n`` un brillo del ojo (``_globo``)? Pequeño (BRILLO_TAM radios), entero a menos de BRILLO_OJO radios por
+    fuera del ojo (de lo que más sale de él) y delante, sobre el iris (su centro, a menos de BRILLO_FRENTE grados de
+    +Z). Aunque no tape el centro, gira con el ojo: con la piel, bajaría con el párpado y quedaría flotando sobre el ojo
+    cerrado."""
+    c, r, _, fuera = globo
+    m = esc.mallas[n]
+    if max(m.tam) > BRILLO_TAM * r:
+        return False
+    f = esc.forma(n)
+    if f and f[0]:
+        puntos = f[0]
+    else:
+        (x0, y0, z0), (x1, y1, z1) = m.caja
+        puntos = [(x, y, z) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]
+    if any(_distancia2(p, c) > (fuera + BRILLO_OJO * r) ** 2 for p in puntos):
+        return False
+    d = [m.centro[k] - c[k] for k in range(3)]
+    largo = math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+    return largo <= 1e-9 * r or d[2] >= math.cos(math.radians(BRILLO_FRENTE)) * largo
+
+
+def _tapa_el_centro(esc, o, n, m):
+    """¿Tapa ``n`` (``m``, su ``_Malla``) el centro del ojo ``o`` por delante? Su centro está a menos de un radio del
+    centro del ojo y el rayo hacia delante desde él la toca enseguida (TAPA_PARTE_OJO radios); sin rayos, su caja tapa
+    el centro del ojo visto de frente."""
+    if _distancia2(m.centro, o.centro) > o.radio ** 2:
+        return False
+    if esc.con_rayos:
+        d = esc.rayo(n, o.centro, (0.0, 0.0, 1.0))
+        return d is not None and d <= TAPA_PARTE_OJO * o.radio
+    return m.caja[0][0] <= o.centro[0] <= m.caja[1][0] and m.caja[0][1] <= o.centro[1] <= m.caja[1][1] and \
+        m.caja[1][2] >= o.centro[2]
+
+
 def _partes_ojo(esc, ojo, libres):
-    """Lo que va dentro del ojo (córnea, iris, pupila; la esclerótica, si el ojo elegido es la córnea): cabe en su caja
-    ampliada CAJA_PARTE_OJO, su centro está a menos de un radio del centro del ojo y tapa ese centro por delante (el
-    rayo hacia delante la toca enseguida). Las pestañas en anillo dejan el centro al aire; los lagrimales, también."""
+    """Lo que gira con el ojo, que cabe en su caja ampliada CAJA_PARTE_OJO: lo de dentro (córnea, iris, pupila; la
+    esclerótica, si el ojo elegido es la córnea), que tapa su centro por delante (``_tapa_el_centro``), los trozos del
+    globo partido en varias mallas (``_trozo_del_globo``) y los brillos de delante del iris (``_brillo``). Las pestañas
+    en anillo dejan el centro al aire y no están sobre la esfera; los lagrimales, tampoco, y quedan a un lado."""
     o = esc.mallas[ojo]
     ampliada = _ampliada(o.caja, CAJA_PARTE_OJO)
     salida = []
+    globo = None  # se mira solo si hace falta
     for n in sorted(libres):
         m = esc.mallas[n]
         if n == ojo or m.es(_NO_OJO, _ACCESORIOS) or not _contiene(ampliada, m.caja):
             continue
-        if _distancia2(m.centro, o.centro) > o.radio ** 2:
-            continue
-        if esc.con_rayos:
-            d = esc.rayo(n, o.centro, (0.0, 0.0, 1.0))
-            if d is None or d > TAPA_PARTE_OJO * o.radio:
+        if not _tapa_el_centro(esc, o, n, m):
+            if globo is None:
+                globo = _globo(esc, ojo) or False
+            if not globo or not (_trozo_del_globo(esc, n, globo) or _brillo(esc, n, globo)):
                 continue
-        elif not (m.caja[0][0] <= o.centro[0] <= m.caja[1][0] and m.caja[0][1] <= o.centro[1] <= m.caja[1][1] and
-                  m.caja[1][2] >= o.centro[2]):  # sin rayos: su caja tapa el centro del ojo visto de frente
-            continue
         salida.append(n)
     return salida
 
