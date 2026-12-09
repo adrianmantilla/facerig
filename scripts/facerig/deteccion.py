@@ -12,6 +12,8 @@ Se miran todas las mallas por su forma y su sitio, siempre en el mismo orden, y 
   mordida.
 - Lo que va pegado a una pieza sale aparte, como «partes» suyas: córnea, iris o pupila (dentro del ojo y tapando su
   centro por delante) y encías sueltas (encima de los dientes de arriba o debajo de los de abajo).
+- Lo que va pegado a la cabeza sin ser una pieza ni una parte (pelo, cejas, pestañas, barba, un gorro, unas gafas...)
+  es un «accesorio» (``accesorios``): toca la cabeza y casi entero cabe en su caja algo ampliada.
 
 ``reconocer`` recibe ``{nombre: (caja, vértices)}`` y, si se le dan, dos funciones que miran la malla de verdad (en
 Maya, las de ``deteccion_maya``): ``rayo(nombre, origen, dirección)``, la distancia al primer choque con esa malla
@@ -768,3 +770,33 @@ def combinar(reconocidas, previas, a_mano=(), vistas=None):
             final[k] = previa
             conservadas.append(k)
     return final, conservadas, avisos
+
+
+# --- accesorios ------------------------------------------------------------------------------------------
+# Lo que va pegado a la cabeza sin ser una pieza ni una parte: pelo, cejas, pestañas, barba, un gorro, unas gafas...
+
+TOCA_ACCESORIO = 1.2        # su caja toca la de la cabeza ampliada tanto (como lo que se escala con ella)...
+CAJA_ACCESORIO = 1.3        # ... y casi todos sus vértices caen dentro de la caja de la cabeza ampliada tanto:
+DENTRO_ACCESORIO = 0.9      # al menos esta parte (el pelo de N3, el 99,9 %; un cuerpo, un suelo o un decorado, poco)
+
+
+def toca_cabeza(cabeza, caja, ampliar=TOCA_ACCESORIO):
+    """¿Toca ``caja`` la caja de la cabeza (``cabeza``) ampliada ``ampliar`` veces?"""
+    a = _ampliada(cabeza, ampliar)
+    return all(caja[0][k] <= a[1][k] and caja[1][k] >= a[0][k] for k in range(3))
+
+
+def es_accesorio(cabeza, caja, puntos):
+    """¿Va pegada a la cabeza (de caja ``cabeza``) una malla de caja ``caja`` y vértices ``puntos`` (del mundo)? La
+    toca (``toca_cabeza``) y al menos DENTRO_ACCESORIO de sus vértices caen dentro de la caja de la cabeza ampliada
+    CAJA_ACCESORIO veces: el pelo que se sale un poco por los lados vale; un cuerpo, un suelo o un decorado, no."""
+    if not puntos or not toca_cabeza(cabeza, caja):
+        return False
+    dentro = _ampliada(cabeza, CAJA_ACCESORIO)
+    return sum(1 for p in puntos if _punto_dentro(p, dentro)) >= DENTRO_ACCESORIO * len(puntos)
+
+
+def accesorios(cabeza, mallas):
+    """Las mallas de ``mallas`` (``{nombre: (caja, puntos)}``, sin las piezas ni sus partes) que van pegadas a la
+    cabeza de caja ``cabeza`` (``es_accesorio``), por orden de nombre."""
+    return sorted(n for n, (caja, puntos) in mallas.items() if es_accesorio(cabeza, caja, puntos))

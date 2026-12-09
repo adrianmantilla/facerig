@@ -13,6 +13,10 @@ DEFECTO = {
     "ids": {},                  # nombre de pieza o de parte -> [UUID, ruta larga] (para encontrarla si se renombra)
     "partes": {},               # pieza -> [mallas que van con ella: córnea, iris, encías...]
     "a_mano": [],               # piezas asignadas a mano (``Reconocer piezas`` las respeta)
+    # mallas pegadas a la cabeza que no son piezas (pelo, cejas, pestañas...): el rig las une a la piel más cercana.
+    # None (escenas de antes, piezas puestas a mano): aún no se han buscado y se buscan al construir. Con
+    # «accesorios» en a_mano se han tocado a mano y ``Reconocer piezas`` los deja como están
+    "accesorios": None,
     "plantilla": "realista",
     "plantilla_elegida": False,  # la eligió el usuario (si no, al colocar las guías se usa la que sugiere la cabeza)
     "sugerencia": None,         # la plantilla que sugiere la cabeza: {plantilla, r_D, abertura_D, dudosa}
