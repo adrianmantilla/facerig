@@ -1,6 +1,6 @@
 """Medidas de la ronda 3 de herramientas/medir_deformaciones.py sobre mallas diminutas (sin Maya): el ojo deformado
-(su centro y lo que se mete la piel con el squash) y el párpado despegado; y las opciones de prueba_cabezas y
-comparar_medidas."""
+(su centro y lo que se mete la piel con el squash), el párpado despegado, la rendija entre los labios con la boca
+cerrada (y los dientes que se ven) y la nota con lo nuevo; y las opciones de prueba_cabezas y comparar_medidas."""
 
 import importlib.util
 import math
@@ -253,6 +253,168 @@ class ParpadoDespegado(unittest.TestCase):
         G = giro_y(25.0).T           # el ojo mira a un lado (con M o sin ella): nada
         for ojos in ({"L": (self.c0, self.V0 @ G)}, {"L": (self.c0, self.V0 @ G, G.T)}):
             self.assertEqual(md.medir_pose(esc, R, ojos)["parpado_despegado"]["L"]["max_D"], 0.0)
+
+
+class BocaCerrada(unittest.TestCase):
+    def test_cerradas_y_abiertas(self):
+        cerrada = md.boca_cerrada
+        self.assertTrue(cerrada({}))
+        self.assertTrue(cerrada({"C_mandibula_CTRL.translateY": -0.05}))
+        self.assertTrue(cerrada({"C_mandibula_CTRL.translateY": 0.2, "C_boca_CTRL.labios_apretar": 1.0,
+                                 "C_boca_CTRL.vis_M": 1.0}))
+        self.assertTrue(cerrada({"C_boca_entera_CTRL.translateY": -1.0}))
+        self.assertTrue(cerrada({"L_comisura_CTRL.translateY": 1.0, "R_comisura_CTRL.translateY": 1.0}))
+        self.assertTrue(cerrada({"C_boca_CTRL.fruncir_O": 1.0, "C_boca_CTRL.cerrar_labios": 1.0}))
+        self.assertTrue(cerrada({"C_labio_sup_CTRL.translateY": -1.0, "C_labio_inf_CTRL.translateY": 1.0}))
+        self.assertFalse(cerrada({"C_mandibula_CTRL.translateY": -0.06}))
+        self.assertFalse(cerrada({"C_labio_sup_CTRL.translateY": 0.5}))
+        self.assertFalse(cerrada({"R_labio_inf_CTRL.translateY": -0.5}))
+        self.assertFalse(cerrada({"C_labio_inf_CTRL.translateZ": 0.3}))
+        self.assertFalse(cerrada({"C_boca_CTRL.vis_A": 1.0}))
+        self.assertFalse(cerrada({"C_boca_CTRL.pegajosos": 1.0}))
+        self.assertFalse(cerrada({"C_boca_CTRL.cerrar_labios": 0.0}))
+        self.assertFalse(cerrada({"L_retoque_labio_sup_CTRL.translateY": 0.2}))
+
+
+class Rendija(unittest.TestCase):
+    def setUp(self):
+        x = np.linspace(-1.0, 1.0, 11)
+        sup = np.stack([x, np.full(11, 0.01), np.zeros(11)], 1)
+        inf = np.stack([x, np.full(11, -0.01), np.zeros(11)], 1)
+        self.R = np.concatenate([sup, inf])
+        self.s, self.i = np.arange(11), np.arange(11, 22)
+        self.abierta0 = md.apertura_labios(self.R, self.s, self.i)
+        self.tramo = np.linalg.norm(np.diff(self.R[self.s], axis=0), axis=1)
+
+    def test_rendija_y_largo(self):
+        np.testing.assert_allclose(self.abierta0, 0.02, atol=1e-12)
+        self.assertLess(np.abs(md.rendija(self.R, self.s, self.i, self.abierta0)).max(), 1e-12)
+        P = self.R.copy()
+        P[3:6, 1] += 0.03                       # tres del labio de arriba suben 0,03
+        g = md.rendija(P, self.s, self.i, self.abierta0)
+        np.testing.assert_allclose(g[3:6], 0.03, atol=2e-4)
+        self.assertLess(np.abs(np.delete(g, [3, 4, 5])).max(), 1e-4)  # los vecinos: la línea se inclina un poco
+        self.assertAlmostEqual(md.largo_abierto(g, self.tramo, 0.005), 0.8)  # 4 tramos (media por encima) de 0,2
+        P = self.R @ giro_y(30.0).T + 1.0       # todo junto: nada
+        self.assertLess(np.abs(md.rendija(P, self.s, self.i, self.abierta0)).max(), 1e-12)
+        a = math.radians(20.0)                  # la boca girada (en el plano de la cara), junta: nada
+        giro_z = np.array([[math.cos(a), -math.sin(a), 0.0], [math.sin(a), math.cos(a), 0.0], [0.0, 0.0, 1.0]])
+        self.assertLess(np.abs(md.rendija(self.R @ giro_z.T, self.s, self.i, self.abierta0)).max(), 1e-12)
+
+    def test_deslizar_no_abre_y_cruzar_aprieta(self):
+        P = self.R.copy()
+        P[self.i, 0] += 0.15                    # el labio de abajo (la mandíbula) de lado
+        P[self.i, 2] += 0.1                     # y adelante
+        g = md.rendija(P, self.s, self.i, self.abierta0)
+        self.assertLess(np.abs(g).max(), 1e-12)
+        separan = (np.linalg.norm(P[self.s] - P[self.i], axis=1)
+                   - np.linalg.norm(self.R[self.s] - self.R[self.i], axis=1))
+        self.assertGreater(separan.min(), 0.1)  # la distancia entre las parejas sí cambia (no es una rendija)
+        P = self.R.copy()
+        P[self.i, 1] += 0.05                    # el de abajo sube por encima del de arriba
+        self.assertAlmostEqual(md.rendija(P, self.s, self.i, self.abierta0).min(), -0.05, places=9)
+        cruzados = self.R.copy()                # en reposo cruzados 0,01: abrirse hasta tocarse no cuenta
+        cruzados[self.i, 1] = 0.02
+        a0 = md.apertura_labios(cruzados, self.s, self.i)
+        P = cruzados.copy()
+        P[self.i, 1] = 0.01
+        self.assertLess(np.abs(md.rendija(P, self.s, self.i, a0)).max(), 1e-12)
+
+    def _cara(self):
+        """«Labios»: un plano en z = 1 con un hueco en |x| < 0.3, |y| < 0.02 (una fila de caras quitada); «dientes»:
+        un plano en z = 0.5 detrás; «boca por dentro»: un plano en z = 0 más atrás."""
+        piel, caras = rejilla(31, 21, 0.1, z=1.0, desde=(-1.5, -1.0))
+        hueco = [k for k, c in enumerate(caras) if abs(piel[c].mean(0)[0]) < 0.3 and abs(piel[c].mean(0)[1]) < 0.06]
+        caras_labios = [c for k, c in enumerate(caras) if k not in hueco]
+        dientes, cd = rejilla(11, 5, 0.1, z=0.5, desde=(-0.5, -0.2))
+        fondo, cf = rejilla(31, 21, 0.1, z=0.0, desde=(-1.5, -1.0))
+        cab = np.concatenate([piel, fondo])
+        T_cab = np.concatenate([md.triangulos(caras_labios), md.triangulos(cf) + len(piel)])
+        return cab, T_cab, dientes, md.triangulos(cd), md.triangulos(caras)
+
+    def test_dientes_por_el_hueco(self):
+        cab, T_cab, dientes, T_d, T_cerrado = self._cara()
+        rej = (-1.0, 1.0, 81, -0.3, 0.3, 31)
+        vistos = md.dientes_delante(cab, T_cab, dientes, T_d, rej)
+        self.assertTrue(vistos.any())
+        gx, gy = np.meshgrid(np.linspace(-1.0, 1.0, 81), np.linspace(-0.3, 0.3, 31))
+        q = np.stack([gx.ravel(), gy.ravel()], 1)
+        self.assertTrue((np.abs(q[vistos, 0]) <= 0.3 + 1e-9).all() and (np.abs(q[vistos, 1]) <= 0.1 + 1e-9).all())
+        np.testing.assert_array_equal(vistos, md.dientes_delante(cab, T_cab, dientes, T_d, q))  # rejilla = puntos
+        cerrado = md.dientes_delante(cab, np.concatenate([T_cerrado, T_cab]), dientes, T_d, rej)
+        self.assertFalse(cerrado.any())
+
+    def test_en_medir_pose(self):
+        """Una «cara» de dos filas (labio de arriba y de abajo) con su rendija y la rejilla de los dientes."""
+        x = np.linspace(-0.5, 0.5, 11)
+        filas = [np.stack([x, np.full(11, y), np.full(11, 1.0)], 1) for y in (0.1, 0.0, -0.0, -0.1)]
+        piel = np.concatenate(filas)
+        caras = [[j * 11 + i, j * 11 + i + 1, (j + 1) * 11 + i + 1, (j + 1) * 11 + i]
+                 for j in (0, 2) for i in range(10)]
+        dientes, cd = rejilla(9, 3, 0.1, z=0.5, desde=(-0.4, -0.1))
+        esc = md.Escena(caras, [True] * len(caras), piel, 1.0, [0] * len(piel))
+        sup, inf = np.arange(11, 22), np.arange(22, 33)
+        T_cab = md.triangulos(caras)
+        rej = (-0.6, 0.6, 61, -0.2, 0.2, 21)
+        esc.rendija = {"sup": sup, "inf": inf, "x": piel[sup, 0], "d0": np.linalg.norm(piel[sup] - piel[inf], axis=1),
+                       "abierta_reposo": md.apertura_labios(piel, sup, inf),
+                       "tramo": np.linalg.norm(np.diff(piel[sup], axis=0), axis=1), "q": rej, "nx": 61,
+                       "area_celda": 0.02 * 0.02, "ancho_celda": 0.02, "T_cab": T_cab, "T_dientes": md.triangulos(cd)}
+        esc.rendija["vistos_reposo"] = md.dientes_delante(piel, T_cab, dientes, esc.rendija["T_dientes"], rej)
+        self.assertFalse(esc.rendija["vistos_reposo"].any())
+        cero = md.medir_pose(esc, piel, dientes=dientes, cerrada=True)
+        self.assertEqual(cero["rendija_labios"]["max_D"], 0.0)
+        self.assertFalse(cero["rendija_labios"]["dientes_visibles"])
+        self.assertEqual(cero["nota"], 0.0)
+        P = piel.copy()
+        P[:22, 1] += 0.04                        # el labio de arriba sube 0,04 entero
+        m = md.medir_pose(esc, P, dientes=dientes, cerrada=True)
+        r = m["rendija_labios"]
+        self.assertAlmostEqual(r["max_D"], 0.04, places=6)
+        self.assertAlmostEqual(r["separacion_max_D"], 0.04, places=6)
+        self.assertAlmostEqual(r["largo_D"], 1.0, places=6)
+        self.assertEqual(r["n"], 11)
+        self.assertTrue(r["dientes_visibles"])
+        self.assertGreater(r["dientes_area_D2"], 0.0)
+        self.assertAlmostEqual(r["dientes_ancho_D"], 0.02 * len(np.unique(np.arange(61)[
+            (np.linspace(-0.6, 0.6, 61) >= -0.4 - 1e-9) & (np.linspace(-0.6, 0.6, 61) <= 0.4 + 1e-9)])), places=6)
+        self.assertAlmostEqual(m["nota"] - m["nota_v2"],
+                               min(md.PESO_RENDIJA * (0.04 - md.RENDIJA_INVISIBLE), 10.0) +
+                               min(md.PESO_DIENTES_VISTOS * r["dientes_area_D2"], 5.0), places=3)
+        abierta = md.medir_pose(esc, P, dientes=dientes, cerrada=False)
+        self.assertEqual(abierta["rendija_labios"], {"cerrada": False})
+        self.assertEqual(abierta["nota"], abierta["nota_v2"])
+        sin = md.medir_pose(esc, P, dientes=dientes)  # sin saber si está cerrada, no se mide
+        self.assertNotIn("rendija_labios", sin)
+
+
+class NotaYResumen(unittest.TestCase):
+    def test_terminos(self):
+        m = {"parpado_despegado": {"L": {"max_D": 0.02}, "R": {"max_D": 0.5}},
+             "rendija_labios": {"cerrada": True, "max_D": 0.03, "dientes_visibles": True, "dientes_area_D2": 0.002}}
+        t = md._terminos_nuevos(m)
+        self.assertAlmostEqual(t["parpado"], 10.0)
+        self.assertAlmostEqual(t["rendija"], min(md.PESO_RENDIJA * (0.03 - md.RENDIJA_INVISIBLE), 10.0) +
+                               min(md.PESO_DIENTES_VISTOS * 0.002, 5.0))
+        m = {"parpado_despegado": {"L": {"max_D": 0.002}}, "rendija_labios": {"cerrada": True, "max_D": 0.002}}
+        self.assertEqual(md._terminos_nuevos(m), {"parpado": 0.0, "rendija": 0.0})  # lo que no se ve no cuenta
+        self.assertEqual(md._terminos_nuevos({"rendija_labios": {"cerrada": False}}), {})
+
+    def test_resumir_con_lo_nuevo(self):
+        medidas = {
+            "a": {"nota": 3.0, "nota_v2": 1.0, "vueltas": {"n": 0}, "dobleces": {"n": 0}, "picos": {"n": 0, "max": 0},
+                  "estiramiento": {"n_largas": 0, "n_cortas": 0, "max": 1.0}, "penetracion": {}, "area_pct": 0.0,
+                  "parpado_despegado": {"L": {"max_D": 0.02}},
+                  "rendija_labios": {"cerrada": True, "max_D": 0.01, "dientes_visibles": True,
+                                     "dientes_area_D2": 1e-4}},
+            "b": {"nota": 1.0, "vueltas": {"n": 0}, "dobleces": {"n": 0}, "picos": {"n": 0, "max": 0},
+                  "estiramiento": {"n_largas": 0, "n_cortas": 0, "max": 1.0}, "penetracion": {}, "area_pct": 0.0}}
+        res = md.resumir(medidas)
+        self.assertEqual(res["nota"], 2.0)
+        self.assertEqual(res["nota_v2"], 1.0)  # «b» no tiene nota_v2: cuenta su nota
+        self.assertEqual(res["boca_cerrada"], {"poses": 1, "con_rendija": 1, "con_dientes_vistos": 1})
+        self.assertEqual(res["parpado_despegado"]["poses"], 1)
+        self.assertEqual(res["peores"]["rendija_labios_D"], [["a", 0.01]])
 
 
 class Comparar(unittest.TestCase):
