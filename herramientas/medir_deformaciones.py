@@ -81,6 +81,22 @@ a propósito) y comparando con el reposo del rig. D es la distancia vertical ojo
     diente y no la cabeza (también la boca por dentro), menos donde ya se veían en reposo (``dientes_delante``,
     ``z_rejilla``): el área (``dientes_area_D2``, en D²), el ancho (``dientes_ancho_D``), los puntos
     (``dientes_px``) y si se ven (``dientes_visibles``).
+* accesorios (``accesorios``, por accesorio unido a la cabeza: ``rig_maya._accesorios_unidos``; pelo, pestañas,
+  cejas, barba...): unas 500 muestras de sus vértices (``muestras_accesorio``: los 300 más cerca de la piel y 200
+  repartidos). Cada una se ancla en reposo al punto de la piel más cercano (``anclas_piel``: su triángulo y sus
+  baricéntricas, que en la pose van con la piel). La deriva es lo que se mueve la muestra respecto a su ancla, en
+  los ejes del triángulo del ancla (``relativa_ancla``: a lo largo, a lo ancho y por la normal), de reposo a la pose,
+  en D, en la raíz del accesorio: las muestras que en reposo están a menos de 0,02 D de la piel (``ACCESORIO_RAIZ``;
+  si no hay ninguna, las más pegadas). Es ~0 si el accesorio va con la piel (el pelo rígido cuando gira la cabeza)
+  y crece si la piel se mueve debajo y el accesorio no la sigue (resbala, se separa o se mete). Si el accesorio no
+  tiene por qué seguir a la piel de debajo (el flequillo apoyado en la frente, con las cejas arriba), la deriva es lo
+  que la piel resbala por debajo, y solo es un defecto si la piel lo cruza (``cruzan``). Se dan el máximo
+  (``deriva_D``), lo más que se separa (``separa_D``) y que se acerca (``acerca_D``) por la normal, cuántas pasan de
+  0,5 % de D (``TOL_ACCESORIO``), cuántas de las que en reposo están a menos de 0,1 D de la piel
+  (``ACCESORIO_PEGADO``) y por fuera quedan por dentro más de 0,5 % de D (``cruzan``: con la distancia al punto de la
+  piel más cercano en la pose) y cuántas caras del accesorio se dan la vuelta (``vueltas``: su normal gira más de
+  90° respecto al reposo). No van en la nota. Con un FaceRig de antes de los accesorios (sin
+  ``rig_maya._accesorios_unidos``), la información de la escena lleva ``"accesorios": None``: no se miden.
 
 Regiones de cada vértice (por la piel, con las guías y los bordes de ``zonas.Mapa``): cada región parte de unos
 vértices semilla y llega, andando por la piel, hasta su alcance (``ALCANCE``); cada vértice va a la región a la
@@ -119,14 +135,14 @@ Nota de cada pose (0 = perfecta; ``nota``; el área de la cara es la de todas la
   (``PESO_RENDIJA``, ``RENDIJA_INVISIBLE``; una rendija de 1 % de D ya enseña los dientes), hasta 10, más 1 por cada
   0,001 D² de dientes a la vista de frente (``PESO_DIENTES_VISTOS``), hasta 5.
 
-La nota de la escena es la media de todas sus poses; también se da la peor y la media de las 10 peores (y lo mismo
-con ``nota_v2``).
+Los accesorios no cuentan en la nota. La nota de la escena es la media de todas sus poses; también se da la peor y
+la media de las 10 peores (y lo mismo con ``nota_v2``).
 
 Compatibilidad (``medida_version`` 3 en la información de cada escena): los campos de antes siguen y se calculan
 igual, menos ``penetracion.ojo_L``/``ojo_R`` (el centro y el descuento del reposo, arriba) y ``nota``, que suma los
 términos nuevos; ``nota_v2`` es la de antes. Los campos nuevos de cada pose son ``nota_v2``,
-``parpado_despegado`` y ``rendija_labios``; las poses nuevas, las combinaciones de párpados con cejas y las del
-módulo cartoon. ``comparar_medidas.py`` compara ``nota_v2`` con la ``nota`` de un archivo de antes.
+``parpado_despegado``, ``rendija_labios`` y ``accesorios``; las poses nuevas, las combinaciones de párpados con cejas
+y las del módulo cartoon. ``comparar_medidas.py`` compara ``nota_v2`` con la ``nota`` de un archivo de antes.
 
 Escribe ``salida.json`` (por escena: resumen con las peores poses por cada medida, la nota, las medidas de cada
 pose, los puntos calientes con su vértice, posición en reposo, región y pose, y los pesos) y una tabla en
@@ -145,6 +161,7 @@ import sys
 import tempfile
 import time
 import traceback
+import types
 
 import numpy as np
 
@@ -158,8 +175,8 @@ RAIZ = os.path.abspath(os.environ.get("FACERIG_CLON") or os.path.dirname(os.path
 if os.path.join(RAIZ, "scripts") not in sys.path:
     sys.path.insert(0, os.path.join(RAIZ, "scripts"))
 
-# versión de las medidas: 3 = ronda 3 (ojo deformado, párpado despegado, rendija entre los labios y la nota con
-# nota_v2 aparte); los archivos de antes no la tienen
+# versión de las medidas: 3 = ronda 3 (ojo deformado, párpado despegado, rendija entre los labios, accesorios, nota
+# con nota_v2 aparte); los archivos de antes no la tienen
 VERSION = 3
 
 # umbrales
@@ -173,6 +190,9 @@ TOL_DIENTES = 0.005          # penetración en los dientes: en D
 TOL_LABIOS = 0.005           # labio de abajo por encima del de arriba: en D
 TOL_DESPEGADO = 0.005        # párpado despegado del ojo: en D
 TOL_RENDIJA = 0.005          # rendija entre los labios con la boca cerrada: en D
+TOL_ACCESORIO = 0.005        # accesorio que se separa de la piel o la cruza: en D
+ACCESORIO_PEGADO = 0.1       # accesorio: si cruza la piel, lo que en reposo está a menos de esto de ella (en D)
+ACCESORIO_RAIZ = 0.02        # accesorio: la deriva, en lo que en reposo está a menos de esto de la piel (en D)
 OJO_ABIERTO = 3.0            # párpado despegado: solo donde los párpados se separan más de esto (grados)
 ESQUINA_OJO = 0.15           # párpado despegado: sin lo que queda tan cerca de una esquina (de 0 a 1 a lo ancho)
 GRADIENTE = 10.0             # pesos: salto por arista / largo, en 1/D
@@ -904,6 +924,152 @@ def dientes_delante(P, T_cab, dientes, T_dientes, q):
     return np.isfinite(zd) & (zd > zc)
 
 
+# --- accesorios -------------------------------------------------------------------------------------------
+
+def punto_mas_cercano(p, a, b, c):
+    """El punto del triángulo (``a``, ``b``, ``c``) más cercano a ``p``, para N puntos y N triángulos a la vez (N×3;
+    Ericson, «Real-Time Collision Detection», 5.1.5)."""
+    p, a, b, c = (np.asarray(x, dtype=float) for x in (p, a, b, c))
+
+    def punto(x, y):
+        return (x * y).sum(1)
+
+    def div(x, y):
+        return x / np.where(np.abs(y) > 1e-300, y, 1.0)
+
+    ab, ac, ap = b - a, c - a, p - a
+    d1, d2 = punto(ab, ap), punto(ac, ap)
+    bp = p - b
+    d3, d4 = punto(ab, bp), punto(ac, bp)
+    cp = p - c
+    d5, d6 = punto(ab, cp), punto(ac, cp)
+    va = d3 * d6 - d5 * d4
+    vb = d5 * d2 - d1 * d6
+    vc = d1 * d4 - d3 * d2
+    total = va + vb + vc
+    v, w = div(vb, total), div(vc, total)
+    q = a + ab * v[:, None] + ac * w[:, None]                     # dentro del triángulo
+    zona = (va <= 0) & (d4 - d3 >= 0) & (d5 - d6 >= 0)            # arista bc
+    t = div(d4 - d3, (d4 - d3) + (d5 - d6))
+    q[zona] = (b + (c - b) * t[:, None])[zona]
+    zona = (vb <= 0) & (d2 >= 0) & (d6 <= 0)                      # arista ac
+    t = div(d2, d2 - d6)
+    q[zona] = (a + ac * t[:, None])[zona]
+    zona = (d6 >= 0) & (d5 <= d6)                                 # vértice c
+    q[zona] = c[zona]
+    zona = (vc <= 0) & (d1 >= 0) & (d3 <= 0)                      # arista ab
+    t = div(d1, d1 - d3)
+    q[zona] = (a + ab * t[:, None])[zona]
+    zona = (d3 >= 0) & (d4 <= d3)                                 # vértice b
+    q[zona] = b[zona]
+    zona = (d1 <= 0) & (d2 <= 0)                                  # vértice a
+    q[zona] = a[zona]
+    return q
+
+
+def triangulos_cercanos(puntos, P, T, k=32, bloque=256):
+    """Los ``k`` triángulos (``T`` de ``P``) con el centro más cerca de cada punto: matriz puntos × k de índices de
+    ``T`` (menos si no hay tantos)."""
+    puntos = np.asarray(puntos, dtype=float)
+    centros = P[T].mean(1)
+    k = min(k, len(T))
+    salida = np.zeros((len(puntos), k), dtype=np.int64)
+    for i in range(0, len(puntos), bloque):
+        d2 = ((puntos[i:i + bloque, None, :] - centros[None, :, :]) ** 2).sum(-1)
+        salida[i:i + bloque] = np.argpartition(d2, k - 1, axis=1)[:, :k] if k < len(T) else np.argsort(d2, axis=1)
+    return salida
+
+
+def anclas_piel(puntos, P, T, cercanos):
+    """El punto de la piel más cercano a cada punto (``puntos[i]``), buscando en sus triángulos ``cercanos[i]``
+    (``triangulos_cercanos``) de ``T`` (puntos ``P``): ``(triangulo, baricentricas, distancia con signo)``, con
+    ``triangulo`` la fila de ``T`` y ``baricentricas`` (N×3) el punto dentro de él (sirven para llevar ese mismo punto
+    de la piel a otra pose: ``punto_anclado``). La distancia es positiva por fuera, hacia donde mira la normal del
+    triángulo."""
+    puntos = np.asarray(puntos, dtype=float)
+    n, k = cercanos.shape
+    if not n or not k:
+        return np.zeros(n, dtype=np.int64), np.zeros((n, 3)), np.zeros(n)
+    tri = T[cercanos.reshape(-1)]
+    a, b, c = P[tri[:, 0]], P[tri[:, 1]], P[tri[:, 2]]
+    pp = np.repeat(puntos, k, axis=0)
+    q = punto_mas_cercano(pp, a, b, c)
+    d = np.linalg.norm(pp - q, axis=1).reshape(n, k)
+    mejor = d.argmin(1)
+    fila = np.arange(n) * k + mejor
+    a, b, c, q = a[fila], b[fila], c[fila], q[fila]
+    normal = np.cross(b - a, c - a)
+    signo = np.where(((puntos - q) * normal).sum(1) < 0.0, -1.0, 1.0)
+    v0, v1, v2 = b - a, c - a, q - a
+    d00, d01, d11 = (v0 * v0).sum(1), (v0 * v1).sum(1), (v1 * v1).sum(1)
+    d20, d21 = (v2 * v0).sum(1), (v2 * v1).sum(1)
+    den = d00 * d11 - d01 * d01
+    bien = np.abs(den) > 1e-300
+    den = np.where(bien, den, 1.0)
+    bv = np.where(bien, (d11 * d20 - d01 * d21) / den, 1.0 / 3.0)
+    bw = np.where(bien, (d00 * d21 - d01 * d20) / den, 1.0 / 3.0)
+    bar = np.stack([1.0 - bv - bw, bv, bw], axis=1)
+    return cercanos[np.arange(n), mejor], bar, signo * d[np.arange(n), mejor]
+
+
+def punto_anclado(P, T, triangulo, baricentricas):
+    """Los puntos de la piel (``T`` de ``P``) que dicen ``triangulo`` y ``baricentricas`` (``anclas_piel``)."""
+    tri = T[np.asarray(triangulo, dtype=np.int64)]
+    return (P[tri] * np.asarray(baricentricas, dtype=float)[:, :, None]).sum(1)
+
+
+def relativa_ancla(puntos, P, T, triangulo, baricentricas):
+    """Dónde está cada punto respecto a su ancla en la piel (``punto_anclado``: el punto de la piel que en reposo era
+    el más cercano, llevado con la piel), en los ejes de su triángulo (``(a lo largo de su primera arista, a lo ancho,
+    por su normal)``): N×3. Si el punto va con la piel (gira, se mueve y se estira con ella), no cambia de reposo a la
+    pose; si la piel resbala por debajo, se separa o se mete, sí. La tercera es la distancia con signo (por fuera,
+    hacia donde mira la normal)."""
+    puntos = np.asarray(puntos, dtype=float)
+    tri = T[np.asarray(triangulo, dtype=np.int64)]
+    a, b, c = P[tri[:, 0]], P[tri[:, 1]], P[tri[:, 2]]
+    q = punto_anclado(P, T, triangulo, baricentricas)
+    e1, normal = b - a, np.cross(b - a, c - a)
+    l1, ln = np.linalg.norm(e1, axis=1), np.linalg.norm(normal, axis=1)
+    bien = (l1 > 1e-300) & (ln > 1e-300)
+    e1 = np.where(bien[:, None], e1 / np.where(bien, l1, 1.0)[:, None], np.array([1.0, 0.0, 0.0]))
+    n = np.where(bien[:, None], normal / np.where(bien, ln, 1.0)[:, None], np.array([0.0, 0.0, 1.0]))
+    e2 = np.cross(n, e1)
+    r = puntos - q
+    return np.stack([(r * e1).sum(1), (r * e2).sum(1), (r * n).sum(1)], axis=1)
+
+
+def distancia_piel(puntos, P, T, cercanos):
+    """Distancia con signo de cada punto (``puntos[i]``) a la piel (triángulos ``T`` de los puntos ``P``), buscando en
+    sus triángulos ``cercanos[i]`` (``triangulos_cercanos`` en reposo; la piel y el accesorio se mueven juntos, así que
+    siguen siendo los suyos). Positiva por fuera, hacia donde mira la normal del triángulo más cercano."""
+    return anclas_piel(puntos, P, T, cercanos)[2]
+
+
+def muestras_accesorio(A, P, en_piel, D, raices=300, resto=200, bloque=512):
+    """Los vértices de un accesorio (puntos ``A``) que se miden en cada pose: los ``raices`` más cerca de la piel (los
+    vértices ``en_piel`` de ``P``; las raíces del pelo o de las pestañas) y ``resto`` repartidos entre los demás (las
+    puntas). Si son pocos, todos."""
+    A = np.asarray(A, dtype=float)
+    if len(A) <= raices + resto:
+        return np.arange(len(A), dtype=np.int64)
+    paso = max(len(A) // 6000, 1)
+    mirar = np.arange(0, len(A), paso)
+    piel = P[np.asarray(en_piel, dtype=bool)]
+    caja = ((piel >= A.min(0) - 0.3 * D) & (piel <= A.max(0) + 0.3 * D)).all(1)
+    piel = piel[caja] if caja.any() else piel
+    cerca = np.empty(len(mirar))
+    for i in range(0, len(mirar), bloque):
+        q = A[mirar[i:i + bloque]]
+        cerca[i:i + bloque] = np.sqrt(((q[:, None, :] - piel[None, :, :]) ** 2).sum(-1).min(1))
+    orden = mirar[np.argsort(cerca, kind="stable")]
+    elegidos = orden[:raices]
+    demas = np.setdiff1d(np.arange(len(A)), elegidos)
+    if len(demas):
+        elegidos = np.concatenate([elegidos, demas[np.linspace(0, len(demas) - 1, min(resto, len(demas))).astype(
+            np.int64)]])
+    return np.unique(elegidos)
+
+
 # --- pesos (sin Maya) ------------------------------------------------------------------------------
 
 def gradientes_pesos(W, R, aristas, D):
@@ -1117,6 +1283,9 @@ class Escena(object):
         self.labios = None       # (sup, inf, cruce en reposo)
         self.parpados = {}       # lado -> {"borde", "n_arriba", "base_reposo"} (necesita el ojo en ``ojos``)
         self.rendija = None      # {"sup", "inf", "d0", "tramo", "x"} y, con dientes, la rejilla de frente
+        self.accesorios = []     # [{"nombre", "muestras", "cercanos", "ancla", "bar", "s0", "cerca", "raiz", ...}]
+        self.T_piel = None       # triángulos de la piel (para los accesorios)
+        self.accesorios_medidos = True  # False: el FaceRig de la escena no une accesorios (no se miden)
         self._mascaras()
 
     def poner_regiones(self, region_v):
@@ -1145,7 +1314,7 @@ class Escena(object):
         otra.ref = largo_medio(otra.R, self.topo)
         otra.prep_picos = preparar_picos(otra.R, self.topo, otra.ref)
         otra.ojos, otra.dientes, otra.labios = {}, None, None
-        otra.parpados, otra.rendija = {}, None
+        otra.parpados, otra.rendija, otra.accesorios = {}, None, []
         return otra
 
     def area_cara(self):
@@ -1153,15 +1322,16 @@ class Escena(object):
         return max(float(self.A0[caras].sum()), 1e-12)
 
 
-def medir_pose(esc, P, ojos=None, dientes=None, n_peores=N_PEORES, cerrada=None):
+def medir_pose(esc, P, ojos=None, dientes=None, n_peores=N_PEORES, cerrada=None, accesorios=None):
     """Todas las medidas de una pose (``P``: puntos de la cabeza en el mundo, en el orden de la malla).
 
     ``ojos``: ``{lado: (centro, puntos del ojo[, M])}`` en la pose (el centro del ojo deformado y la parte lineal de
     su deformación: ``deformacion_ojo``; sin ``M``, se calcula con el ojo de reposo si se tiene);
     ``dientes``: puntos de los dientes en la pose (o None); ``cerrada``: si la pose deja la boca cerrada
-    (``boca_cerrada``; None: no se mide la rendija entre los labios). Devuelve un diccionario con las medidas (ver el
-    principio), sus peores elementos y la nota. Las medidas principales y la nota no cuentan la región «interior»
-    (la boca y las cuencas por dentro, si el modelo las tiene), que sale aparte en ``regiones``."""
+    (``boca_cerrada``; None: no se mide la rendija entre los labios); ``accesorios``: ``{nombre: puntos}`` en la
+    pose. Devuelve un diccionario con las medidas (ver el principio), sus peores elementos y la nota. Las medidas
+    principales y la nota no cuentan la región «interior» (la boca y las cuencas por dentro, si el modelo las
+    tiene), que sale aparte en ``regiones``."""
     topo, R, D = esc.topo, esc.R, esc.D
     P = np.asarray(P, dtype=float)
     reg_v, reg_c = topo.region_v, topo.region_c
@@ -1258,7 +1428,7 @@ def medir_pose(esc, P, ojos=None, dientes=None, n_peores=N_PEORES, cerrada=None)
         hondo["labios"] = pen["labios"]["max_D"]
     salida["penetracion"] = pen
 
-    # párpados despegados del ojo y rendija entre los labios con la boca cerrada
+    # párpados despegados del ojo, rendija entre los labios con la boca cerrada y accesorios
     despegado = {}
     for lado, datos in sorted(esc.parpados.items()):
         if not ojos or lado not in ojos or lado not in esc.ojos:
@@ -1277,6 +1447,9 @@ def medir_pose(esc, P, ojos=None, dientes=None, n_peores=N_PEORES, cerrada=None)
     salida["parpado_despegado"] = despegado
     if esc.rendija is not None and cerrada is not None:
         salida["rendija_labios"] = _rendija(esc, P, dientes, cerrada, n_peores)
+    if esc.accesorios and accesorios is not None:
+        salida["accesorios"] = {a["nombre"]: _accesorio(esc, a, P, accesorios[a["nombre"]], n_peores)
+                                for a in esc.accesorios if a["nombre"] in accesorios}
 
     # área y desplazamiento por región (aquí sí, todas las regiones, también el interior)
     A1 = areas_caras(N1)
@@ -1367,6 +1540,33 @@ def _rendija(esc, P, dientes, cerrada, n_peores):
     return salida
 
 
+def _accesorio(esc, a, P, A, n_peores):
+    D = esc.D
+    A = np.asarray(A, dtype=float)
+    m = a["muestras"]
+    cerca, raiz = a["cerca"], a["raiz"]
+    deriva = np.zeros(len(m))  # lo que se mueve respecto a su ancla, en los ejes de su triángulo
+    ds = np.zeros(len(m))      # lo que se separa (+) o se acerca (-) a la piel por la normal
+    s1 = np.zeros(len(m))
+    if raiz.any():
+        r1 = relativa_ancla(A[m[raiz]], P, esc.T_piel, a["ancla"][raiz], a["bar"][raiz])
+        deriva[raiz] = np.linalg.norm(r1 - a["r0"][raiz], axis=1)
+        ds[raiz] = r1[:, 2] - a["r0"][raiz][:, 2]
+    if cerca.any():
+        s1[cerca] = distancia_piel(A[m[cerca]], P, esc.T_piel, a["cercanos"][cerca])
+    cruzan = cerca & (a["s0"] >= 0.0) & (s1 < -TOL_ACCESORIO * D)
+    vuelta = giros(a["N0"], normales_caras(A, a["malla"]), a["indices"]) > GIRO_VUELTA
+    orden = np.argsort(-deriva)[:n_peores]
+    return {"deriva_D": _r(float(deriva.max()) / D if len(deriva) else 0.0),
+            "separa_D": _r(max(float(ds.max()), 0.0) / D if len(ds) else 0.0),
+            "acerca_D": _r(max(float(-ds.min()), 0.0) / D if len(ds) else 0.0),
+            "n": int((deriva > TOL_ACCESORIO * D).sum()), "cruzan": int(cruzan.sum()),
+            "vueltas": int(vuelta.sum()),
+            "peores": [{"v": int(m[k]), "deriva_D": _r(deriva[k] / D), "normal_D": _r(ds[k] / D),
+                        "distancia_reposo_D": _r(a["s0"][k] / D), "pos": _pos(a["A0"][m[k]])}
+                       for k in orden if deriva[k] > TOL_ACCESORIO * D]}
+
+
 def _centro_cara(esc, f):
     for ids, V in esc.topo.grupos:
         k = np.nonzero(ids == f)[0]
@@ -1445,6 +1645,8 @@ CLAVES_RESUMEN = (
                                           or [0.0])),
     ("rendija_labios_D", lambda m: (m.get("rendija_labios") or {}).get("max_D") or 0.0),
     ("dientes_vistos_D2", lambda m: (m.get("rendija_labios") or {}).get("dientes_area_D2") or 0.0),
+    ("acc_deriva_D", lambda m: max([a.get("deriva_D") or 0.0 for a in m.get("accesorios", {}).values()] or [0.0])),
+    ("acc_vueltas", lambda m: sum(a.get("vueltas") or 0 for a in m.get("accesorios", {}).values())),
 )
 
 
@@ -1628,6 +1830,24 @@ def leer_escena(c, cmds, om):
         esc.rendija = preparar_rendija(esc, mapa, R, base, pos, med, m.caras,
                                        (V_dientes, np.concatenate(T_dientes)) if esc.fn_dientes else None)
     esc.mapa = mapa
+    # accesorios unidos a la cabeza: sus muestras, sus triángulos de la piel cercanos y su distancia en reposo. Un
+    # FaceRig de antes de los accesorios no los une (ni sabe cuáles son): no se miden
+    esc.T_piel = triangulos([m.caras[f] for f in esc.topo.indices])
+    esc.fn_accesorios = {}
+    esc.accesorios_medidos = hasattr(rig_maya, "_accesorios_unidos")
+    try:
+        unidos = rig_maya._accesorios_unidos(datos) if esc.accesorios_medidos else []
+    except Exception:  # noqa: BLE001 - un FaceRig sin accesorios
+        unidos = []
+    for t in unidos:
+        if not malla_maya.es_malla(t):
+            continue
+        fa = om.MFnMesh(malla_maya.dag(malla_maya.forma_de(t)))
+        caras = malla_maya.leer(t, con_uv=False).caras
+        a = preparar_accesorio(t.split("|")[-1], _puntos(fa, om), caras, esc)
+        if a is not None:
+            esc.accesorios.append(a)
+            esc.fn_accesorios[a["nombre"]] = fa
     return esc
 
 
@@ -1670,10 +1890,35 @@ def preparar_rendija(esc, mapa, R, base, pos, med, caras, dientes=None, celdas=(
     return r
 
 
+def preparar_accesorio(nombre, A0, caras, esc, k=32):
+    """Lo que hace falta para medir un accesorio (puntos ``A0`` en reposo, ``caras``) en cada pose: sus muestras
+    (``muestras_accesorio``), los triángulos de la piel cerca de cada una, el punto de la piel más cercano a cada una
+    en reposo (su ancla, ``anclas_piel``) y su distancia, cuáles están cerca de la piel (``cerca``, a menos de
+    ``ACCESORIO_PEGADO``: las que pueden cruzarla) y cuáles son su raíz (``raiz``, a menos de ``ACCESORIO_RAIZ``, o
+    si no hay ninguna tan pegada, las más pegadas: donde se mide la deriva) y las normales de sus caras en reposo.
+    None si no tiene caras."""
+    A0 = np.asarray(A0, dtype=float)
+    if not len(caras) or not len(A0) or esc.T_piel is None or not len(esc.T_piel):
+        return None
+    muestras = muestras_accesorio(A0, esc.R, esc.topo.en_piel, esc.D)
+    cercanos = triangulos_cercanos(A0[muestras], esc.R, esc.T_piel, k)
+    ancla, bar, s0 = anclas_piel(A0[muestras], esc.R, esc.T_piel, cercanos)
+    indices = np.arange(len(caras), dtype=np.int64)
+    malla = types.SimpleNamespace(n_caras=len(caras), grupos=grupos_caras(caras, indices))
+    d0 = np.abs(s0)
+    raiz = d0 < ACCESORIO_RAIZ * esc.D
+    if not raiz.any() and len(d0):  # nada tan pegado (unas gafas, un gorro): lo más pegado que tenga
+        raiz = d0 <= d0.min() + 0.01 * esc.D
+    return {"nombre": nombre, "muestras": muestras, "cercanos": cercanos, "ancla": ancla, "bar": bar, "s0": s0,
+            "r0": relativa_ancla(A0[muestras], esc.R, esc.T_piel, ancla, bar),
+            "cerca": d0 < ACCESORIO_PEGADO * esc.D, "raiz": raiz, "malla": malla, "indices": indices,
+            "N0": normales_caras(A0, malla), "A0": A0, "vertices": int(len(A0))}
+
+
 def leer_pose(esc, cmds, om):
     """Puntos de la cabeza, de los ojos (``(centro, puntos, M)``: adonde lleva la deformación del ojo el centro de
-    reposo y su parte lineal, ``deformacion_ojo``; el joint no va con el squash de «estirar») y de los dientes en la
-    pose actual."""
+    reposo y su parte lineal, ``deformacion_ojo``; el joint no va con el squash de «estirar»), de los dientes y de los
+    accesorios en la pose actual."""
     P = _puntos(esc.fn, om)
     ojos = {}
     for lado, (fo, joint, c0) in esc.fn_ojos.items():
@@ -1682,7 +1927,8 @@ def leer_pose(esc, cmds, om):
         centro, M = deformacion_ojo(datos["V0"], V, c0) if "V0" in datos else (c0, np.eye(3))
         ojos[lado] = (centro, V, M)
     dientes = np.concatenate([_puntos(f, om) for f in esc.fn_dientes]) if esc.fn_dientes else None
-    return P, ojos, dientes
+    accesorios = {k: _puntos(f, om) for k, f in getattr(esc, "fn_accesorios", {}).items()}
+    return P, ojos, dientes, accesorios
 
 
 def _rango_canal(c, cmds, control, canal):
@@ -1788,6 +2034,12 @@ def medir_escena(ruta, rapido=False, imagenes=None):
             "rendija": ({"parejas": int(len(esc.rendija["sup"])), "con_dientes": esc.rendija["T_dientes"] is not None,
                          "dientes_vistos_en_reposo_px": int(esc.rendija["vistos_reposo"].sum())
                          if esc.rendija["T_dientes"] is not None else 0} if esc.rendija else None),
+            "accesorios": {a["nombre"]: {"vertices": a["vertices"], "muestras": int(len(a["muestras"])),
+                                         "cerca": int(a["cerca"].sum()), "raiz": int(a["raiz"].sum()),
+                                         "caras": int(len(a["indices"])),
+                                         "distancia_reposo_D": [_r(float(a["s0"].min()) / esc.D),
+                                                                _r(float(a["s0"].max()) / esc.D)]}
+                           for a in esc.accesorios} if esc.accesorios_medidos else None,
             "mallas": c.mallas(), "modulos": datos.get("modulos")}
     # pesos
     if cmds.objExists(nombres.SKIN):
@@ -1808,11 +2060,11 @@ def medir_escena(ruta, rapido=False, imagenes=None):
         c.restablecer()
         antes = posar(c, cmds, vals, nombre[5:] if vals is None else None)
         try:
-            P, ojos, dientes = leer_pose(esc, cmds, om)
+            P, ojos, dientes, accesorios = leer_pose(esc, cmds, om)
         finally:
             deshacer(c, cmds, antes)
         cerrada = boca_cerrada(vals if vals is not None else poses_facerig.INCLUIDAS.get(nombre[5:], {}))
-        m = medir_pose(esc, P, ojos, dientes, cerrada=cerrada)
+        m = medir_pose(esc, P, ojos, dientes, cerrada=cerrada, accesorios=accesorios)
         vectores[nombre] = m.pop("_vectores")
         m["tipo"] = tipo
         if vals:
@@ -1830,7 +2082,9 @@ def medir_escena(ruta, rapido=False, imagenes=None):
                                   and all(p["n"] == 0 and not p["max_D"] for p in cero["penetracion"].values())
                                   and all(not d["max_D"] for d in cero.get("parpado_despegado", {}).values())
                                   and not (cero.get("rendija_labios") or {}).get("max_D")
-                                  and not (cero.get("rendija_labios") or {}).get("dientes_px"))
+                                  and not (cero.get("rendija_labios") or {}).get("dientes_px")
+                                  and all(not a["deriva_D"] and not a["vueltas"]
+                                          for a in cero.get("accesorios", {}).values()))
     info["resumen"] = resumir(medidas)
     info["resumen"]["por_tipo"] = {
         tipo: _r(np.mean([m["nota"] or 0.0 for m in medidas.values() if m["tipo"] == tipo]))
@@ -1926,24 +2180,27 @@ def tabla(info, n=12):
         ", ".join("{} {}".format(k, v) for k, v in res["por_tipo"].items()), "sí" if info["reposo_da_cero"] else "NO"))
     bc = res.get("boca_cerrada") or {}
     lineas.append("  boca cerrada: {} poses, con rendija (>{} D) {}, con dientes a la vista {} · párpado despegado "
-                  "(>{} D) en {} poses".format(
+                  "(>{} D) en {} poses · accesorios: {}".format(
                       bc.get("poses", 0), TOL_RENDIJA, bc.get("con_rendija", 0), bc.get("con_dientes_vistos", 0),
-                      TOL_DESPEGADO, (res.get("parpado_despegado") or {}).get("poses", 0)))
+                      TOL_DESPEGADO, (res.get("parpado_despegado") or {}).get("poses", 0),
+                      "no se miden (este FaceRig no los une)" if info.get("accesorios") is None
+                      else ", ".join(sorted(info["accesorios"])) or "ninguno"))
     filas = [("pose", "nota", "vuel", "dobl", "picos", "pmax", "r>1.6", "r<.55", "rmax", "ojo%D", "dien%D",
-              "lab%D", "desp%D", "rend%D", "dientes", "área%")]
+              "lab%D", "desp%D", "rend%D", "dientes", "acc%D", "área%")]
     peores = sorted(info["poses"].items(), key=lambda kv: -(kv[1]["nota"] or 0.0))[:n]
     for nombre, m in peores:
         pen = m["penetracion"]
         ojo = max([v["max_D"] for k, v in pen.items() if k.startswith("ojo")] or [0.0])
         desp = max([d.get("max_D") or 0.0 for d in m.get("parpado_despegado", {}).values()] or [0.0])
         rend = m.get("rendija_labios") or {}
+        acc = max([a.get("deriva_D") or 0.0 for a in m.get("accesorios", {}).values()] or [0.0])
         filas.append((nombre[:44], str(m["nota"]), str(m["vueltas"]["n"]), str(m["dobleces"]["n"]),
                       str(m["picos"]["n"]), str(m["picos"]["max"]), str(m["estiramiento"]["n_largas"]),
                       str(m["estiramiento"]["n_cortas"]), str(m["estiramiento"]["max"]),
                       str(_r(100 * (ojo or 0.0), 3)), str(_r(100 * (pen.get("dientes", {}).get("max_D") or 0.0), 3)),
                       str(_r(100 * (pen.get("labios", {}).get("max_D") or 0.0), 3)), str(_r(100 * desp, 3)),
                       str(_r(100 * (rend.get("max_D") or 0.0), 3)) if rend.get("cerrada") else "-",
-                      str(rend.get("dientes_px", "-")) if rend.get("cerrada") else "-",
+                      str(rend.get("dientes_px", "-")) if rend.get("cerrada") else "-", str(_r(100 * acc, 3)),
                       str(m["area_pct"])))
     anchos = [max(len(f[k]) for f in filas) for k in range(len(filas[0]))]
     for f in filas:
@@ -1960,7 +2217,7 @@ def tabla(info, n=12):
                       "r mín {}".format(rm["nota"], rm["vueltas"]["n"], rm["picos"]["n"], rm["picos"]["max"],
                                         rm["estiramiento"]["max"], rm["estiramiento"]["min"]))
     for clave in ("vueltas", "picos", "pen_ojo_D", "pen_dientes_D", "cruce_labios_D", "aristas_largas",
-                  "parpado_despegado_D", "rendija_labios_D", "dientes_vistos_D2"):
+                  "parpado_despegado_D", "rendija_labios_D", "dientes_vistos_D2", "acc_deriva_D", "acc_vueltas"):
         filas_c = res["peores"].get(clave) or []
         if filas_c:
             lineas.append("  peores por {}: {}".format(clave, ", ".join("{} ({})".format(a, b) for a, b in filas_c)))

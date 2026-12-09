@@ -1,6 +1,7 @@
 """Medidas de la ronda 3 de herramientas/medir_deformaciones.py sobre mallas diminutas (sin Maya): el ojo deformado
 (su centro y lo que se mete la piel con el squash), el párpado despegado, la rendija entre los labios con la boca
-cerrada (y los dientes que se ven) y la nota con lo nuevo; y las opciones de prueba_cabezas y comparar_medidas."""
+cerrada (y los dientes que se ven), los accesorios que se separan de la piel o la cruzan y la nota con lo nuevo; y las
+opciones de prueba_cabezas y comparar_medidas."""
 
 import importlib.util
 import math
@@ -388,6 +389,124 @@ class Rendija(unittest.TestCase):
         self.assertNotIn("rendija_labios", sin)
 
 
+class Accesorios(unittest.TestCase):
+    def test_punto_mas_cercano(self):
+        rng = np.random.default_rng(2)
+        a, b, c = rng.normal(size=(3, 300, 3))
+        p = rng.normal(size=(300, 3)) * 2.0
+        q = md.punto_mas_cercano(p, a, b, c)
+        u = np.linspace(0.0, 1.0, 81)
+        U, W = np.meshgrid(u, u)
+        dentro = U + W <= 1.0
+        U, W = U[dentro], W[dentro]
+        for k in range(0, 300, 13):
+            S = a[k] + np.outer(U, b[k] - a[k]) + np.outer(W, c[k] - a[k])
+            d = np.sqrt(((S - p[k]) ** 2).sum(1)).min()
+            self.assertLessEqual(np.linalg.norm(q[k] - p[k]), d + 1e-12)
+            self.assertGreater(np.linalg.norm(q[k] - p[k]), d - 0.02)
+        # los casos: dentro, en un vértice y en una arista
+        A, B, C = np.array([[0.0, 0, 0]]), np.array([[1.0, 0, 0]]), np.array([[0.0, 1, 0]])
+        np.testing.assert_allclose(md.punto_mas_cercano(np.array([[0.2, 0.2, 1.0]]), A, B, C), [[0.2, 0.2, 0.0]])
+        np.testing.assert_allclose(md.punto_mas_cercano(np.array([[-1.0, -1.0, 0.5]]), A, B, C), [[0.0, 0.0, 0.0]])
+        np.testing.assert_allclose(md.punto_mas_cercano(np.array([[1.0, 1.0, 0.0]]), A, B, C), [[0.5, 0.5, 0.0]])
+
+    def setUp(self):
+        self.piel, self.caras = rejilla(11, 11, 0.1, z=0.0, desde=(-0.5, -0.5))
+        self.T = md.triangulos(self.caras)
+        # «pestañas»: tiras que salen de la piel (raíz a 0,001, punta a 0,1)
+        A = []
+        for x in np.linspace(-0.3, 0.3, 7):
+            A += [(x, 0.0, 0.001), (x + 0.01, 0.0, 0.001), (x, 0.0, 0.1), (x + 0.01, 0.0, 0.1)]
+        self.A0 = np.array(A)
+        self.caras_acc = [[4 * k, 4 * k + 1, 4 * k + 3, 4 * k + 2] for k in range(7)]
+
+    def _escena(self):
+        esc = md.Escena(self.caras, [True] * len(self.caras), self.piel, 1.0, [0] * len(self.piel))
+        esc.T_piel = self.T
+        a = md.preparar_accesorio("pestanas", self.A0, self.caras_acc, esc, k=8)
+        esc.accesorios = [a]
+        return esc, a
+
+    def test_distancia_con_signo(self):
+        cerca = md.triangulos_cercanos(np.array([[0.05, 0.05, 0.2], [0.0, 0.0, -0.1]]), self.piel, self.T, 6)
+        d = md.distancia_piel(np.array([[0.05, 0.05, 0.2], [0.0, 0.0, -0.1]]), self.piel, self.T, cerca)
+        np.testing.assert_allclose(d, [0.2, -0.1], atol=1e-12)
+
+    def test_anclas(self):
+        rng = np.random.default_rng(5)
+        p = np.column_stack([rng.uniform(-0.4, 0.4, 50), rng.uniform(-0.4, 0.4, 50), rng.uniform(-0.2, 0.2, 50)])
+        cerca = md.triangulos_cercanos(p, self.piel, self.T, 8)
+        tri, bar, s = md.anclas_piel(p, self.piel, self.T, cerca)
+        q = md.punto_anclado(self.piel, self.T, tri, bar)
+        np.testing.assert_allclose(q[:, :2], p[:, :2], atol=1e-12)      # la piel es el plano z = 0
+        np.testing.assert_allclose(s, p[:, 2], atol=1e-12)
+        np.testing.assert_allclose(bar.sum(1), 1.0, atol=1e-12)
+        self.assertTrue((bar > -1e-12).all())
+        M = giro_y(40.0).T                                               # el ancla va con la piel
+        np.testing.assert_allclose(md.punto_anclado(self.piel @ M, self.T, tri, bar), q @ M, atol=1e-12)
+        r0 = md.relativa_ancla(p, self.piel, self.T, tri, bar)
+        np.testing.assert_allclose(r0[:, 2], s, atol=1e-12)              # la tercera, la distancia con signo
+        np.testing.assert_allclose(md.relativa_ancla(p @ M, self.piel @ M, self.T, tri, bar), r0, atol=1e-12)
+        P = self.piel + np.array([0.3, 0.0, 0.0])                       # la piel resbala: el ancla se va con ella
+        r1 = md.relativa_ancla(p, P, self.T, tri, bar)
+        np.testing.assert_allclose(np.linalg.norm(r1 - r0, axis=1), 0.3, atol=1e-12)
+        np.testing.assert_allclose(r1[:, 2], r0[:, 2], atol=1e-12)
+
+    def test_desliza_y_lejos(self):
+        esc, a = self._escena()
+        self.assertEqual(int(a["cerca"].sum()), 14)                      # las puntas, a 0,1 D, no
+        self.assertEqual(int(a["raiz"].sum()), 14)
+        P = self.piel + np.array([0.05, 0.0, 0.0])                       # la piel resbala de lado bajo las raíces
+        d = md.medir_pose(esc, P, accesorios={"pestanas": self.A0})["accesorios"]["pestanas"]
+        self.assertAlmostEqual(d["deriva_D"], 0.05, places=6)            # resbala 0,05 (por la normal, nada)
+        self.assertLess(d["separa_D"] + d["acerca_D"], 1e-9)
+        self.assertEqual(d["cruzan"], 0)
+
+    def test_raiz_sin_nada_pegado(self):
+        esc, _ = self._escena()
+        A = self.A0 + np.array([0.0, 0.0, 0.05])                         # flota a 0,05 (unas gafas): lo más pegado
+        a = md.preparar_accesorio("gafas", A, self.caras_acc, esc, k=8)
+        self.assertEqual(int(a["raiz"].sum()), 14)
+        self.assertEqual(int(a["cerca"].sum()), 14)
+
+    def test_muestras(self):
+        A = np.concatenate([self.A0, np.stack([np.zeros(900), np.zeros(900), np.linspace(0.2, 1.0, 900)], 1)])
+        m = md.muestras_accesorio(A, self.piel, np.ones(len(self.piel), dtype=bool), 1.0, raices=14, resto=10)
+        raices = np.nonzero(self.A0[:, 2] < 0.01)[0]
+        self.assertTrue(set(raices) <= set(m.tolist()))
+        self.assertEqual(len(m), 24)
+
+    def test_reposo_giro_y_suelto(self):
+        esc, a = self._escena()
+        np.testing.assert_allclose(a["s0"], self.A0[a["muestras"], 2], atol=1e-12)
+        cero = md.medir_pose(esc, self.piel, accesorios={"pestanas": self.A0})["accesorios"]["pestanas"]
+        self.assertEqual((cero["deriva_D"], cero["cruzan"], cero["vueltas"]), (0.0, 0, 0))
+        # la cabeza gira con el accesorio (rígido): nada
+        M = giro_y(30.0).T
+        m = md.medir_pose(esc, self.piel @ M, accesorios={"pestanas": self.A0 @ M})
+        g = m["accesorios"]["pestanas"]
+        self.assertLess(g["deriva_D"], 1e-9)
+        self.assertEqual((g["cruzan"], g["vueltas"]), (0, 0))
+        self.assertEqual(m["nota"], m["nota_v2"])  # los accesorios no van en la nota
+        # la piel baja 0,05 y el accesorio no la sigue (suelto): se separa
+        P = self.piel - np.array([0.0, 0.0, 0.05])
+        s = md.medir_pose(esc, P, accesorios={"pestanas": self.A0})["accesorios"]["pestanas"]
+        self.assertAlmostEqual(s["separa_D"], 0.05, places=9)
+        self.assertAlmostEqual(s["deriva_D"], 0.05, places=9)
+        self.assertEqual(s["cruzan"], 0)
+        # la piel sube 0,05: las raíces la cruzan
+        c = md.medir_pose(esc, self.piel + np.array([0.0, 0.0, 0.05]),
+                          accesorios={"pestanas": self.A0})["accesorios"]["pestanas"]
+        self.assertAlmostEqual(c["acerca_D"], 0.05, places=9)
+        self.assertEqual(c["cruzan"], 14)  # las 14 raíces quedan 0,049 por debajo
+        # una pestaña se da la vuelta (su punta baja por debajo de la raíz y cruza al otro lado)
+        A = self.A0.copy()
+        A[0] = (self.A0[1][0], 0.0, 0.001)
+        A[1] = (self.A0[0][0], 0.0, 0.001)
+        v = md.medir_pose(esc, self.piel, accesorios={"pestanas": A})["accesorios"]["pestanas"]
+        self.assertEqual(v["vueltas"], 1)
+
+
 class NotaYResumen(unittest.TestCase):
     def test_terminos(self):
         m = {"parpado_despegado": {"L": {"max_D": 0.02}, "R": {"max_D": 0.5}},
@@ -405,8 +524,8 @@ class NotaYResumen(unittest.TestCase):
             "a": {"nota": 3.0, "nota_v2": 1.0, "vueltas": {"n": 0}, "dobleces": {"n": 0}, "picos": {"n": 0, "max": 0},
                   "estiramiento": {"n_largas": 0, "n_cortas": 0, "max": 1.0}, "penetracion": {}, "area_pct": 0.0,
                   "parpado_despegado": {"L": {"max_D": 0.02}},
-                  "rendija_labios": {"cerrada": True, "max_D": 0.01, "dientes_visibles": True,
-                                     "dientes_area_D2": 1e-4}},
+                  "rendija_labios": {"cerrada": True, "max_D": 0.01, "dientes_visibles": True, "dientes_area_D2": 1e-4},
+                  "accesorios": {"pelo": {"deriva_D": 0.003, "vueltas": 2}}},
             "b": {"nota": 1.0, "vueltas": {"n": 0}, "dobleces": {"n": 0}, "picos": {"n": 0, "max": 0},
                   "estiramiento": {"n_largas": 0, "n_cortas": 0, "max": 1.0}, "penetracion": {}, "area_pct": 0.0}}
         res = md.resumir(medidas)
@@ -414,6 +533,7 @@ class NotaYResumen(unittest.TestCase):
         self.assertEqual(res["nota_v2"], 1.0)  # «b» no tiene nota_v2: cuenta su nota
         self.assertEqual(res["boca_cerrada"], {"poses": 1, "con_rendija": 1, "con_dientes_vistos": 1})
         self.assertEqual(res["parpado_despegado"]["poses"], 1)
+        self.assertEqual(res["peores"]["acc_vueltas"], [["a", 2]])
         self.assertEqual(res["peores"]["rendija_labios_D"], [["a", 0.01]])
 
 
