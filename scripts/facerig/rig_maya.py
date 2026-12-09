@@ -1285,10 +1285,13 @@ def _tope_cierre(p, ctrl, rev, sup, inf, recorrido, lado, cierres=None):
     subido a mano y la mirada), se lo quitan los párpados por el parpadeo, repartido como la altura del cierre: el
     ojo va a velocidad constante de como lo dejan los controles a cerrado y los párpados se juntan justo con el
     parpadeo a 1 (antes, con entrecerrar o el párpado de abajo subido, se juntaban al 55-75% del parpadeo y se paraban
-    de golpe; con el de arriba subido a mano, no llegaban a juntarse). Con el ojo cerrado quedan donde quedaban con el
-    tope solo. Lo que aún sobre (con el ojo abierto, al subir el de abajo y bajar el de arriba a la vez, o apretar a
-    medio parpadeo) se les quita a los dos repartido igual, así que no se cruzan nunca; mientras no se tocan no
-    cambia nada."""
+    de golpe; con el de arriba subido a mano, no llegaban a juntarse). Con el ojo cerrado, con lo que lo cierra quedan
+    donde quedaban con el tope solo; con lo que lo abre (el de arriba subido a mano, el de abajo bajado) se juntan
+    también repartido como la altura del cierre, así que uno pasa de donde se cierra al parpadear solo: con el de
+    abajo bajado del todo, el de arriba baja de más un 70% (a la altura 0,3) de lo que se bajó aquel y junto al
+    lagrimal se dan la vuelta 2-3 caras más en N3, O2 y O4 (con la altura a 0 o a 1, más). Lo que aún sobre (con el
+    ojo abierto, al subir el de abajo y bajar el de arriba a la vez, o apretar a medio parpadeo) se les quita a los
+    dos repartido igual, así que no se cruzan nunca; ese tope no hace nada mientras no se tocan."""
     exceso = cmds.createNode("plusMinusAverage", name=p + "exceso_pma")
     cmds.setAttr(exceso + ".operation", 2)  # resta
     cmds.connectAttr(sup + ".output1D", exceso + ".input1D[0]")
