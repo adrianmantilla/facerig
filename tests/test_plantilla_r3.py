@@ -1,7 +1,11 @@
 """La plantilla (ronda 3): las cejas en el arco de la ceja de la propia cabeza, la plantilla que sugiere la cabeza
-(un índice con su duda), el módulo cartoon que sigue a la plantilla y las escenas de antes."""
+(un índice con su duda), el módulo cartoon que sigue a la plantilla, las escenas de antes y el selector con
+«Automático» en Normal y en Avanzado."""
 
 import math
+import os
+import shutil
+import tempfile
 import unittest
 from unittest import mock
 
@@ -286,6 +290,128 @@ class EscenasDeAntes(unittest.TestCase):
         self.assertEqual(d["plantilla_modulos"], "cartoon")
         self.assertTrue(d["cartoon_de_plantilla"])
         self.assertIsNone(self.leer(None)["plantilla_modulos"])
+
+
+try:
+    from PySide6 import QtWidgets  # noqa: F401
+    HAY_QT = True
+except ImportError:  # python sin Qt: las pruebas del panel se saltan
+    HAY_QT = False
+
+
+@unittest.skipUnless(HAY_QT, "sin PySide6")
+class Selector(unittest.TestCase):
+    """El selector de la plantilla con «Automático», en Normal y en Avanzado, con un controlador falso que coloca las
+    guías como ``api.colocar_guias`` (la cabeza sugiere ``sugerida``)."""
+
+    def setUp(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6 import QtWidgets
+        self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        from falsos import ControladorFalso
+        from facerig.ajustes import Ajustes
+        from facerig.panel import PanelFaceRig
+
+        class ControladorConPlantilla(ControladorFalso):
+            def __init__(self, *a):
+                super(ControladorConPlantilla, self).__init__(*a)
+                self.sugerida = {"plantilla": "cartoon", "r_D": 0.2, "abertura_D": 0.36, "indice": 1.055,
+                                 "dudosa": False}
+                self.colocadas = []
+                self._datos.update(plantilla_elegida=False, sugerencia=None, plantilla_modulos=None,
+                                   cartoon_de_plantilla=False)
+
+            def colocar_guias(self, plantilla=None):
+                n = super(ControladorConPlantilla, self).colocar_guias(plantilla)
+                self.colocadas.append(plantilla)
+                d = self._datos
+                if plantilla:
+                    d.update(plantilla=plantilla, plantilla_elegida=True)
+                d["sugerencia"] = dict(self.sugerida)
+                if not d["plantilla_elegida"] and not self.sugerida["dudosa"]:
+                    d["plantilla"] = self.sugerida["plantilla"]
+                api._modulo_de_plantilla(d)
+                return n
+
+        self.carpeta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.carpeta, True)
+        ajustes = Ajustes(self.carpeta)
+        ajustes["modo"] = "sencillo"
+        self.c = ControladorConPlantilla(ajustes, os.path.join(self.carpeta, "poses.json"))
+        self.p = PanelFaceRig(self.c)
+        self.preguntas = []
+        self.respuesta = True
+        self.p._pregunta = lambda *a, **k: self.preguntas.append(a) or self.respuesta
+
+    def tearDown(self):
+        self.p.cerrar()
+        self.p.close()
+        self.p.deleteLater()
+
+    def test_automatico_de_entrada_y_tras_preparar(self):
+        sel = self.p.selector_plantilla
+        self.assertEqual(sorted(sel.botones), ["auto", "cartoon", "realista"])
+        self.assertEqual(sel.valor(), "auto")
+        self.assertIn("Automático", self.p.etiqueta_plantilla.text())
+        self.p.boton_preparar.click()
+        self.assertEqual(self.c.colocadas, [None])
+        d = self.c.datos()
+        self.assertEqual((d["plantilla"], d["plantilla_elegida"]), ("cartoon", False))
+        self.assertIn("cartoon", d["modulos"])
+        self.assertEqual(sel.valor(), "auto")
+        self.assertIn("1.055", self.p.etiqueta_plantilla.text())   # lo que sugiere la cabeza
+        self.assertTrue(sel.isEnabled())                            # con guías se puede cambiar
+
+    def test_cambiar_tras_preparar_pregunta_y_vuelve_a_colocar(self):
+        self.p.boton_preparar.click()
+        self.p.selector_plantilla.botones["realista"].click()
+        self.assertEqual(self.preguntas[-1][:2], ("plantilla_cambiar_titulo", "plantilla_cambiar"))
+        self.assertEqual(self.c.colocadas, [None, "realista"])
+        d = self.c.datos()
+        self.assertEqual((d["plantilla"], d["plantilla_elegida"]), ("realista", True))
+        self.assertNotIn("cartoon", d["modulos"])  # lo había puesto la plantilla
+        self.assertEqual(self.p.selector_plantilla.valor(), "realista")
+        # y de vuelta a Automático: otra vez la que sugiere la cabeza
+        self.p.selector_plantilla.botones["auto"].click()
+        self.assertEqual(self.c.colocadas, [None, "realista", None])
+        d = self.c.datos()
+        self.assertEqual((d["plantilla"], d["plantilla_elegida"]), ("cartoon", False))
+        self.assertEqual(self.p.selector_plantilla.valor(), "auto")
+
+    def test_si_dice_que_no_se_queda_como_estaba(self):
+        self.p.boton_preparar.click()
+        self.respuesta = False
+        self.p.selector_plantilla.botones["realista"].click()
+        self.assertEqual(self.c.colocadas, [None])
+        self.assertFalse(self.c.datos()["plantilla_elegida"])
+        self.assertEqual(self.p.selector_plantilla.valor(), "auto")
+
+    def test_sin_guias_solo_se_apunta(self):
+        self.p.selector_plantilla.botones["cartoon"].click()
+        self.assertEqual(self.preguntas, [])
+        self.assertEqual(self.c.colocadas, [])
+        d = self.c.datos()
+        self.assertEqual((d["plantilla"], d["plantilla_elegida"]), ("cartoon", True))
+        self.p.selector_plantilla.botones["auto"].click()
+        self.assertFalse(self.c.datos()["plantilla_elegida"])
+
+    def test_con_rig_no_se_cambia(self):
+        self.p.boton_preparar.click()
+        self.c._rig = True
+        self.p.refrescar()
+        self.assertFalse(self.p.selector_plantilla.isEnabled())
+
+    def test_avanzado_igual(self):
+        combo = self.p.combo_plantilla
+        self.assertEqual([combo.itemData(i) for i in range(combo.count())], ["auto", "realista", "cartoon"])
+        self.p.boton_preparar.click()
+        self.p._refrescar_preparar()
+        self.assertEqual(combo.currentData(), "auto")
+        combo.setCurrentIndex(combo.findData("cartoon"))
+        self.assertEqual(self.preguntas[-1][:2], ("plantilla_cambiar_titulo", "plantilla_cambiar"))
+        self.assertEqual(self.c.colocadas, [None, "cartoon"])
+        self.assertEqual((self.c.datos()["plantilla"], self.c.datos()["plantilla_elegida"]), ("cartoon", True))
+        self.assertEqual(self.p.selector_plantilla.valor(), "cartoon")
 
 
 if __name__ == "__main__":
