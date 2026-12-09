@@ -10,10 +10,11 @@ import os
 
 from maya import cmds, mel
 
-from facerig import (animacion_maya, autocomprobar, comprobaciones, controles, deteccion, escena, espacio_maya,
-                     formas, formas_maya, guias_maya, malla_maya, nombres, pesos, plantillas, poses, reparar_maya,
-                     rig_maya)
+from facerig import (animacion_maya, autocomprobar, comprobaciones, controles, deteccion, deteccion_maya, escena,
+                     espacio_maya, formas, formas_maya, guias_maya, malla_maya, nombres, pesos, plantillas, poses,
+                     reparar_maya, rig_maya)
 from facerig.errores import ErrorFaceRig
+from facerig.i18n import t
 
 PASOS = ("preparar", "guias", "construir", "formas", "ajustar", "probar")
 
@@ -28,7 +29,9 @@ class Controlador(object):
     # --- estado ------------------------------------------------------------------------------------
 
     def datos(self):
-        return escena.leer()
+        """Los datos de FaceRig de la escena, con las piezas y sus partes por su nombre de hoy: se buscan por su
+        UUID, así que siguen aunque se renombren o cambien de grupo (sin escribir nada en la escena)."""
+        return deteccion_maya.resolver(escena.leer())
 
     def paso(self):
         return int(self.datos().get("paso", 0))
@@ -56,7 +59,8 @@ class Controlador(object):
         return dict(self.datos()["mallas"])
 
     def asignar(self, clave, nombre=None):
-        """Pone la malla seleccionada (o ``nombre``) como ``clave`` (cabeza, ojo_L...)."""
+        """Pone la malla seleccionada (o ``nombre``) como ``clave`` (cabeza, ojo_L...). Queda como asignada a mano:
+        «Reconocer piezas» la respeta mientras siga en la escena. Se vuelven a buscar las partes de las piezas."""
         if nombre is None:
             sel = cmds.ls(selection=True, long=False, objectsOnly=True) or []
             if not sel:
@@ -64,10 +68,14 @@ class Controlador(object):
             nombre = sel[0]
         if clave != "union" and not malla_maya.es_malla(nombre):
             raise ErrorFaceRig("error_no_malla", nombre=nombre)
-        if clave != "union":
-            nombre = malla_maya.transform_de(nombre).split("|")[-1]
         datos = self.datos()
-        datos["mallas"][clave] = nombre
+        if clave == "union":
+            datos["mallas"][clave] = nombre
+        else:
+            nombre = deteccion_maya.poner(datos, clave, malla_maya.transform_de(nombre))
+            if clave not in datos["a_mano"]:
+                datos["a_mano"].append(clave)
+            self._buscar_partes(datos)
         if clave == "lengua" and "lengua" not in datos["modulos"]:
             datos["modulos"].append("lengua")
         escena.escribir(datos)
@@ -76,38 +84,58 @@ class Controlador(object):
     def quitar(self, clave):
         datos = self.datos()
         datos["mallas"][clave] = ""
+        if clave in datos["a_mano"]:
+            datos["a_mano"].remove(clave)
+        datos["partes"].pop(clave, None)
+        deteccion_maya.limpiar_ids(datos)
         if clave == "lengua" and "lengua" in datos["modulos"]:
             datos["modulos"].remove("lengua")
         escena.escribir(datos)
 
+    def _nombres_al_dia(self):
+        """Guarda en la escena los nombres de hoy de las piezas y de sus partes si alguna se ha renombrado o movido
+        (``datos`` los pone al día sin escribir): desmontar y reconstruir el rig leen los datos guardados tal cual."""
+        guardados = escena.leer()
+        datos = deteccion_maya.resolver(escena.leer())
+        if any(datos.get(k) != guardados.get(k) for k in ("mallas", "partes", "ids")):
+            escena.escribir(datos)
+
+    def _buscar_partes(self, datos):
+        """Vuelve a buscar las partes de las piezas de ``datos`` (córneas, iris, encías...)."""
+        piezas = {k: v for k, v in datos["mallas"].items() if k in deteccion.PIEZAS and v}
+        deteccion_maya.poner_partes(datos, deteccion_maya.buscar_partes(piezas))
+
     def detectar(self):
-        """Reconoce las piezas entre lo seleccionado (o entre todas las mallas de la escena)."""
-        candidatas = cmds.ls(selection=True, long=True) or []
-        transformes = []
-        for n in candidatas:
-            hijos = cmds.listRelatives(n, allDescendents=True, fullPath=True, type="mesh") or []
-            if cmds.nodeType(n) == "mesh":
-                hijos.append(n)
-            for h in hijos:
-                if not cmds.getAttr(h + ".intermediateObject"):
-                    transformes.append(cmds.listRelatives(h, parent=True, fullPath=True)[0])
-        if not transformes:
-            for h in cmds.ls(type="mesh", long=True, noIntermediate=True) or []:
-                t = cmds.listRelatives(h, parent=True, fullPath=True)[0]
-                if cmds.ls(t, visible=True) and not t.startswith("|" + nombres.GRUPO) \
-                        and not t.startswith("|" + espacio_maya.REFERENCIA):
-                    transformes.append(t)
-        info = {}
-        for t in set(transformes):
-            info[t] = (malla_maya.caja(t), cmds.polyEvaluate(t, vertex=True))
-        piezas = deteccion.clasificar(info)
+        """Reconoce las piezas entre lo que se ve de lo seleccionado (o de toda la escena) y las guarda todas, con
+        sus partes. Mirando toda la escena, las que no aparecen quedan vacías; con una selección solo cambia lo que
+        se reconoce en ella (si lo seleccionado cabe dentro de la cabeza que ya había, se reconoce junto a ella: unos
+        dientes o unos ojos nuevos sustituyen a los de antes). Se respeta lo asignado a mano que sigue en la escena
+        (y se avisa si se ha reconocido otra malla). Pone o quita el módulo de la lengua según haya lengua. Devuelve
+        ``{pieza: nombre}`` con lo reconocido."""
+        seleccion = cmds.ls(selection=True, long=True) or []
         datos = self.datos()
-        for pieza, t in piezas.items():
-            datos["mallas"][pieza] = t.split("|")[-1]
-        if piezas.get("lengua") and "lengua" not in datos["modulos"]:
+        # con una selección cuenta también lo que está oculto (se esconde la cabeza para llegar a los dientes)
+        previas = {k: deteccion_maya.sigue(datos["mallas"].get(k), ocultas=True) for k in deteccion.PIEZAS}
+        reconocidas, partes, vistas = deteccion_maya.reconocer(seleccion, previas["cabeza"])
+        if vistas is None:  # mirando toda la escena, lo que no se ve no se queda, ni lo asignado a mano
+            previas = {k: deteccion_maya.sigue(datos["mallas"].get(k)) for k in deteccion.PIEZAS}
+        a_mano = [k for k in datos["a_mano"] if k in deteccion.PIEZAS]
+        final, conservadas, avisos = deteccion.combinar(reconocidas, previas, a_mano, vistas)
+        for k in deteccion.PIEZAS:
+            deteccion_maya.poner(datos, k, final[k])
+        if conservadas or vistas is not None:  # las partes, en toda la escena: pueden no estar seleccionadas
+            partes = deteccion_maya.buscar_partes({k: v for k, v in final.items() if v})
+        deteccion_maya.poner_partes(datos, partes)
+        datos["a_mano"] = [k for k in a_mano if final[k] and final[k] == previas[k]]
+        if final["lengua"] and "lengua" not in datos["modulos"]:
             datos["modulos"].append("lengua")
+        elif not final["lengua"] and "lengua" in datos["modulos"]:
+            datos["modulos"].remove("lengua")
         escena.escribir(datos)
-        return {k: v.split("|")[-1] for k, v in piezas.items()}
+        for k, previa, otra in avisos:
+            cmds.warning("FaceRig: " + t("aviso_pieza_a_mano", pieza=t("pieza_" + k), nombre=previa.split("|")[-1],
+                                         otra=otra.split("|")[-1]))
+        return {k: datos["mallas"][k] for k in deteccion.PIEZAS if final[k] and final[k] == reconocidas.get(k)}
 
     def cambiar(self, **cambios):
         return escena.cambiar(**cambios)
@@ -148,9 +176,11 @@ class Controlador(object):
                 if nodo not in sin_congelar:
                     sin_congelar.append(nodo)
         excluir = (nombres.GRUPO, nombres.ORIGINALES, nombres.GRUPO_REFERENCIA, espacio_maya.REFERENCIA)
+        # las partes de las piezas (córneas, encías...) tampoco son restos
+        partes = [p for lista in (self.datos().get("partes") or {}).values() for p in lista if malla_maya.es_malla(p)]
         return {"formas_sobrantes": sobrantes, "sin_congelar": sin_congelar,
                 "piezas": {k: malla_maya.caja(m) for k, m in piezas.items() if k != "cabeza"},
-                "restos": malla_maya.restos(list(piezas.values()), excluir)}
+                "restos": malla_maya.restos(list(piezas.values()) + partes, excluir)}
 
     def revisar(self):
         """Comprobaciones de la cabeza y auditoría del modelo (todas sus piezas). Si la boca está entreabierta,
@@ -374,6 +404,7 @@ class Controlador(object):
     def construir(self):
         if not guias_maya.existen():
             raise ErrorFaceRig("error_sin_guias")
+        self._nombres_al_dia()
         if "orejas" in self.datos()["modulos"]:
             self._completar_guias()
         self.guardar_guias_en_escena()
@@ -412,10 +443,12 @@ class Controlador(object):
     def volver_a_guias(self):
         self._soltar_vistas()
         if self.construido():
+            self._nombres_al_dia()
             rig_maya.desmontar(conservar=True)
 
     def reconstruir(self):
         self._soltar_vistas()
+        self._nombres_al_dia()
         if guias_maya.existen():
             self.guardar_guias_en_escena()
         return rig_maya.reconstruir(self.ajustes["tamano_controles"])
@@ -424,6 +457,7 @@ class Controlador(object):
         """Quita el rig, las guías y los datos de FaceRig de la escena (las mallas quedan como estaban)."""
         self._soltar_vistas()
         if self.construido():
+            self._nombres_al_dia()
             rig_maya.desmontar(conservar=False)
         guias_maya.borrar()
         espacio_maya.borrar_referencia()

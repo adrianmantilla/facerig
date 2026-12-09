@@ -10,6 +10,9 @@ DEFECTO = {
     "version": 1,
     "mallas": {"cabeza": "", "ojo_L": "", "ojo_R": "", "dientes_sup": "", "dientes_inf": "", "lengua": "",
                "union": ""},
+    "ids": {},                  # nombre de pieza o de parte -> [UUID, ruta larga] (para encontrarla si se renombra)
+    "partes": {},               # pieza -> [mallas que van con ella: córnea, iris, encías...]
+    "a_mano": [],               # piezas asignadas a mano (``Reconocer piezas`` las respeta)
     "plantilla": "realista",
     "boca": "cerrada",          # cerrada | entreabierta
     "hueco": 0.0,
