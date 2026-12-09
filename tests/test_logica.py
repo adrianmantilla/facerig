@@ -656,9 +656,9 @@ class Expresiones(unittest.TestCase):
         self.cond = controles.conductores(self.lista)
 
     def _peso(self, forma, valores):
-        """Peso de una forma con unos valores de los canales (suma recortada a 0..1, como en Maya)."""
+        """Peso de una forma con unos valores de los canales (como en Maya: ``controles.peso_forma``)."""
         total = sum(valores.get((ctrl, canal), 0.0) * f for ctrl, canal, f in self.cond[forma])
-        return min(max(total, 0.0), 1.0)
+        return controles.peso_forma(total, len(self.cond[forma]))
 
     def test_formas_nuevas_mueven(self):
         for n in ("ojo_apretar_L", "ojo_apretar_R", "ceja_int_bajar_L", "ceja_ext_bajar_R", "comisura_dentro_L",

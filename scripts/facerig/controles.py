@@ -6,7 +6,8 @@ el tamaño de la cabeza. Los controles del lado derecho no se escalan en negativ
 fuera» es +X en el izquierdo y -X en el derecho.
 
 ``CONDUCTORES`` dice qué canales de qué controles mueven cada blendshape. El peso de cada
-forma es la suma de sus conductores, recortada a 0..1.
+forma sale de la suma de sus conductores (``peso_forma``): recortada a 0..1 si tiene uno; si
+tiene varios, pasa de 1 sin esquina hasta 1 + ``SATURACION``.
 """
 
 from facerig import nombres
@@ -262,6 +263,27 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
                   (0.05 * D, 0.05 * D), sigue=con, unidad=UNIDAD_RETOQUE * D,
                   canales={TX: (-1.0, 1.0), TY: (-1.0, 1.0), TZ: (-1.0, 1.0)})
     return salida
+
+
+# formas con varios conductores: con dos controles a la vez la forma sigue subiendo un poco (hasta 1 + esto), cada
+# vez menos, en lugar de pararse en seco al llegar a 1. Con 0,25 las cejas de O2 se doblaban (8 caras del revés con
+# las cejas arriba del todo); con 0,1, 2
+SATURACION = 0.1
+
+
+def peso_forma(suma, n=1):
+    """Peso de una forma cuyos ``n`` conductores suman ``suma``. Con uno, la suma recortada a 0..1. Con varios,
+    igual hasta 1 (un control solo a 1 da 1) y después sigue subiendo cada vez menos hasta 1 + SATURACION, con
+    la derivada continua: s - (s - 1)² / (4k) entre 1 y 1 + 2k, y 1 + k de ahí en adelante (k = SATURACION)."""
+    if suma <= 0.0:
+        return 0.0
+    if n < 2 or suma <= 1.0:
+        return min(suma, 1.0)
+    k = SATURACION
+    u = suma - 1.0
+    if u >= 2.0 * k:
+        return 1.0 + k
+    return 1.0 + u - u * u / (4.0 * k)
 
 
 def conductores(formas_presentes):

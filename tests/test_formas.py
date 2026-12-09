@@ -5,7 +5,7 @@ import math
 import unittest
 
 import sintetica
-from facerig import controles, formas, pesos, plantillas, zonas
+from facerig import controles, formas, pesos, plantillas, poses, zonas
 
 
 class Dientes(unittest.TestCase):
@@ -259,6 +259,52 @@ class BocaCerrada(unittest.TestCase):
         cond = controles.conductores(formas.lista(cerrar_labios=True))
         self.assertEqual(cond["boca_cerrada_corr"], [("C_mandibula_CTRL", controles.TY,
                                                       1.0 / controles.CIERRE_MANDIBULA)])
+
+
+class Saturacion(unittest.TestCase):
+    """controles.peso_forma: con varios conductores la forma pasa de 1 sin esquina."""
+
+    def test_un_conductor_recorta(self):
+        for s, w in ((-0.5, 0.0), (0.0, 0.0), (0.4, 0.4), (1.0, 1.0), (1.7, 1.0)):
+            self.assertEqual(controles.peso_forma(s, 1), w)
+
+    def test_varios_conductores(self):
+        k = controles.SATURACION
+        self.assertEqual(controles.peso_forma(1.0, 2), 1.0)  # un control solo a 1 da 1
+        self.assertEqual(controles.peso_forma(0.5, 3), 0.5)
+        self.assertEqual(controles.peso_forma(-1.0, 2), 0.0)
+        self.assertAlmostEqual(controles.peso_forma(1.0 + 2.0 * k, 2), 1.0 + k)
+        self.assertAlmostEqual(controles.peso_forma(5.0, 2), 1.0 + k)
+        h = 1e-6
+        for s in (1.0, 1.0 + 2.0 * k):  # derivada continua donde cambia de tramo
+            izq = (controles.peso_forma(s, 2) - controles.peso_forma(s - h, 2)) / h
+            der = (controles.peso_forma(s + h, 2) - controles.peso_forma(s, 2)) / h
+            self.assertAlmostEqual(izq, der, places=4)
+        anterior = 0.0
+        for i in range(400):
+            w = controles.peso_forma(i / 100.0, 2)
+            self.assertGreaterEqual(w, anterior)
+            anterior = w
+
+    def test_poses_de_la_biblioteca_sin_esquinas(self):
+        """Al llevar cada pose de la biblioteca de 0 a 1, el peso de las formas con varios conductores no cambia de
+        ritmo de golpe (con el recorte a 1, sí: la ceja se paraba en seco a mitad del deslizador)."""
+        todos = ["mandibula", "ojos", "cejas", "boca", "mejillas", "lengua", "orejas", "retoque", "cartoon"]
+        cond = controles.conductores(formas.lista(todos, cerrar_labios=True))
+        varios = {f: l for f, l in cond.items() if len(l) > 1}
+        canales = sorted({c + "." + canal for l in varios.values() for c, canal, _ in l})
+        n = 1000
+        pasan = 0
+        for nombre, pose in poses.INCLUIDAS.items():
+            valores = [poses.aplicar(pose, i / float(n), canales, {}) for i in range(n + 1)]
+            for forma, lista in varios.items():
+                sumas = [sum(f * v.get(c + "." + canal, 0.0) for c, canal, f in lista) for v in valores]
+                pasan += sumas[-1] > 1.0
+                w = [controles.peso_forma(x, len(lista)) for x in sumas]
+                ritmo = [(w[i + 1] - w[i]) * n for i in range(n)]
+                saltos = max(abs(ritmo[i + 1] - ritmo[i]) for i in range(n - 1))
+                self.assertLess(saltos, 0.05, (nombre, forma))
+        self.assertGreater(pasan, 0)  # hay poses que pasan de 1 (risa, miedo, terror...)
 
 
 if __name__ == "__main__":
