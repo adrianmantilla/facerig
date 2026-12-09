@@ -1,6 +1,6 @@
-"""Párpados y ojos sin Maya: el factor del lagrimal, el alcance por la piel, el filo que se ve en la
-autocomprobación, lo que cierran el ojo las formas (para el tope del cierre), las formas que cierran la rendija
-del ojo cerrado y la piel que crece con el ojo (tamano_ojo)."""
+"""Párpados y ojos sin Maya: el factor del lagrimal, el alcance por la piel, el factor alisado por la malla,
+el filo que se ve en la autocomprobación, lo que cierran el ojo las formas (para el tope del cierre), las formas
+que cierran la rendija del ojo cerrado y la piel que crece con el ojo (tamano_ojo)."""
 
 import math
 import unittest
@@ -78,26 +78,110 @@ class AlcancePorLaPiel(unittest.TestCase):
             if d is not None and pesos.ALCANCE_PARPADO[1] * r <= d < zonas.INF:
                 self.assertEqual(sup[i] + inf[i], 0.0)  # la piel lejos del borde no va con el párpado
             if 0.0 < m.puntos[i][0] < 1.7 and abs(m.puntos[i][1] - 13.5) < 1.5:
-                self.assertEqual(sup[i] + inf[i], 0.0)  # entre el lagrimal y la nariz, tampoco
+                self.assertLess(sup[i] + inf[i], 0.01)  # entre el lagrimal y la nariz, casi nada
             self.assertAlmostEqual(sum(t[i] for t in tabla.values()), 1.0, places=6)
         arriba, _, _ = mapa.ojos["L"]
         self.assertGreater(min(sup[v] for v in arriba if abs(m.puntos[v][0] - 2.8) < 0.5), 0.95)
 
     def test_el_alcance_solo_quita_lejos_del_borde(self):
-        _, pos, med, _ = _cara()
+        m, pos, _, mapa = _cara()
         r = pesos.radio_parpado(pos, "L")
-        e = pos["L_ojo"]
-        p = (e[0], e[1] + 0.6 * r, e[2] + 0.9 * r)  # párpado de arriba, cerca del centro del ojo
-        sin, _ = pesos.pesos_parpado(p, pos, med, "L", 1.0)
-        self.assertGreater(sin, 0.5)
-        # junto al borde (hasta ALCANCE_PARPADO[0]) pesa lo mismo; desde ALCANCE_PARPADO[1], nada
-        junto, _ = pesos.pesos_parpado(p, pos, med, "L", 1.0, 0.1 * r)
-        medio, _ = pesos.pesos_parpado(p, pos, med, "L", 1.0, 0.9 * r)
-        lejos, _ = pesos.pesos_parpado(p, pos, med, "L", 1.0, pesos.ALCANCE_PARPADO[1] * r)
-        self.assertAlmostEqual(junto, sin, places=9)
-        self.assertLess(medio, sin)
-        self.assertGreater(medio, 0.0)
-        self.assertEqual(lejos, 0.0)
+        f = pesos.factor_parpado(m.puntos, mapa, "L", pos["L_ojo"], r)
+        lagrimal = pesos.factor_lagrimal(m.puntos, mapa, "L", pos["L_ojo"])
+        a, b = pesos.ALCANCE_PARPADO
+        arriba, abajo, esquinas = mapa.ojos["L"]
+        x_dentro = min((m.puntos[k][0] for k in esquinas), key=abs)
+        hay = {"junto": 0, "medio": 0}
+        for i in range(len(m.puntos)):
+            d = mapa.borde_ojo("L", i)
+            self.assertTrue(0.0 <= f[i] <= 1.0)
+            if d is None or d == zonas.INF:
+                continue
+            alcance = 1.0 - pesos.suave(a * r, b * r, d)
+            self.assertLessEqual(f[i], alcance + 1e-9)  # el alcance alisado solo baja
+            if f[i] > lagrimal[i] * alcance + 1e-9:
+                # sube solo junto al lagrimal, donde la malla (de 0,25 en 0,25) no tiene vértices para el salto
+                self.assertLess(abs(m.puntos[i][0] - x_dentro), 0.5 * r)
+            if d >= b * r:
+                self.assertEqual(f[i], 0.0)  # desde ALCANCE_PARPADO[1], nada
+            elif d < 0.2 * r and lagrimal[i] == 1.0 and f[i] > 0.9:
+                hay["junto"] += 1  # junto al borde y lejos del lagrimal, casi entero
+            elif a * r < d < b * r and 0.0 < f[i] < lagrimal[i]:
+                hay["medio"] += 1  # entre medias, a medias
+        self.assertTrue(hay["junto"] and hay["medio"])
+        for v in list(arriba) + list(abajo) + list(esquinas):
+            self.assertAlmostEqual(f[v], lagrimal[v], places=12)  # el borde guarda el suyo
+
+
+class _MapaDeTira(object):
+    """Lo de ``zonas.Mapa`` que usa ``factor_parpado``, sobre una tira de vértices (``_tira``)."""
+
+    def __init__(self, puntos, caras, bordes, distancias):
+        self.puntos = puntos
+        self.caras_piel = caras
+        self._d = distancias
+        self.ojos = {"L": bordes}
+
+    def borde_ojo(self, lado, i):
+        return self._d[i]
+
+
+def _tira(n=21, abanico=False):
+    """Dos filas de ``n`` vértices de x = 0 a 2 (el ojo, de x = 0,5 a 1,5) a la altura del ojo, unidas por
+    cuadrados: la de arriba es el borde y la de abajo la piel de junto. Con ``abanico``, un vértice más, en medio
+    del ojo y por detrás, unido por triángulos a toda la fila de abajo (como el forro del párpado de algunas
+    cabezas realistas)."""
+    puntos = [(2.0 * k / (n - 1), 0.1 * fila, 0.95) for fila in range(2) for k in range(n)]
+    caras = [[k, k + 1, n + k + 1, n + k] for k in range(n - 1)]
+    d = [0.0] * n + [0.1] * n
+    if abanico:
+        puntos.append((1.0, 0.05, 0.9))
+        caras += [[2 * n, n + k + 1, n + k] for k in range(n - 1)]
+        d.append(0.1)
+    ojo = n // 4, 3 * n // 4  # esquinas: x = 0,5 y 1,5
+    arriba = list(range(ojo[0] + 1, ojo[1]))
+    return puntos, caras, (arriba, [], ojo), d
+
+
+class AlisadoDelFactor(unittest.TestCase):
+    """``factor_parpado`` alisa por la malla y solo baja, salvo el lagrimal donde salta dentro de una cara (ver
+    ``pesos.SALTO_LAGRIMAL``)."""
+
+    def _factores(self, abanico, lagrimal):
+        puntos, caras, bordes, d = _tira(abanico=abanico)
+        mapa = _MapaDeTira(puntos, caras, bordes, d)
+        ojo = (1.0, 0.0, 0.0)
+        original = pesos.factor_lagrimal
+        pesos.factor_lagrimal = lambda puntos_, mapa_, lado, ojo_, de_mas=None: [lagrimal(p) for p in puntos_]
+        try:
+            return puntos, bordes, pesos.factor_parpado(puntos, mapa, "L", ojo, 1.0)
+        finally:
+            pesos.factor_lagrimal = original
+
+    def test_en_una_malla_normal_solo_baja(self):
+        def lagrimal(p):  # sube del lagrimal (x = 0,5) al medio en 0,4 de x: menos que el salto entre vecinos
+            return min(max((p[0] - 0.5) / 0.4, 0.0), 1.0)
+        puntos, (arriba, _, esquinas), f = self._factores(False, lagrimal)
+        for i, p in enumerate(puntos):
+            self.assertLessEqual(f[i], lagrimal(p) + 1e-12)
+        for v in list(arriba) + list(esquinas):
+            self.assertEqual(f[v], lagrimal(puntos[v]))  # el borde, igual
+        bajan = [i for i, p in enumerate(puntos) if f[i] < lagrimal(p) - 1e-6]
+        self.assertTrue(bajan)  # donde la rampa se dobla (llega a 1), baja un poco
+        self.assertTrue(all(lagrimal(puntos[i]) - f[i] < 0.25 for i in bajan))
+
+    def test_en_un_abanico_sube_junto_al_lagrimal(self):
+        def lagrimal(p):
+            return min(max((p[0] - 0.5) / 0.4, 0.0), 1.0)
+        puntos, _, sin = self._factores(False, lagrimal)
+        _, _, con = self._factores(True, lagrimal)
+        hub = len(puntos)
+        self.assertLess(con[hub], 1.0)  # el vértice del abanico baja hacia lo que tiene alrededor
+        n = len(puntos) // 2
+        junto = [n + k for k in range(n) if puntos[n + k][0] <= 0.5]  # fila de abajo, del lagrimal a la nariz
+        self.assertTrue(junto)
+        self.assertTrue(all(con[i] > sin[i] + 1e-6 for i in junto))  # y lo de junto al lagrimal sube
+        self.assertTrue(all(0.0 <= v <= 1.0 for v in con))
 
 
 class FiloDelParpado(unittest.TestCase):

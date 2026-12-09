@@ -105,20 +105,23 @@ def radio_parpado(pos, lado):
 ALCANCE_PARPADO = (0.5, 1.3)
 # junto al lagrimal: lo que se queda de más de la apertura del medio para que los bordes se sigan tocando
 LAGRIMAL_DE_MAS = 1.1
+# el factor de los párpados (lagrimal por alcance) se alisa por la malla cerca del ojo: tantas veces (cada vez,
+# la mitad hacia la media de los vecinos); solo baja, salvo el lagrimal donde salta más de SALTO_LAGRIMAL dentro
+# de una cara (y ANILLOS_SALTO vecinos más allá)
+ALISAR_PARPADO = 20
+SALTO_LAGRIMAL = 0.4
+ANILLOS_SALTO = 2
 
 
-def pesos_parpado(p, pos, med, lado, arriba=None, borde=None):
+def pesos_parpado(p, pos, med, lado, arriba=None):
     """(peso del párpado de arriba, del de abajo). ``arriba``: cuánto va con el de arriba (de
-    ``zonas.Lados.arriba_ojo``); sin él, se corta a media altura entre las guías de los párpados.
-    ``borde``: distancia por la piel al borde de ese ojo (de ``zonas.Mapa.borde_ojo``); con ella la piel de
-    lejos del borde (``ALCANCE_PARPADO``) no va con el párpado aunque esté cerca del ojo."""
+    ``zonas.Lados.arriba_ojo``); sin él, se corta a media altura entre las guías de los párpados. Con el
+    mapa de la malla, ``calcular`` los multiplica por ``factor_parpado``."""
     ojo = pos[lado + "_ojo"]
     r = radio_parpado(pos, lado)
     if p[2] < ojo[2] - 0.2 * r:
         return 0.0, 0.0
     fr = suave(1.75 * r, 1.05 * r, _distancia(p, ojo))
-    if borde is not None:
-        fr *= 1.0 - suave(ALCANCE_PARPADO[0] * r, ALCANCE_PARPADO[1] * r, borde)
     if fr <= 0.0:
         return 0.0, 0.0
     fh = suave(1.5 * r, 1.1 * r, abs(p[0] - ojo[0]))
@@ -199,6 +202,68 @@ def factor_lagrimal(puntos, mapa, lado, ojo, de_mas=LAGRIMAL_DE_MAS):
     return salida
 
 
+def _alisar(valores, vecinos, libres, veces):
+    """``valores`` alisados ``veces`` por las aristas (``vecinos``: ``{vértice: vecinos}``) en los vértices
+    ``libres``: cada vez, cada uno va la mitad hacia la media de sus vecinos. Los demás no cambian."""
+    salida = list(valores)
+    libres = [i for i in libres if vecinos.get(i)]
+    for _ in range(veces):
+        nuevos = [0.5 * salida[i] + 0.5 * sum(salida[j] for j in vecinos[i]) / len(vecinos[i]) for i in libres]
+        for i, v in zip(libres, nuevos):
+            salida[i] = v
+    return salida
+
+
+def factor_parpado(puntos, mapa, lado, ojo, r):
+    """Factor (0 a 1) de los pesos de los dos párpados de ese ojo en cada vértice de ``puntos``, o None sin
+    el borde de ese ojo en ``mapa`` (un ``zonas.Mapa``; entonces no se toca nada). ``r``: ``radio_parpado``.
+
+    Es el del lagrimal (``factor_lagrimal``) por el del alcance por la piel (la piel deja de ir con el
+    párpado de ``ALCANCE_PARPADO[0]`` a ``ALCANCE_PARPADO[1]`` r del borde, por la piel), los dos alisados
+    por la malla cerca del ojo (``ALISAR_PARPADO``): un peso que cambia de golpe de un vértice a su vecino
+    dobla o pellizca la piel entre ellos, y en una malla con caras largas (el forro del párpado de alguna
+    cabeza realista va en abanico del lagrimal al medio del párpado) una cara con un vértice que gira entero
+    y otro que no gira se da la vuelta. Alisados solo bajan: si subieran, junto al lagrimal los párpados se
+    volverían a cruzar y la piel lejana iría otra vez con ellos. Solo sube el lagrimal donde salta más de
+    ``SALTO_LAGRIMAL`` dentro de una cara (y ``ANILLOS_SALTO`` vecinos más allá), que es donde la malla no
+    tiene vértices para repartir el salto. El borde del ojo guarda el suyo: los bordes se siguen juntando
+    donde deben."""
+    if lado not in mapa.ojos:
+        return None
+    n = len(puntos)
+    lagrimal = factor_lagrimal(puntos, mapa, lado, ojo) or [1.0] * n
+    cerca, lejos = ALCANCE_PARPADO[0] * r, ALCANCE_PARPADO[1] * r
+    alcance = []
+    for i in range(n):
+        d = mapa.borde_ojo(lado, i)
+        alcance.append(1.0 if d is None or d == zonas.INF else 1.0 - suave(cerca, lejos, d))
+    arriba, abajo, esquinas = mapa.ojos[lado]
+    fijos = set(arriba) | set(abajo) | set(esquinas)
+    zona = set(i for i, p in enumerate(puntos) if _distancia(p, ojo) < 2.0 * r)
+    caras = [c for c in mapa.caras_piel if any(v in zona for v in c)]
+    vecinos = {}
+    sube = set()
+    for c in caras:
+        for k in range(len(c)):
+            a, b = c[k], c[(k + 1) % len(c)]
+            vecinos.setdefault(a, set()).add(b)
+            vecinos.setdefault(b, set()).add(a)
+        valores = [lagrimal[v] for v in c]
+        if max(valores) - min(valores) > SALTO_LAGRIMAL:
+            sube.update(c)
+    for _ in range(ANILLOS_SALTO):
+        sube.update([j for i in sube for j in vecinos.get(i, ())])
+    libres = sorted(zona - fijos)
+    vecinos = {i: sorted(vs) for i, vs in vecinos.items()}
+    lagrimal_liso = _alisar(lagrimal, vecinos, libres, ALISAR_PARPADO)
+    alcance_liso = _alisar(alcance, vecinos, libres, ALISAR_PARPADO)
+    salida = []
+    for i in range(n):
+        lg = lagrimal_liso[i] if i in sube else min(lagrimal_liso[i], lagrimal[i])
+        salida.append(lg * min(alcance_liso[i], alcance[i]))
+    return salida
+
+
 # tamaño del ojo (cartoon): la piel de alrededor deja de crecer con el ojo entre estas distancias a su
 # centro (en r)
 TAMANO_OJO_ALCANCE = (2.0, 3.0)
@@ -228,16 +293,6 @@ def tamano_ojo(puntos, pos, lado):
             indices.append(i)
             deltas.append(tuple(w * (p[k] - ojo[k]) for k in range(3)))
     return indices, deltas
-
-
-def borde_parpado(lados, lado, i):
-    """Distancia por la piel del vértice ``i`` al borde de ese ojo, o None si no se sabe (sin el mapa de
-    la malla o sin llegar por la piel)."""
-    mapa = lados.mapa if lados is not None else None
-    if mapa is None:
-        return None
-    d = mapa.borde_ojo(lado, i)
-    return None if d is None or d == zonas.INF else d
 
 
 def pesos_oreja(p, pos, med, lado):
@@ -298,9 +353,10 @@ def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=Fals
     if lados is None:
         lados = zonas.Lados(puntos, pos, med)
     radios = {lado: radio_parpado(pos, lado) for lado in ("L", "R")} if con_parpados else {}
-    lagrimal = {}
+    factores = {}
     if con_parpados and lados.mapa is not None:
-        lagrimal = {lado: factor_lagrimal(puntos, lados.mapa, lado, pos[lado + "_ojo"]) for lado in ("L", "R")}
+        factores = {lado: factor_parpado(puntos, lados.mapa, lado, pos[lado + "_ojo"], radios[lado])
+                    for lado in ("L", "R")}
     lista = influencias(con_parpados, con_mandibula, con_orejas, retoque)
     salida = {n: [0.0] * len(puntos) for n in lista}
     for i, p in enumerate(puntos):
@@ -311,8 +367,8 @@ def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=Fals
         if con_parpados:
             for lado in ("L", "R"):
                 arriba = lados.arriba_ojo(lado, i, 0.2 * radios[lado])
-                s, f = pesos_parpado(p, pos, med, lado, arriba, borde_parpado(lados, lado, i))
-                k = lagrimal[lado][i] if lagrimal.get(lado) else 1.0
+                s, f = pesos_parpado(p, pos, med, lado, arriba)
+                k = factores[lado][i] if factores.get(lado) else 1.0
                 valores[parpado(lado, "sup")] = s * k
                 valores[parpado(lado, "inf")] = f * k
         if con_orejas:
