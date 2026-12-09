@@ -601,7 +601,10 @@ class PanelFaceRig(QtWidgets.QWidget):
         if "centrar" in hecho:
             sitio = next(r for r in antes if r.clave == "chk_centrada")
             filas.append(("aviso", t("n_aviso_centrar", **sitio.valores)))
-        if "simetria" in hecho:
+        # sin centrar no se ofrece «simetria» (cortaría por X = 0): «Arreglar todo» vuelve a revisar tras centrar y la
+        # hace entonces, y solo se ve en que la simetría ha pasado de aviso a bien
+        simetria = [next((r.estado for r in lista if r.clave == "chk_simetria"), None) for lista in (antes, despues)]
+        if "simetria" in hecho or ("centrar" in hecho and simetria == ["aviso", "bien"]):
             filas.append(("aviso", t("n_aviso_simetria")))
         return filas + [("aviso", t("{}_{}".format(r.clave, r.estado), **r.valores)) for r in despues
                         if r.estado == "aviso" and r.clave in cls.AVISOS_NORMAL]

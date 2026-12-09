@@ -148,5 +148,36 @@ class PanelNormalSinCentrar(unittest.TestCase):
         self.assertTrue(any(t("n_aviso_centrar", x=0.93, grados=0.0) in x for x in textos))
 
 
+class AvisoSimetriaTrasCentrar(unittest.TestCase):
+    """Con la cabeza movida o girada no se ofrece «simetria» (cortaría por X = 0): «Arreglar todo» la hace después de
+    centrar (CHICO_REALISTA asimétrica y girada 5°, ASI_A17; la cabeza Tripo movida 0,05 anchos), pero el panel no
+    decía que la textura queda en espejo porque antes no estaba pendiente."""
+
+    def setUp(self):
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from facerig.panel import PanelFaceRig
+        self.filas = PanelFaceRig._filas_avisos
+
+    def _antes(self, simetria):
+        return [_resultado("chk_centrada", "aviso", "centrar", x=0.08, grados=4.5),
+                _resultado("chk_simetria", simetria, None, pct=93.0)]
+
+    def test_centrada_y_hecha_simetrica(self):
+        from facerig.i18n import t
+        despues = [_resultado("chk_centrada", "bien"), _resultado("chk_simetria", "bien", pct=100.0)]
+        textos = [x for _, x in self.filas(self._antes("aviso"), despues)]
+        self.assertEqual(textos, [t("n_aviso_centrar", x=0.08, grados=4.5), t("n_aviso_simetria")])
+
+    def test_centrada_sin_hacerla_simetrica(self):
+        # ya era simétrica en su plano, o sigue sin serlo: no se ha reflejado nada
+        from facerig.i18n import t
+        for antes, despues, arreglo in (("bien", "bien", None), ("aviso", "aviso", "simetria")):
+            textos = [x for _, x in self.filas(self._antes(antes), [
+                _resultado("chk_centrada", "bien"), _resultado("chk_simetria", despues, arreglo, pct=95.0)])]
+            self.assertIn(t("n_aviso_centrar", x=0.08, grados=4.5), textos)
+            self.assertNotIn(t("n_aviso_simetria"), textos)
+
+
 if __name__ == "__main__":
     unittest.main()
