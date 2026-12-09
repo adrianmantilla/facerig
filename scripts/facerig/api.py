@@ -5,18 +5,48 @@ métodos). Los fallos que el usuario puede arreglar salen como ``ErrorFaceRig`` 
 de texto; el panel los muestra traducidos.
 """
 
+import contextlib
+import functools
 import json
 import os
 
 from maya import cmds, mel
 
-from facerig import (animacion_maya, autocomprobar, comprobaciones, controles, deteccion, deteccion_maya, escena,
-                     espacio_maya, formas, formas_maya, guias_maya, malla_maya, nombres, pesos, plantillas, poses,
-                     reparar, reparar_maya, rig_maya)
+import facerig
+from facerig import (animacion_maya, autocomprobar, comprobaciones, deshacer_maya, deteccion, deteccion_maya, escena,
+                     espacio_maya, espejo, formas, formas_maya, guias_maya, malla_maya, nombres, pesos, pesos_pintados,
+                     plantillas, poses, reparar, reparar_maya, rig_maya)
 from facerig.errores import ErrorFaceRig
 from facerig.i18n import t
 
 PASOS = ("preparar", "guias", "construir", "formas", "ajustar", "probar")
+
+
+def _un_paso(metodo):
+    """El método, un solo paso de la cola de deshacer de Maya (``deshacer_maya.bloque``): un Ctrl+Z lo deshace entero,
+    sin pasar por estados a medias."""
+    @functools.wraps(metodo)
+    def envuelto(self, *args, **kwargs):
+        with deshacer_maya.bloque(metodo.__name__):
+            return metodo(self, *args, **kwargs)
+    return envuelto
+
+
+def _sin_arreglos_con_rig(resultados):
+    """Los resultados de ``revisar`` con el rig hecho: sin los arreglos que cambian la malla (no se pueden hacer con el
+    rig: ``error_arreglar_con_rig``), salvo las UV."""
+    return [r if r.arreglo in (None, "uv") else r._replace(arreglo=None) for r in resultados]
+
+
+def _boca_peor(antes, despues):
+    """¿Ha empeorado la boca entre dos comprobaciones del rig (``comprobaciones.Resultado`` de ``rig_boca``, o None)?
+    De bien a aviso, o el labio de arriba baja un 1 % de D más, o el de abajo sigue un 5 % menos a la mandíbula."""
+    if antes is None or despues is None:
+        return False
+    if antes.estado == comprobaciones.BIEN and despues.estado != comprobaciones.BIEN:
+        return True
+    a, d = antes.valores, despues.valores
+    return d.get("baja", 0.0) - a.get("baja", 0.0) > 1.0 or a.get("sigue", 0) - d.get("sigue", 0) > 5
 
 
 def _modulo_de_plantilla(datos):
@@ -78,8 +108,28 @@ class Controlador(object):
     def _cabeza(self):
         cabeza = self.datos()["mallas"].get("cabeza")
         if not malla_maya.es_malla(cabeza):
+            if cabeza:  # apuntada, pero ya no está con ese nombre (renombrada o borrada fuera de FaceRig)
+                raise ErrorFaceRig("error_cabeza_no_esta", nombre=cabeza.split("|")[-1])
             raise ErrorFaceRig("error_sin_cabeza")
         return cabeza
+
+    def bloque_deshacer(self, nombre):
+        """Lo que se haga dentro, un solo paso de la cola de deshacer de Maya (``deshacer_maya.bloque``): para que cada
+        acción del panel se deshaga con un Ctrl+Z."""
+        return deshacer_maya.bloque(nombre)
+
+    def al_abrir(self):
+        """Al abrir una escena con datos de FaceRig: apunta los ids (UUID y ruta) de las piezas que estén en su sitio,
+        si no los tenía (escenas de antes), para seguirlas aunque se renombren con el rig hecho (``_nombres_al_dia``).
+        Sin entrar en la cola de deshacer ni dar la escena por cambiada. Devuelve si ha escrito algo."""
+        if not escena.hay_proyecto():
+            return False
+        cambiada = cmds.file(query=True, modified=True)
+        with deshacer_maya.sin_grabar():
+            escrito = self._nombres_al_dia()
+        if escrito and not cambiada:
+            cmds.file(modified=False)
+        return escrito
 
     # --- 1 · preparar ------------------------------------------------------------------------------
 
@@ -170,11 +220,14 @@ class Controlador(object):
 
     def _nombres_al_dia(self):
         """Guarda en la escena los nombres de hoy de las piezas y de sus partes si alguna se ha renombrado o movido
-        (``datos`` los pone al día sin escribir): desmontar y reconstruir el rig leen los datos guardados tal cual."""
+        (``datos`` los pone al día sin escribir): desmontar y reconstruir el rig leen los datos guardados tal cual.
+        Devuelve si ha escrito."""
         guardados = escena.leer()
         datos = deteccion_maya.resolver(escena.leer())
         if any(datos.get(k) != guardados.get(k) for k in ("mallas", "partes", "ids")):
             escena.escribir(datos)
+            return True
+        return False
 
     def _buscar_partes(self, datos):
         """Vuelve a buscar las partes de las piezas de ``datos`` (córneas, iris, encías...)."""
@@ -340,6 +393,10 @@ class Controlador(object):
         return list(self._avisos_piezas)
 
     def cambiar(self, **cambios):
+        """Cambia datos de la escena. La boca en reposo (``boca``), solo sin el rig: el rig se hizo con la de entonces
+        (la forma cerrar_labios, el hueco) y cambiarla después no haría nada hasta reconstruir."""
+        if "boca" in cambios and self.construido():
+            raise ErrorFaceRig("error_ya_construido")
         return escena.cambiar(**cambios)
 
     @staticmethod
@@ -426,30 +483,59 @@ class Controlador(object):
 
     def revisar(self):
         """Comprobaciones de la cabeza y auditoría del modelo (todas sus piezas). Si la boca está entreabierta,
-        lo apunta (con su hueco); con el rig hecho se quedan la boca y el hueco con los que se hizo."""
+        lo apunta (con su hueco); con el rig hecho se quedan la boca y el hueco con los que se hizo.
+
+        Con el rig hecho la auditoría solo mira (``_sin_arreglos_con_rig``): los arreglos cambian la malla, y con el
+        rig no se pueden hacer (salvo las UV). Mide la cabeza como se modeló (``_cara_como_se_modelo``: en reposo y sin
+        las formas), no la cara en la pose en que esté. Tampoco dice lo que solo sale por el rig: el historial de la
+        cabeza (sus deformadores; sí el de modelado que quede debajo) ni la comisura hundida (es para colocar las
+        guías, y el rig ya está hecho con ellas)."""
         datos = self.datos()
         cabeza = datos["mallas"].get("cabeza")
         viejos = self._datos_viejos(datos)
-        if not malla_maya.es_malla(cabeza):
-            return comprobaciones.revisar({"es_malla": False, "datos_viejos": viejos})
-        ojos = self._ojos(datos["mallas"])
-        y_dientes = malla_maya.y_dientes(datos["mallas"], ojos)
         construido = self.construido()
-        if not construido:  # el saco de la boca y las cuencas, aunque hayan perdido su conjunto
-            datos["interior"] = reparar_maya.interior(cabeza, ojos, y_dientes, datos.get("interior"))
-        # con el rig hecho, las piezas llevan sus deformadores y sus grupos: no se auditan. Sin ojos reconocidos, la
-        # auditoría da unos que podrían serlo (con la cabeza girada no se reconocen): con ellos se busca su plano
-        auditoria = self._auditoria(datos["mallas"]) if not construido else {}
-        info = malla_maya.datos(cabeza, ojos, y_dientes, auditoria.get("ojos_sueltos"))
+        if not malla_maya.es_malla(cabeza):
+            res = comprobaciones.revisar({"es_malla": False, "datos_viejos": viejos})
+            return _sin_arreglos_con_rig(res) if construido else res
+        # con el rig hecho, la cara deformada en la pose en que estuviera daba avisos que no son del modelo (con un
+        # guiño, la simetría y los ojos tapados) y la boca con los labios juntos de cerrar_labios, sin su hueco
+        with self._cara_como_se_modelo() if construido else contextlib.nullcontext():
+            ojos = self._ojos(datos["mallas"])
+            y_dientes = malla_maya.y_dientes(datos["mallas"], ojos)
+            if not construido:  # el saco de la boca y las cuencas, aunque hayan perdido su conjunto
+                datos["interior"] = reparar_maya.interior(cabeza, ojos, y_dientes, datos.get("interior"))
+            # con el rig hecho, las piezas llevan sus deformadores y sus grupos: no se auditan. Sin ojos reconocidos,
+            # la auditoría da unos que podrían serlo (con la cabeza girada no se reconocen): con ellos se busca su plano
+            auditoria = self._auditoria(datos["mallas"]) if not construido else {}
+            info = malla_maya.datos(cabeza, ojos, y_dientes, auditoria.get("ojos_sueltos"))
         info["datos_viejos"] = viejos
         info.update(auditoria)
-        # con el rig hecho, la cara que se mira es la deformada, con los labios juntos en reposo (cerrar_labios): su
-        # hueco no es el de la malla, y el rig (reconstruir, restablecer cerrar_labios) sigue con el que se hizo
+        # con el rig hecho, el rig (reconstruir, restablecer cerrar_labios) sigue con la boca y el hueco con que se hizo
         if not construido:
             boca = (info.get("bordes") or {}).get("boca")
             datos.update({"boca": "entreabierta" if boca else "cerrada", "hueco": boca["hueco"] if boca else 0.0})
+        else:
+            info["historial"] = bool(malla_maya.historial_de_modelado(cabeza))
+            info.pop("comisura_hundida", None)
         escena.escribir(datos)
-        return comprobaciones.revisar(info)
+        res = comprobaciones.revisar(info)
+        return _sin_arreglos_con_rig(res) if construido else res
+
+    @contextlib.contextmanager
+    def _cara_como_se_modelo(self):
+        """Con el rig hecho, la cabeza y sus piezas como se modelaron mientras dura, para medirlas (``revisar``): la
+        cara en reposo (``rig_maya._cara_en_reposo``; el skin queda como al atarlo) y las formas apagadas (sin los
+        labios juntos de cerrar_labios), fuera de la cola de deshacer. Después, la pose y las formas como estaban."""
+        envolvente = nombres.BLENDSHAPE + ".envelope"
+        with deshacer_maya.sin_grabar(), rig_maya._cara_en_reposo():
+            antes = cmds.getAttr(envolvente) if cmds.objExists(nombres.BLENDSHAPE) else None
+            try:
+                if antes is not None:
+                    cmds.setAttr(envolvente, 0.0)
+                yield
+            finally:
+                if antes is not None:
+                    cmds.setAttr(envolvente, antes)
 
     def _mallas_ojos(self, mallas):
         return self._lados_ojos(mallas)
@@ -605,30 +691,42 @@ class Controlador(object):
         cmds.flushUndo()
 
     def arreglar_todo(self):
-        """Todos los arreglos que propone ``revisar``, en orden. Devuelve los que ha hecho. Si la revisión da un error
-        que impide seguir (``bloqueos``: la cara no mira hacia +Z, la cabeza va unida al cuerpo, piezas que no caben en
-        ella...), no se hace nada más que volver a reconocer las piezas si hace falta («reiniciar»): arreglar una
-        cabeza así la estropearía."""
+        """Todos los arreglos que propone ``revisar``, en orden. Devuelve los que ha hecho. Con el rig hecho,
+        ``revisar`` no propone ninguno que cambie la malla (solo las UV). La cabeza se revisa al empezar y otra vez
+        después de cada arreglo (puede cambiar lo que queda), no antes de cada uno de la lista: sin nada que arreglar,
+        una sola revisión. Si la revisión da un error que impide seguir (``bloqueos``: la cara no mira hacia +Z, la
+        cabeza va unida al cuerpo, piezas que no caben en ella...), no se hace nada más que volver a reconocer las piezas
+        si hace falta («reiniciar»): arreglar una cabeza así la estropearía."""
         hechos = []
         sin_labios = None
+        resultados = self.revisar()
+        pendientes = comprobaciones.pendientes(resultados)
         for que in comprobaciones.ORDEN_ARREGLOS:
+            if not pendientes:
+                break
+            if que not in pendientes:
+                continue
             if que == "boca" and sin_labios is not None:  # sin separar los labios no hay por dónde entrar
                 continue
-            resultados = self.revisar()
             if que != "reiniciar" and bloqueos(resultados):  # volver a reconocer las piezas puede quitar el error
                 break
-            if que in comprobaciones.pendientes(resultados):
-                try:
-                    self.arreglar(que)
-                except ErrorFaceRig as error:
-                    if error.clave != "error_sin_labios":
-                        raise
-                    sin_labios = error  # sigue con lo demás y lo dice al final
-                    continue
-                hechos.append(que)
-                # al reflejar la mitad pueden quedar agujeritos nuevos (en el centro, en los párpados)
-                if que == "simetria" and "agujeros" in comprobaciones.pendientes(self.revisar()):
-                    self.arreglar("agujeros")
+            try:
+                self.arreglar(que)
+            except ErrorFaceRig as error:
+                if error.clave != "error_sin_labios":
+                    raise
+                sin_labios = error  # sigue con lo demás y lo dice al final
+                resultados = self.revisar()
+                pendientes = comprobaciones.pendientes(resultados)
+                continue
+            hechos.append(que)
+            resultados = self.revisar()
+            pendientes = comprobaciones.pendientes(resultados)
+            # al reflejar la mitad pueden quedar agujeritos nuevos (en el centro, en los párpados)
+            if que == "simetria" and "agujeros" in pendientes:
+                self.arreglar("agujeros")
+                resultados = self.revisar()
+                pendientes = comprobaciones.pendientes(resultados)
         if sin_labios is not None:
             raise sin_labios
         return hechos
@@ -696,7 +794,11 @@ class Controlador(object):
         return pos
 
     def exportar_guias(self, ruta):
-        pos = guias_maya.leer(con_orejas=all(cmds.objExists(guias_maya.nodo(k)) for k in plantillas.todas()))
+        """Guarda las guías en un archivo. Con el rig hecho, las del rig (``formas_maya.guias_del_rig``): las de la
+        escena van pegadas a la piel deformada (los labios juntos en reposo) y se mueven con ella."""
+        pos = formas_maya.guias_del_rig(self.datos()) if self.construido() else None
+        if pos is None:
+            pos = guias_maya.leer(con_orejas=all(cmds.objExists(guias_maya.nodo(k)) for k in plantillas.todas()))
         datos = {"facerig_guias": 1, "plantilla": self.datos()["plantilla"],
                  "caja": [list(c) for c in malla_maya.caja(self._cabeza())],
                  "guias": {k: [round(c, 5) for c in v] for k, v in pos.items()}}
@@ -704,8 +806,12 @@ class Controlador(object):
             json.dump(datos, f, ensure_ascii=False, indent=1)
         return len(pos)
 
+    @_un_paso
     def importar_guias(self, ruta):
-        """Carga guías guardadas de otra cabeza: se ajustan a la caja de esta y se pegan a la piel."""
+        """Carga guías guardadas de otra cabeza: se ajustan a la caja de esta y se pegan a la piel. Con el rig hecho no
+        (como colocarlas): cambiarían las guías con las que se hizo el rig sin rehacerlo."""
+        if self.construido():
+            raise ErrorFaceRig("error_ya_construido")
         try:
             with open(ruta, encoding="utf-8") as f:
                 datos = json.load(f)
@@ -752,25 +858,34 @@ class Controlador(object):
         estimadas, _ = guias_maya.estimar(self.datos()["mallas"], self.datos()["plantilla"])
         guias_maya.completar(estimadas, espejo=self.ajustes["espejo_guias"])
 
+    @_un_paso
     def construir(self):
+        """Construye el rig con las guías de la escena y lo comprueba (``_comprobar_al_construir``). Con lo guardado al
+        quitar el rig (``rig_maya.leer_respaldo``): lo pintado, lo esculpido y los accesorios pintados. Un solo paso de
+        deshacer. Con el rig ya hecho no toca nada (las guías de la escena van pegadas a la piel deformada: guardarlas
+        cambiaría las del rig)."""
+        if self.construido():
+            raise ErrorFaceRig("error_ya_construido")
         if not guias_maya.existen():
             raise ErrorFaceRig("error_sin_guias")
         self._nombres_al_dia()
-        if not self.construido():
-            self._una_malla_por_pieza()
+        self._cabeza()  # si falta, que diga cuál
+        self._una_malla_por_pieza()
         self._quitar_restos()
         if "orejas" in self.datos()["modulos"]:
             self._completar_guias()
         self.guardar_guias_en_escena()
         respaldo = rig_maya.leer_respaldo()
-        antes = self.construido()
         try:
             hecho = rig_maya.construir(self.datos(), self.ajustes["tamano_controles"], respaldo=respaldo)
         except Exception:
-            if not antes and (self.construido() or rig_maya.restos()):
+            if self.construido() or rig_maya.restos():
                 rig_maya.desmontar(conservar=False)  # sin un rig a medias; lo guardado al quitarlo se queda
             raise
-        self._comprobar_al_construir()
+        if not self._comprobar_al_construir():  # la comprobación los apunta al copiar los accesorios
+            self._apuntar_accesorios()
+        if respaldo:  # después de comprobar, que copia otra vez de la piel los pesos de los accesorios
+            rig_maya.poner_accesorios_pintados(respaldo)
         return hecho
 
     def _una_malla_por_pieza(self):
@@ -803,29 +918,36 @@ class Controlador(object):
             cmds.warning("FaceRig: " + t("aviso_restos_rig", lista=", ".join(restos)))
 
     def _comprobar_al_construir(self):
-        """Autocomprobación justo después de construir (corrige lo que puede). Si falla, el rig se queda."""
+        """Autocomprobación justo después de construir (corrige lo que puede). Si falla, el rig se queda. Devuelve si
+        se ha podido comprobar."""
         try:
             self.comprobar_rig(corregir=True)
+            return True
         except Exception:  # noqa: BLE001 - la comprobación no puede romper lo ya construido
             escena.cambiar(comprobacion=None)
+            return False
 
+    @_un_paso
     def comprobar_rig(self, corregir=True):
         """Pone la cara en las poses de prueba (boca abierta, ojos cerrados), corrige lo que puede (con
         ``corregir``) y devuelve los resultados, como ``revisar``. También quedan guardados en la escena. Mide con las
         guías con las que se hizo el rig (las de la escena van pegadas a la piel deformada y se mueven con ella) y
         dice solo lo que el rig tiene (``_partes_del_rig``). Con ``corregir``, los accesorios copian otra vez los
-        pesos de la piel, que han podido cambiar (``rig_maya.refrescar_accesorios``)."""
+        pesos de la piel, que han podido cambiar (``rig_maya.refrescar_accesorios``). Mide con la cara en reposo y
+        después la deja en la pose en que estaba. Un solo paso de deshacer (también lo corregido: pesos y formas)."""
         if not self.construido():
             raise ErrorFaceRig("error_sin_rig")
         datos = self.datos()
         cabeza = self._cabeza()
-        self.restablecer()
-        pos = self._guias_del_rig(datos, False)
-        med = plantillas.medidas(pos)
-        mapa = rig_maya.mapa_cabeza(datos["mallas"], cabeza)
-        medidas, corregido = rig_maya.autocomprobar(cabeza, mapa, pos, med, corregir)
-        if corregir and rig_maya.refrescar_accesorios(cabeza):
-            rig_maya.accesorios_en_arco()  # con sus pesos nuevos
+        with rig_maya._cara_en_reposo():
+            pos = self._guias_del_rig(datos, False)
+            med = plantillas.medidas(pos)
+            mapa = rig_maya.mapa_cabeza(datos["mallas"], cabeza)
+            medidas, corregido = rig_maya.autocomprobar(cabeza, mapa, pos, med, corregir)
+            if corregir and rig_maya.refrescar_accesorios(cabeza):
+                rig_maya.accesorios_en_arco()  # con sus pesos nuevos
+        if corregir:
+            self._apuntar_accesorios()
         res = autocomprobar.resultados(medidas, corregido, self._partes_del_rig())
         escena.cambiar(comprobacion=[[r.clave, r.estado, r.valores] for r in res])
         return res
@@ -840,25 +962,35 @@ class Controlador(object):
         """Los resultados de la última autocomprobación guardados en la escena (o [])."""
         return [comprobaciones.Resultado(c, e, v, None) for c, e, v in (self.datos().get("comprobacion") or [])]
 
-    def volver_a_guias(self):
+    @_un_paso
+    def volver_a_guias(self, formas_de_antes=False):
         """Quita el rig guardando los pesos y las formas (para construir otra vez) y deja las guías donde estaban al
         construirlo: mientras está hecho, las de la piel van pegadas a la cara deformada y se mueven con ella (al
         posar, o con la boca que cierra el rig en reposo), y al quitarlo no vuelven solas. En escenas sin todas las
-        guías guardadas, se quedan como estén."""
+        guías guardadas, se quedan como estén. Las formas de partida se rehacen al construir; con ``formas_de_antes``
+        (un rig de otra versión, ``rig_de_otra_version``), se guardan también y vuelven como estaban."""
         self._soltar_vistas()
         if self.construido():
             self._nombres_al_dia()
             guias = formas_maya.guias_del_rig(self.datos())
-            rig_maya.desmontar(conservar=True)  # deja guardados los pesos y las formas para construir
+            # deja guardados los pesos y las formas para construir
+            rig_maya.desmontar(conservar=True, formas_de_antes=formas_de_antes)
             if guias is not None:
                 _devolver_guias(guias)
 
-    def reconstruir(self):
+    def rig_de_otra_version(self):
+        """¿El rig hecho es de otra versión de FaceRig (o de antes de que se apuntara, ``version_rig``)? Al quitarlo,
+        sus formas de partida se rehacen con esta versión y la cara puede cambiar (salvo con ``volver_a_guias`` con
+        ``formas_de_antes``). False sin rig."""
+        return self.construido() and self.datos().get("version_rig") != facerig.__version__
+
+    @_un_paso
+    def reconstruir(self, formas_de_antes=False):
         """Rehace el rig conservando pesos y formas, y lo comprueba como al construir (recorrido de los párpados,
         rendija del ojo cerrado, pesos de los labios). Con el rig hecho, lo quita como «Volver a guías» (las guías
-        vuelven a donde estaban al construirlo); sin el rig (después de «Volver a guías»), con las guías como
-        estén y los pesos y las formas que se guardaron al quitarlo."""
-        self.volver_a_guias()
+        vuelven a donde estaban al construirlo; ``formas_de_antes``, como allí); sin el rig (después de «Volver a
+        guías»), con las guías como estén y los pesos y las formas que se guardaron al quitarlo."""
+        self.volver_a_guias(formas_de_antes)
         return self.construir()
 
     def borrar_todo(self):
@@ -972,6 +1104,7 @@ class Controlador(object):
             return guias_maya.leer(con_lengua, con_orejas)
         return {k: guias[k] for k in claves}
 
+    @_un_paso
     def restablecer_forma(self, nombre):
         """Vuelve a la forma de partida que genera el plugin: la de construir (con las guías, las normales de la cara
         en reposo y los dientes de entonces) y los pesos que tenga ahora el skin (pueden estar pintados)."""
@@ -1012,6 +1145,8 @@ class Controlador(object):
         return cmds.skinCluster(nombres.SKIN, query=True, influence=True) or []
 
     _trabajo_pintar = None  # el scriptJob que espera a que se deje de pintar (``_al_dejar_de_pintar``)
+    _trabajos_deshacer = None  # los scriptJob de Ctrl+Z y Rehacer que vigilan lo pintado (``_vigilar_deshacer``)
+    _firma_rehecha = None  # con qué pesos se rehizo por última vez lo que sale de ellos (``rig_maya.firma_pesos``)
 
     def pintar_pesos(self, influencia=None):
         if not cmds.objExists(nombres.SKIN):
@@ -1043,11 +1178,91 @@ class Controlador(object):
             uno, trabajo["id"], self._trabajo_pintar = trabajo["id"], None, None
             cmds.evalDeferred(lambda: cmds.scriptJob(exists=uno) and cmds.scriptJob(kill=uno, force=True))
             try:
-                self._rehacer_de_los_pesos()
+                # fuera de la cola de deshacer: es lo que sale de lo pintado, y Ctrl+Z tiene que deshacer la última
+                # pincelada (con él, el primer Ctrl+Z deshacía esto y la cara quedaba igual); si la deshace, se vuelve
+                # a rehacer con los pesos que quedan (_vigilar_deshacer)
+                with deshacer_maya.sin_grabar():
+                    self._rehacer_de_los_pesos()
+                self._vigilar_deshacer()
             except Exception as error:  # noqa: BLE001 - desde un scriptJob: que se vea, sin romper nada
                 cmds.warning("FaceRig: " + t("aviso_rehacer_pesos", error=str(error).strip()))
 
         trabajo["id"] = self._trabajo_pintar = cmds.scriptJob(event=["ToolChanged", al_cambiar], killWithScene=True)
+
+    def _vigilar_deshacer(self):
+        """Lo que sale de lo pintado se rehace fuera de la cola de deshacer (``_al_dejar_de_pintar``): un Ctrl+Z que
+        deshaga una pincelada lo dejaría calculado con pesos que ya no están (la piel en arco, las formas que salen de
+        los pesos, la rendija del ojo cerrado y los accesorios) hasta el siguiente cambio, y al quitar el rig esos
+        accesorios se tomarían por pintados a mano. Apunta con qué pesos se ha rehecho (``_firma_pesos``) y deja dos
+        scriptJob, de Ctrl+Z y de Rehacer (se van con la escena), que, cuando Maya queda libre, lo rehacen otra vez si
+        los pesos de la cabeza ya no son esos (``_resincronizar``)."""
+        self._firma_rehecha = self._firma_pesos()
+        trabajos = self._trabajos_deshacer or []
+        if trabajos and all(j is not None and cmds.scriptJob(exists=j) for j in trabajos):
+            return
+        pendiente = {"si": False, "ajeno": False}
+
+        def al_deshacer(consulta):
+            def f():
+                # lo que se acaba de deshacer o rehacer: una acción de FaceRig (un bloque «facerig_...») vuelve
+                # entera, con lo que sale de los pesos; una pincelada, no
+                nombre = cmds.undoInfo(query=True, **{consulta: True}) or ""
+                pendiente["ajeno"] = pendiente["ajeno"] or not nombre.startswith("facerig_")
+                if pendiente["si"]:
+                    return  # varios Ctrl+Z seguidos: se mira una vez, al final
+                pendiente["si"] = True
+
+                def luego():
+                    ajeno, pendiente["si"], pendiente["ajeno"] = pendiente["ajeno"], False, False
+                    self._resincronizar(ajeno)
+
+                cmds.evalDeferred(luego, lowestPriority=True)
+            return f
+
+        self._trabajos_deshacer = [cmds.scriptJob(event=["Undo", al_deshacer("redoName")], killWithScene=True),
+                                   cmds.scriptJob(event=["Redo", al_deshacer("undoName")], killWithScene=True)]
+
+    def _firma_pesos(self):
+        """La firma de los pesos de la cabeza de ahora (``rig_maya.firma_pesos``), o None sin el rig."""
+        if not cmds.objExists(nombres.SKIN):
+            return None
+        try:
+            return rig_maya.firma_pesos(nombres.SKIN, self._cabeza())
+        except Exception:  # noqa: BLE001 - sin cabeza o sin skin: no hay nada que vigilar
+            return None
+
+    def _pintando(self):
+        """¿Se está pintando? (el gancho de FaceRig espera a que se deje, o está puesta la herramienta de pintar
+        pesos de Maya)."""
+        if self._trabajo_pintar is not None:
+            return True
+        try:
+            ctx = cmds.currentCtx() or ""
+            return "artAttrSkin" in ctx or cmds.contextInfo(ctx, c=True) == "artAttrSkin"
+        except Exception:  # noqa: BLE001 - sin herramientas (mayapy): no se pinta
+            return False
+
+    def _resincronizar(self, ajeno=True):
+        """Tras un Ctrl+Z o un Rehacer (``_vigilar_deshacer``): si los pesos de la cabeza ya no son con los que se
+        rehizo lo que sale de ellos, lo rehace con los de ahora, fuera de la cola de deshacer (el siguiente Ctrl+Z
+        deshace la pincelada anterior, no esto). ``ajeno``: lo deshecho no era una acción de FaceRig, que ya vuelve
+        con lo que sale de sus pesos (si lo era, solo se apunta la firma). Mientras se pinta, nada: lo hace el gancho
+        al dejar el pincel. Devuelve si lo ha rehecho."""
+        if self._pintando() or not self.construido():
+            return False
+        firma = self._firma_pesos()
+        if firma is None or firma == self._firma_rehecha:
+            return False
+        hecho = False
+        if ajeno:
+            try:
+                with deshacer_maya.sin_grabar():
+                    self._rehacer_de_los_pesos()
+                hecho = True
+            except Exception as error:  # noqa: BLE001 - desde un scriptJob: que se vea, sin romper nada
+                cmds.warning("FaceRig: " + t("aviso_rehacer_pesos", error=str(error).strip()))
+        self._firma_rehecha = firma
+        return hecho
 
     def _rehacer_de_los_pesos(self):
         """Rehace lo que sale de los pesos con los de ahora, sin corregirlos (``rig_maya.rehacer_de_los_pesos``: la
@@ -1058,40 +1273,104 @@ class Controlador(object):
             return None
         datos = self.datos()
         cabeza = self._cabeza()
-        return rig_maya.rehacer_de_los_pesos(cabeza, rig_maya.mapa_cabeza(datos["mallas"], cabeza),
-                                             self._guias_del_rig(datos, False))
+        hecho = rig_maya.rehacer_de_los_pesos(cabeza, rig_maya.mapa_cabeza(datos["mallas"], cabeza),
+                                              self._guias_del_rig(datos, False))
+        self._apuntar_accesorios()
+        return hecho
 
+    def _apuntar_accesorios(self):
+        """Apunta en los datos (``firmas_accesorios``) la firma de los pesos que FaceRig acaba de copiar de la piel a
+        cada accesorio (``rig_maya.firmas_accesorios``): al quitar el rig, uno que siga con ellos no se toma por
+        pintado a mano (``rig_maya._accesorios_pintados``) aunque la cabeza se haya pintado después sin pasar por
+        FaceRig, y al construir se copia otra vez. Sin accesorios (ni firmas de antes), no escribe nada."""
+        try:
+            firmas = rig_maya.firmas_accesorios(self.datos())
+        except Exception:  # noqa: BLE001 - sin firmas, el respaldo los compara con la copia de la piel, como antes
+            return
+        if firmas or self.datos().get("firmas_accesorios"):
+            escena.cambiar(firmas_accesorios=firmas)
+
+    def _boca_comprobada(self):
+        """El resultado de la boca (``rig_boca``) de una comprobación del rig sin corregir nada, o None."""
+        try:
+            res = self.comprobar_rig(corregir=False)
+        except Exception:  # noqa: BLE001 - sin medir, no se compara
+            return None
+        return next((r for r in res if r.clave.startswith("rig_boca")), None)
+
+    def _pesos_mas_cercanos(self, cabeza, desde):
+        """Los pesos del espejo de Maya (``copySkinWeights``: el punto más cercano) sobre la malla en reposo: con la
+        cara en reposo (``rig_maya._cara_en_reposo``; en otra pose, el punto más cercano se buscaba en la cara posada
+        y el espejo cambiaba con la pose) y las formas apagadas (sin los labios juntos de cerrar_labios). Deja el skin
+        con ellos; las formas y la pose, como estaban."""
+        envolvente = nombres.BLENDSHAPE + ".envelope"
+        antes = cmds.getAttr(envolvente) if cmds.objExists(nombres.BLENDSHAPE) else None
+        with rig_maya._cara_en_reposo():
+            try:
+                if antes is not None:
+                    cmds.setAttr(envolvente, 0.0)
+                cmds.copySkinWeights(sourceSkin=nombres.SKIN, destinationSkin=nombres.SKIN, mirrorMode="YZ",
+                                     mirrorInverse=(desde == "R"), surfaceAssociation="closestPoint",
+                                     influenceAssociation=["label", "closestJoint"], normalize=True)
+                return rig_maya.leer_pesos(nombres.SKIN, cabeza)
+            finally:
+                if antes is not None:
+                    cmds.setAttr(envolvente, antes)
+
+    @_un_paso
     def espejar_pesos(self, desde="L"):
-        """Copia los pesos de un lado al otro y rehace lo que sale de ellos (``_rehacer_de_los_pesos``)."""
+        """Copia los pesos de un lado al otro y rehace lo que sale de ellos (``_rehacer_de_los_pesos``). Vértice a
+        vértice, por las parejas de espejo de la cabeza en reposo (``pesos_pintados.espejar``, como el espejo de las
+        formas): con el rig hecho los labios están juntos en reposo, y buscar el punto más cercano en la cara deformada
+        daba a una comisura los pesos del labio contrario. Los vértices sin pareja exacta toman los del punto más
+        cercano en la malla en reposo (``_pesos_mas_cercanos``). Comprueba la boca antes y después (sin corregir nada).
+        Un solo paso de deshacer. Devuelve ``{"vertices": cuántos cambian, "sin_pareja": cuántos no tienen pareja
+        exacta, "boca": [antes, después] (``baja`` de la boca, o None), "boca_peor": si ha empeorado
+        (``_boca_peor``)}``."""
         if not cmds.objExists(nombres.SKIN):
             raise ErrorFaceRig("error_sin_rig")
-        cmds.copySkinWeights(sourceSkin=nombres.SKIN, destinationSkin=nombres.SKIN, mirrorMode="YZ",
-                             mirrorInverse=(desde == "R"), surfaceAssociation="closestPoint",
-                             influenceAssociation=["label", "closestJoint"], normalize=True)
+        cabeza = self._cabeza()
+        antes = self._boca_comprobada()
+        tabla = rig_maya.leer_pesos(nombres.SKIN, cabeza)
+        puntos = malla_maya.puntos_base(cabeza)
+        parejas, _ = espejo.mapa(puntos)
+        tolerancia = max(max(abs(p[0]) for p in puntos), 1e-6) * 2e-3  # la de espejo.mapa
+        exactas = pesos_pintados.parejas_exactas(puntos, parejas, tolerancia)
+        lado = (lambda x: x < -tolerancia) if desde == "L" else (lambda x: x > tolerancia)
+        cercanos = None
+        if any(lado(p[0]) and not ok for p, ok in zip(puntos, exactas)):
+            cercanos = self._pesos_mas_cercanos(cabeza, desde)
+        nueva, cambiados, sin_pareja = pesos_pintados.espejar(tabla, puntos, parejas, exactas, nombres.espejo, desde,
+                                                              tolerancia, cercanos)
+        rig_maya.poner_pesos(nombres.SKIN, cabeza, nueva)
         self._rehacer_de_los_pesos()
+        despues = self._boca_comprobada()
+        return {"vertices": len(cambiados), "sin_pareja": len(sin_pareja),
+                "boca": [round(r.valores["baja"], 1) if r and r.valores.get("baja") is not None else None
+                         for r in (antes, despues)],
+                "boca_peor": _boca_peor(antes, despues)}
 
+    @_un_paso
     def restablecer_pesos(self):
-        """Vuelve a los pesos iniciales por regiones (los que calcula construir, con las guías de entonces) y comprueba
-        el rig como al construir (``comprobar_rig``): corrige los labios y el recorrido de los párpados para esos
-        pesos y rehace lo que sale de ellos (labios pegajosos, correctivos de la mandíbula, la rendija del ojo cerrado
-        y los accesorios). Queda como recién construido. Los párpados van en arco, como en un rig nuevo
-        (``rig_maya.arco_con_los_pesos``), también en un rig de antes que iba lineal."""
+        """Vuelve a los pesos iniciales por regiones (los que calcula construir, con las guías de entonces:
+        ``rig_maya.pesos_iniciales``) y comprueba el rig como al construir (``comprobar_rig``): corrige los labios y el
+        recorrido de los párpados para esos pesos y rehace lo que sale de ellos (labios pegajosos, correctivos de la
+        mandíbula, la rendija del ojo cerrado y los accesorios). Queda como recién construido. Si la comprobación
+        falla, al menos rehace lo que sale de los pesos (``_rehacer_de_los_pesos``). Los párpados van en arco, como en
+        un rig nuevo (``rig_maya.arco_con_los_pesos``), también en un rig de antes que iba lineal. La cara se queda en
+        la pose en que estaba. Un solo paso de deshacer."""
         if not cmds.objExists(nombres.SKIN):
             raise ErrorFaceRig("error_sin_rig")
         datos = self.datos()
         cabeza = self._cabeza()
-        infl = set(self.influencias())
-        con_orejas = pesos.oreja("L", 1) in infl
-        pos = self._guias_del_rig(datos, "lengua" in datos["modulos"], con_orejas)
-        retoque = [r for r in controles.puntos_retoque(pos) if controles.joint_retoque(r[0], r[1]) in infl]
-        puntos = malla_maya.puntos_base(cabeza)
-        lados = rig_maya.zonas_cabeza(datos["mallas"], cabeza, puntos, pos, formas_maya.medidas_del_rig(datos, pos))
-        tabla = pesos.calcular(puntos, pos,
-                               con_parpados=pesos.parpado("L", "sup") in infl, con_mandibula=pesos.MANDIBULA in infl,
-                               con_orejas=con_orejas, retoque=retoque, lados=lados)
+        infl = self.influencias()
+        pos = self._guias_del_rig(datos, "lengua" in datos["modulos"], pesos.oreja("L", 1) in infl)
+        tabla = rig_maya.pesos_iniciales(datos["mallas"], cabeza, malla_maya.puntos_base(cabeza), pos,
+                                         formas_maya.medidas_del_rig(datos, pos), infl)
         rig_maya.poner_pesos(nombres.SKIN, cabeza, tabla)
         rig_maya.arco_con_los_pesos(activar=True)  # son los pesos calculados: van en arco, también en un rig de antes
-        self._comprobar_al_construir()  # como al construir: si la comprobación falla, los pesos se quedan
+        if not self._comprobar_al_construir():  # como al construir; si falla, los pesos se quedan
+            self._rehacer_de_los_pesos()
 
     def tamano_controles(self, valor):
         """Cambia el tamaño de las curvas de los controles (no mueve nada)."""
@@ -1164,6 +1443,7 @@ class Controlador(object):
     def animacion_rango(self):
         return animacion_maya.animacion_rango()
 
+    @_un_paso
     def quitar_animacion(self):
         animacion_maya.quitar_animacion()
 

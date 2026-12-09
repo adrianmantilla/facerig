@@ -4,6 +4,7 @@ dientes y una sola lista de caras de piel, la plantilla de las escenas de antes,
 con las guías y las normales de construir, volver a guías y reconstruir con las guías de construir (comprobando el
 rig), auditar con el rig hecho sin cambiar la boca con la que se hizo y los avisos de «Reconocer piezas»."""
 
+import contextlib
 import json
 import os
 import shutil
@@ -293,16 +294,23 @@ class Reconstruir(unittest.TestCase):
     def _reconstruir(self, construido, metodo="reconstruir"):
         ll = _Llamadas()
         datos = self.datos
-        with mock.patch.object(api.Controlador, "construido", lambda self: construido), \
+        estado = {"construido": construido}
+
+        def desmontar(*args, **kwargs):
+            ll.lista.append(("desmontar", args, kwargs))
+            estado["construido"] = False
+
+        with mock.patch.object(api.Controlador, "construido", lambda self: estado["construido"]), \
                 mock.patch.object(api.Controlador, "datos", lambda self: dict(datos)), \
+                mock.patch.object(api.Controlador, "_cabeza", lambda self: "cab"), \
                 mock.patch.object(api.Controlador, "_soltar_vistas", lambda self: None), \
                 mock.patch.object(api.Controlador, "_nombres_al_dia", lambda self: None), \
                 mock.patch.object(api.Controlador, "guardar_guias_en_escena", ll("guardar_guias")), \
                 mock.patch.object(api.Controlador, "comprobar_rig", ll("comprobar_rig")), \
                 mock.patch.object(api.guias_maya, "existen", lambda: True), \
-                mock.patch.object(api.rig_maya, "desmontar", ll("desmontar")), \
+                mock.patch.object(api.rig_maya, "desmontar", desmontar), \
                 mock.patch.object(api.rig_maya, "restos", lambda: []), \
-                mock.patch.object(api.rig_maya, "leer_respaldo", lambda: "respaldo"), \
+                mock.patch.object(api.rig_maya, "leer_respaldo", lambda: None), \
                 mock.patch.object(api.rig_maya, "construir", ll("construir", {"joints": 3})), \
                 mock.patch.object(api, "_devolver_guias", ll("devolver_guias")):
             hecho = getattr(self.c, metodo)()
@@ -313,7 +321,7 @@ class Reconstruir(unittest.TestCase):
         # boca abierta, la del labio de abajo baja hacia la barbilla), y construir después hace el mismo rig
         _, llamadas = self._reconstruir(True, "volver_a_guias")
         self.assertEqual([x[0] for x in llamadas], ["desmontar", "devolver_guias"])
-        self.assertEqual(llamadas[0][2], {"conservar": True})
+        self.assertEqual(llamadas[0][2], {"conservar": True, "formas_de_antes": False})
         self.assertEqual(llamadas[1][1], (self.guias,))
         # sin todas las guías guardadas (escenas de antes), se quedan como estén; sin el rig, no hace nada
         self.datos = {"guias": {"C_cuello": [0.0, 1.0, 2.0]}, "modulos": ["mandibula"]}
@@ -325,22 +333,21 @@ class Reconstruir(unittest.TestCase):
         self.assertEqual(hecho, {"joints": 3})
         self.assertEqual([x[0] for x in llamadas],
                          ["desmontar", "devolver_guias", "guardar_guias", "construir", "comprobar_rig"])
-        self.assertEqual(llamadas[0][2], {"conservar": True})   # guarda pesos y formas
+        self.assertEqual(llamadas[0][2], {"conservar": True, "formas_de_antes": False})   # guarda pesos y formas
         self.assertEqual(llamadas[1][1], (self.guias,))          # las guías con las que se hizo
-        self.assertEqual(llamadas[3][2], {"respaldo": "respaldo"})  # con lo que se guardó al quitarlo
+        self.assertEqual(llamadas[3][2], {"respaldo": None})  # con lo que se guardó al quitarlo
         self.assertEqual(llamadas[4][2], {"corregir": True})    # y se comprueba como al construir
 
     def test_sin_rig(self):
         # después de «Volver a guías»: con las guías como estén y lo que se guardó al quitar el rig
         _, llamadas = self._reconstruir(False)
         self.assertEqual([x[0] for x in llamadas], ["guardar_guias", "construir", "comprobar_rig"])
-        self.assertEqual(llamadas[1][2], {"respaldo": "respaldo"})
+        self.assertEqual(llamadas[1][2], {"respaldo": None})
 
 
 class RevisarConElRig(unittest.TestCase):
-    """«Auditar» con el rig hecho mira la cara deformada, con los labios juntos en reposo (cerrar_labios): la boca y
-    el hueco con los que se hizo el rig no cambian (si no, «Reconstruir» lo haría sin cerrar_labios, y restablecer
-    una forma no daría la de construir)."""
+    """«Auditar» con el rig hecho no cambia la boca ni el hueco con los que se hizo el rig, aunque la malla que mide
+    no los dé (si no, «Reconstruir» lo haría sin cerrar_labios, y restablecer una forma no daría la de construir)."""
 
     def _revisar(self, construido, guardado):
         escritos = []
@@ -353,9 +360,11 @@ class RevisarConElRig(unittest.TestCase):
                 mock.patch.object(api.Controlador, "_datos_viejos", lambda self, d: {}), \
                 mock.patch.object(api.Controlador, "_ojos", lambda self, m: {}), \
                 mock.patch.object(api.Controlador, "_auditoria", lambda self, m: {}), \
+                mock.patch.object(api.Controlador, "_cara_como_se_modelo", lambda self: contextlib.nullcontext()), \
                 mock.patch.object(api.malla_maya, "es_malla", lambda m: True), \
                 mock.patch.object(api.malla_maya, "y_dientes", lambda *a, **k: None), \
                 mock.patch.object(api.malla_maya, "datos", lambda *a, **k: dict(info)), \
+                mock.patch.object(api.malla_maya, "historial_de_modelado", lambda m: []), \
                 mock.patch.object(api.reparar_maya, "interior", lambda *a, **k: {}), \
                 mock.patch.object(api.comprobaciones, "revisar", lambda i: []), \
                 mock.patch.object(api.escena, "escribir", escritos.append):

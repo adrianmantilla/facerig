@@ -3,6 +3,7 @@
 Solo habla con el controlador (``api.Controlador`` en Maya, uno falso en las pruebas).
 """
 
+import contextlib
 import os
 
 import facerig
@@ -336,14 +337,17 @@ class PanelFaceRig(QtWidgets.QWidget):
             dialogo.avisar(texto, papel)
 
     def hacer(self, funcion, *args, **kwargs):
-        """Llama al controlador y enseña el error (traducido) si lo hay. Devuelve el resultado o None."""
+        """Llama al controlador y enseña el error (traducido) si lo hay. Devuelve el resultado o None. Todo lo que
+        cambia en la escena es un solo paso de la cola de deshacer de Maya (``_bloque_deshacer``): un Ctrl+Z deshace
+        la acción entera."""
         if self._ocupado:
             return None
         self._ocupado = True
         self.fallo = False
         QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            return funcion(*args, **kwargs)
+            with self._bloque_deshacer(funcion):
+                return funcion(*args, **kwargs)
         except ErrorFaceRig as error:
             self.fallo = True
             self.avisar(t(error.clave, **error.valores), "aviso")
@@ -354,6 +358,34 @@ class PanelFaceRig(QtWidgets.QWidget):
             QtWidgets.QApplication.restoreOverrideCursor()
             self._ocupado = False
         return None
+
+    def _bloque_deshacer(self, funcion):
+        """El bloque de deshacer del controlador (``bloque_deshacer``) con el nombre de la acción; uno vacío (una
+        consulta) no deja nada en la cola."""
+        bloque = getattr(self.c, "bloque_deshacer", None)
+        if bloque is None:
+            return contextlib.nullcontext()
+        return bloque(getattr(funcion, "__name__", "accion").strip("_<>") or "accion")
+
+    def _formas_de_antes(self):
+        """Antes de quitar el rig: si lo hizo otra versión de FaceRig (``rig_de_otra_version``), al construir otra vez
+        sus formas de partida se rehacen con esta y la cara cambia. Pregunta si se conservan las de antes. Devuelve
+        True (conservarlas), False (rehacerlas; sin preguntar con un rig de esta versión) o None (no seguir)."""
+        if not self.hacer(self.c.rig_de_otra_version):
+            return False
+        caja = QtWidgets.QMessageBox(self.padre_dialogos)
+        caja.setIcon(QtWidgets.QMessageBox.Question)
+        caja.setWindowTitle(t("rig_otra_version_titulo"))
+        caja.setText(t("rig_otra_version_texto"))
+        conservar = caja.addButton(t("rig_otra_version_conservar"), QtWidgets.QMessageBox.AcceptRole)
+        rehacer = caja.addButton(t("rig_otra_version_rehacer"), QtWidgets.QMessageBox.DestructiveRole)
+        caja.addButton(QtWidgets.QMessageBox.Cancel)
+        # por defecto rehacerlas, como antes de preguntar: las que se conservan quedan como esculpidas y no siguen a
+        # las guías si se mueven (y casi siempre se vuelve a guías para moverlas)
+        caja.setDefaultButton(rehacer)
+        caja.exec()
+        boton = caja.clickedButton()
+        return True if boton is conservar else False if boton is rehacer else None
 
     def _pregunta(self, clave_titulo, clave_texto, **valores):
         r = QtWidgets.QMessageBox.question(self.padre_dialogos, t(clave_titulo), t(clave_texto, **valores))
@@ -536,12 +568,18 @@ class PanelFaceRig(QtWidgets.QWidget):
     def _elegir_normal(self, i):
         """Pulsar un paso ya hecho. Volver de Animar a las guías desmonta el rig (las formas se guardan)."""
         if i < 2 and self._estado_normal() == 2:
-            if not self._pregunta("n_volver_titulo", "n_volver_texto"):
+            if self.hacer(self.c.rig_de_otra_version):  # pregunta si se conservan sus formas (o no sigue)
+                de_antes = self._formas_de_antes()
+                if de_antes is None:
+                    return
+            elif self._pregunta("n_volver_titulo", "n_volver_texto"):
+                de_antes = False
+            else:
                 return
-            self.hacer(self.c.volver_a_guias)
+            self.hacer(self.c.volver_a_guias, de_antes)
             if self.fallo:
                 return
-            self.avisar(t("vuelto_a_guias"))
+            self.avisar(t("vuelto_a_guias_formas_de_antes") if de_antes else t("vuelto_a_guias"))
         self.ir_normal(i)
 
     def _refrescar_normal(self):
@@ -985,7 +1023,10 @@ class PanelFaceRig(QtWidgets.QWidget):
             self.combo_boca.setCurrentIndex(i)
             self.combo_boca.blockSignals(False)
         self._poner_plantilla(datos)
-        self.combo_plantilla.setEnabled(not self.hacer(self.c.construido))
+        self.combo_plantilla.setEnabled(not construido)
+        # la boca en reposo es con la que se hizo el rig: cambiarla no haría nada hasta reconstruir
+        self.combo_boca.setEnabled(not construido)
+        self.combo_boca.setToolTip(t("boca_con_rig") if construido else t("boca_ayuda"))
 
     def _detectar(self):
         piezas = self.hacer(self.c.detectar)
@@ -1047,7 +1088,9 @@ class PanelFaceRig(QtWidgets.QWidget):
         avisos = len([r for r in resultados if r.estado == "aviso"])
         self.resumen_auditoria.setText(t("auditoria_resumen", errores=errores, avisos=avisos))
         estilo.rol(self.resumen_auditoria, "aviso" if errores or avisos else "bien")
-        if errores:
+        if self.hacer(self.c.construido):  # no propone arreglos (cambiarían la malla del rig)
+            self.avisar(t("revisar_con_rig"), "aviso" if errores or avisos else "bien")
+        elif errores:
             self.avisar(t("revisar_bloquea"), "aviso")
         else:
             self.avisar(t("revisar_ok"))
@@ -1091,12 +1134,16 @@ class PanelFaceRig(QtWidgets.QWidget):
         s.addWidget(self.arbol_guias)
 
         s = self._seccion(capa, "sec_guias_archivo")
-        s.addWidget(_fila(_boton(t("exportar_guias"), self._exportar_guias),
-                          _boton(t("importar_guias"), self._importar_guias), 1))
+        self.boton_importar_guias = _boton(t("importar_guias"), self._importar_guias)
+        s.addWidget(_fila(_boton(t("exportar_guias"), self._exportar_guias), self.boton_importar_guias, 1))
 
     def _refrescar_guias(self):
         self.arbol_guias.clear()
         hay = bool(self.hacer(self.c.hay_guias))
+        # con el rig hecho no se importan (como no se colocan): cambiarían las guías del rig sin rehacerlo
+        construido = bool(self.hacer(self.c.construido))
+        self.boton_importar_guias.setEnabled(not construido)
+        self.boton_importar_guias.setToolTip(t("rig_construido") if construido else "")
         zonas = self.hacer(self.c.guias_por_zona) or {}
         for zona, claves in zonas.items():
             padre = QtWidgets.QTreeWidgetItem([t("zona_" + zona)])
@@ -1198,13 +1245,21 @@ class PanelFaceRig(QtWidgets.QWidget):
         self._refrescar_construir()
 
     def _volver(self):
-        self.hacer(self.c.volver_a_guias)
+        """Volver a guías. Devuelve si se ha hecho."""
+        de_antes = self._formas_de_antes()
+        if de_antes is None:
+            return False
+        self.hacer(self.c.volver_a_guias, de_antes)
         if not self.fallo:
-            self.avisar(t("vuelto_a_guias"))
+            self.avisar(t("vuelto_a_guias_formas_de_antes") if de_antes else t("vuelto_a_guias"))
         self._refrescar_construir()
+        return not self.fallo
 
     def _reconstruir(self):
-        r = self.hacer(self.c.reconstruir)
+        de_antes = self._formas_de_antes()
+        if de_antes is None:
+            return
+        r = self.hacer(self.c.reconstruir, de_antes)
         if r:
             self.avisar(t("reconstruido", **r))
         self._refrescar_construir()
@@ -1319,6 +1374,8 @@ class PanelFaceRig(QtWidgets.QWidget):
         nombre = self._forma_actual()
         if nombre and self._pregunta("restablecer_forma", "restablecer_forma_seguro", forma=t("forma_" + nombre)):
             self.hacer(self.c.restablecer_forma, nombre)
+            if not self.fallo:
+                self.avisar(t("forma_restablecida", forma=t("forma_" + nombre)))
             self._refrescar_formas()
 
     def _exportar_formas(self):
@@ -1401,9 +1458,17 @@ class PanelFaceRig(QtWidgets.QWidget):
             self.combo_influencia.setCurrentIndex(i)
 
     def _espejo_pesos(self):
-        self.hacer(self.c.espejar_pesos, "L")
-        if not self.fallo:
-            self.avisar(t("pesos_espejados"))
+        r = self.hacer(self.c.espejar_pesos, "L")
+        if self.fallo:
+            return
+        r = r or {}
+        if r.get("boca_peor"):  # lo comprueba el controlador antes y después: que no pase sin decirlo
+            antes, despues = (r.get("boca") or [None, None])[:2]
+            self.avisar(t("pesos_espejados_boca_peor", antes=antes if antes is not None else "-",
+                          despues=despues if despues is not None else "-"), "aviso")
+        else:
+            self.avisar(t("pesos_espejados", n=r.get("vertices", 0)))
+        self._refrescar_ajustar()
 
     def _restablecer_pesos(self):
         if self._pregunta("restablecer_pesos", "restablecer_pesos_seguro"):
@@ -1412,8 +1477,8 @@ class PanelFaceRig(QtWidgets.QWidget):
                 self.avisar(t("pesos_restablecidos"))
 
     def _volver_desde_ajustar(self):
-        self._volver()
-        self.ir_a(1)
+        if self._volver():
+            self.ir_a(1)
 
     # --- 6 · probar ----------------------------------------------------------------------------------
 
@@ -1702,6 +1767,8 @@ class PanelFaceRig(QtWidgets.QWidget):
     def _quitar_anim(self):
         if self._pregunta("quitar_animacion", "quitar_animacion_seguro"):
             self.hacer(self.c.quitar_animacion)
+            if not self.fallo:
+                self.avisar(t("animacion_quitada"))
             self.picker.leer()
 
     def abrir_expresiones(self):

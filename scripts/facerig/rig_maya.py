@@ -13,9 +13,13 @@ import maya.api.OpenMaya as om
 import maya.api.OpenMayaAnim as oma
 from maya import cmds
 
+import array
+import hashlib
+
+import facerig
 from facerig import accesorios as reglas_accesorios
-from facerig import (autocomprobar as autocomprobar_, controles, deteccion, escena, formas, formas_maya, guias_maya,
-                     i18n, malla_maya, nombres, pesos, plantillas, zonas)
+from facerig import (autocomprobar as autocomprobar_, controles, deshacer_maya, deteccion, escena, formas, formas_maya,
+                     guias_maya, i18n, malla_maya, nombres, pesos, pesos_pintados, plantillas, zonas)
 from facerig.errores import ErrorFaceRig
 
 PIEL = "facerig_piel_GRP"
@@ -236,11 +240,8 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         lados = zonas_cabeza(mallas, cabeza, puntos, pos, med)
         tabla = pesos.calcular(puntos, pos, con_parpados=bool(ojos_j), con_mandibula=bool(jm),
                                con_orejas=bool(orejas_j), retoque=retoque, lados=lados)
-        if respaldo and respaldo.get("pesos"):  # los pesos que ya tenía (pintados) mandan, también para las formas
-            for inf, valores in respaldo["pesos"].items():
-                if inf in tabla and len(valores) == len(puntos):
-                    tabla[inf] = valores
-            _normalizar(tabla, len(puntos))
+        if respaldo and respaldo.get("pesos"):  # lo que ya tenía (pintado) se queda, también para las formas
+            tabla = _pesos_del_respaldo(respaldo, tabla, mallas, cabeza, puntos, pos, med)
         # lo que sigue de verdad a la mandíbula (con la capa de retoque, más que su peso: pesos.mandibula_efectiva)
         en_zonas = formas.Zonas(lados, tabla)
 
@@ -357,7 +358,7 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         _crear_conjuntos(definidos)
         guias_maya.mostrar(False)
         estado = escena.leer()
-        estado.update({"construido": True, "formas": estados, "modulos": modulos})
+        estado.update({"construido": True, "formas": estados, "modulos": modulos, "version_rig": facerig.__version__})
         if buscados is not None:  # buscados ahora: quedan apuntados (y se ven en el panel)
             _guardar_accesorios(estado, buscados)
         escena.escribir(estado)
@@ -376,8 +377,51 @@ def _normalizar(tabla, n):
                 v[i] /= total
 
 
-def poner_pesos(skin, malla, tabla):
-    """Escribe ``{influencia: [peso por vértice]}`` de golpe con MFnSkinCluster."""
+def pesos_iniciales(mallas, cabeza, puntos, pos, med, influencias):
+    """Los pesos por regiones que calcula construir (``pesos.calcular``) sobre ``puntos`` (la cabeza en reposo, en el
+    orden de la malla) con las guías ``pos`` y sus medidas ``med`` (con el hueco de la boca), para un skin con esas
+    ``influencias``: los párpados, la mandíbula, las orejas y los retoques que el rig tiene."""
+    influencias = set(influencias)
+    retoque = [r for r in controles.puntos_retoque(pos) if controles.joint_retoque(r[0], r[1]) in influencias]
+    lados = zonas_cabeza(mallas, cabeza, puntos, pos, med)
+    return pesos.calcular(puntos, pos, con_parpados=pesos.parpado("L", "sup") in influencias,
+                          con_mandibula=pesos.MANDIBULA in influencias, con_orejas=pesos.oreja("L", 1) in influencias,
+                          retoque=retoque, lados=lados)
+
+
+def _pesos_del_respaldo(respaldo, tabla, mallas, cabeza, puntos, pos, med):
+    """Los pesos con los que se construye cuando se guardaron los de antes al quitar el rig (``respaldo_actual``):
+    ``tabla`` son los iniciales con las guías de ahora (``pos``, ``med``). Si el rig de antes se hizo con otras guías
+    (o con otra boca, u otras influencias: otros módulos), lo guardado va encima de los iniciales de ahora como lo que
+    se apartaba de los iniciales con las guías de antes (``pesos_iniciales``, con esta versión;
+    ``pesos_pintados.sobre_otras_guias``): mover una guía cambia sus pesos como al construir de cero, y lo pintado se
+    queda. Con las mismas guías, boca e influencias (Volver a guías y Construir sin tocar nada), o sin saber las guías
+    de antes, mandan los guardados tal cual, como siempre."""
+    n = len(puntos)
+    guardados = {inf: v for inf, v in respaldo["pesos"].items() if len(v) == n}
+    viejas = respaldo.get("guias")
+    hueco = respaldo.get("hueco", med["hueco"])
+    if guardados and viejas:
+        viejas = {k: tuple(v) for k, v in viejas.items()}
+        iguales = (set(guardados) == set(tabla) and abs(hueco - med["hueco"]) <= 1e-9 * med["D"]
+                   and pesos_pintados.mismas_guias(viejas, pos, list(pos), 1e-6 * med["D"]))
+        if not iguales:
+            try:
+                viejos = pesos_iniciales(mallas, cabeza, puntos, viejas,
+                                         dict(plantillas.medidas(viejas), hueco=hueco), guardados)
+            except KeyError:  # le faltan guías: no se sabe qué era lo inicial
+                viejos = None
+            if viejos is not None and set(viejos) == set(guardados):
+                return pesos_pintados.sobre_otras_guias(guardados, viejos, tabla)[0]
+    for inf, valores in guardados.items():  # los que ya tenía (pintados) mandan, también para las formas
+        if inf in tabla:
+            tabla[inf] = valores
+    _normalizar(tabla, n)
+    return tabla
+
+
+def _skin_y_malla(skin, malla):
+    """``(MFnSkinCluster, ruta de la malla, sus vértices como componente, cuántos)``."""
     sel = om.MSelectionList()
     sel.add(skin)
     fn = oma.MFnSkinCluster(sel.getDependNode(0))
@@ -386,6 +430,13 @@ def poner_pesos(skin, malla, tabla):
     comp = om.MFnSingleIndexedComponent()
     obj = comp.create(om.MFn.kMeshVertComponent)
     comp.addElements(list(range(n)))
+    return fn, d, obj, n
+
+
+def poner_pesos(skin, malla, tabla):
+    """Escribe ``{influencia: [peso por vértice]}`` de golpe con MFnSkinCluster. Con el plugin de FaceRig cargado
+    entra en la cola de deshacer (``deshacer_maya.hacer``): Ctrl+Z devuelve los pesos de antes."""
+    fn, d, obj, n = _skin_y_malla(skin, malla)
     nombres_inf = [p.partialPathName() for p in fn.influenceObjects()]
     indices = om.MIntArray()
     for p in fn.influenceObjects():
@@ -395,21 +446,31 @@ def poner_pesos(skin, malla, tabla):
     for i in range(n):
         for col in columnas:
             valores.append(col[i] if col is not None else 0.0)
-    fn.setWeights(d, obj, indices, valores, False)
+    if not deshacer_maya.se_graba():
+        fn.setWeights(d, obj, indices, valores, False)
+        return
+    viejos = fn.getWeights(d, obj, indices)
+
+    def escribir(lista):  # el skin y la malla por su nombre: Maya deshace y rehace en orden, con los de entonces
+        f, dd, o, _ = _skin_y_malla(skin, malla)
+        f.setWeights(dd, o, indices, lista, False)
+
+    deshacer_maya.hacer(lambda: escribir(valores), lambda: escribir(viejos))
 
 
 def leer_pesos(skin, malla):
-    sel = om.MSelectionList()
-    sel.add(skin)
-    fn = oma.MFnSkinCluster(sel.getDependNode(0))
-    d = malla_maya.dag(malla_maya.forma_de(malla))
-    n = om.MFnMesh(d).numVertices
-    comp = om.MFnSingleIndexedComponent()
-    obj = comp.create(om.MFn.kMeshVertComponent)
-    comp.addElements(list(range(n)))
+    fn, d, obj, n = _skin_y_malla(skin, malla)
     valores, num = fn.getWeights(d, obj)
     nombres_inf = [p.partialPathName() for p in fn.influenceObjects()]
     return {nombre: [valores[i * num + k] for i in range(n)] for k, nombre in enumerate(nombres_inf)}
+
+
+def firma_pesos(skin, malla):
+    """Una firma de todos los pesos de ``skin`` en ``malla``: cambia si cambia alguno (para saber, sin guardarlos, si
+    son los mismos que antes; ``api.Controlador._resincronizar``)."""
+    fn, d, obj, _ = _skin_y_malla(skin, malla)
+    valores, num = fn.getWeights(d, obj)
+    return hash((num, tuple(valores)))
 
 
 def ojos_de(mallas):
@@ -453,17 +514,19 @@ def _puntos_mundo(cabeza):
 
 
 def posar_y_leer(cabeza, valores):
-    """Puntos de la cabeza (mundo) con esos valores en los controles; después los deja como estaban."""
+    """Puntos de la cabeza (mundo) con esos valores en los controles; después los deja como estaban. Sin entrar en
+    la cola de deshacer (``deshacer_maya.sin_grabar``): Ctrl+Z no enseña la cara a medias en las poses de medir."""
     antes = {}
-    try:
-        for attr, v in valores.items():
-            if cmds.objExists(attr) and cmds.getAttr(attr, settable=True):
-                antes[attr] = cmds.getAttr(attr)
+    with deshacer_maya.sin_grabar():
+        try:
+            for attr, v in valores.items():
+                if cmds.objExists(attr) and cmds.getAttr(attr, settable=True):
+                    antes[attr] = cmds.getAttr(attr)
+                    cmds.setAttr(attr, v)
+            return _puntos_mundo(cabeza)
+        finally:
+            for attr, v in antes.items():
                 cmds.setAttr(attr, v)
-        return _puntos_mundo(cabeza)
-    finally:
-        for attr, v in antes.items():
-            cmds.setAttr(attr, v)
 
 
 # nodos del párpado cuyo valor sale del recorrido (el ángulo entre las guías de los párpados)
@@ -1424,14 +1487,7 @@ def _parpados_en_arco(lado, skin=nombres.SKIN):
     indices = [i for i, b in enumerate(mezcla) if b > 0.0]
     if not indices:
         return 0
-    sel = om.MSelectionList()
-    sel.add(skin)
-    fn = oma.MFnSkinCluster(sel.getDependNode(0))
-    comp = om.MFnSingleIndexedComponent()
-    obj = comp.create(om.MFn.kMeshVertComponent)
-    comp.addElements(indices)
-    fn.setBlendWeights(malla_maya.dag(malla_maya.forma_de(geometria[0])), obj,
-                       om.MDoubleArray([mezcla[i] for i in indices]))
+    _poner_mezcla(skin, geometria[0], indices, [mezcla[i] for i in indices])
     cmds.setAttr(skin + ".skinningMethod", 2)
     return len(indices)
 
@@ -1455,6 +1511,33 @@ def leer_mezcla(skin, malla):
     return list(fn.getBlendWeights(d, obj))
 
 
+def _poner_mezcla(skin, malla, indices, valores):
+    """Escribe los ``blendWeights`` de ``skin`` en los vértices ``indices`` de ``malla`` con MFnSkinCluster. Como
+    ``poner_pesos``, con el plugin de FaceRig cargado entra en la cola de deshacer (``deshacer_maya.hacer``): Ctrl+Z
+    devuelve los de antes, y Rehacer, estos. Sin eso, deshacer Pesos iniciales o Espejo después de pintar los
+    párpados dejaba la piel en arco de los pesos deshechos."""
+    def skin_y_vertices():  # por su nombre, como en poner_pesos: Maya deshace y rehace en orden
+        sel = om.MSelectionList()
+        sel.add(skin)
+        comp = om.MFnSingleIndexedComponent()
+        obj = comp.create(om.MFn.kMeshVertComponent)
+        comp.addElements(list(indices))
+        return oma.MFnSkinCluster(sel.getDependNode(0)), malla_maya.dag(malla_maya.forma_de(malla)), obj
+
+    fn, d, obj = skin_y_vertices()
+    nuevos = om.MDoubleArray(valores)
+    if not deshacer_maya.se_graba():
+        fn.setBlendWeights(d, obj, nuevos)
+        return
+    viejos = fn.getBlendWeights(d, obj)
+
+    def escribir(lista):
+        f, dd, o = skin_y_vertices()
+        f.setBlendWeights(dd, o, lista)
+
+    deshacer_maya.hacer(lambda: escribir(nuevos), lambda: escribir(viejos))
+
+
 def _mezcla_en_skin(skin, malla):
     """Pone en todos los vértices de ``malla`` los ``blendWeights`` de ``skin`` que salen de sus pesos de ahora
     (``pesos.mezcla_ojos``: arco donde pesa algún párpado, lineal en el resto) y, si alguno va en arco, el skin en
@@ -1462,13 +1545,7 @@ def _mezcla_en_skin(skin, malla):
     mezcla = pesos.mezcla_ojos(leer_pesos(skin, malla))
     if not mezcla or (not any(mezcla) and cmds.getAttr(skin + ".skinningMethod") != 2):
         return 0  # sin párpados entre sus influencias, o todo lineal y ya lo estaba
-    sel = om.MSelectionList()
-    sel.add(skin)
-    fn = oma.MFnSkinCluster(sel.getDependNode(0))
-    comp = om.MFnSingleIndexedComponent()
-    obj = comp.create(om.MFn.kMeshVertComponent)
-    comp.addElements(list(range(len(mezcla))))
-    fn.setBlendWeights(malla_maya.dag(malla_maya.forma_de(malla)), obj, om.MDoubleArray(mezcla))
+    _poner_mezcla(skin, malla, range(len(mezcla)), mezcla)
     if any(mezcla):
         cmds.setAttr(skin + ".skinningMethod", 2)
     return sum(1 for b in mezcla if b > 0.0)
@@ -2047,18 +2124,124 @@ def restos():
     return [] if construido() else _deformadores()
 
 
-def respaldo_actual(datos):
+def _de_partida_y_propia(nombre):
+    """¿Es una forma de la lista de construir que FaceRig no rehace sola (ni ``formas_maya.automatica`` ni de las que
+    salen de los pesos, ``formas_maya.de_los_pesos``)? Las que se pueden guardar como las hizo un rig de otra
+    versión."""
+    if formas_maya.automatica(nombre) or formas_maya.de_los_pesos([nombre]):
+        return False
+    try:
+        formas.buscar(nombre)
+    except KeyError:
+        return False
+    return True
+
+
+def respaldo_actual(datos, formas_de_antes=False):
     """Pesos pintados y formas esculpidas, para volver a ponerlos tras reconstruir. Solo los del skin y el blendShape
-    que deforman la cabeza de ahora: si es otra malla (cambiada con el rig hecho), no son suyos."""
-    salida = {"pesos": None, "formas": {}, "estados": dict(datos.get("formas", {}))}
+    que deforman la cabeza de ahora: si es otra malla (cambiada con el rig hecho), no son suyos. Con los pesos van las
+    guías y el hueco de la boca con los que se hizo el rig: al construir con otras guías, lo pintado va encima de los
+    pesos de las guías nuevas (``_pesos_del_respaldo``). Y los pesos pintados de los accesorios
+    (``_accesorios_pintados``). Con ``formas_de_antes`` (un rig de otra versión, ``version``, que se quiere seguir
+    viendo igual), también las formas de partida que FaceRig no rehace solo (``_de_partida_y_propia``), marcadas
+    «anterior»: vuelven como estaban."""
+    salida = {"pesos": None, "formas": {}, "estados": dict(datos.get("formas", {})),
+              "guias": datos.get("guias") or None,
+              "hueco": datos.get("hueco", 0.0) if datos.get("boca") == "entreabierta" else 0.0,
+              "version": datos.get("version_rig"), "accesorios": []}
     cabeza = datos["mallas"].get("cabeza")
     if _deforma(nombres.SKIN, cabeza):
         salida["pesos"] = leer_pesos(nombres.SKIN, cabeza)
+        salida["accesorios"] = _accesorios_pintados(datos, cabeza, salida["pesos"])
     if _deforma(nombres.BLENDSHAPE, cabeza):
         for n, (i, d) in formas_maya.leer_todas().items():
-            if salida["estados"].get(n, "partida") != "partida":
+            estado = salida["estados"].get(n, "partida")
+            if estado == "partida" and formas_de_antes and _de_partida_y_propia(n):
+                estado = salida["estados"][n] = "anterior"
+            if estado != "partida":
                 salida["formas"][n] = {"i": list(i), "d": [list(x) for x in d]}
     return salida
+
+
+def _id_accesorio(t):
+    """Con qué se apunta un accesorio en los datos: su UUID (o su ruta, si no lo tiene)."""
+    return (cmds.ls(t, uuid=True) or [t])[0]
+
+
+def firma_accesorio(skin, malla):
+    """La firma de los pesos de ``skin`` en ``malla`` (un accesorio): sus influencias y sus pesos, redondeados a 1e-6.
+    La misma de una sesión a otra (se guarda en la escena: ``firmas_accesorios``)."""
+    fn, d, obj, _ = _skin_y_malla(skin, malla)
+    valores, _ = fn.getWeights(d, obj)
+    firma = hashlib.sha1("|".join(p.partialPathName() for p in fn.influenceObjects()).encode("utf-8"))
+    firma.update(array.array("q", [int(round(v * 1e6)) for v in valores]).tobytes())
+    return firma.hexdigest()
+
+
+def firmas_accesorios(datos):
+    """``{UUID del accesorio: firma de sus pesos}`` (``firma_accesorio``) de los accesorios unidos
+    (``_accesorios_unidos``): para apuntar los pesos que FaceRig acaba de copiarles de la piel
+    (``api.Controlador._apuntar_accesorios``)."""
+    salida = {}
+    for t in _accesorios_unidos(datos):
+        skin = _skin_propio(t)
+        if skin:
+            salida[_id_accesorio(t)] = firma_accesorio(skin, t)
+    return salida
+
+
+def _accesorios_pintados(datos, cabeza, tabla):
+    """Los accesorios unidos (``_accesorios_unidos``) cuyos pesos no son los que copian de la piel de la cabeza
+    (``tabla``, como ``refrescar_accesorios``): pintados a mano. ``[{"uuid", "largo", "n", "pesos"}]``, para devolverlos
+    al construir otra vez (``poner_accesorios_pintados``). Uno que sigue con los pesos que FaceRig le copió la última
+    vez (su firma, ``datos["firmas_accesorios"]``) no está pintado, aunque no sean la copia de los de ahora: la cabeza
+    se pintó después sin pasar por FaceRig (el pincel desde el menú de Maya) y al construir los copia otra vez."""
+    salida = []
+    try:
+        alturas = [p[1] for p in malla_maya.puntos_base(cabeza, om.MSpace.kWorld)]
+        unidos = _accesorios_unidos(datos)
+    except Exception:  # noqa: BLE001 - sin ellos se queda como antes: los accesorios copian de la piel al construir
+        return salida
+    firmas = datos.get("firmas_accesorios") or {}
+    for t in unidos:
+        skin = _skin_propio(t)
+        puntos = malla_maya.puntos_base(t, om.MSpace.kWorld) if skin else None
+        if not puntos:
+            continue
+        firma = firmas.get(_id_accesorio(t))
+        if firma and firma == firma_accesorio(skin, t):
+            continue  # los que copió FaceRig, sin tocar
+        actuales = leer_pesos(skin, t)
+        copiados = _pesos_accesorio(t, cabeza, tabla, list(tabla), puntos, (min(alturas), max(alturas)))
+        if not _mismos_pesos(copiados, actuales):
+            salida.append({"uuid": (cmds.ls(t, uuid=True) or [""])[0], "largo": t, "n": len(puntos),
+                           "pesos": {inf: list(v) for inf, v in actuales.items() if any(x > 0.0 for x in v)}})
+    return salida
+
+
+def poner_accesorios_pintados(respaldo):
+    """Devuelve a cada accesorio pintado a mano (``_accesorios_pintados``) sus pesos, si sigue unido y tiene los mismos
+    vértices (se busca por su UUID y, si no, por su ruta), y lo que va en arco con ellos. Para después de construir y
+    comprobar (la comprobación los copia otra vez de la piel). Devuelve los que ha puesto."""
+    puestos = []
+    for a in (respaldo or {}).get("accesorios") or []:
+        t = (cmds.ls(a.get("uuid") or "", long=True) or []) if a.get("uuid") else []
+        t = t[0] if t else (a.get("largo") if a.get("largo") and cmds.objExists(a["largo"]) else None)
+        skin = _skin_propio(t) if t else None
+        if not skin or len(malla_maya.puntos(t)) != a.get("n"):
+            continue
+        tiene = set(cmds.skinCluster(skin, query=True, influence=True) or [])
+        for inf in a["pesos"]:
+            if inf not in tiene:
+                if not cmds.objExists(inf):
+                    break
+                _anadir_influencia(skin, inf)
+        else:
+            poner_pesos(skin, t, a["pesos"])
+            puestos.append(t)
+    if puestos:
+        accesorios_en_arco()
+    return puestos
 
 
 def guardar_respaldo(respaldo):
@@ -2080,13 +2263,14 @@ def leer_respaldo():
         return None
 
 
-def desmontar(conservar=True):
+def desmontar(conservar=True, formas_de_antes=False):
     """Quita el rig y deja las mallas como estaban antes de construirlo. Quita todos los deformadores de FaceRig, estén
     en la malla que estén (``_deformadores``: también si la cabeza de los datos ya no es la del rig), y en cada malla
     que deformaban, los restos que dejan al quitarlos (la forma de partida...: ``malla_maya.quitar_restos_de_deformar``),
-    para que no quede historial. Con ``conservar`` guarda pesos y formas (``respaldo_actual``)."""
+    para que no quede historial. Con ``conservar`` guarda pesos y formas (``respaldo_actual``; con ``formas_de_antes``,
+    también las de partida de un rig de otra versión)."""
     datos = escena.leer()
-    respaldo = respaldo_actual(datos) if conservar and construido() else None
+    respaldo = respaldo_actual(datos, formas_de_antes) if conservar and construido() else None
     cmds.undoInfo(openChunk=True, chunkName="facerig_desmontar")
     try:
         formas_maya.terminar()
@@ -2103,6 +2287,8 @@ def desmontar(conservar=True):
                 malla_maya.quitar_restos_de_deformar(forma)
         guias_maya.mostrar(True)
         datos["construido"] = False
+        datos["version_rig"] = None
+        datos["firmas_accesorios"] = {}
         escena.escribir(datos)
         if respaldo is not None:
             guardar_respaldo(respaldo)
