@@ -52,16 +52,23 @@ AVANCE_APERTURA = 0.3         # en D: al abrir, la mandíbula también se adelan
 ANGULO_LATERAL = 10.0
 ADELANTE_MANDIBULA = 0.12     # en D
 
-# Lengua: cadena de cuatro controles (de la raíz a la punta) orientados a lo largo de la lengua: rotateX sube
+# Lengua: cadena de cuatro controles (de la raíz hacia la punta) orientados a lo largo de la lengua: rotateX sube
 # (negativo) y baja la punta, rotateY la lleva de lado y rotateZ la gira sobre sí misma. Topes de cada control, en
-# grados: con los cuatro en el tope, la punta sigue dentro de la boca abierta (hacia arriba, hasta detrás de los
-# dientes de arriba: con 15, abierta y de lado, se metía en ellos; hacia abajo, poco: la lengua ya descansa en el
-# suelo de la boca)
-GIRO_LENGUA = {RX: (-12.0, 5.0), RY: (-10.0, 10.0), RZ: (-12.0, 12.0)}
-# Al abrir la boca, lo que gira la lengua de lo que gira la mandíbula, y alrededor de dónde (de la raíz, 0, a la punta,
-# 1): girando toda, su parte de atrás subía hacia el paladar y la lengua llenaba la boca vista de frente; alrededor de
-# la punta, la de atrás bajaba al suelo de la boca y se metía en él (O4). Así, la punta queda algo por encima de los
-# dientes de abajo (unos 0,07 D con la boca abierta del todo)
+# grados: con los cuatro en el tope, la punta sigue dentro de la boca (hacia arriba, hasta detrás de los dientes de
+# arriba: abierta a medias, arriba y de lado, con 12 se metía 0,03-0,05 D en ellos; hacia abajo, poco: la lengua ya
+# descansa en el suelo de la boca, pero con menos de 5 el control de la punta movía menos de 0,01 D; de lado, con 8
+# o más la punta entraba más que antes en la carne de dentro del labio de abajo, junto a la comisura)
+GIRO_LENGUA = {RX: (-10.0, 5.0), RY: (-7.0, 7.0), RZ: (-12.0, 12.0)}
+# Dónde van los joints con control, de la raíz (0) a la punta (1): uno en cada cuarto, y en la punta uno más sin
+# control (al que apunta el último). Con el cuarto en la punta misma, su control la giraba sobre sí misma y casi no
+# movía nada (de 0,010 a 0,026 D en su tope); así dobla el último cuarto de la lengua
+LENGUA_TRAMOS = (0.0, 0.25, 0.5, 0.75)
+# Al abrir la boca, lo que gira la parte de atrás de la lengua de lo que gira la mandíbula, y alrededor de dónde (de
+# la raíz, 0, a la punta, 1; es uno de LENGUA_TRAMOS): girando toda, su parte de atrás subía hacia el paladar y la
+# lengua llenaba la boca vista de frente; alrededor de la punta, la de atrás bajaba al suelo de la boca y se metía en
+# él (O4). Lo de delante de ese punto sigue a la mandíbula del todo: la punta se queda detrás de los dientes de abajo,
+# como en reposo (si girara a medias con la de atrás, abierta del todo quedaba 0,02 D por delante del filo de los
+# incisivos de abajo y 0,04 D por encima: parecía que iba a lamer)
 LENGUA_SIGUE = 0.5
 LENGUA_GIRA_EN = 0.5
 
