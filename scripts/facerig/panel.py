@@ -6,7 +6,7 @@ Solo habla con el controlador (``api.Controlador`` en Maya, uno falso en las pru
 import os
 
 import facerig
-from facerig import comprobaciones, estilo, miniaturas, nombres, picker
+from facerig import comprobaciones, estilo, miniaturas, nombres, picker, plantillas
 from facerig.errores import ErrorFaceRig
 from facerig.i18n import t
 from facerig.qt import QtCore, QtGui, QtWidgets, sigue_vivo
@@ -438,7 +438,8 @@ class PanelFaceRig(QtWidgets.QWidget):
         self._cabeza_de_paso(capa, 1, t("n_cabeza_titulo"), t("n_cabeza_texto"))
         capa.addWidget(estilo.seccion(t("n_estilo")))
         self.selector_plantilla = estilo.Segmento([(p, t("plantilla_" + p)) for p in ("realista", "cartoon")])
-        self.selector_plantilla.cambiado.connect(lambda p: self.hacer(self.c.cambiar, plantilla=p))
+        self.selector_plantilla.cambiado.connect(
+            lambda p: self.hacer(self.c.cambiar, plantilla=p, plantilla_elegida=True))
         capa.addWidget(self.selector_plantilla)
         marco, self.capa_estado_cabeza = estilo.hundida(12, 6)
         capa.addWidget(marco)
@@ -601,16 +602,40 @@ class PanelFaceRig(QtWidgets.QWidget):
             self.avisar(t("revisar_bloquea"), "aviso")
             return
         filas.append(("bien", t("n_estado_revisada")))
-        n = self.hacer(self.c.colocar_guias, self.selector_plantilla.valor())
+        elegida = (self.hacer(self.c.datos) or {}).get("plantilla_elegida")
+        n = self.hacer(self.c.colocar_guias, self.selector_plantilla.valor() if elegida else None)
         if not n:
             self._estado(self.capa_estado_cabeza, filas)
             return
+        n = self._plantilla_dudosa(n)
         filas.append(("bien", t("guias_colocadas", n=n)))
+        datos = self.hacer(self.c.datos) or {}
+        filas.append(("bien", t("n_estado_plantilla", plantilla=t("plantilla_" + (datos.get("plantilla") or "realista")))))
+        if datos.get("sugerencia"):
+            filas.append((None, self._texto_sugerencia(datos["sugerencia"])))
         if sin_labios:
             filas.append(("aviso", t("n_labios_luego")))
         self._estado(self.capa_estado_cabeza, filas)
         self.avisar(t("guias_colocadas", n=n))
         self.ir_normal(1)
+
+    def _plantilla_dudosa(self, n):
+        """Tras colocar las guías: si el usuario no eligió la plantilla y la cabeza está en el límite entre realista y
+        cartoon, se le pregunta y se vuelven a colocar con su respuesta. Devuelve cuántas guías hay."""
+        datos = self.hacer(self.c.datos) or {}
+        s = datos.get("sugerencia")
+        if not s or not s.get("dudosa") or datos.get("plantilla_elegida"):
+            return n
+        cartoon = self._pregunta("plantilla_dudosa_titulo", "plantilla_dudosa", **self._valores_sugerencia(s))
+        return self.hacer(self.c.colocar_guias, "cartoon" if cartoon else "realista") or n
+
+    @staticmethod
+    def _valores_sugerencia(s):
+        return {"sugerida": t("plantilla_" + s["plantilla"]), "r": s["r_D"], "abertura": s["abertura_D"],
+                "limite_r": plantillas.SUGERIR_OJO, "limite_abertura": plantillas.SUGERIR_ABERTURA}
+
+    def _texto_sugerencia(self, s):
+        return t("plantilla_sugerida", **self._valores_sugerencia(s))
 
     def construir_normal(self):
         """El botón «Construir rig»: separa los labios si hace falta (ya con las guías), construye y comprueba."""
@@ -758,8 +783,11 @@ class PanelFaceRig(QtWidgets.QWidget):
         for p in ("realista", "cartoon"):
             self.combo_plantilla.addItem(t("plantilla_" + p), p)
         self.combo_plantilla.currentIndexChanged.connect(
-            lambda *_: self.hacer(self.c.cambiar, plantilla=self.combo_plantilla.currentData()))
+            lambda *_: self.hacer(self.c.cambiar, plantilla=self.combo_plantilla.currentData(), plantilla_elegida=True))
         formulario.addRow(t("plantilla"), self.combo_plantilla)
+        self.etiqueta_sugerencia = estilo.etiqueta("", "tenue", ajuste=True)
+        self.etiqueta_sugerencia.setVisible(False)
+        formulario.addRow("", self.etiqueta_sugerencia)
         self.combo_boca = QtWidgets.QComboBox()
         for b in ("cerrada", "entreabierta"):
             self.combo_boca.addItem(t("boca_" + b), b)
@@ -785,6 +813,9 @@ class PanelFaceRig(QtWidgets.QWidget):
                 combo.blockSignals(True)
                 combo.setCurrentIndex(i)
                 combo.blockSignals(False)
+        s = datos.get("sugerencia")
+        self.etiqueta_sugerencia.setText(self._texto_sugerencia(s) if s else "")
+        self.etiqueta_sugerencia.setVisible(bool(s))
 
     def _detectar(self):
         piezas = self.hacer(self.c.detectar)
@@ -918,8 +949,10 @@ class PanelFaceRig(QtWidgets.QWidget):
             return
         n = self.hacer(self.c.colocar_guias)
         if n:
+            n = self._plantilla_dudosa(n)
             self.avisar(t("guias_colocadas", n=n))
         self._refrescar_guias()
+        self._refrescar_preparar()
 
     def _exportar_guias(self):
         ruta, _ = QtWidgets.QFileDialog.getSaveFileName(self.padre_dialogos, t("exportar_guias"),

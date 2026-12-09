@@ -14,6 +14,8 @@ DEFECTO = {
     "partes": {},               # pieza -> [mallas que van con ella: córnea, iris, encías...]
     "a_mano": [],               # piezas asignadas a mano (``Reconocer piezas`` las respeta)
     "plantilla": "realista",
+    "plantilla_elegida": False,  # la eligió el usuario (si no, al colocar las guías se usa la que sugiere la cabeza)
+    "sugerencia": None,         # la plantilla que sugiere la cabeza: {plantilla, r_D, abertura_D, dudosa}
     "boca": "cerrada",          # cerrada | entreabierta
     "hueco": 0.0,
     "guias": {},
@@ -51,6 +53,8 @@ def leer():
             datos["mallas"].update(valor)
         elif clave in datos:
             datos[clave] = valor
+    if guardado and "plantilla_elegida" not in guardado:  # escenas de antes: otra plantilla que la de siempre
+        datos["plantilla_elegida"] = datos["plantilla"] != DEFECTO["plantilla"]  # solo la pudo poner el usuario
     return datos
 
 
