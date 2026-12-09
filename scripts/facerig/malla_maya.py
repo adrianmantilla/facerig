@@ -571,15 +571,20 @@ def puntos_piel(m):
     return [m.puntos[v] for v in sorted(usados)]
 
 
-def datos(cabeza, ojos=None, y_dientes=None):
+def datos(cabeza, ojos=None, y_dientes=None, ojos_sueltos=None):
     """Lo que necesita ``comprobaciones.revisar`` (y los rasgos para colocar guías). ``y_dientes``: altura del hueco
-    entre los incisivos (``y_dientes``), si se sabe."""
+    entre los incisivos (``y_dientes``), si se sabe. ``ojos_sueltos``: sin ojos reconocidos, unos que podrían serlo
+    (con la cabeza girada no se reconocen), para saber hacia dónde mira y dónde está su plano de simetría.
+
+    Si la topología no es simétrica en X = 0, también el plano de simetría de la propia cabeza (``plano``,
+    ``reparar.plano_propio``): dice si está movida o girada. Si parece unida a un cuerpo (``cuerpo``) y, sin ojos,
+    cuántos bordes grandes quedan delante y detrás de su centro (``bordes_lados``)."""
     if not es_malla(cabeza):
         return {"es_malla": False}
     ojos = ojos or {}
     total, tris, ngons = contar_caras(cabeza)
     pts = puntos(cabeza)
-    _, simetria = espejo.mapa(pts)
+    simetria = espejo.simetria(pts)  # lo mismo que espejo.mapa, sin buscar las parejas que no son exactas
     c = caja(cabeza)
     m = leer(cabeza, espacio=om.MSpace.kWorld)
     bordes, ciclos, indices = reparar.reconocer(m, ojos, y_dientes)
@@ -593,6 +598,14 @@ def datos(cabeza, ojos=None, y_dientes=None):
                     | set(reparar.vertices_solapa(m))),
               "boca_interior": reparar.BOCA in m.etiquetas, "uv_no_manifold": reparar.uv_no_manifold(m),
               "y_dientes": y_dientes}
+    pareja = ojos if len(ojos) == 2 else (ojos_sueltos if ojos_sueltos and len(ojos_sueltos) == 2 else None)
+    if simetria < comprobaciones.SIMETRIA_MINIMA:
+        salida["plano"] = reparar.plano_propio(pts, pareja, caras=m.caras)
+    salida["cuerpo"] = reparar.parece_cuerpo(pts)
+    if not ojos:
+        if ojos_sueltos:
+            salida["ojos_sueltos"] = ojos_sueltos
+        salida["bordes_lados"] = _bordes_lados(m, ciclos, indices, c)
     if bordes.get("boca"):
         salida["comisura_hundida"] = comisura_hundida(cabeza, bordes["boca"])
     if ojos:
@@ -613,6 +626,25 @@ def datos(cabeza, ojos=None, y_dientes=None):
                 cuencas[lado] = (hueco, con)
         salida["cuencas"] = cuencas
     return salida
+
+
+def _bordes_lados(m, ciclos, indices, c):
+    """Cuántos bordes grandes (párpados, boca: de al menos ``comprobaciones.MIN_PUNTOS_BORDE`` puntos y una décima del
+    ancho de la cabeza) quedan delante y detrás del centro de su caja, sin contar el del cuello: ``(delante, detrás)``."""
+    (x0, _, z0), (x1, _, z1) = c
+    zc, ancho = (z0 + z1) / 2.0, x1 - x0
+    delante = detras = 0
+    for k, ciclo in enumerate(ciclos):
+        if k == indices.get("cuello") or len(ciclo) < comprobaciones.MIN_PUNTOS_BORDE:
+            continue
+        pts = [m.puntos[v] for v in ciclo]
+        if max(p[0] for p in pts) - min(p[0] for p in pts) < 0.1 * ancho:
+            continue
+        if sum(p[2] for p in pts) / len(pts) > zc:
+            delante += 1
+        else:
+            detras += 1
+    return delante, detras
 
 
 def caras_interiores(nombre):

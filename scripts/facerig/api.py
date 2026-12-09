@@ -12,7 +12,7 @@ from maya import cmds, mel
 
 from facerig import (animacion_maya, autocomprobar, comprobaciones, controles, deteccion, deteccion_maya, escena,
                      espacio_maya, formas, formas_maya, guias_maya, malla_maya, nombres, pesos, plantillas, poses,
-                     reparar_maya, rig_maya)
+                     reparar, reparar_maya, rig_maya)
 from facerig.errores import ErrorFaceRig
 from facerig.i18n import t
 
@@ -38,6 +38,12 @@ def _modulo_de_plantilla(datos):
         datos["cartoon_de_plantilla"] = False
     datos["modulos"] = modulos
     datos["plantilla_modulos"] = plantilla
+
+
+def bloqueos(resultados):
+    """Los errores de la revisión que impiden preparar la cabeza (todos menos el de los labios, que se separan
+    después con las guías)."""
+    return [r for r in resultados if r.estado == comprobaciones.ERROR and r.arreglo != "labios"]
 
 
 class Controlador(object):
@@ -316,14 +322,51 @@ class Controlador(object):
     def cambiar(self, **cambios):
         return escena.cambiar(**cambios)
 
+    @staticmethod
+    def _lados_ojos(mallas):
+        """``{lado: malla}`` de los ojos: con los dos, el izquierdo del personaje es el de más X (con la cabeza movida
+        pueden quedar los dos al mismo lado de X = 0); con uno, por el lado de X = 0 en que queda."""
+        ojos = [mallas.get(k) for k in ("ojo_L", "ojo_R") if malla_maya.es_malla(mallas.get(k))]
+        centros = [malla_maya.centro_y_radio(m)[0][0] for m in ojos]
+        if len(ojos) == 2 and ojos[0] != ojos[1]:
+            return {"L": ojos[0], "R": ojos[1]} if centros[0] >= centros[1] else {"L": ojos[1], "R": ojos[0]}
+        return {"L" if x >= 0 else "R": m for m, x in zip(ojos, centros)}
+
     def _ojos(self, mallas):
-        ojos = {}
-        for clave in ("ojo_L", "ojo_R"):
-            m = mallas.get(clave)
-            if malla_maya.es_malla(m):
-                centro, radio = malla_maya.centro_y_radio(m)
-                ojos["L" if centro[0] >= 0 else "R"] = (centro, radio)
-        return ojos
+        return {lado: malla_maya.centro_y_radio(m) for lado, m in self._lados_ojos(mallas).items()}
+
+    @staticmethod
+    def _otras_mallas(mallas):
+        """Las mallas que se ven y no son piezas, como las quiere ``reparar``: ``({clave: (caja, vértices)},
+        vértices de la cabeza, claves de los ojos)``."""
+        largos = {}
+        for clave, m in mallas.items():
+            if m and malla_maya.es_malla(m):
+                largos[cmds.ls(malla_maya.transform_de(m), long=True)[0]] = clave
+        info = deteccion_maya.Candidatas().info
+        otras = {clave: v for clave, v in info.items() if clave not in largos}
+        cabeza = cmds.ls(malla_maya.transform_de(mallas["cabeza"]), long=True)[0]
+        vertices = info[cabeza][1] if cabeza in info else cmds.polyEvaluate(mallas["cabeza"], vertex=True)
+        return otras, vertices, [k for k in info if largos.get(k, "").startswith("ojo")]
+
+    def _ojos_sueltos(self, mallas, otras=None):
+        """Sin ojos reconocidos: la pareja de mallas que se ven, sin ser piezas, que más parece los ojos de la cabeza
+        (``reparar.ojos_sueltos``; con la cabeza de espaldas, de lado o inclinada no se reconocen), o None."""
+        otras = otras or self._otras_mallas(mallas)[0]
+        return reparar.ojos_sueltos(malla_maya.caja(mallas["cabeza"]), {k: caja for k, (caja, _) in otras.items()})
+
+    def _escena_de_la_cabeza(self, mallas):
+        """Lo que dice el resto de la escena (para ``_auditoria``): las mallas que parecen otra cabeza completa
+        (``reparar.otras_cabezas``, nombres cortos) y, sin ojos reconocidos, los que podrían serlo
+        (``ojos_sueltos``)."""
+        cabeza = mallas["cabeza"]
+        otras, vertices, ojos = self._otras_mallas(mallas)
+        salida = {"nombre_cabeza": malla_maya.transform_de(cabeza).split("|")[-1],
+                  "otras_cabezas": [n.split("|")[-1] for n in reparar.otras_cabezas(malla_maya.caja(cabeza), vertices,
+                                                                                     otras, ojos)]}
+        if not self._ojos(mallas):
+            salida["ojos_sueltos"] = self._ojos_sueltos(mallas, otras)
+        return salida
 
     def _datos_viejos(self, datos):
         """Lo que FaceRig guardó en la escena y ya no cuadra: piezas que no existen y guías fuera de la cabeza."""
@@ -340,7 +383,8 @@ class Controlador(object):
         return {"faltan": faltan, "guias_fuera": fuera}
 
     def _auditoria(self, mallas):
-        """Lo que mira la auditoría del modelo en todas las piezas, no solo en la cabeza."""
+        """Lo que mira la auditoría del modelo en todas las piezas, no solo en la cabeza, y en el resto de la escena
+        (``_escena_de_la_cabeza``)."""
         piezas = {k: m for k, m in mallas.items() if k != "union" and malla_maya.es_malla(m)}
         sobrantes = {}
         sin_congelar = []
@@ -354,9 +398,11 @@ class Controlador(object):
         excluir = (nombres.GRUPO, nombres.ORIGINALES, nombres.GRUPO_REFERENCIA, espacio_maya.REFERENCIA)
         # las partes de las piezas (córneas, encías...) tampoco son restos
         partes = [p for lista in (self.datos().get("partes") or {}).values() for p in lista if malla_maya.es_malla(p)]
-        return {"formas_sobrantes": sobrantes, "sin_congelar": sin_congelar,
-                "piezas": {k: malla_maya.caja(m) for k, m in piezas.items() if k != "cabeza"},
-                "restos": malla_maya.restos(list(piezas.values()) + partes, excluir)}
+        salida = {"formas_sobrantes": sobrantes, "sin_congelar": sin_congelar,
+                  "piezas": {k: malla_maya.caja(m) for k, m in piezas.items() if k != "cabeza"},
+                  "restos": malla_maya.restos(list(piezas.values()) + partes, excluir)}
+        salida.update(self._escena_de_la_cabeza(mallas))
+        return salida
 
     def revisar(self):
         """Comprobaciones de la cabeza y auditoría del modelo (todas sus piezas). Si la boca está entreabierta,
@@ -371,10 +417,12 @@ class Controlador(object):
         construido = self.construido()
         if not construido:  # el saco de la boca y las cuencas, aunque hayan perdido su conjunto
             datos["interior"] = reparar_maya.interior(cabeza, ojos, y_dientes, datos.get("interior"))
-        info = malla_maya.datos(cabeza, ojos, y_dientes)
+        # con el rig hecho, las piezas llevan sus deformadores y sus grupos: no se auditan. Sin ojos reconocidos, la
+        # auditoría da unos que podrían serlo (con la cabeza girada no se reconocen): con ellos se busca su plano
+        auditoria = self._auditoria(datos["mallas"]) if not construido else {}
+        info = malla_maya.datos(cabeza, ojos, y_dientes, auditoria.get("ojos_sueltos"))
         info["datos_viejos"] = viejos
-        if not construido:  # con el rig hecho, las piezas llevan sus deformadores y sus grupos
-            info.update(self._auditoria(datos["mallas"]))
+        info.update(auditoria)
         # con el rig hecho, la cara que se mira es la deformada, con los labios juntos en reposo (cerrar_labios): su
         # hueco no es el de la malla, y el rig (reconstruir, restablecer cerrar_labios) sigue con el que se hizo
         if not construido:
@@ -384,12 +432,7 @@ class Controlador(object):
         return comprobaciones.revisar(info)
 
     def _mallas_ojos(self, mallas):
-        salida = {}
-        for clave in ("ojo_L", "ojo_R"):
-            m = mallas.get(clave)
-            if malla_maya.es_malla(m):
-                salida["L" if malla_maya.centro_y_radio(m)[0][0] >= 0 else "R"] = m
-        return salida
+        return self._lados_ojos(mallas)
 
     def _partes_ojos(self, mallas):
         """Las partes de cada ojo (córneas, iris...: ``datos["partes"]``) por el lado de ``_mallas_ojos``: ``{lado:
@@ -490,6 +533,21 @@ class Controlador(object):
             reparar_maya.agujeros(cabeza, ojos, malla_maya.y_dientes(mallas, ojos))
         elif que == "simetria":
             reparar_maya.simetria(cabeza)
+        elif que == "centrar":  # a X = 0 y recta, con todas sus piezas y lo pegado a ella, sin cambiar su forma
+            ojos = self._ojos(mallas)
+            pareja = ojos if len(ojos) == 2 else self._ojos_sueltos(mallas)
+            plano = reparar.plano_propio(malla_maya.puntos(cabeza), pareja,
+                                         caras=malla_maya.leer_mundo(cabeza).caras)  # (como al revisar)
+            reparar_maya.centrar([cabeza] + otras,
+                                 reparar.transformacion_centrar((plano["normal"], plano["d"]), plano["centro"]))
+            # el saco de la boca y las cuencas que han perdido su conjunto se buscaron con la cabeza fuera de su sitio
+            # (el saco, por X = 0): se olvida lo que se encontró para que la próxima revisión los busque con ella en
+            # su sitio. Si no, con la misma malla se daría por bueno y la boca de una cabeza ya preparada antes
+            # parecería cerrada («separar los labios»)
+            escena.cambiar(interior=None)
+            if len(ojos) < 2:  # con la cabeza girada no se reconocían los ojos (ni lo de la boca): ahora sí
+                cmds.select(clear=True)
+                self.detectar()
         elif que == "abrir_ojos":  # quita piel, no mueve la cara: vale con las guías puestas
             reparar_maya.abrir_ojos(cabeza, self._ojos(mallas))
         elif que == "ojos":  # si la piel aún los tapa, primero se abren (con los ojos movidos ya no se vería)
@@ -511,13 +569,19 @@ class Controlador(object):
         cmds.flushUndo()
 
     def arreglar_todo(self):
-        """Todos los arreglos que propone ``revisar``, en orden. Devuelve los que ha hecho."""
+        """Todos los arreglos que propone ``revisar``, en orden. Devuelve los que ha hecho. Si la revisión da un error
+        que impide seguir (``bloqueos``: la cara no mira hacia +Z, la cabeza va unida al cuerpo, piezas que no caben en
+        ella...), no se hace nada más que volver a reconocer las piezas si hace falta («reiniciar»): arreglar una
+        cabeza así la estropearía."""
         hechos = []
         sin_labios = None
         for que in comprobaciones.ORDEN_ARREGLOS:
             if que == "boca" and sin_labios is not None:  # sin separar los labios no hay por dónde entrar
                 continue
-            if que in comprobaciones.pendientes(self.revisar()):
+            resultados = self.revisar()
+            if que != "reiniciar" and bloqueos(resultados):  # volver a reconocer las piezas puede quitar el error
+                break
+            if que in comprobaciones.pendientes(resultados):
                 try:
                     self.arreglar(que)
                 except ErrorFaceRig as error:

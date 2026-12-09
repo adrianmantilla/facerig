@@ -284,21 +284,66 @@ def perfiles_ceja(cabeza, ojo, radio, D, z_min, y_base=None):
     return salida
 
 
+def lados_ojos(ojos):
+    """``{lado: (malla, centro, radio)}`` de las mallas de los ojos (``[(malla, centro, radio)]``): con dos distintas,
+    el izquierdo del personaje es el de más X (con la cabeza fuera de X = 0 pueden quedar las dos al mismo lado); con
+    una, por el lado de X = 0 en que queda."""
+    if len(ojos) == 2 and ojos[0][0] != ojos[1][0]:
+        a, b = sorted(ojos, key=lambda o: -o[1][0])
+        return {"L": a, "R": b}
+    return {"L" if centro[0] >= 0 else "R": (m, centro, radio) for m, centro, radio in ojos}
+
+
+def eje_cabeza(ojos, caja):
+    """La X del eje de la propia cabeza: el punto medio de los dos ojos o, sin ellos, el centro de su caja."""
+    if "L" in ojos and "R" in ojos:
+        return (ojos["L"][0][0] + ojos["R"][0][0]) / 2.0
+    return (caja[0][0] + caja[1][0]) / 2.0
+
+
+def _mover_x(cosa, dx):
+    """``cosa`` (puntos, listas y diccionarios de puntos) movida ``dx`` en X."""
+    if isinstance(cosa, dict):
+        return {k: _mover_x(v, dx) for k, v in cosa.items()}
+    if isinstance(cosa, (list, tuple)):
+        if len(cosa) == 3 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in cosa):
+            return (cosa[0] + dx, cosa[1], cosa[2])
+        return [_mover_x(v, dx) for v in cosa]
+    return cosa
+
+
+def reconocer_bordes(bucles, caja, ojos, puntos, y_dientes):
+    """``comprobaciones.reconocer_bordes`` respecto al eje de la propia cabeza (``eje_cabeza``) si no está en X = 0
+    (``comprobaciones.CENTRADA_X``): si no, con la cabeza movida, los bordes del centro (la boca, el cuello) y el lado
+    de cada párpado salen respecto a X = 0 del mundo, y un párpado puede tomarse por la boca."""
+    eje = eje_cabeza(ojos, caja)
+    if abs(eje) < comprobaciones.CENTRADA_X * max(caja[1][0] - caja[0][0], 1e-6):
+        return comprobaciones.reconocer_bordes(bucles, caja, ojos, puntos, y_dientes)
+    bordes = comprobaciones.reconocer_bordes(_mover_x(bucles, -eje), _mover_x(caja, -eje), _mover_x(ojos, -eje),
+                                             _mover_x(puntos, -eje) if puntos is not None else None, y_dientes)
+    indices = bordes.pop("indices")
+    bordes = _mover_x(bordes, eje)
+    bordes["indices"] = indices
+    return bordes
+
+
 def rasgos(mallas):
     """Rasgos de la malla para ``plantillas.estimar``."""
     cabeza = mallas["cabeza"]
     c = malla_maya.caja(cabeza)
     ojos, mallas_ojo = {}, {}
+    vistos = []
     for clave in ("ojo_L", "ojo_R"):
         m = mallas.get(clave)
         if m and cmds.objExists(m):
-            centro, radio = malla_maya.centro_y_radio(m)
-            ojos["L" if centro[0] >= 0 else "R"] = (centro, radio)
-            mallas_ojo["L" if centro[0] >= 0 else "R"] = m
+            vistos.append((m,) + tuple(malla_maya.centro_y_radio(m)))
+    for lado, (m, centro, radio) in lados_ojos(vistos).items():
+        ojos[lado] = (centro, radio)
+        mallas_ojo[lado] = m
     puntos = malla_maya.puntos(cabeza)
     y_dientes = malla_maya.y_dientes(mallas, ojos)
     bucles = malla_maya.bucles_borde(cabeza)
-    bordes = comprobaciones.reconocer_bordes(bucles, c, ojos, puntos, y_dientes)
+    bordes = reconocer_bordes(bucles, c, ojos, puntos, y_dientes)
     salida = {"caja": c, "ojos": ojos, "boca": bordes["boca"]}
     parpados = {lado: {"sup": b["sup"], "inf": b["inf"]} for lado, b in bordes["parpados"].items()}
     if "L" not in parpados and "R" in parpados:
