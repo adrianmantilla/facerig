@@ -908,7 +908,8 @@ def _cerrar_labios_pegado(ctrl):
 
 
 def _conectar_forma(bs, forma_, conductores, suelta=None):
-    """Peso de la forma = suma de sus conductores (0 a 1). Con ``suelta`` (apertura de la mandíbula, en
+    """Peso de la forma = suma de sus conductores, como ``controles.peso_forma``: de 0 a 1 con un conductor;
+    con varios, pasa de 1 sin esquina hasta 1 + SATURACION. Con ``suelta`` (apertura de la mandíbula, en
     unidades del control), la forma se apaga al abrir la boca hasta esa apertura: así «Cerrar labios» junta
     los labios en reposo y los deja como están modelados con la boca abierta."""
     if not conductores:
@@ -922,8 +923,27 @@ def _conectar_forma(bs, forma_, conductores, suelta=None):
     cl = _nodo("clamp", forma_ + "_clamp")
     cmds.setAttr(cl + ".maxR", 1.0)
     cmds.connectAttr(pma + ".output1D", cl + ".inputR")
+    peso = cl + ".outputR"
+    if len(conductores) > 1:  # lo recortado a 1, más u - u²/(4k) con u = lo que pasa de 1 (recortado a 0..2k)
+        k = controles.SATURACION
+        pasa = _nodo("addDoubleLinear", forma_ + "_pasa_adl")
+        cmds.connectAttr(pma + ".output1D", pasa + ".input1")
+        cmds.setAttr(pasa + ".input2", -1.0)
+        cmds.connectAttr(pasa + ".output", cl + ".inputG")
+        cmds.setAttr(cl + ".maxG", 2.0 * k)
+        cuadrado = _nodo("multDoubleLinear", forma_ + "_pasa_cuadrado_mdl")
+        cmds.connectAttr(cl + ".outputG", cuadrado + ".input1")
+        cmds.connectAttr(cl + ".outputG", cuadrado + ".input2")
+        resta = _nodo("multDoubleLinear", forma_ + "_pasa_resta_mdl")
+        cmds.connectAttr(cuadrado + ".output", resta + ".input1")
+        cmds.setAttr(resta + ".input2", -1.0 / (4.0 * k))
+        total = _nodo("plusMinusAverage", forma_ + "_peso_pma")
+        cmds.connectAttr(cl + ".outputR", total + ".input1D[0]")
+        cmds.connectAttr(cl + ".outputG", total + ".input1D[1]")
+        cmds.connectAttr(resta + ".output", total + ".input1D[2]")
+        peso = total + ".output1D"
     if not suelta:
-        cmds.connectAttr(cl + ".outputR", formas_maya.peso(forma_, bs))
+        cmds.connectAttr(peso, formas_maya.peso(forma_, bs))
         return
     neg = _nodo("multDoubleLinear", forma_ + "_apertura_mdl")
     cmds.connectAttr("C_mandibula_CTRL.translateY", neg + ".input1")
@@ -937,7 +957,7 @@ def _conectar_forma(bs, forma_, conductores, suelta=None):
     for j in (0, 1):
         cmds.setAttr("{}.value[{}].value_Interp".format(rv, j), 2)  # suave
     mdl = _nodo("multDoubleLinear", forma_ + "_suelta_mdl")
-    cmds.connectAttr(cl + ".outputR", mdl + ".input1")
+    cmds.connectAttr(peso, mdl + ".input1")
     cmds.connectAttr(rv + ".outValue", mdl + ".input2")
     cmds.connectAttr(mdl + ".output", formas_maya.peso(forma_, bs))
 

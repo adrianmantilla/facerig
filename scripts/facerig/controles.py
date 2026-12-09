@@ -6,7 +6,8 @@ el tamaño de la cabeza. Los controles del lado derecho no se escalan en negativ
 fuera» es +X en el izquierdo y -X en el derecho.
 
 ``CONDUCTORES`` dice qué canales de qué controles mueven cada blendshape. El peso de cada
-forma es la suma de sus conductores, recortada a 0..1.
+forma sale de la suma de sus conductores (``peso_forma``): recortada a 0..1 si tiene uno; si
+tiene varios, pasa de 1 sin esquina hasta 1 + ``SATURACION``.
 """
 
 from facerig import nombres
@@ -46,6 +47,7 @@ GIRO_BOCA = 30.0              # grados de rotateZ del control de toda la boca pa
 GIRO_CEJA = 30.0              # grados de rotateZ del control de la ceja para inclinarla del todo
 
 ANGULO_MANDIBULA = 25.0       # grados con el control a -1
+CIERRE_MANDIBULA = 0.2        # lo que el control de la mandíbula sube por encima del reposo (cerrar más, apretar)
 AVANCE_APERTURA = 0.3         # en D: al abrir, la mandíbula también se adelanta (el cóndilo resbala)
 ANGULO_LATERAL = 10.0
 ADELANTE_MANDIBULA = 0.12     # en D
@@ -167,7 +169,7 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
     if "mandibula" in modulos:
         nuevo("C_mandibula_CTRL", "C", "mandibula", "arco_u", _desplazado(pos["C_menton"], (0, 0.03, 0.18), D),
               (0.7 * D, 0.25 * D), unidad=0.25 * D,
-              canales={TY: (-1.0, 0.2), TX: (-1.0, 1.0), TZ: (-1.0, 1.0)})
+              canales={TY: (-1.0, CIERRE_MANDIBULA), TX: (-1.0, 1.0), TZ: (-1.0, 1.0)})
         nuevo("C_menton_CTRL", "C", "mandibula", "pildora_v", _desplazado(pos["C_menton"], (0, -0.06, 0.1), D),
               (0.07 * D, 0.11 * D), sigue="mandibula", canales={TY: (-1.0, 1.0)})
         for lado in nombres.LADOS:
@@ -263,6 +265,27 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
     return salida
 
 
+# formas con varios conductores: con dos controles a la vez la forma sigue subiendo un poco (hasta 1 + esto), cada
+# vez menos, en lugar de pararse en seco al llegar a 1. Con 0,25 las cejas de O2 se doblaban (8 caras del revés con
+# las cejas arriba del todo); con 0,1, 2
+SATURACION = 0.1
+
+
+def peso_forma(suma, n=1):
+    """Peso de una forma cuyos ``n`` conductores suman ``suma``. Con uno, la suma recortada a 0..1. Con varios,
+    igual hasta 1 (un control solo a 1 da 1) y después sigue subiendo cada vez menos hasta 1 + SATURACION, con
+    la derivada continua: s - (s - 1)² / (4k) entre 1 y 1 + 2k, y 1 + k de ahí en adelante (k = SATURACION)."""
+    if suma <= 0.0:
+        return 0.0
+    if n < 2 or suma <= 1.0:
+        return min(suma, 1.0)
+    k = SATURACION
+    u = suma - 1.0
+    if u >= 2.0 * k:
+        return 1.0 + k
+    return 1.0 + u - u * u / (4.0 * k)
+
+
 def conductores(formas_presentes):
     """``{forma: [(control, canal, factor)]}`` para las formas del rig."""
     tabla = {}
@@ -309,6 +332,7 @@ def conductores(formas_presentes):
     tabla["labio_inf_arriba"] = [("C_labio_inf_CTRL", TY, 1.0)]
     tabla["labio_inf_abajo"] = [("C_labio_inf_CTRL", TY, -1.0)]
     tabla["boca_abierta_corr"] = [("C_mandibula_CTRL", TY, -1.0)]
+    tabla["boca_cerrada_corr"] = [("C_mandibula_CTRL", TY, 1.0 / CIERRE_MANDIBULA)]
     tabla["labio_sup_fuera"] = [("C_labio_sup_CTRL", TZ, 1.0)]
     tabla["labio_sup_dentro"] = [("C_labio_sup_CTRL", TZ, -1.0)]
     tabla["labio_inf_fuera"] = [("C_labio_inf_CTRL", TZ, 1.0)]

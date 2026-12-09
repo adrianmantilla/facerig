@@ -140,13 +140,8 @@ class Formas(unittest.TestCase):
                 p = self.pts[i]
                 self.assertGreaterEqual(b[2], a[2] - 1e-9)  # solo adelanta
                 self.assertEqual((a[0], a[1]), (b[0], b[1]))
-                antes = dientes.z(p[0], p[1], alrededor=0)
-                if antes is not None and p[2] < antes - dientes.margen:
-                    continue
-                ahora = dientes.z(p[0] + b[0], p[1] + b[1])
-                if ahora is not None:
-                    hueco = dientes.margen if antes is None else min(dientes.margen, p[2] - antes)
-                    self.assertGreaterEqual(p[2] + b[2], ahora + hueco - 1e-6, nombre)
+                # lo que le falta para no meterse en los dientes (ver test_formas.Dientes) está cubierto
+                self.assertGreaterEqual(b[2] - a[2], dientes.falta(p, a) - 1e-9, nombre)
 
     def test_dientes_no_tocan_el_interior(self):
         D = 1.0
@@ -661,9 +656,9 @@ class Expresiones(unittest.TestCase):
         self.cond = controles.conductores(self.lista)
 
     def _peso(self, forma, valores):
-        """Peso de una forma con unos valores de los canales (suma recortada a 0..1, como en Maya)."""
+        """Peso de una forma con unos valores de los canales (como en Maya: ``controles.peso_forma``)."""
         total = sum(valores.get((ctrl, canal), 0.0) * f for ctrl, canal, f in self.cond[forma])
-        return min(max(total, 0.0), 1.0)
+        return controles.peso_forma(total, len(self.cond[forma]))
 
     def test_formas_nuevas_mueven(self):
         for n in ("ojo_apretar_L", "ojo_apretar_R", "ceja_int_bajar_L", "ceja_ext_bajar_R", "comisura_dentro_L",
