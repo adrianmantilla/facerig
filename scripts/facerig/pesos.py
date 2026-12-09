@@ -5,13 +5,19 @@ La cara se reparte entre cuatro tipos de influencia:
 * ``C_cabeza_jnt``: todo lo que no se mueve con nada más (frente, nariz, labio superior, cuello).
 * ``C_mandibula_jnt``: por debajo de la línea de la boca y por encima de la línea mandíbula-mentón,
   delante del pivote. Junto a los labios el corte es seco (el labio de abajo va con la mandíbula,
-  el de arriba no); hacia las mejillas la transición se abre.
+  el de arriba no); hacia las mejillas la transición se abre. La línea acaba en el fondo de la barbilla
+  aunque la guía del mentón quede en la punta (barbillas cartoon altas), y con la piel entera el peso se
+  suaviza por ella (sin saltos de un vértice a otro junto a las comisuras), salvo en el corte de los labios
+  (el labio de arriba y el borde del de abajo lejos de las comisuras).
 * ``L/R_parpadoSup_jnt`` y ``L/R_parpadoInf_jnt``: el anillo de piel alrededor del hueco de cada ojo,
   partido en mitad de arriba y mitad de abajo.
 * ``L/R_oreja01_jnt`` y ``L/R_oreja02_jnt`` (si hay orejas): lo que sobresale de la cabeza alrededor de
-  la línea raíz-punta de la oreja, repartido entre la base y la mitad de arriba.
-* Capa de retoque (si la hay): un joint por punto, que se queda con la piel de su alrededor
-  (quitándosela a los demás en proporción).
+  la línea raíz-punta de la oreja, repartido entre la base y la mitad de arriba; con la piel entera, también
+  una falda de la piel de alrededor que va con la oreja cada vez menos (al girarla, la unión no se dobla).
+* Capa de retoque (si la hay): un joint por punto, que se queda con la piel de su alrededor quitándosela
+  solo a la influencia con la que viaja (el labio de arriba y las cejas a la cabeza, el de abajo a la
+  mandíbula, la comisura a las dos a medias), así que con sus controles quietos la cara se mueve igual que
+  sin ella. Nunca quita peso a los párpados.
 
 Junto a los labios y los párpados no se corta por la altura: con ``zonas.Lados`` (y su ``zonas.Mapa``)
 cada vértice sabe, por la piel, si es del labio de arriba o del de abajo, del párpado de arriba o del de
@@ -66,9 +72,45 @@ def _distancia(a, b):
     return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
 
 
+def fondo_menton(puntos, pos, D, valido=None):
+    """Altura (y) del fondo de la barbilla: la piel más baja de la franja del centro (|x| < 0,06 D) entre 0,1 y
+    0,6 D por detrás de la guía del mentón, y de 1 D por debajo a 0,1 D por encima de ella. Se toma la más baja
+    de cada una de 5 franjas de z y la mediana, para que no mande un vértice suelto (ni el cuello, que empieza
+    detrás). ``valido(i)``: solo esos vértices (la piel, sin lo de dentro). None si ahí no hay piel o si no hay
+    fondo: la piel sigue bajando hacia el cuello sin barbilla (las franjas del medio a más de
+    ``FONDO_PLANO`` D de alto unas de otras)."""
+    m = pos["C_menton"]
+    z0, z1 = m[2] - 0.6 * D, m[2] - 0.1 * D
+    y0, y1 = m[1] - D, m[1] + 0.1 * D
+    franjas = [None] * 5
+    for i, p in enumerate(puntos):
+        if abs(p[0]) >= 0.06 * D or not z0 < p[2] < z1 or not y0 < p[1] < y1:
+            continue
+        if valido is not None and not valido(i):
+            continue
+        k = min(int((p[2] - z0) / (z1 - z0) * 5.0), 4)
+        if franjas[k] is None or p[1] < franjas[k]:
+            franjas[k] = p[1]
+    ys = sorted(y for y in franjas if y is not None)
+    if not ys:
+        return None
+    n = len(ys)
+    if ys[(3 * n) // 4] - ys[n // 4] > FONDO_PLANO * D:
+        return None
+    return ys[n // 2] if n % 2 else (ys[n // 2 - 1] + ys[n // 2]) / 2.0
+
+
+# el fondo de la barbilla manda (y no la guía) si queda más de esto por debajo de la guía del mentón (en D)
+FONDO_MENTON = 0.15
+# lo más que puede subir y bajar el fondo de la barbilla de una franja a otra (las del medio), en D
+FONDO_PLANO = 0.15
+
+
 def peso_mandibula(p, pos, med, fy=None):
     """Peso de la mandíbula en un punto. ``fy``: cuánto va del lado del labio de abajo (de
-    ``zonas.Lados.abajo``); sin él, se corta por la altura de la boca."""
+    ``zonas.Lados.abajo``); sin él, se corta por la altura de la boca. Con ``med["y_fondo_menton"]`` (de
+    ``fondo_menton``), la línea mandíbula-mentón acaba en el fondo de la barbilla si queda más abajo que la
+    guía."""
     D = med["D"]
     x, y, z = p
     ax = abs(x)
@@ -80,6 +122,9 @@ def peso_mandibula(p, pos, med, fy=None):
     pivote = pos["L_mandibula"]
     xp, zp = abs(pivote[0]), pivote[2]
     ym, zm = pos["C_menton"][1] - 0.1 * D, pos["C_menton"][2]
+    y_fondo = med.get("y_fondo_menton")
+    if y_fondo is not None and pos["C_menton"][1] - y_fondo > FONDO_MENTON * D:
+        ym = min(ym, y_fondo)
     # ángulo de la mandíbula: un poco por encima del mentón y algo por delante del pivote
     yg, zg = ym + 0.35 * (y_boca - ym), zp + 0.15 * D
     t = min(max((z - zg) / max(zm - zg, 1e-6), 0.0), 1.0)  # 0 en el ángulo de la mandíbula, 1 en el mentón
@@ -91,6 +136,120 @@ def peso_mandibula(p, pos, med, fy=None):
     fz = suave(zp - 0.3 * D, zp + 0.2 * D, z)
     fx = suave(xp * 1.3, xp * 1.05, ax)
     return fy * fl * fz * fx
+
+
+# suavizado del peso de la mandíbula por la piel: vueltas del laplaciano y cuánto se acerca cada una a la media
+VUELTAS_SUAVE, PASO_SUAVE = 6, 0.5
+
+
+def suavizar(valores, grafo, fijos=(), vueltas=VUELTAS_SUAVE, paso=PASO_SUAVE):
+    """Laplaciano uniforme por las aristas de ``grafo`` (``{v: [(vecino, largo), ...]}``, la piel): en cada
+    vuelta, cada vértice que no esté en ``fijos`` se acerca ``paso`` a la media de sus vecinos. Quita los saltos
+    de un vértice a otro y deja las transiciones anchas casi como estaban. ``fijos`` puede ser también
+    ``{vértice: firmeza}``: con firmeza 1 no cambia; con menos, se acerca esa parte menos (0: como los demás).
+    Devuelve una lista nueva."""
+    w = list(valores)
+    firmeza = fijos if isinstance(fijos, dict) else dict.fromkeys(fijos, 1.0)
+    libres = []
+    for v, vecinos in grafo.items():
+        f = min(max(firmeza.get(v, 0.0), 0.0), 1.0)
+        if f < 1.0 and vecinos:
+            libres.append((v, [u for u, _ in vecinos], paso * (1.0 - f)))
+    for _ in range(vueltas):
+        nuevos = [(v, (1.0 - p) * w[v] + p * sum(w[u] for u in vec) / len(vec)) for v, vec, p in libres]
+        for v, x in nuevos:
+            w[v] = x
+    return w
+
+
+# junto a la boca (hasta TAPADO_X medias bocas de ancho y TAPADO_Y D por encima y por debajo de los labios), lo que
+# tiene piel delante a más de TAPADO_MARGEN D no se suaviza (None: se suaviza todo). Solo lo hondo: lo que está
+# justo detrás de los labios sí se suaviza (en algunas cabezas el peso de ahí sale a saltos)
+TAPADO_X, TAPADO_Y, TAPADO_MARGEN = 1.2, 0.2, 0.2
+
+
+# el borde del labio de abajo se suaviza poco a poco desde la primera hasta la segunda medida (en medias bocas)
+SUELTA_ABAJO = (0.6, 0.9)
+
+
+def fijos_mandibula(lados, D, hasta=0.9, alcance=0.2, suelta_abajo=SUELTA_ABAJO):
+    """Vértices en los que no se suaviza (o se suaviza menos) el peso de la mandíbula, como ``{vértice: firmeza}``
+    para ``suavizar``, para que el corte entre los labios siga seco: el borde del labio de arriba y su piel a menos
+    de ``alcance`` D del borde (por la piel), salvo junto a las comisuras (más allá de ``hasta`` · media boca), y
+    el borde del de abajo, del todo hasta ``suelta_abajo[0]`` medias bocas y cada vez menos hasta
+    ``suelta_abajo[1]``. Hacia la comisura el borde de abajo se suaviza con la piel de debajo: allí la altura
+    empieza a pesar en ``zonas.Lados.abajo`` y, en bocas pequeñas o con pocos vértices, un vértice del borde se
+    quedaba con mucho menos peso que sus vecinos (y la piel se daba la vuelta al mover la mandíbula de lado); poco
+    a poco, para que entre lo fijo y lo suavizado no quede un escalón.
+
+    Con los labios unidos (la malla sin el borde de la boca) el corte es la línea de la boca
+    (``zonas.Lados.linea``): se queda la piel a menos de ``alcance`` D de ella, por encima como la del labio de
+    arriba y por debajo como el borde del de abajo. Si no, el suavizado se llevaría el corte de un labio al otro
+    (el de arriba bajaría con la mandíbula y el de abajo se quedaría atrás).
+
+    Tampoco se suaviza lo que queda muy por detrás de la piel junto a la boca (``zonas.Mapa.tapados``): si el saco
+    de la boca es de la propia malla, su corte entre lo de arriba y lo de abajo se queda como está (suavizado, el
+    paladar bajaría con la mandíbula y lo atravesarían los dientes)."""
+    mapa = lados.mapa
+    if mapa is None:
+        return {}
+    if not mapa.boca:
+        return _fijos_labios_unidos(lados, D, hasta, alcance, suelta_abajo)
+    cx = mapa.media_boca() or lados.cx
+    arriba, abajo, _ = mapa.boca
+    fijos = dict.fromkeys((v for v in arriba if abs(mapa.puntos[v][0]) < hasta * cx), 1.0)
+    for v in abajo:
+        f = 1.0 - suave(suelta_abajo[0] * cx, suelta_abajo[1] * cx, abs(mapa.puntos[v][0]))
+        if f > 0.0:
+            fijos[v] = f
+    fijos.update(dict.fromkeys(_hondos(mapa, cx, [mapa.puntos[v][1] for v in list(arriba) + list(abajo)], D), 1.0))
+    for i in mapa.piel:
+        if abs(mapa.puntos[i][0]) >= hasta * cx:
+            continue
+        s, d = mapa.lado_boca(i), mapa.borde_boca(i)
+        if s is not None and s < 0.0 and d is not None and d < alcance * D:
+            fijos[i] = 1.0
+    return fijos
+
+
+def _fijos_labios_unidos(lados, D, hasta, alcance, suelta_abajo):
+    """``fijos_mandibula`` sin el borde de la boca: la piel a menos de ``alcance`` D de la línea de la boca."""
+    mapa, cx = lados.mapa, lados.cx
+    fijos = {}
+    for i in mapa.piel:
+        x, y = mapa.puntos[i][0], mapa.puntos[i][1]
+        dy = y - lados.linea(x)
+        if abs(x) >= hasta * cx or abs(dy) >= alcance * D:
+            continue
+        f = 1.0 if dy >= 0.0 else 1.0 - suave(suelta_abajo[0] * cx, suelta_abajo[1] * cx, abs(x))
+        if f > 0.0:
+            fijos[i] = f
+    fijos.update(dict.fromkeys(_hondos(mapa, cx, [lados.linea(x) for x in (-cx, 0.0, cx)], D), 1.0))
+    return fijos
+
+
+def _hondos(mapa, cx, ys, D):
+    """Lo que queda muy por detrás de la piel junto a la boca (``zonas.Mapa.tapados``; ``ys``: alturas de los
+    labios)."""
+    if TAPADO_MARGEN is None or not hasattr(mapa, "tapados"):
+        return set()
+    caja = (-TAPADO_X * cx, TAPADO_X * cx, min(ys) - TAPADO_Y * D, max(ys) + TAPADO_Y * D)
+    return mapa.tapados(caja, TAPADO_MARGEN * D)
+
+
+def pesos_mandibula(puntos, pos, med, lados):
+    """Peso de la mandíbula en cada vértice (``peso_mandibula`` con el lado de la boca de ``lados``). Si se tiene
+    la piel (``lados.mapa``), la línea mandíbula-mentón acaba en el fondo de la barbilla cuando la guía del mentón
+    se queda en la punta, y el peso se suaviza por la piel (``suavizar``, sin tocar el corte de los labios)."""
+    D = med["D"]
+    mapa = lados.mapa
+    med = dict(med)
+    if mapa is not None:
+        med["y_fondo_menton"] = fondo_menton(puntos, pos, D, lambda i: i in mapa.piel and not mapa.dentro(i))
+    w = [peso_mandibula(p, pos, med, lados.abajo(i, banda_mandibula(p[0], D, lados.cx))) for i, p in enumerate(puntos)]
+    if mapa is not None:
+        w = suavizar(w, mapa.piel, fijos_mandibula(lados, D))
+    return w
 
 
 def radio_parpado(pos, lado):
@@ -137,16 +296,77 @@ def pesos_oreja(p, pos, med, lado):
     return w * (1.0 - arriba), w * arriba
 
 
-def pesos_retoque(p, pos, med, retoque, abajo=None):
-    """``{joint: peso}`` de la capa de retoque en un punto (suma ≤ 1). ``abajo``: cuánto es del labio de
-    abajo (sin él, por la altura de la boca)."""
+# falda de piel alrededor de cada oreja: hasta dónde llega por la piel (en largos de oreja, de la raíz a la punta)
+# y desde qué peso de oreja se cuenta como oreja (en fracción del más alto)
+FALDA_OREJA, NUCLEO_OREJA = 0.8, 0.95
+
+
+def falda_oreja(tabla, puntos, pos, lado, grafo, alcance=FALDA_OREJA):
+    """Alrededor de la oreja, la piel de la cabeza va algo con ella, cada vez menos según se aleja por la piel
+    (``grafo``) hasta ``alcance`` largos de oreja: al girarla se estira toda esa piel en lugar de doblarse en la
+    unión. Solo quita peso a la cabeza, así que con la oreja quieta todo se mueve igual (sus joints cuelgan de la
+    cabeza); la mitad de arriba (por la altura en la oreja) va con el joint de la punta. Cambia ``tabla``."""
+    j1, j2 = oreja(lado, 1), oreja(lado, 2)
+    if j1 not in tabla or j2 not in tabla or CABEZA not in tabla:
+        return
+    w1, w2, wc = tabla[j1], tabla[j2], tabla[CABEZA]
+    wo = [a + b for a, b in zip(w1, w2)]
+    tope = max(wo) if wo else 0.0
+    raiz, punta = pos[lado + "_oreja"], pos[lado + "_oreja_punta"]
+    eje = [punta[k] - raiz[k] for k in range(3)]
+    largo2 = sum(c * c for c in eje)
+    if tope < 1e-3 or largo2 < 1e-12:
+        return
+    largo = alcance * math.sqrt(largo2)
+    nucleo = [i for i in grafo if wo[i] >= NUCLEO_OREJA * tope]
+    for i, d in enumerate(zonas.distancias(grafo, nucleo, len(puntos), limite=largo)):
+        if d >= largo:
+            continue
+        nuevo = min(max(wo[i], tope * (1.0 - suave(0.0, largo, d))), wo[i] + wc[i])
+        if nuevo <= wo[i] + 1e-9:
+            continue
+        t = sum((puntos[i][k] - raiz[k]) * eje[k] for k in range(3)) / largo2
+        arriba = suave(0.25, 0.75, t)
+        wc[i] -= nuevo - wo[i]
+        w1[i], w2[i] = nuevo * (1.0 - arriba), nuevo * arriba
+
+
+# lo más que alcanza el retoque de un sitio de la boca, en medias bocas (sin pasar de RADIO_RETOQUE): en una
+# boca pequeña 0,16 D es casi media boca; y el de una ceja, en distancias de su guía a la del párpado
+RADIO_RETOQUE_BOCA, RADIO_RETOQUE_CEJA = 0.45, 0.8
+
+
+def radio_retoque(sitio, lado, pos, D, cx):
+    """Alcance del retoque de ese sitio: ``controles.RADIO_RETOQUE`` (en D), sin pasar de 0,45 medias bocas
+    (``cx``) en la boca ni, en las cejas, de 0,8 veces la distancia de su guía a la del párpado de arriba (para
+    que no llegue al borde del párpado)."""
+    r = controles.RADIO_RETOQUE[sitio] * D
+    if sitio in ("labio_sup", "labio_inf", "comisura"):
+        return min(r, RADIO_RETOQUE_BOCA * cx)
+    guia, parpado_ = pos.get(nombres.con_lado(lado, sitio)), pos.get(nombres.con_lado(lado, "parpado_sup"))
+    if guia is not None and parpado_ is not None:
+        r = min(r, RADIO_RETOQUE_CEJA * _distancia(guia, parpado_))
+    return max(r, 1e-6)
+
+
+def radios_retoque(retoque, pos, D, cx):
+    """``{(lado, sitio): alcance}`` de los puntos de la capa de retoque (``radio_retoque``)."""
+    return {(lado, sitio): radio_retoque(sitio, lado, pos, D, cx) for lado, sitio, _, _, _ in retoque}
+
+
+def pesos_retoque(p, pos, med, retoque, abajo=None, radios=None):
+    """``{joint: peso}`` de la capa de retoque en un punto, antes de repartirlo (``repartir_retoque``; suma ≤ 1).
+    ``abajo``: cuánto es del labio de abajo (sin él, por la altura de la boca). ``radios``: el alcance de cada
+    punto (``radios_retoque``; sin él, el de ``radio_retoque`` con la boca de las guías)."""
     D = med["D"]
     y_boca = med["y_boca"]
     if abajo is None:
         abajo = 1.0 - suave(y_boca - 0.02 * D, y_boca + 0.02 * D, p[1])
+    if radios is None:
+        radios = radios_retoque(retoque, pos, D, max(med["ancho_boca"] / 2.0, 1e-3))
     salida = {}
     for lado, sitio, c, _, _ in retoque:
-        r = controles.RADIO_RETOQUE[sitio] * D
+        r = radios[(lado, sitio)]
         d = _distancia(p, c)
         if d >= r:
             continue
@@ -163,6 +383,95 @@ def pesos_retoque(p, pos, med, retoque, abajo=None):
     return salida
 
 
+# con quién va cada sitio de la capa de retoque cuando su control está quieto (controles.RETOQUE)
+_SIGUE_RETOQUE = {sitio: con for sitio, _, _, con in controles.RETOQUE}
+
+
+def sigue_a(influencia):
+    """Con qué se mueve la influencia cuando su control está quieto: «cabeza», «mandibula», «medio» (a medias
+    entre las dos: el retoque de la comisura) o None (párpados y orejas, que se mueven solos)."""
+    if influencia == CABEZA:
+        return "cabeza"
+    if influencia == MANDIBULA:
+        return "mandibula"
+    if controles.es_retoque(influencia):
+        sitio = influencia.split("_retoque_", 1)[1]
+        if sitio.endswith("_jnt"):
+            sitio = sitio[:-4]
+        return _SIGUE_RETOQUE.get(sitio)
+    return None
+
+
+# desde dónde (en medias bocas, |x| / cx) la comisura puede quedarse también piel que no va a medias, hasta
+# del todo en la propia esquina (el labio de arriba más cerca del centro no baja nada al abrir), y cuánto de lo
+# que le falta se queda allí: con todo, la esquina iría a medias pero sus vecinos no, y la piel de alrededor se
+# daría la vuelta al mover la mandíbula de lado
+ESQUINA_RETOQUE = (0.8, 0.95)
+FUERZA_ESQUINA = 0.5
+
+
+def repartir_retoque(valores, extra, esquina=0.0):
+    """Pesos de un vértice con la capa de retoque: cada joint de retoque (``extra``, de ``pesos_retoque``) se
+    queda con su parte quitándosela solo a la influencia con la que viaja: el del labio de arriba y los de las
+    cejas a la cabeza, el del labio de abajo a la mandíbula y el de la comisura a las dos a medias (sin pasar del
+    doble de la menor). Nunca a los párpados ni a las orejas. Así, con los controles de retoque quietos, la piel
+    se mueve igual que sin la capa. Sin mandíbula, la comisura va con la cabeza.
+
+    ``esquina`` (0 a 1): junto a la esquina de la boca, la comisura puede quedarse además esa parte de lo que le
+    falta, de la cabeza y de la mandíbula en proporción (esa piel pasa a ir a medias al abrir, como la propia
+    esquina); si no, su control apenas movería la esquina, que va casi entera con la cabeza o con la mandíbula.
+    Devuelve un diccionario nuevo."""
+    salida = dict(valores)
+    con_mandibula = MANDIBULA in salida
+    libre = {"cabeza": salida.get(CABEZA, 0.0), "mandibula": salida.get(MANDIBULA, 0.0)}
+    grupos = {"cabeza": [], "mandibula": [], "medio": []}
+    for j, w in extra.items():
+        con = sigue_a(j) or "cabeza"
+        if con == "medio" and not con_mandibula:
+            con = "cabeza"
+        grupos[con].append((j, w))
+    medio = sum(w for _, w in grupos["medio"])
+    if medio > 0.0:
+        k = min(1.0, 2.0 * min(libre["cabeza"], libre["mandibula"]) / medio)
+        libre["cabeza"] -= medio * k / 2.0
+        libre["mandibula"] -= medio * k / 2.0
+        resto = min(medio * (1.0 - k) * min(max(esquina, 0.0), 1.0), libre["cabeza"] + libre["mandibula"])
+        if resto > 0.0:
+            h = resto * libre["cabeza"] / (libre["cabeza"] + libre["mandibula"])
+            libre["cabeza"] -= h
+            libre["mandibula"] -= resto - h
+            k += resto / medio
+        for j, w in grupos["medio"]:
+            salida[j] = w * k
+    for con in ("cabeza", "mandibula"):
+        total = sum(w for _, w in grupos[con])
+        if total <= 0.0:
+            continue
+        k = min(1.0, max(libre[con], 0.0) / total)
+        for j, w in grupos[con]:
+            salida[j] = w * k
+        libre[con] -= total * k
+    salida[CABEZA] = max(libre["cabeza"], 0.0)
+    if con_mandibula:
+        salida[MANDIBULA] = max(libre["mandibula"], 0.0)
+    return salida
+
+
+def mandibula_efectiva(tabla):
+    """Cuánto sigue cada vértice a la mandíbula: su peso más el de los retoques que van con ella (el del labio de
+    abajo entero y el de la comisura a medias). Con capa de retoque, el peso de la mandíbula solo se queda corto
+    (el retoque se lo ha quitado); esto es lo que hace la piel al abrir la boca. None sin mandíbula."""
+    if MANDIBULA not in tabla:
+        return None
+    salida = [float(v) for v in tabla[MANDIBULA]]
+    for nombre, valores in tabla.items():
+        f = {"mandibula": 1.0, "medio": 0.5}.get(sigue_a(nombre)) if nombre != MANDIBULA else None
+        if f:
+            for i, v in enumerate(valores):
+                salida[i] += f * v
+    return [min(max(v, 0.0), 1.0) for v in salida]
+
+
 def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=False, retoque=(), lados=None):
     """Pesos de la cabeza: ``{influencia: [peso por vértice]}``, normalizados a 1 por vértice.
 
@@ -175,11 +484,11 @@ def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=Fals
     radios = {lado: radio_parpado(pos, lado) for lado in ("L", "R")} if con_parpados else {}
     lista = influencias(con_parpados, con_mandibula, con_orejas, retoque)
     salida = {n: [0.0] * len(puntos) for n in lista}
+    mandibula = pesos_mandibula(puntos, pos, med, lados) if con_mandibula else None
     for i, p in enumerate(puntos):
         valores = {}
         if con_mandibula:
-            fy = lados.abajo(i, banda_mandibula(p[0], D, lados.cx))
-            valores[MANDIBULA] = peso_mandibula(p, pos, med, fy)
+            valores[MANDIBULA] = mandibula[i]
         if con_parpados:
             for lado in ("L", "R"):
                 arriba = lados.arriba_ojo(lado, i, 0.2 * radios[lado])
@@ -196,14 +505,20 @@ def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=Fals
             valores = {k: v / total for k, v in valores.items()}
             total = 1.0
         valores[CABEZA] = 1.0 - total
-        if retoque:  # el retoque se queda con su parte y el resto baja en proporción
-            extra = pesos_retoque(p, pos, med, retoque, lados.abajo(i, 0.02 * D, arriba=1.0))
-            quita = sum(extra.values())
-            if quita > 0.0:
-                valores = {k: v * (1.0 - quita) for k, v in valores.items()}
-                valores.update(extra)
         for k, v in valores.items():
             salida[k][i] = v
+    if con_orejas and lados.mapa is not None:
+        for lado in ("L", "R"):
+            falda_oreja(salida, puntos, pos, lado, lados.mapa.piel)
+    if retoque:  # el retoque se queda con su parte de la influencia con la que viaja
+        alcance = radios_retoque(retoque, pos, D, lados.cx)
+        e0, e1 = ESQUINA_RETOQUE[0] * lados.cx, ESQUINA_RETOQUE[1] * lados.cx
+        for i, p in enumerate(puntos):
+            extra = pesos_retoque(p, pos, med, retoque, lados.abajo(i, 0.02 * D, arriba=1.0), alcance)
+            if extra:
+                base = {k: v[i] for k, v in salida.items() if not controles.es_retoque(k)}
+                for k, v in repartir_retoque(base, extra, FUERZA_ESQUINA * suave(e0, e1, abs(p[0]))).items():
+                    salida[k][i] = v
     return salida
 
 

@@ -580,8 +580,8 @@ class Controlador(object):
         dientes = rig_maya.dientes_para_formas(datos["mallas"], cabeza, med["D"])
         lados = rig_maya.zonas_cabeza(datos["mallas"], cabeza, puntos, pos, med)
         mandibula = None
-        if cmds.objExists(nombres.SKIN):  # con los pesos que tenga ahora (pueden estar pintados)
-            mandibula = rig_maya.leer_pesos(nombres.SKIN, cabeza).get(pesos.MANDIBULA)
+        if cmds.objExists(nombres.SKIN):  # con los pesos que tenga ahora (pueden estar pintados), retoques incluidos
+            mandibula = rig_maya.leer_pesos(nombres.SKIN, cabeza)
         indices, deltas = formas.generar(nombre, puntos, pos, None, med, dientes, formas.Zonas(lados, mandibula))
         formas_maya.escribir(nombre, indices, deltas)
         self._marcar(nombre, "partida")

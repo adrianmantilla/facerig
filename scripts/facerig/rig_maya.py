@@ -195,6 +195,9 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
             padre = {"cabeza": jc, "mandibula": jm or jc}.get(con)
             if padre is None:  # comisura: a medias entre la cabeza y la mandíbula
                 padre = cmds.createNode("transform", name="frn_{}_retoque_{}_medio".format(lado, sitio), parent=rig)
+                # en el sitio del joint: así gira a medias alrededor de él (en el origen giraría alrededor del
+                # origen del mundo y el joint se iría de su sitio, más cuanto más lejos esté la cabeza)
+                cmds.xform(padre, worldSpace=True, translation=p_)
                 cmds.parentConstraint([jc] + ([jm] if jm else []), padre, maintainOffset=True,
                                       name="frn_{}_retoque_{}_pc".format(lado, sitio))
             retoque_j[(lado, sitio)] = _joint(controles.joint_retoque(lado, sitio), p_, padre, radio * 0.35)
@@ -206,7 +209,13 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         lados = zonas_cabeza(mallas, cabeza, puntos, pos, med)
         tabla = pesos.calcular(puntos, pos, con_parpados=bool(ojos_j), con_mandibula=bool(jm),
                                con_orejas=bool(orejas_j), retoque=retoque, lados=lados)
-        en_zonas = formas.Zonas(lados, tabla.get(pesos.MANDIBULA))
+        if respaldo and respaldo.get("pesos"):  # los pesos que ya tenía (pintados) mandan, también para las formas
+            for inf, valores in respaldo["pesos"].items():
+                if inf in tabla and len(valores) == len(puntos):
+                    tabla[inf] = valores
+            _normalizar(tabla, len(puntos))
+        # lo que sigue de verdad a la mandíbula (con la capa de retoque, más que su peso: pesos.mandibula_efectiva)
+        en_zonas = formas.Zonas(lados, tabla)
 
         # formas (antes que el skin)
         lista = formas.lista(modulos, cerrar_labios=med["hueco"] > 0)
@@ -240,11 +249,6 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         influencias.extend(controles.joint_retoque(r[0], r[1]) for r in retoque)
         skin = cmds.skinCluster(influencias, malla_maya.transform_de(cabeza), name=nombres.SKIN, toSelectedBones=True,
                                 maximumInfluences=4, normalizeWeights=1, bindMethod=0, obeyMaxInfluences=False)[0]
-        if respaldo and respaldo.get("pesos"):
-            for inf, valores in respaldo["pesos"].items():
-                if inf in tabla and len(valores) == len(puntos):
-                    tabla[inf] = valores
-            _normalizar(tabla, len(puntos))
         poner_pesos(skin, cabeza, tabla)
 
         # skin del resto de mallas (y de sus partes: córnea, iris, encías... con el joint de su pieza)
@@ -446,19 +450,22 @@ def autocomprobar(cabeza, mapa, pos, med, corregir=True, vueltas=3):
         c = autocomprobar_.correcciones(medidas)
         if not corregir or vuelta == vueltas or not autocomprobar_.hay_que_corregir(c):
             break
+        a_cabeza, a_mandibula = [], []  # solo los vértices que cambian de verdad
         if (c["a_cabeza"] or c["a_mandibula"]) and cmds.objExists(nombres.SKIN):
             tabla = leer_pesos(nombres.SKIN, cabeza)
-            autocomprobar_.pasar_pesos(tabla, c["a_cabeza"], pesos.CABEZA, pesos.MANDIBULA)
-            autocomprobar_.pasar_pesos(tabla, c["a_mandibula"], pesos.MANDIBULA, pesos.CABEZA)
-            poner_pesos(nombres.SKIN, cabeza, tabla)
+            a_cabeza, a_mandibula = autocomprobar_.corregir_pesos(tabla, c["a_cabeza"], c["a_mandibula"])
+            if a_cabeza or a_mandibula:
+                poner_pesos(nombres.SKIN, cabeza, tabla)
         for lado, falta in c["parpados"].items():
             viejo = recorrido_parpado(lado)
             if viejo:
                 cambiar_recorrido_parpado(lado, max(viejo + falta, 5.0))
-        corregido["a_cabeza"].extend(c["a_cabeza"])
-        corregido["a_mandibula"].extend(c["a_mandibula"])
+        corregido["a_cabeza"].extend(a_cabeza)
+        corregido["a_mandibula"].extend(a_mandibula)
         for lado, falta in c["parpados"].items():
             corregido["parpados"][lado] = corregido["parpados"].get(lado, 0.0) + falta
+        if not (a_cabeza or a_mandibula or c["parpados"]):
+            break  # no se ha podido cambiar nada: volver a medir daría lo mismo
     return medidas, corregido
 
 
