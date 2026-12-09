@@ -17,7 +17,8 @@ from facerig.errores import ErrorFaceRig
 
 PIEL = "facerig_piel_GRP"
 SEGUIR = {"cabeza": "facerig_sigue_cabeza_GRP", "mandibula": "facerig_sigue_mandibula_GRP",
-          "medio": "facerig_sigue_medio_GRP"}
+          "medio": "facerig_sigue_medio_GRP", "lengua": "facerig_sigue_lengua_GRP"}
+LENGUA_GRP = "frn_lengua_GRP"
 
 
 # --- utilidades ------------------------------------------------------------------------------------
@@ -47,6 +48,37 @@ def _joint(nombre, posicion, padre, radio):
     cmds.xform(j, worldSpace=True, translation=posicion)
     cmds.setAttr(j + ".radius", radio)
     return j
+
+
+def _cadena_lengua(pos, padre, radio):
+    """Los cuatro joints de la lengua, de la raíz a la punta, orientados a lo largo: Z hacia la punta, Y hacia arriba
+    y X de lado (su control sube y baja la punta en X, la lleva de lado en Y y la gira sobre sí misma en Z, también
+    con la lengua inclinada). Cuelgan de ``LENGUA_GRP``, dentro de ``padre`` (la mandíbula) y en un punto de la
+    lengua (``controles.LENGUA_GIRA_EN``): al abrir la boca, la lengua gira alrededor de él menos de lo que gira la
+    mandíbula (``_lengua_al_abrir``)."""
+    a, b = pos["C_lengua_raiz"], pos["C_lengua_punta"]
+    grupo = cmds.createNode("transform", name=LENGUA_GRP, parent=padre)
+    cmds.xform(grupo, worldSpace=True, translation=[a[k] + (b[k] - a[k]) * controles.LENGUA_GIRA_EN for k in range(3)])
+    cadena = []
+    for i in range(4):
+        t = i / 3.0
+        p = tuple(a[k] + (b[k] - a[k]) * t for k in range(3))
+        cadena.append(_joint("C_lengua{:02d}_jnt".format(i + 1), p, cadena[-1] if cadena else grupo, radio))
+    if math.dist(a, b) > 1e-6:
+        cmds.joint(cadena[0], edit=True, orientJoint="zyx", secondaryAxisOrient="yup", children=True,
+                   zeroScaleOrient=True)
+        cmds.setAttr(cadena[-1] + ".jointOrient", 0.0, 0.0, 0.0)  # la punta, como el anterior
+    return cadena
+
+
+def _lengua_al_abrir(jm):
+    """Al abrir la boca, la lengua gira solo ``controles.LENGUA_SIGUE`` de lo que gira la mandíbula: su grupo
+    (``LENGUA_GRP``, en la mandíbula) vuelve a girar el resto, al revés. Girando toda, la parte de atrás de la lengua
+    subía hacia el paladar."""
+    vuelta = _nodo("multDoubleLinear", "lengua_abrir_mdl")
+    cmds.connectAttr(jm + ".rotateX", vuelta + ".input1")
+    cmds.setAttr(vuelta + ".input2", controles.LENGUA_SIGUE - 1.0)
+    cmds.connectAttr(vuelta + ".output", LENGUA_GRP + ".rotateX")
 
 
 def _etiquetar(j):
@@ -172,15 +204,7 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
                     j = _joint(pesos.parpado(lado, cual), e, jc, radio * 0.7)
                     _joint(j.replace("_jnt", "Fin_jnt"), pos[nombres.con_lado(lado, "parpado_" + cual)], j,
                            radio * 0.4)
-        lengua_j = []
-        if con_lengua:
-            a, b = pos["C_lengua_raiz"], pos["C_lengua_punta"]
-            padre = jm or jc
-            for i in range(4):
-                t = i / 3.0
-                p = tuple(a[k] + (b[k] - a[k]) * t for k in range(3))
-                padre = _joint("C_lengua{:02d}_jnt".format(i + 1), p, padre, radio * 0.6)
-                lengua_j.append(padre)
+        lengua_j = _cadena_lengua(pos, jm or jc, radio * 0.6) if con_lengua else []
         orejas_j = {}
         if con_orejas:
             for lado in nombres.LADOS:
@@ -305,6 +329,8 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
             accesorios_en_arco(unidos)  # las pestañas, como la piel de los párpados
         for i, j in enumerate(lengua_j):
             cmds.connectAttr("C_lengua{:02d}_CTRL.rotate".format(i + 1), j + ".rotate")
+        if lengua_j and jm:
+            _lengua_al_abrir(jm)
         for lado, (j1, j2) in orejas_j.items():
             cmds.connectAttr(nombres.control(lado, "oreja") + ".rotate", j1 + ".rotate")
             cmds.connectAttr(nombres.control(lado, "oreja_punta") + ".rotate", j2 + ".rotate")
@@ -826,8 +852,12 @@ def _crear_controles(definidos, grupo, jc, jm, lengua_j, tamano, pin=None):
             cmds.parentConstraint(objetivos, g, maintainOffset=True, name="frn_sigue_medio_pc")
         elif sigue == "mirada":
             g = "C_mirada_CTRL"
-        elif sigue == "lengua":
-            g = contenedor("mandibula")
+        elif sigue == "lengua":  # con el grupo de la lengua (en la mandíbula, gira menos al abrir)
+            if lengua_j and cmds.objExists(LENGUA_GRP):
+                g = cmds.createNode("transform", name=SEGUIR["lengua"], parent=grupo)
+                cmds.parentConstraint(LENGUA_GRP, g, maintainOffset=True, name="frn_sigue_lengua_pc")
+            else:
+                g = contenedor("mandibula")
         else:
             raise ValueError(sigue)
         seguir[sigue] = g
@@ -845,8 +875,9 @@ def _crear_controles(definidos, grupo, jc, jm, lengua_j, tamano, pin=None):
             padre = d["padre"]
         else:
             padre = contenedor(d["sigue"])
-        if d["zona"] == "lengua":
-            posicion = cmds.xform(lengua_j[lengua_i], q=True, ws=True, t=True)
+        orientado = None
+        if d["zona"] == "lengua":  # en su joint y con sus ejes: el giro del control es el del joint
+            orientado = cmds.xform(lengua_j[lengua_i], q=True, worldSpace=True, matrix=True)
             if lengua_i > 0:
                 padre = "C_lengua{:02d}_CTRL".format(lengua_i)
             lengua_i += 1
@@ -854,6 +885,9 @@ def _crear_controles(definidos, grupo, jc, jm, lengua_j, tamano, pin=None):
         if pegado:  # el grupo de la piel está en el punto de la piel; el control, algo separado
             cmds.setAttr(ofs + ".translate", desfase[0], desfase[1], desfase[2], type="double3")
             cmds.setAttr(ofs + ".scale", u, u, u, type="double3")
+        elif orientado:
+            cmds.xform(ofs, worldSpace=True, matrix=orientado)
+            cmds.xform(ofs, worldSpace=True, scale=(u, u, u))
         else:
             cmds.xform(ofs, worldSpace=True, translation=posicion)
             cmds.xform(ofs, worldSpace=True, scale=(u, u, u))

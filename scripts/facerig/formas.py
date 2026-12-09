@@ -31,18 +31,25 @@ from facerig import controles, nombres, pesos, plantillas
 # apretar: los labios ya se tocan (en reposo están cerrados): lo que la componente acerca un labio al otro no
 #   mueve su borde, aprieta el labio (el borde se queda y lo de más arriba o más abajo baja o sube), así no se
 #   cruzan. Solo para componentes con máscara de labio
+# arco: con encoger, cuánto sigue la boca su arco al estrecharse (de 0 a 1). La boca va en arco, sobre los dientes:
+#   la comisura queda detrás del centro de los labios. Con arco, al entrar, cada punto sale hacia delante lo que el
+#   arco sube en su camino (``arco`` de eso); con 0, solo en X, la comisura se queda atrás, en un hoyo afilado
 Componente = namedtuple("Componente",
-                        "centro radios delta normal mascara desplazar fuera_mandibula encoger apretar")
+                        "centro radios delta normal mascara desplazar fuera_mandibula encoger apretar arco")
 Forma = namedtuple("Forma", "base lateral zona modulo componentes")
 
 
 def C(centro, radios, delta=(0.0, 0.0, 0.0), normal=0.0, mascara=None, desplazar=(0.0, 0.0, 0.0),
-      fuera_mandibula=False, encoger=0.0, apretar=False):
-    return Componente(centro, radios, delta, normal, mascara, desplazar, fuera_mandibula, encoger, apretar)
+      fuera_mandibula=False, encoger=0.0, apretar=False, arco=0.0):
+    return Componente(centro, radios, delta, normal, mascara, desplazar, fuera_mandibula, encoger, apretar, arco)
 
 
 # encoger: la boca se estrecha como mucho hasta el 40 % de su ancho (k ≤ 0,6)
 ENCOGER_MAX = 0.6
+# arco: lo que sale hacia delante la boca al estrecharse cae hacia atrás hasta aquí (en D, por detrás de las
+# comisuras), mucho más despacio que lo que entra en X. Sin caída, todo lo que estaba a la altura de la boca iba hacia
+# delante, también la nuca (en N1, 0,084 D con la U) y el fondo del saco de la boca
+ARCO_FONDO = 1.0
 # apretar: el borde de los labios no se mueve y lo que está a esta distancia (en D, por la piel) se mueve del todo
 BANDA_APRETAR = 0.1
 
@@ -61,9 +68,12 @@ FORMAS = (
     # mejillas y nariz
     Forma("mejilla_arriba", True, "mejillas", "mejillas", (
         C("mejilla", (0.42, 0.35, 0.42), (0.0, 0.08, 0.02)),)),
+    # hinchar: el aire empuja el carrillo (por fuera de la comisura, a su altura; no el pómulo) hacia fuera y algo
+    # hacia delante, todo en la misma dirección: por la normal de cada punto, junto al pliegue nasolabial las
+    # normales se cruzan y desde unos 0,16 D salen dobleces (así, ni con 0,22 D)
     Forma("hinchar", True, "mejillas", "mejillas", (
-        C("mejilla", (0.50, 0.45, 0.50), normal=0.08, desplazar=(0.0, -0.2, 0.0)),
-        C("comisura", (0.30, 0.30, 0.30), (0.02, 0.0, 0.0), normal=0.03))),
+        C("mejilla", (0.55, 0.50, 0.55), (0.17, 0.0, 0.08), desplazar=(0.08, -0.35, 0.0)),
+        C("comisura", (0.30, 0.30, 0.30), (0.025, 0.0, 0.015)))),
     Forma("arrugar_nariz", True, "nariz", "mejillas", (
         C("aleta", (0.22, 0.20, 0.22), (0.0, 0.07, 0.01)),
         C("ceja_int", (0.25, 0.20, 0.25), (0.0, -0.04, 0.0)))),
@@ -96,8 +106,11 @@ FORMAS = (
         C("comisura", (0.40, 0.35, 0.40), (0.0, 0.0, 0.04)),
         C(LS, (0.50, 0.18, 0.30), (0.0, 0.0, 0.06), mascara="sup"),
         C(LI, (0.50, 0.18, 0.30), (0.0, 0.0, 0.06), mascara="inf"))),
+    # la U redonda: la boca entra menos que antes (0,20 D, con la comisura en un hoyo: la boca en rombo y un pliegue
+    # en V en el filtrum) y las comisuras salen hacia delante siguiendo el arco de la boca; lo que entra la mejilla
+    # se reparte más lejos (en X y en alto), así no se estira junto a las comisuras ni se pliega el filtrum
     Forma("fruncir_U", False, "boca", "boca", (
-        C("C:boca", (0.45, 0.35, 0.45), encoger=0.20),
+        C("C:boca", (0.75, 0.45, 0.45), encoger=0.13, arco=0.6),
         C("comisura", (0.45, 0.35, 0.45), (0.0, 0.0, 0.05)),
         C(LS, (0.50, 0.20, 0.30), (0.0, 0.0, 0.12), mascara="sup"),
         C(LI, (0.50, 0.20, 0.30), (0.0, 0.0, 0.12), mascara="inf"))),
@@ -286,32 +299,64 @@ def _centro(comp, lado, pos, med):
     return (p[0] + comp.desplazar[0] * D * s, p[1] + comp.desplazar[1] * D, p[2] + comp.desplazar[2] * D)
 
 
-def _encoger(comp, puntos, pos, med, salida):
+def _encoger(comp, puntos, pos, med, salida, zonas=None):
     """Componente que estrecha la boca hacia su eje: entre las comisuras, dx = -k·x·W (k = encoger·D / media
     boca, como mucho ``ENCOGER_MAX``: la comisura entra ``encoger`` D); por fuera, lo que entra la comisura, cada
     vez menos. W vale 1 entre las comisuras (y delante de ellas) y cae fuera con los radios. Como 1 - k·W > 0 y
     por fuera el empuje no crece, la X de los puntos sigue en el mismo orden: el labio no se dobla ni cruza el
-    centro, y la mejilla se estira en vez de arrugarse."""
+    centro, y la mejilla se estira en vez de arrugarse.
+
+    Con ``arco``, cada punto sigue además el arco de la boca (una parábola con la flecha de :func:`_arco_boca`):
+    sale hacia delante ``arco`` veces lo que el arco sube de x a x·(1 - k·W); por fuera de las comisuras, lo de la
+    comisura, cada vez menos. Hacia atrás, ese empuje cae mucho más despacio que lo que entra en X (hasta
+    ``ARCO_FONDO`` por detrás de las comisuras): lo de detrás (la mejilla que se curva hacia atrás, el saco de la
+    boca) va hacia delante casi como lo de delante, y no se estira de delante a atrás; la nuca y las orejas, a la
+    altura de la boca, no se mueven."""
     D = med["D"]
     izq, der = pos["L_comisura"], pos["R_comisura"]
     x0 = (izq[0] + der[0]) / 2.0
     media = max(abs(izq[0] - der[0]) / 2.0, 1e-3 * D)
     k = min(comp.encoger * D / media, ENCOGER_MAX)
+    a = comp.arco * _arco_boca(puntos, pos, med, zonas) / (media * media) if comp.arco else 0.0
     cy = (izq[1] + der[1]) / 2.0 + comp.desplazar[1] * D
     cz = (izq[2] + der[2]) / 2.0 + comp.desplazar[2] * D
     rx, ry, rz = (r * D for r in comp.radios)
+    fondo = ARCO_FONDO * D
     for i, p in enumerate(puntos):
         x = p[0] - x0
         ux = max(abs(x) - media, 0.0) / rx
         uy = (p[1] - cy) / ry
-        uz = min(p[2] - cz, 0.0) / rz
-        q = ux * ux + uy * uy + uz * uz
-        if q >= 1.0:
+        q_xy = ux * ux + uy * uy
+        if q_xy >= 1.0:
+            continue
+        detras = min(p[2] - cz, 0.0)
+        q = q_xy + (detras / rz) ** 2
+        q_arco = q_xy + (detras / fondo) ** 2 if a else 1.0
+        if q >= 1.0 and q_arco >= 1.0:
             continue
         d = salida.get(i)
         if d is None:
             d = salida[i] = [0.0, 0.0, 0.0]
-        d[0] -= k * math.copysign(min(abs(x), media), x) * (1.0 - q) ** 2
+        xc = min(abs(x), media)
+        if q < 1.0:
+            d[0] -= k * math.copysign(xc, x) * (1.0 - q) ** 2
+        if q_arco < 1.0:
+            w = (1.0 - q_arco) ** 2
+            d[2] += a * xc * xc * k * w * (2.0 - k * w)  # el arco en x·(1 - k·W) menos en x
+
+
+def _arco_boca(puntos, pos, med, zonas=None):
+    """Lo que la comisura queda detrás del centro de la línea de la boca (la flecha del arco, ≥ 0): con el borde
+    de los labios, de sus vértices (el centro, a medias entre el borde de arriba y el de abajo); sin él, de las
+    guías (los labios abultan por delante de su línea: en las cabezas de prueba, la línea va a un 60 % de lo que
+    la comisura queda detrás de las guías de los labios)."""
+    mapa = zonas.lados.mapa if zonas is not None and zonas.con_boca() else None
+    if mapa is not None and mapa.boca and mapa.boca[0] and mapa.boca[1]:
+        arriba, abajo, esquinas = mapa.boca
+        x0 = (pos["L_comisura"][0] + pos["R_comisura"][0]) / 2.0
+        z = sum(puntos[min(borde, key=lambda v: abs(puntos[v][0] - x0))][2] for borde in (arriba, abajo)) / 2.0
+        return max(z - sum(puntos[v][2] for v in esquinas) / len(esquinas), 0.0)
+    return max(0.6 * (med["z_boca"] - (pos["L_comisura"][2] + pos["R_comisura"][2]) / 2.0), 0.0)
 
 
 # las formas que empujan por la normal usan la media de las normales hasta este radio (en D): en un pliegue
@@ -623,7 +668,7 @@ def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None, pare
     if comp.mascara is not None:
         parejas = None  # las de un labio solo mueven cada labio por su lado
     if comp.encoger:  # solo mueve en X (hacia el eje): no cruza los labios, cada punto con lo suyo
-        _encoger(comp, puntos, pos, med, salida)
+        _encoger(comp, puntos, pos, med, salida, zonas)
         return
     if comp.mascara == "tramo":
         if _tramo_ceja(comp, lado, puntos, pos, med, salida):
@@ -655,8 +700,8 @@ def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None, pare
                 continue
             w = (1.0 - q) ** 2
         else:
-            t, otro = par
-            partes[i] = [peso(p) * (1.0 - t / 2.0), peso(otro) * t / 2.0]
+            t, otro = par[0], par[1]
+            partes[i] = [peso(par[2] if len(par) > 2 else p) * (1.0 - t / 2.0), peso(otro) * t / 2.0]
             w = partes[i][0] + partes[i][1]
             if w <= 0.0:
                 del partes[i]
@@ -678,7 +723,10 @@ def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None, pare
     suaves = suaves_par = {}
     if empuje:
         hacia = _hacia_fuera(normales, pesos_)
-        suaves = _normales_suaves(puntos, normales, [i for i, _ in pesos_], RADIO_NORMALES * D, hacia)
+        donde = None  # lo suyo, donde se mide (``propio`` de la pareja, si lo hay)
+        if any(len(parejas[i]) > 2 for i in partes):
+            donde = {i: (parejas[i][2] if i in partes and len(parejas[i]) > 2 else puntos[i]) for i, _ in pesos_}
+        suaves = _normales_suaves(puntos, normales, [i for i, _ in pesos_], RADIO_NORMALES * D, hacia, donde)
         if partes:
             suaves_par = _normales_suaves(puntos, normales, list(partes), RADIO_NORMALES * D, hacia,
                                           {i: parejas[i][1] for i in partes})
@@ -700,61 +748,147 @@ def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None, pare
 
 
 # junto al borde de los labios (hasta aquí, en D, por la piel), lo que mueven las componentes de los dos labios a
-# la vez se iguala con lo que moverían en la pareja del punto en el otro labio (del todo en el borde)
+# la vez se iguala con lo que moverían en la pareja del punto en el otro labio (del todo donde se tocan)
 BANDA_PAREJA = 0.12
+# en reposo, el borde de un labio que queda por delante del borde del otro más de esto (en D) no se apoya en ese
+# borde sino en la piel del otro labio: lo que corta su vertical, si queda a menos de ALTO_APOYO (en D)
+DELANTE_APOYO = 0.005
+ALTO_APOYO = 0.05
 
 
 def _parejas(puntos, med, zonas=None):
     """``{i: (t, pareja)}`` de los puntos de junto al borde de los labios: ``pareja`` es el punto que le toca
-    en el otro labio (el mismo, movido lo que separa en su X el borde de su labio del borde del otro) y ``t``
-    cuánto se iguala con ella (1 en el borde, 0 a ``BANDA_PAREJA`` por la piel). Vacío sin el borde de la boca.
+    en el otro labio y ``t`` cuánto se iguala con ella (1 donde se tocan, 0 a ``BANDA_PAREJA`` de ahí por la piel).
+    Los que quedan escondidos detrás del otro labio llevan además dónde se mide lo suyo: ``(t, pareja, propio)``.
+    Vacío sin el borde de la boca.
 
     Las componentes que mueven los dos labios a la vez (la comisura, la boca entera, la mejilla, el mentón)
     caen con la distancia a su guía. Si el modelo tiene la boca entreabierta, el borde de arriba y el de abajo
     quedan a distinta distancia de la guía (y aun con la boca cerrada, junto a las comisuras el de arriba suele
     quedar más adelante), así que se moverían distinto; en reposo «Cerrar labios» los junta, y uno pasaría por
-    encima del otro. Con la media de lo que hace la componente en el punto y en su pareja, los dos bordes se mueven
-    igual y siguen juntos; un poco más allá del borde, cada punto vuelve a lo suyo."""
+    encima del otro. Con la media de lo que hace la componente en el punto y en su pareja, los dos labios se mueven
+    igual donde se tocan y siguen juntos; un poco más allá, cada punto vuelve a lo suyo.
+
+    Dónde se tocan (:func:`_contactos`): si en reposo el borde de un labio queda por delante del borde del otro (lo
+    normal es que el de arriba tape el borde del de abajo), se apoya en la piel del otro labio, no en su borde. La
+    pareja del borde de delante es ese apoyo, y lo que queda escondido detrás en el otro labio (de su borde hasta el
+    apoyo) se mueve entero como el contacto; desde el apoyo, poco a poco, vuelve a lo suyo. Igualando con el borde
+    escondido, el de delante se separaba de la piel en la que se apoya y se abría una rendija (con los dientes
+    detrás) al bajar la boca, subir las comisuras o sonreír con la boca cerrada."""
     mapa = zonas.lados.mapa if zonas is not None and zonas.con_boca() else None
     if mapa is None or not mapa.boca:
         return {}
     guardado = getattr(zonas, "_parejas", None)
     if guardado is not None and guardado[0] is puntos and guardado[1] == med["D"]:
         return guardado[2]
-    arriba, abajo, esquinas = mapa.boca
-    bordes = [sorted((puntos[v][0], puntos[v][1], puntos[v][2]) for v in list(arco) + list(esquinas))
-              for arco in (arriba, abajo)]
     banda = BANDA_PAREJA * med["D"]
-    salida = {}
-    for i, p in enumerate(puntos):
+    cerca = {}
+    for i in range(len(puntos)):
         d = mapa.borde_boca(i)
         lado = mapa.lado_boca(i) if d is not None and d < banda else None
-        if not lado:  # lejos del borde, sin lado o justo en la línea (las comisuras)
-            continue
-        (ya, za), (yb, zb) = (_en_x(borde, p[0]) for borde in bordes)
-        s = 1.0 if lado < 0.0 else -1.0  # del labio de arriba al de abajo, o al revés
-        salida[i] = (1.0 - _suave(0.0, banda, d), (p[0], p[1] + s * (yb - ya), p[2] + s * (zb - za)))
+        if lado:  # (lejos del borde, sin lado o justo en la línea, como las comisuras: nada)
+            cerca[i] = (d, lado)
+    contactos = _contactos(puntos, med, zonas, cerca)
+    salida = {}
+    for i, (d, lado) in cerca.items():
+        p = puntos[i]
+        ys, zs, ds, yi, zi, di = _en_x(contactos, p[0])
+        (ym, zm, dm), (yo, zo) = ((ys, zs, ds), (yi, zi)) if lado < 0.0 else ((yi, zi, di), (ys, zs))
+        if d < dm:  # escondido detrás del borde del otro labio: como el contacto
+            salida[i] = (1.0, (p[0], yo, zo), (p[0], ym, zm))
+        else:
+            salida[i] = (1.0 - _suave(0.0, banda, d - dm), (p[0], p[1] + yo - ym, p[2] + zo - zm))
     zonas._parejas = (puntos, med["D"], salida)
     return salida
 
 
-def _en_x(borde, x):
-    """``(y, z)`` de un borde ``[(x, y, z)]`` ordenado por x, en ``x`` (más allá de sus puntas, el de la
-    punta)."""
-    if x <= borde[0][0]:
-        return borde[0][1], borde[0][2]
-    if x >= borde[-1][0]:
-        return borde[-1][1], borde[-1][2]
-    lo, hi = 0, len(borde) - 1
+def _contactos(puntos, med, zonas, cerca):
+    """``[(x, ys, zs, ds, yi, zi, di)]`` ordenado por x (en las X de los vértices de los dos bordes de la boca):
+    dónde se tocan en reposo los dos labios, en el sitio del modelo, ``(ys, zs)`` en el de arriba y ``(yi, zi)``
+    en el de abajo, y a qué distancia por la piel de su borde queda cada uno (0 en el borde).
+
+    Normalmente, los dos bordes (en reposo «Cerrar labios» los lleva a la misma altura). Si uno queda por delante
+    del otro más de ``DELANTE_APOYO``, en su lugar el del otro labio es donde se apoya el de delante: con los labios
+    juntos, lo que corta en la piel de ese labio la vertical por su (x, z), a menos de ``ALTO_APOYO``. ``cerca``:
+    ``{i: (distancia al borde, lado)}`` de los vértices de junto al borde (ver :func:`_parejas`)."""
+    mapa = zonas.lados.mapa
+    arriba, abajo, esquinas = mapa.boca
+    D = med["D"]
+    cerrar = {}
+    _cerrar_labios(puntos, med, cerrar, zonas)
+
+    def junto(v):  # el vértice con los labios juntos
+        c = cerrar.get(v)
+        p = puntos[v]
+        return (p[0], p[1] + c[1], p[2] + c[2]) if c is not None else tuple(p)
+
+    # (x, y, z, y con los labios juntos) de cada borde
+    bordes = [sorted(tuple(puntos[v][:3]) + (junto(v)[1],) for v in list(arco) + list(esquinas))
+              for arco in (arriba, abajo)]
+    tris = ([], [])  # los triángulos de la piel de junto al borde de cada labio (arriba, abajo)
+    for cara in mapa.caras_piel:
+        lados = [cerca[v][1] if v in cerca else 0.0 for v in cara]
+        if all(s < 0.0 for s in lados) or all(s > 0.0 for s in lados):
+            tris[lados[0] > 0.0].extend((cara[0], cara[k], cara[k + 1]) for k in range(1, len(cara) - 1))
+    juntos = {v: junto(v) for t in tris[0] + tris[1] for v in t}
+    salida = []
+    for x in sorted({puntos[v][0] for v in list(arriba) + list(abajo) + list(esquinas)}):
+        (ys, zs, js), (yi, zi, ji) = _en_x(bordes[0], x), _en_x(bordes[1], x)
+        fila = [x, ys, zs, 0.0, yi, zi, 0.0]
+        if zs - zi > DELANTE_APOYO * D:  # el de arriba por delante: se apoya en la piel del de abajo
+            apoyo = _apoyo((x, js, zs), tris[1], juntos, puntos, cerca, ALTO_APOYO * D)
+            if apoyo is not None:
+                fila[4:7] = apoyo
+        elif zi - zs > DELANTE_APOYO * D:  # el de abajo por delante: en la del de arriba
+            apoyo = _apoyo((x, ji, zi), tris[0], juntos, puntos, cerca, ALTO_APOYO * D)
+            if apoyo is not None:
+                fila[1:4] = apoyo
+        salida.append(tuple(fila))
+    return salida
+
+
+def _apoyo(r, tris, juntos, puntos, cerca, alto):
+    """``(y, z, d)`` en el sitio del modelo del punto de los triángulos ``tris`` que, con los labios juntos
+    (``juntos``: ``{v: punto}``), corta la vertical por el (x, z) de ``r``, el más cercano en altura a ``r`` (a
+    menos de ``alto``), y su distancia por la piel al borde de su labio (``cerca``); None si no hay."""
+    mejor = None
+    for tri in tris:
+        A, B, C = (juntos[v] for v in tri)
+        det = (B[0] - A[0]) * (C[2] - A[2]) - (C[0] - A[0]) * (B[2] - A[2])
+        if abs(det) < 1e-12:
+            continue
+        u = ((r[0] - A[0]) * (C[2] - A[2]) - (C[0] - A[0]) * (r[2] - A[2])) / det
+        v = ((B[0] - A[0]) * (r[2] - A[2]) - (r[0] - A[0]) * (B[2] - A[2])) / det
+        if u < -1e-6 or v < -1e-6 or u + v > 1.0 + 1e-6:
+            continue
+        w = (1.0 - u - v, u, v)
+        dy = abs(w[0] * A[1] + w[1] * B[1] + w[2] * C[1] - r[1])
+        if dy < alto and (mejor is None or dy < mejor[0]):
+            mejor = (dy, tri, w)
+    if mejor is None:
+        return None
+    _, tri, w = mejor
+    return tuple(sum(w[k] * valor(tri[k]) for k in range(3))
+                 for valor in (lambda v: puntos[v][1], lambda v: puntos[v][2], lambda v: cerca[v][0]))
+
+
+def _en_x(tabla, x):
+    """Los valores de una tabla ``[(x, ...)]`` ordenada por x, en ``x``, interpolados (más allá de sus puntas, los
+    de la punta): de un borde ``[(x, y, z)]``, ``(y, z)``."""
+    if x <= tabla[0][0]:
+        return tuple(tabla[0][1:])
+    if x >= tabla[-1][0]:
+        return tuple(tabla[-1][1:])
+    lo, hi = 0, len(tabla) - 1
     while hi - lo > 1:
         mid = (lo + hi) // 2
-        if borde[mid][0] <= x:
+        if tabla[mid][0] <= x:
             lo = mid
         else:
             hi = mid
-    a, b = borde[lo], borde[hi]
+    a, b = tabla[lo], tabla[hi]
     t = (x - a[0]) / (b[0] - a[0]) if b[0] > a[0] else 0.0
-    return a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])
+    return tuple(a[k] + t * (b[k] - a[k]) for k in range(1, len(a)))
 
 
 def _cerrar_labios(puntos, med, salida, zonas=None):
@@ -871,33 +1005,68 @@ class Dientes(object):
             return 0.0
         return min(f, math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]))
 
-    def apartar(self, salida, puntos, suave=0.12, suelo=True):
+    def apartar(self, salida, puntos, suave=0.12, suelo=True, tambien=None):
         """Corrige los deltas de ``salida`` para que la piel que estaba delante de los dientes no acabe
         detrás: la adelanta lo justo (:meth:`falta`, con su ``suelo``), y a los vecinos (hasta ``suave`` D) un
-        poco menos, para que no quede un escalón."""
+        poco menos, para que no quede un escalón. ``tambien``: los puntos en otro sitio desde el que se mueven a
+        veces (con los labios juntos, :func:`_labios_juntos`); se adelanta lo que haga falta en el peor de los
+        dos."""
         falta = {}
         for i, d in salida.items():
             if i in self.interiores:
                 continue
             f = self.falta(puntos[i], d, suelo)
+            if tambien is not None and tambien[i] is not puntos[i]:
+                f = max(f, self.falta(tambien[i], d, suelo))
             if f > 0.0:
                 falta[i] = f
         if not falta:
             return
         radio = suave * self.margen / MARGEN_DIENTES
+        r2max = radio * radio
+        rejilla = {}  # los que se adelantan, por celdas del radio: cada vértice solo mira las 27 de alrededor
+        for j, f in falta.items():
+            q = puntos[j]
+            clave = (math.floor(q[0] / radio), math.floor(q[1] / radio), math.floor(q[2] / radio))
+            rejilla.setdefault(clave, []).append((q, f))
         for i, d in salida.items():
             if i in self.interiores:
                 continue
             p = puntos[i]
             mas = falta.get(i, 0.0)
-            for j, f in falta.items():
-                if f <= mas:
-                    continue
-                q = puntos[j]
-                r2 = ((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2) / (radio * radio)
-                if r2 < 1.0:
-                    mas = max(mas, f * (1.0 - r2) ** 2)
+            cx, cy, cz = math.floor(p[0] / radio), math.floor(p[1] / radio), math.floor(p[2] / radio)
+            for a in (cx - 1, cx, cx + 1):
+                for b in (cy - 1, cy, cy + 1):
+                    for c in (cz - 1, cz, cz + 1):
+                        for q, f in rejilla.get((a, b, c), ()):
+                            if f <= mas:
+                                continue
+                            r2 = ((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2) / r2max
+                            if r2 < 1.0:
+                                mas = max(mas, f * (1.0 - r2) ** 2)
             d[2] += mas
+
+
+def _labios_juntos(puntos, med, zonas=None, dientes=None):
+    """Los puntos como quedan en reposo en el rig, con «Cerrar labios» puesta (y apartada de los dientes como la
+    forma): una lista como ``puntos`` en la que los que no mueve son los mismos objetos. ``puntos`` tal cual si el
+    modelo tiene la boca cerrada. Con ``zonas``, se guarda en ella para las demás formas."""
+    guardado = getattr(zonas, "_labios_juntos", None) if zonas is not None else None
+    if guardado is not None and guardado[0] is puntos and guardado[1] is dientes and guardado[2] == med["D"]:
+        return guardado[3]
+    cerrar = {}
+    _cerrar_labios(puntos, med, cerrar, zonas)
+    if dientes is not None and cerrar:
+        dientes.apartar(cerrar, puntos, suelo=False)
+    salida = puntos
+    if cerrar:
+        salida = list(puntos)
+        for i, d in cerrar.items():
+            p = puntos[i]
+            salida[i] = (p[0] + d[0], p[1] + d[1], p[2] + d[2])
+    if zonas is not None:
+        zonas._labios_juntos = (puntos, dientes, med["D"], salida)
+    return salida
 
 
 def _iguala_labios(forma):
@@ -959,9 +1128,15 @@ def generar(nombre, puntos, pos, normales=None, med=None, dientes=None, zonas=No
     if _con_globo(forma):
         _apartar_del_ojo(salida, puntos, pos, lado)
     if dientes is not None and forma.zona == "boca" and forma.modulo != "mandibula":
-        # cerrar_labios está puesta en reposo: su empuje es la cara en reposo, y se queda con la holgura de
-        # alrededor tal cual (con el suelo de los dientes de detrás cambia el reposo, y con él todas las poses)
-        dientes.apartar(salida, puntos, suelo=forma.base != "cerrar_labios")
+        if forma.base == "cerrar_labios":
+            # está puesta en reposo: su empuje es la cara en reposo, y se queda con la holgura de alrededor tal cual
+            # (con el suelo de los dientes de detrás cambia el reposo, y con él todas las poses)
+            dientes.apartar(salida, puntos, suelo=False)
+        else:
+            # las demás se suman a los labios juntos (con la boca cerrada) o separados (al abrirla «Cerrar labios» se
+            # suelta): que no metan la piel en los dientes desde ninguno de los dos sitios (el labio de abajo, que
+            # sube al juntarlos, queda delante de los dientes de arriba)
+            dientes.apartar(salida, puntos, tambien=_labios_juntos(puntos, med, zonas, dientes))
     indices = sorted(i for i, d in salida.items() if abs(d[0]) + abs(d[1]) + abs(d[2]) > 1e-7)
     return indices, [tuple(salida[i]) for i in indices]
 
