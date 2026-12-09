@@ -258,21 +258,22 @@ class BocaCerrada(unittest.TestCase):
         tabla = pesos.calcular(self.pts, self.pos, lados=self.lados)
         mand = tabla[pesos.MANDIBULA]
         # sin retoque: el peso de la mandíbula, y sin pesos, el mismo
-        con_pesos = formas._sigue_mandibula(self.pts, indices, self.pos, self.med, mand, self.lados)
+        con_pesos = formas._sigue_mandibula(self.pts, indices, self.pos, self.med,
+                                            formas.Zonas(self.lados, tabla).mandibula, self.lados)
         for i in indices:
             self.assertAlmostEqual(con_pesos[i], mand[i])
             self.assertAlmostEqual(sin[i], mand[i])
-        # con retoque: el peso de la mandíbula más lo de los joints que van con ella
+        # con retoque: lo que sigue de verdad a la mandíbula (su peso más el de los joints que van con ella), no
+        # solo su peso, que el retoque ha recortado
         retoque = controles.puntos_retoque(self.pos, ("boca", "mandibula"))
         tabla_r = pesos.calcular(self.pts, self.pos, retoque=retoque, lados=self.lados)
-        va = {controles.joint_retoque(l, s): formas.SIGUE_RETOQUE[c] for l, s, _, _, c in retoque}
-        sigue = formas._sigue_mandibula(self.pts, indices, self.pos, self.med, tabla_r[pesos.MANDIBULA],
-                                        self.lados)
+        sigue = formas._sigue_mandibula(self.pts, indices, self.pos, self.med,
+                                        formas.Zonas(self.lados, tabla_r).mandibula, self.lados)
+        efectiva = pesos.mandibula_efectiva(tabla_r)
         distintos = 0
         for i in indices:
-            esperado = tabla_r[pesos.MANDIBULA][i] + sum(tabla_r[j][i] * k for j, k in va.items())
-            self.assertAlmostEqual(sigue[i], esperado)
-            distintos += abs(esperado - tabla_r[pesos.MANDIBULA][i]) > 0.05
+            self.assertAlmostEqual(sigue[i], efectiva[i])
+            distintos += abs(efectiva[i] - tabla_r[pesos.MANDIBULA][i]) > 0.05
         self.assertGreater(distintos, 0)
 
     def test_control_de_la_mandibula(self):

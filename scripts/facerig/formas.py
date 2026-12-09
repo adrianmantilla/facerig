@@ -623,35 +623,21 @@ def _suave(e0, e1, x):
     return pesos.suave(e0, e1, x)
 
 
-# capa de retoque: lo que sus joints de la boca van con la mandíbula (los del labio de abajo, del todo; los de las
-# comisuras, a medias; los del labio de arriba van con la cabeza)
-SIGUE_RETOQUE = {"mandibula": 1.0, "medio": 0.5, "cabeza": 0.0}
-
-
 def _sigue_mandibula(puntos, indices, pos, med, mandibula=None, lados=None):
     """``{i: lo que el vértice va con la mandíbula}`` de los ``indices``.
 
-    Es su peso de la mandíbula (``mandibula``, de :class:`Zonas`), salvo si la cabeza tiene capa de retoque: sus
-    joints se quedan con parte de ese peso y los del labio de abajo (y a medias los de las comisuras) van con la
-    mandíbula. Se sabe si la tiene porque ``mandibula`` se parece más al peso de ``pesos.calcular`` repartido con
-    el retoque que al de sin él. Sin ``mandibula``, el de ``pesos.calcular`` sin retoque."""
+    Con ``mandibula`` (``Zonas.mandibula``, que de la tabla de pesos entera saca lo que sigue de verdad a la
+    mandíbula, retoques incluidos: ``pesos.mandibula_efectiva``), ese mismo. Sin ella, el peso de la mandíbula de
+    ``pesos.peso_mandibula`` (sin capa de retoque)."""
+    if mandibula is not None:
+        return {i: mandibula[i] for i in indices}
     D = med["D"]
-    retoque = controles.puntos_retoque(pos, ("boca", "mandibula"))
-    sigue = {controles.joint_retoque(lado, sitio): SIGUE_RETOQUE[con] for lado, sitio, _, _, con in retoque}
-    sin, con, mas = {}, {}, {}
+    salida = {}
     for i in indices:
         p = puntos[i]
         fy = lados.abajo(i, pesos.banda_mandibula(p[0], D, lados.cx)) if lados is not None else None
-        sin[i] = pesos.peso_mandibula(p, pos, med, fy)
-        if mandibula is not None and lados is not None:
-            extra = pesos.pesos_retoque(p, pos, med, retoque, lados.abajo(i, 0.02 * D, arriba=1.0))
-            con[i] = sin[i] * (1.0 - sum(extra.values()))
-            mas[i] = sum(v * sigue[j] for j, v in extra.items())
-    if mandibula is None:
-        return sin
-    if con and sum(abs(mandibula[i] - con[i]) for i in con) < sum(abs(mandibula[i] - sin[i]) for i in con):
-        return {i: mandibula[i] + mas[i] for i in indices}
-    return {i: mandibula[i] for i in indices}
+        salida[i] = pesos.peso_mandibula(p, pos, med, fy)
+    return salida
 
 
 def _boca_cerrada(puntos, pos, med, salida, zonas=None):
