@@ -318,6 +318,16 @@ class DientesDeAbajo(unittest.TestCase):
         self.assertEqual(r["centro_px"] + r["lados_px"], 0)
         self.assertFalse(r["huecos"])
 
+    def test_franja_del_centro_sin_signo(self):
+        # los dientes corridos un pelo a la izquierda: la franja del centro es 0.0, no -0.0 (el JSON sería distinto
+        # de una pasada a otra por el último bit de las posiciones)
+        P, caras = plano_con_hueco(-0.5, 0.5, -0.3, 0.3, 0.02, 1.0, (-0.26, 0.26, -0.1, 0.1))
+        I = self.I - np.array([1e-13, 0.0, 0.0])
+        f = md.franjas_dientes(P, md.triangulos(caras), I, self.T_I, 1.0, celdas=60, franja=0.05)
+        ceros = [x for x in f if x == 0.0]
+        self.assertEqual(len(ceros), 1)
+        self.assertEqual(math.copysign(1.0, ceros[0]), 1.0)
+
     def test_los_de_arriba_tapan(self):
         P, caras = plano_con_hueco(-0.5, 0.5, -0.3, 0.3, 0.02, 1.0, (-0.26, 0.26, -0.1, 0.1))
         S = self.I + np.array([0.0, 0.0, 0.1])            # los de arriba, delante de los de abajo

@@ -1276,7 +1276,8 @@ def franjas_dientes(P, T_cab, inf, T_inf, D, sup=None, T_sup=None, celdas=120, f
     (P02): en una rejilla sobre su caja (``celdas`` a lo ancho, celdas cuadradas), dónde lo primero que se ve desde
     delante es un diente de abajo y no la cabeza (``P``, ``T_cab``: también la boca por dentro) ni los de arriba
     (``sup``, ``T_sup``). Devuelve ``{x: (vistos, dientes)}`` por franja de ``franja`` D de X (la X de su centro, en
-    D, redondeada a ``franja``): las celdas donde se ve un diente de abajo y las que tienen diente de abajo."""
+    D, redondeada a ``franja``; la del centro, siempre 0.0 y no -0.0, que depende del último bit de las posiciones):
+    las celdas donde se ve un diente de abajo y las que tienen diente de abajo."""
     inf = np.asarray(inf, dtype=float)
     if not len(inf) or not len(T_inf):
         return {}
@@ -1296,7 +1297,7 @@ def franjas_dientes(P, T_cab, inf, T_inf, D, sup=None, T_sup=None, celdas=120, f
     salida = {}
     for k in np.unique(clave[hay]):
         en = clave == k
-        salida[float(k)] = (int((vistos & en).sum()), int((hay & en).sum()))
+        salida[float(k) + 0.0] = (int((vistos & en).sum()), int((hay & en).sum()))
     return salida
 
 
