@@ -31,14 +31,17 @@ from facerig import controles, nombres, pesos, plantillas
 # apretar: los labios ya se tocan (en reposo están cerrados): lo que la componente acerca un labio al otro no
 #   mueve su borde, aprieta el labio (el borde se queda y lo de más arriba o más abajo baja o sube), así no se
 #   cruzan. Solo para componentes con máscara de labio
+# arco: con encoger, cuánto sigue la boca su arco al estrecharse (de 0 a 1). La boca va en arco, sobre los dientes:
+#   la comisura queda detrás del centro de los labios. Con arco, al entrar, cada punto sale hacia delante lo que el
+#   arco sube en su camino (``arco`` de eso); con 0, solo en X, la comisura se queda atrás, en un hoyo afilado
 Componente = namedtuple("Componente",
-                        "centro radios delta normal mascara desplazar fuera_mandibula encoger apretar")
+                        "centro radios delta normal mascara desplazar fuera_mandibula encoger apretar arco")
 Forma = namedtuple("Forma", "base lateral zona modulo componentes")
 
 
 def C(centro, radios, delta=(0.0, 0.0, 0.0), normal=0.0, mascara=None, desplazar=(0.0, 0.0, 0.0),
-      fuera_mandibula=False, encoger=0.0, apretar=False):
-    return Componente(centro, radios, delta, normal, mascara, desplazar, fuera_mandibula, encoger, apretar)
+      fuera_mandibula=False, encoger=0.0, apretar=False, arco=0.0):
+    return Componente(centro, radios, delta, normal, mascara, desplazar, fuera_mandibula, encoger, apretar, arco)
 
 
 # encoger: la boca se estrecha como mucho hasta el 40 % de su ancho (k ≤ 0,6)
@@ -93,8 +96,11 @@ FORMAS = (
         C("comisura", (0.40, 0.35, 0.40), (0.0, 0.0, 0.04)),
         C(LS, (0.50, 0.18, 0.30), (0.0, 0.0, 0.06), mascara="sup"),
         C(LI, (0.50, 0.18, 0.30), (0.0, 0.0, 0.06), mascara="inf"))),
+    # la U redonda: la boca entra menos que antes (0,20 D, con la comisura en un hoyo: la boca en rombo y un pliegue
+    # en V en el filtrum) y las comisuras salen hacia delante siguiendo el arco de la boca; lo que entra la mejilla
+    # se reparte más lejos (en X y en alto), así no se estira junto a las comisuras ni se pliega el filtrum
     Forma("fruncir_U", False, "boca", "boca", (
-        C("C:boca", (0.45, 0.35, 0.45), encoger=0.20),
+        C("C:boca", (0.75, 0.45, 0.45), encoger=0.13, arco=0.6),
         C("comisura", (0.45, 0.35, 0.45), (0.0, 0.0, 0.05)),
         C(LS, (0.50, 0.20, 0.30), (0.0, 0.0, 0.12), mascara="sup"),
         C(LI, (0.50, 0.20, 0.30), (0.0, 0.0, 0.12), mascara="inf"))),
@@ -283,17 +289,23 @@ def _centro(comp, lado, pos, med):
     return (p[0] + comp.desplazar[0] * D * s, p[1] + comp.desplazar[1] * D, p[2] + comp.desplazar[2] * D)
 
 
-def _encoger(comp, puntos, pos, med, salida):
+def _encoger(comp, puntos, pos, med, salida, zonas=None):
     """Componente que estrecha la boca hacia su eje: entre las comisuras, dx = -k·x·W (k = encoger·D / media
     boca, como mucho ``ENCOGER_MAX``: la comisura entra ``encoger`` D); por fuera, lo que entra la comisura, cada
     vez menos. W vale 1 entre las comisuras (y delante de ellas) y cae fuera con los radios. Como 1 - k·W > 0 y
     por fuera el empuje no crece, la X de los puntos sigue en el mismo orden: el labio no se dobla ni cruza el
-    centro, y la mejilla se estira en vez de arrugarse."""
+    centro, y la mejilla se estira en vez de arrugarse.
+
+    Con ``arco``, cada punto sigue además el arco de la boca (una parábola con la flecha de :func:`_arco_boca`):
+    sale hacia delante ``arco`` veces lo que el arco sube de x a x·(1 - k·W); por fuera de las comisuras, lo de la
+    comisura, cada vez menos. Ese empuje cae solo con X e Y, no hacia atrás: lo de detrás (la mejilla que se curva
+    hacia atrás, el saco de la boca) va hacia delante igual que lo de delante, y no se estira de delante a atrás."""
     D = med["D"]
     izq, der = pos["L_comisura"], pos["R_comisura"]
     x0 = (izq[0] + der[0]) / 2.0
     media = max(abs(izq[0] - der[0]) / 2.0, 1e-3 * D)
     k = min(comp.encoger * D / media, ENCOGER_MAX)
+    a = comp.arco * _arco_boca(puntos, pos, med, zonas) / (media * media) if comp.arco else 0.0
     cy = (izq[1] + der[1]) / 2.0 + comp.desplazar[1] * D
     cz = (izq[2] + der[2]) / 2.0 + comp.desplazar[2] * D
     rx, ry, rz = (r * D for r in comp.radios)
@@ -301,14 +313,36 @@ def _encoger(comp, puntos, pos, med, salida):
         x = p[0] - x0
         ux = max(abs(x) - media, 0.0) / rx
         uy = (p[1] - cy) / ry
+        q_xy = ux * ux + uy * uy
+        if q_xy >= 1.0:
+            continue
         uz = min(p[2] - cz, 0.0) / rz
-        q = ux * ux + uy * uy + uz * uz
-        if q >= 1.0:
+        q = q_xy + uz * uz
+        if q >= 1.0 and not a:
             continue
         d = salida.get(i)
         if d is None:
             d = salida[i] = [0.0, 0.0, 0.0]
-        d[0] -= k * math.copysign(min(abs(x), media), x) * (1.0 - q) ** 2
+        xc = min(abs(x), media)
+        if q < 1.0:
+            d[0] -= k * math.copysign(xc, x) * (1.0 - q) ** 2
+        if a:
+            w = (1.0 - q_xy) ** 2
+            d[2] += a * xc * xc * k * w * (2.0 - k * w)  # el arco en x·(1 - k·W) menos en x
+
+
+def _arco_boca(puntos, pos, med, zonas=None):
+    """Lo que la comisura queda detrás del centro de la línea de la boca (la flecha del arco, ≥ 0): con el borde
+    de los labios, de sus vértices (el centro, a medias entre el borde de arriba y el de abajo); sin él, de las
+    guías (los labios abultan por delante de su línea: en las cabezas de prueba, la línea va a un 60 % de lo que
+    la comisura queda detrás de las guías de los labios)."""
+    mapa = zonas.lados.mapa if zonas is not None and zonas.con_boca() else None
+    if mapa is not None and mapa.boca and mapa.boca[0] and mapa.boca[1]:
+        arriba, abajo, esquinas = mapa.boca
+        x0 = (pos["L_comisura"][0] + pos["R_comisura"][0]) / 2.0
+        z = sum(puntos[min(borde, key=lambda v: abs(puntos[v][0] - x0))][2] for borde in (arriba, abajo)) / 2.0
+        return max(z - sum(puntos[v][2] for v in esquinas) / len(esquinas), 0.0)
+    return max(0.6 * (med["z_boca"] - (pos["L_comisura"][2] + pos["R_comisura"][2]) / 2.0), 0.0)
 
 
 # las formas que empujan por la normal usan la media de las normales hasta este radio (en D): en un pliegue
@@ -460,7 +494,7 @@ def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None, pare
     if comp.mascara is not None:
         parejas = None  # las de un labio solo mueven cada labio por su lado
     if comp.encoger:  # solo mueve en X (hacia el eje): no cruza los labios, cada punto con lo suyo
-        _encoger(comp, puntos, pos, med, salida)
+        _encoger(comp, puntos, pos, med, salida, zonas)
         return
     if comp.mascara == "tramo":
         if _tramo_ceja(comp, lado, puntos, pos, med, salida):

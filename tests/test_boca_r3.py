@@ -3,6 +3,8 @@
 * Los labios siguen juntos con la boca cerrada aunque el de arriba tape el borde del de abajo: se apoya en la piel
   del labio de abajo, y es con ese apoyo con el que se iguala (antes, con el borde escondido: se abría una rendija).
 * Las formas de la boca no meten la piel en los dientes tampoco desde los labios juntos (el reposo del rig).
+* La U (fruncir_U) sigue el arco de la boca: las comisuras salen hacia delante al entrar (sin eso se quedaban
+  atrás, en un hoyo, y la boca salía en rombo).
 """
 
 import unittest
@@ -185,6 +187,94 @@ class DientesDesdeLosLabiosJuntos(unittest.TestCase):
                 self.assertIs(juntos[i], p)
         cerrada = dict(med, hueco=0.0)
         self.assertIs(formas._labios_juntos(m.puntos, cerrada), m.puntos)
+
+
+class BocaEnArco(unittest.TestCase):
+    """Al estrechar la boca, cada punto sigue el arco de la boca (la comisura queda detrás del centro)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = cara_malla.cara()
+        cls.pos = dict(cara_malla.guias())
+        cls.med = plantillas.medidas(cls.pos)
+        cls.mapa = zonas.Mapa(cls.m, cara_malla.ojos())
+        lados = zonas.Lados(cls.m.puntos, cls.pos, cls.med, cls.mapa)
+        cls.zonas = formas.Zonas(lados, pesos.calcular(cls.m.puntos, cls.pos, lados=lados))
+
+    def _encoger(self, arco, puntos=None):
+        """Lo que mueve la componente de la U con ``arco``: en la cara (con su borde de los labios) o en
+        ``puntos`` (con la flecha de las guías)."""
+        comp = formas.C("C:boca", (0.75, 0.45, 0.45), encoger=0.13, arco=arco)
+        salida = {}
+        formas._encoger(comp, puntos or self.m.puntos, self.pos, self.med, salida,
+                        None if puntos else self.zonas)
+        return salida
+
+    def test_flecha_del_arco(self):
+        arriba, abajo, esquinas = self.mapa.boca
+        p = self.m.puntos
+        centro = sum(p[min(b, key=lambda v: abs(p[v][0]))][2] for b in (arriba, abajo)) / 2.0
+        esquina = sum(p[v][2] for v in esquinas) / len(esquinas)
+        flecha = formas._arco_boca(p, self.pos, self.med, self.zonas)
+        self.assertGreater(flecha, 0.05 * self.med["D"])
+        self.assertAlmostEqual(flecha, centro - esquina, places=9)
+        # sin el borde de los labios, de las guías
+        sin_mapa = formas._arco_boca(p, self.pos, self.med)
+        com_z = (self.pos["L_comisura"][2] + self.pos["R_comisura"][2]) / 2.0
+        self.assertAlmostEqual(sin_mapa, 0.6 * (self.med["z_boca"] - com_z), places=9)
+
+    def test_sin_arco_solo_en_x(self):
+        self.assertTrue(all(d[2] == 0.0 for d in self._encoger(0.0).values()))
+
+    def test_las_comisuras_salen_hacia_delante(self):
+        sin, con = self._encoger(0.0), self._encoger(0.6)
+        D = self.med["D"]
+        media = abs(self.pos["L_comisura"][0] - self.pos["R_comisura"][0]) / 2.0
+        k = min(0.13 * D / media, formas.ENCOGER_MAX)
+        flecha = formas._arco_boca(self.m.puntos, self.pos, self.med, self.zonas)
+        _, _, esquinas = self.mapa.boca
+        for v in esquinas:  # en la comisura, lo que sube el arco de la comisura a donde entra (W = 1; el vértice
+            # más cercano a la guía, casi)
+            self.assertAlmostEqual(con[v][0], sin[v][0], places=12)  # en X, lo mismo que sin arco
+            esperado = 0.6 * flecha * k * (2.0 - k)
+            self.assertAlmostEqual(con[v][2], esperado, delta=0.01 * esperado)
+            self.assertGreater(con[v][2], 0.02 * D)
+        for i, d in con.items():
+            self.assertGreaterEqual(d[2], 0.0)
+            if abs(self.m.puntos[i][0]) < 1e-9:  # en el centro, nada
+                self.assertEqual(d[2], 0.0)
+
+    def test_lo_de_detras_sale_igual(self):
+        # sin caída hacia atrás: la mejilla que se curva hacia atrás (y el saco de la boca) va como la de delante
+        x, y = 0.8 * cara_malla.MEDIA_BOCA, cara_malla.Y_BOCA + 0.2
+        z = self.pos["L_comisura"][2]
+        puntos = [(x, y, z + 0.1), (x, y, z - 0.4 * self.med["D"])]
+        salida = self._encoger(0.6, puntos)
+        self.assertGreater(salida[0][2], 0.0)
+        self.assertAlmostEqual(salida[1][2], salida[0][2], places=12)
+        self.assertLess(abs(salida[1][0]), abs(salida[0][0]))  # en X sí cae (como siempre)
+
+    def test_la_x_sigue_en_orden(self):
+        p = self.m.puntos
+        con = self._encoger(0.6)
+        filas = {}
+        for i, q in enumerate(p):
+            filas.setdefault(round(q[1], 6), []).append(i)
+        for fila in filas.values():
+            fila.sort(key=lambda i: p[i][0])
+            xs = [p[i][0] + con.get(i, (0.0, 0.0, 0.0))[0] for i in fila]
+            self.assertTrue(all(a < b for a, b in zip(xs, xs[1:])))
+
+    def test_la_U_va_en_arco_y_la_O_no(self):
+        def arco(nombre):
+            return [c.arco for c in next(f for f in formas.FORMAS if f.base == nombre).componentes if c.encoger]
+        self.assertGreater(arco("fruncir_U")[0], 0.0)
+        self.assertEqual(arco("fruncir_O"), [0.0])  # con la mandíbula abierta, el arco estira la O
+        indices, deltas = formas.generar("fruncir_U", self.m.puntos, self.pos, _normales(self.m), self.med,
+                                         zonas=self.zonas)
+        d = dict(zip(indices, deltas))
+        _, _, esquinas = self.mapa.boca
+        self.assertTrue(all(d[v][2] > 0.05 * self.med["D"] for v in esquinas))
 
 
 if __name__ == "__main__":
