@@ -19,6 +19,12 @@ from facerig.i18n import t
 PASOS = ("preparar", "guias", "construir", "formas", "ajustar", "probar")
 
 
+def _sin_arreglos_con_rig(resultados):
+    """Los resultados de ``revisar`` con el rig hecho: sin los arreglos que cambian la malla (no se pueden hacer con el
+    rig: ``error_arreglar_con_rig``), salvo las UV."""
+    return [r if r.arreglo in (None, "uv") else r._replace(arreglo=None) for r in resultados]
+
+
 def _modulo_de_plantilla(datos):
     """El módulo cartoon (estirar la cabeza, pupilas y tamaño de los ojos) va con la plantilla cartoon. Cuando la
     plantilla de ``datos`` no es con la que se pusieron los módulos la última vez (``plantilla_modulos``): con la
@@ -364,15 +370,21 @@ class Controlador(object):
 
     def revisar(self):
         """Comprobaciones de la cabeza y auditoría del modelo (todas sus piezas). Si la boca está entreabierta,
-        lo apunta (con su hueco); con el rig hecho se quedan la boca y el hueco con los que se hizo."""
+        lo apunta (con su hueco); con el rig hecho se quedan la boca y el hueco con los que se hizo.
+
+        Con el rig hecho la auditoría solo mira (``_sin_arreglos_con_rig``): los arreglos cambian la malla, y con el
+        rig no se pueden hacer (salvo las UV). Tampoco dice lo que solo sale por el rig: el historial de la cabeza (sus
+        deformadores; sí el de modelado que quede debajo) ni la comisura hundida (se mediría la boca deformada, con los
+        labios juntos en reposo)."""
         datos = self.datos()
         cabeza = datos["mallas"].get("cabeza")
         viejos = self._datos_viejos(datos)
+        construido = self.construido()
         if not malla_maya.es_malla(cabeza):
-            return comprobaciones.revisar({"es_malla": False, "datos_viejos": viejos})
+            res = comprobaciones.revisar({"es_malla": False, "datos_viejos": viejos})
+            return _sin_arreglos_con_rig(res) if construido else res
         ojos = self._ojos(datos["mallas"])
         y_dientes = malla_maya.y_dientes(datos["mallas"], ojos)
-        construido = self.construido()
         if not construido:  # el saco de la boca y las cuencas, aunque hayan perdido su conjunto
             datos["interior"] = reparar_maya.interior(cabeza, ojos, y_dientes, datos.get("interior"))
         info = malla_maya.datos(cabeza, ojos, y_dientes)
@@ -384,8 +396,12 @@ class Controlador(object):
         if not construido:
             boca = (info.get("bordes") or {}).get("boca")
             datos.update({"boca": "entreabierta" if boca else "cerrada", "hueco": boca["hueco"] if boca else 0.0})
+        else:
+            info["historial"] = bool(malla_maya.historial_de_modelado(cabeza))
+            info.pop("comisura_hundida", None)
         escena.escribir(datos)
-        return comprobaciones.revisar(info)
+        res = comprobaciones.revisar(info)
+        return _sin_arreglos_con_rig(res) if construido else res
 
     def _mallas_ojos(self, mallas):
         salida = {}
@@ -515,7 +531,8 @@ class Controlador(object):
         cmds.flushUndo()
 
     def arreglar_todo(self):
-        """Todos los arreglos que propone ``revisar``, en orden. Devuelve los que ha hecho."""
+        """Todos los arreglos que propone ``revisar``, en orden. Devuelve los que ha hecho. Con el rig hecho,
+        ``revisar`` no propone ninguno que cambie la malla."""
         hechos = []
         sin_labios = None
         for que in comprobaciones.ORDEN_ARREGLOS:

@@ -103,6 +103,7 @@
  "arreglo_boca": "interior de la boca",
  "arreglo_uv": "UV",
  "revisar_ok": "Lista para seguir. Los avisos se pueden dejar, aunque el rig quedará mejor si se arreglan.",
+ "revisar_con_rig": "Con el rig hecho la auditoría solo mira: los arreglos cambiarían la malla del rig. Para arreglarla, vuelve a guías.",
  "revisar_bloquea": "Hay que arreglar lo marcado en rojo antes de construir.",
  "chk_malla_error": "No hay cabeza: elige la malla de la cabeza.",
  "chk_historial_bien": "Sin historial.",

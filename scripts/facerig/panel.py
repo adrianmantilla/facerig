@@ -1003,7 +1003,9 @@ class PanelFaceRig(QtWidgets.QWidget):
         avisos = len([r for r in resultados if r.estado == "aviso"])
         self.resumen_auditoria.setText(t("auditoria_resumen", errores=errores, avisos=avisos))
         estilo.rol(self.resumen_auditoria, "aviso" if errores or avisos else "bien")
-        if errores:
+        if self.hacer(self.c.construido):  # no propone arreglos (cambiarían la malla del rig)
+            self.avisar(t("revisar_con_rig"), "aviso" if errores or avisos else "bien")
+        elif errores:
             self.avisar(t("revisar_bloquea"), "aviso")
         else:
             self.avisar(t("revisar_ok"))

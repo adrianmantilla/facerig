@@ -1,6 +1,7 @@
 """Ronda 4 de los flujos del panel: que las herramientas no rompan el rig ni pierdan el trabajo del usuario.
 
 * Con el rig hecho, Construir, Importar guías y la boca en reposo no tocan nada; Exportar guías da las del rig.
+* Con el rig hecho, Auditar solo mira.
 
 Sin Maya: lo de Maya hecho a mano.
 """
@@ -16,7 +17,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6 import QtWidgets  # noqa: E402
 
-from facerig import api  # noqa: E402
+from facerig import api, comprobaciones  # noqa: E402
 from facerig.ajustes import Ajustes  # noqa: E402
 from facerig.errores import ErrorFaceRig  # noqa: E402
 from facerig.i18n import t  # noqa: E402
@@ -142,6 +143,48 @@ class PanelConElRig(_PanelBase, unittest.TestCase):
         self.assertFalse(self.p.combo_boca.isEnabled())
         self.assertEqual(self.p.combo_boca.toolTip(), t("boca_con_rig"))
         self.assertFalse(self.p.boton_importar_guias.isEnabled())
+
+
+# --- D · Auditar con el rig hecho -------------------------------------------------------------------------------
+
+
+class AuditarConElRig(unittest.TestCase):
+    """Con el rig hecho la auditoría solo mira: sin arreglos que cambien la malla, sin contar el rig
+    como historial ni medir la comisura en la cara deformada."""
+
+    def setUp(self):
+        self.c, carpeta = _controlador()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+
+    def test_auditar_solo_mira(self):
+        r = comprobaciones.Resultado
+        res = [r("chk_historial", "aviso", {}, "historial"), r("chk_uv", "aviso", {"n": 3}, "uv"),
+               r("chk_simetria", "aviso", {}, "simetria"), r("chk_ngons", "aviso", {}, None)]
+        self.assertEqual([x.arreglo for x in api._sin_arreglos_con_rig(res)], [None, "uv", None, None])
+        vistos = []
+        info = {"es_malla": True, "historial": True, "comisura_hundida": 0.4, "bordes": {}}
+        with mock.patch.object(api.Controlador, "datos", lambda self: {"mallas": {"cabeza": "cab"}}), \
+                mock.patch.object(api.Controlador, "construido", lambda self: True), \
+                mock.patch.object(api.Controlador, "_datos_viejos", lambda self, d: {}), \
+                mock.patch.object(api.Controlador, "_ojos", lambda self, m: {}), \
+                mock.patch.object(api.malla_maya, "es_malla", lambda m: True), \
+                mock.patch.object(api.malla_maya, "y_dientes", lambda *a, **k: None), \
+                mock.patch.object(api.malla_maya, "datos", lambda *a, **k: dict(info)), \
+                mock.patch.object(api.malla_maya, "historial_de_modelado", lambda m: []), \
+                mock.patch.object(api.comprobaciones, "revisar", lambda i: vistos.append(i) or res), \
+                mock.patch.object(api.escena, "escribir", lambda d: None):
+            salida = self.c.revisar()
+        # el historial de la cabeza es su rig (sin modelado debajo) y la comisura se mediría deformada
+        self.assertFalse(vistos[0]["historial"])
+        self.assertNotIn("comisura_hundida", vistos[0])
+        self.assertEqual(comprobaciones.pendientes(salida), ["uv"])
+
+
+class PanelAuditar(_PanelBase, unittest.TestCase):
+    def test_auditar_con_el_rig(self):
+        self.c.construir()
+        self.p._revisar()
+        self.assertEqual(self.p.mensaje.text(), t("revisar_con_rig"))
 
 
 if __name__ == "__main__":

@@ -362,6 +362,7 @@ class RevisarConElRig(unittest.TestCase):
                 mock.patch.object(api.malla_maya, "es_malla", lambda m: True), \
                 mock.patch.object(api.malla_maya, "y_dientes", lambda *a, **k: None), \
                 mock.patch.object(api.malla_maya, "datos", lambda *a, **k: dict(info)), \
+                mock.patch.object(api.malla_maya, "historial_de_modelado", lambda m: []), \
                 mock.patch.object(api.reparar_maya, "interior", lambda *a, **k: {}), \
                 mock.patch.object(api.comprobaciones, "revisar", lambda i: []), \
                 mock.patch.object(api.escena, "escribir", escritos.append):
