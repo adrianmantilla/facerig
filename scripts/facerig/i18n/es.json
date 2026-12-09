@@ -448,6 +448,7 @@
  "error_arreglar_con_rig": "Este arreglo cambia la malla: quita antes las guías y el rig («Borrar FaceRig de la escena»).",
  "error_sin_boca": "No encuentro el borde de los labios: la boca tiene que estar entreabierta.",
  "error_pieza_conectada": "«{nombre}» tiene la posición, el giro o la escala conectados (una restricción o una expresión): suéltalos y vuelve a probar.",
+ "error_centrar_grandes": "No se puede llevar la cabeza a X = 0 sin separarla de lo que va junto a ella y es mucho más grande ({mallas}: un cuerpo aparte, un decorado), que se quedaría donde está. Lleva tú todo el personaje a X = 0, recto, congela y vuelve a preparar (si es un decorado, también vale ocultarlo).",
  "error_accesorio_atado": "«{nombre}» ya se mueve con otra cosa (otro rig, una restricción o una animación): no puede seguir a la cara.",
  "error_accesorio_pieza": "«{nombre}» es una pieza de la cara o una parte de una pieza: no puede ser un accesorio.",
  "error_no_accesorio": "«{nombre}» no es un accesorio: selecciona los que quieras quitar, o nada para quitarlos todos.",

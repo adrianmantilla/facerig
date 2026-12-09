@@ -116,7 +116,8 @@ def centrar(piezas, transformacion):
     ``p' = R·p + t``: ``reparar.transformacion_centrar``), que deja la cabeza centrada en X = 0 y recta sin cambiar su
     forma, y con ellas lo que se ve pegado a la cabeza sin ser una pieza (como ``escala``: de eso se guarda antes una
     copia y se avisa; lo que mueve otra cosa no se toca, y se avisa). Todo queda congelado y con el pivote en el
-    origen. Si una pieza está conectada, da error antes de tocar nada."""
+    origen. Si una pieza está conectada, o si junto a la cabeza hay algo mucho más grande que ella que no se mueve
+    con ella (``reparar.grandes_junto_a``: un cuerpo aparte se quedaría atrás), da error antes de tocar nada."""
     R, t = transformacion
     # la transformación en el convenio de Maya (filas: p' = p · A)
     A = [R[0][0], R[1][0], R[2][0], 0.0, R[0][1], R[1][1], R[2][1], 0.0, R[0][2], R[1][2], R[2][2], 0.0,
@@ -128,13 +129,23 @@ def centrar(piezas, transformacion):
             if largo not in propias:
                 propias.append(largo)
     extras, atadas = [], []
-    for e in deteccion_maya.cerca_de(piezas[0], 1.2, excluir=propias):
+    for e in deteccion_maya.cerca_de(piezas[0], reparar.JUNTO_A_LA_CABEZA, excluir=propias):
         (atadas if _movida(e) or _con_skin(e) else extras).append(e)
     todas = propias + extras
     mover = [n for n in todas if not any(n.startswith(otra + "|") for otra in todas)]  # si no, va con la de encima
     for n in mover:  # antes de tocar nada: que no se quede la cabeza movida y lo demás no
         if n in propias and _movida(n):
             raise ErrorFaceRig("error_pieza_conectada", nombre=n.split("|")[-1])
+    # un cuerpo aparte (o un decorado) junto a la cabeza no se mueve con ella: se quedaría atrás, separado
+    cajas = {}
+    for clave, (caja, _) in deteccion_maya.Candidatas().info.items():
+        n = cmds.ls(clave, long=True)[0]
+        n = cmds.ls(malla_maya.transform_de(n), long=True)[0] if cmds.nodeType(n) == "mesh" else n
+        if n not in propias and not any(n.startswith(p + "|") for p in propias):  # lo de dentro va con ella
+            cajas[n] = caja
+    grandes = reparar.grandes_junto_a(malla_maya.caja(piezas[0]), cajas)
+    if grandes:
+        raise ErrorFaceRig("error_centrar_grandes", mallas=", ".join(g.split("|")[-1] for g in grandes))
     for e in extras:
         malla_maya.respaldo(e)
     for n in mover:

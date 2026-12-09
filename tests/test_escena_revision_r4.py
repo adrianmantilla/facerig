@@ -1,12 +1,13 @@
 """Revisión del grupo «escena» (ronda 4): lo que se ha arreglado tras revisar la rama.
 
-    cd tests && PYTHONPATH=../scripts:.:../herramientas QT_QPA_PLATFORM=offscreen $MAYAPY -m unittest test_escena_revision_r4
+    cd tests && PYTHONPATH=../scripts:.:../herramientas QT_QPA_PLATFORM=offscreen \
+        $MAYAPY -m unittest test_escena_revision_r4
 """
 
 import math
 import unittest
 
-from facerig import comprobaciones
+from facerig import comprobaciones, reparar
 from facerig.errores import ErrorFaceRig
 
 
@@ -53,6 +54,32 @@ class OtraCabeza(unittest.TestCase):
     def test_centrada_avisa(self):
         res = self._revisar(simetria=1.0, plano=None)
         self.assertEqual(res["chk_otra_cabeza"].estado, "aviso")
+
+
+class GrandesJuntoALaCabeza(unittest.TestCase):
+    """«centrar» no mueve lo mucho más grande que la cabeza (``deteccion_maya.cerca_de`` lo deja fuera): si toca la
+    cabeza (un cuerpo aparte), se quedaría atrás. Con CHICO_REALISTA movida 0,05 o 0,6 anchos y un cuerpo entero aparte
+    (D08_A01, D08_A21), la cabeza quedaba a X = 0 y el cuerpo, 0,05 y 0,6 anchos a un lado."""
+
+    CABEZA = ((-8.5, 150.0, -9.0), (8.5, 172.0, 11.5))  # 17 x 22 x 20,5
+
+    def test_cuerpo_aparte_y_decorado(self):
+        cajas = {"Body": ((-75.0, 0.0, -12.0), (75.0, 152.0, 12.0)),        # brazos en T, hasta el cuello
+                 "pelo": ((-9.5, 160.0, -11.0), (9.5, 175.0, 10.0)),        # pegado, pequeño: va con la cabeza
+                 "camisa": ((-30.0, 100.0, -15.0), (30.0, 152.0, 15.0)),    # 3 veces la cabeza: va con ella
+                 "suelo": ((-500.0, -0.1, -500.0), (500.0, 0.0, 500.0)),    # lejos de la cabeza
+                 "cupula": ((-900.0, -900.0, -900.0), (900.0, 900.0, 900.0))}  # la rodea: también se quedaría
+        self.assertEqual(reparar.grandes_junto_a(self.CABEZA, cajas), ["Body", "cupula"])
+
+    def test_sin_nada_grande(self):
+        self.assertEqual(reparar.grandes_junto_a(self.CABEZA, {}), [])
+        # justo en el límite de tamaño (4 veces el lado mayor de la cabeza, 22 cm) no cuenta
+        self.assertEqual(reparar.grandes_junto_a(self.CABEZA, {"x": ((-44.0, 120.0, 0.0), (44.0, 160.0, 1.0))}), [])
+        self.assertEqual(reparar.grandes_junto_a(self.CABEZA, {"x": ((-44.1, 120.0, 0.0), (44.1, 160.0, 1.0))}),
+                         ["x"])
+        # un cuerpo más abajo, sin llegar a la cabeza (ampliada 1,2 veces: hasta 147,8)
+        self.assertEqual(reparar.grandes_junto_a(self.CABEZA, {"Body": ((-75.0, 0.0, -12.0), (75.0, 147.0, 12.0))}),
+                         [])
 
 
 class PanelNormalSinCentrar(unittest.TestCase):

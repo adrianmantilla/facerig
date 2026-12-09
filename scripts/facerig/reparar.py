@@ -1301,6 +1301,30 @@ def parece_cuerpo(puntos, rodajas=120):
     return bool(debajo) and max(debajo) > ANCHO_CUERPO * cabeza and alto_debajo > ALTO_CUERPO * alto_encima
 
 
+# lo que toca la caja de la cabeza ampliada tanto y es más grande que ella tantas veces (su lado mayor) no va pegado
+# a ella: es un cuerpo aparte o un decorado (lo mismo que deja fuera ``deteccion_maya.cerca_de``)
+JUNTO_A_LA_CABEZA = 1.2
+MUCHO_MAYOR = 4.0
+
+
+def grandes_junto_a(caja, cajas, ampliar=JUNTO_A_LA_CABEZA, veces=MUCHO_MAYOR):
+    """Las mallas de ``cajas`` (``{nombre: caja}``) cuya caja toca la de la cabeza (``caja``) ampliada ``ampliar``
+    veces y que son mucho más grandes que ella (su lado mayor, más de ``veces`` el de la cabeza): un cuerpo aparte o
+    un decorado. «centrar» no puede moverlas con la cabeza (un cuerpo se quedaría atrás, separado de ella). Por
+    nombre."""
+    (x0, y0, z0), (x1, y1, z1) = caja
+    c = ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (z0 + z1) / 2.0)
+    m = (ampliar * (x1 - x0) / 2.0, ampliar * (y1 - y0) / 2.0, ampliar * (z1 - z0) / 2.0)
+    tope = veces * max(x1 - x0, y1 - y0, z1 - z0)
+    salida = []
+    for nombre in sorted(cajas):
+        a, b = cajas[nombre]
+        if max(b[k] - a[k] for k in range(3)) > tope and \
+                all(a[k] <= c[k] + m[k] and b[k] >= c[k] - m[k] for k in range(3)):
+            salida.append(nombre)
+    return salida
+
+
 def transformacion_centrar(plano, centro):
     """La transformación rígida que deja ``plano`` (``(normal, d)``, normal hacia +X) en X = 0: el giro más pequeño
     que lleva la normal a X, alrededor del punto del plano más cercano a ``centro`` (la cabeza se endereza donde está),
