@@ -557,13 +557,30 @@ class Controlador(object):
         if not guias_maya.existen():
             raise ErrorFaceRig("error_sin_guias")
         self._nombres_al_dia()
+        self._quitar_restos()
         if "orejas" in self.datos()["modulos"]:
             self._completar_guias()
         self.guardar_guias_en_escena()
         respaldo = rig_maya.leer_respaldo()
-        hecho = rig_maya.construir(self.datos(), self.ajustes["tamano_controles"], respaldo=respaldo)
+        antes = self.construido()
+        try:
+            hecho = rig_maya.construir(self.datos(), self.ajustes["tamano_controles"], respaldo=respaldo)
+        except Exception:
+            if not antes and (self.construido() or rig_maya.restos()):
+                rig_maya.desmontar(conservar=False)  # sin un rig a medias; lo guardado al quitarlo se queda
+            raise
         self._comprobar_al_construir()
         return hecho
+
+    def _quitar_restos(self):
+        """Antes de construir, sin el rig: quita los restos de un rig que no se quitó entero (``rig_maya.restos``: las
+        formas que se quedaban en la cabeza al quitarla o cambiarla con el rig hecho, en escenas de antes) y lo avisa.
+        Con ellos no se podría construir (Maya no deja poner dos veces las mismas formas). Los pesos y las formas que se
+        guardaron al quitar el rig se quedan."""
+        restos = rig_maya.restos()
+        if restos:
+            rig_maya.desmontar(conservar=False)
+            cmds.warning("FaceRig: " + t("aviso_restos_rig", lista=", ".join(restos)))
 
     def _comprobar_al_construir(self):
         """Autocomprobación justo después de construir (corrige lo que puede). Si falla, el rig se queda."""
@@ -614,9 +631,10 @@ class Controlador(object):
         return self.construir()
 
     def borrar_todo(self):
-        """Quita el rig, las guías y los datos de FaceRig de la escena (las mallas quedan como estaban)."""
+        """Quita el rig, las guías y los datos de FaceRig de la escena (las mallas quedan como estaban, sin historial).
+        También los restos de un rig que no se quitó entero (``rig_maya.restos``)."""
         self._soltar_vistas()
-        if self.construido():
+        if self.construido() or rig_maya.restos():
             self._nombres_al_dia()
             rig_maya.desmontar(conservar=False)
         guias_maya.borrar()

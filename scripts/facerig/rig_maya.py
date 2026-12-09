@@ -6,6 +6,7 @@ Todos los nodos auxiliares se llaman ``frn_*`` para poder borrarlos al desmontar
 
 import json
 import math
+import re
 
 import maya.api.OpenMaya as om
 import maya.api.OpenMayaAnim as oma
@@ -742,24 +743,6 @@ def _accesorios_unidos(datos):
             if t not in fuera and t not in unidos:
                 unidos.append(t)
     return unidos
-
-
-def _soltar_accesorios(unidos):
-    """Con sus skins ya borrados (son ``frn_*``), cada accesorio (``unidos``) vuelve a quedar como estaba: si en su
-    historial solo queda la forma de partida que dejó el skin, se quita (los puntos no cambian). Solo el de su forma:
-    borrar el historial del transform borraría también el de las mallas que cuelgan de él (su historial de modelado
-    o el skin de otro rig)."""
-    for n in unidos:
-        if not malla_maya.es_malla(n):
-            continue
-        forma = malla_maya.forma_de(n)
-        entradas = cmds.listConnections(forma + ".inMesh", source=True, destination=False, shapes=True) or []
-        if entradas and not cmds.listHistory(forma, pruneDagObjects=True) and \
-                all(cmds.nodeType(e) == "mesh" and cmds.getAttr(e + ".intermediateObject") for e in entradas):
-            try:
-                cmds.delete(forma, constructionHistory=True)
-            except RuntimeError:  # de una referencia, por ejemplo: la forma de partida se queda, sin mover nada
-                pass
 
 
 def _pin_piel(cabeza, grupo):
@@ -1503,13 +1486,47 @@ def _crear_conjuntos(definidos):
 
 # --- desmontar y reconstruir -----------------------------------------------------------------------
 
+def _deformadores():
+    """Los deformadores de FaceRig que haya en la escena, estén en la malla que estén: el skin y el blendShape de la
+    cabeza (por su nombre, también con un número detrás si Maya tuvo que cambiárselo) y los ``frn_*`` (los skins de
+    las demás piezas, de sus partes y de los accesorios, las formas de las pupilas, el squash...)."""
+    propios = re.compile(r"({}|{})\d*$".format(re.escape(nombres.SKIN), re.escape(nombres.BLENDSHAPE)))
+    salida = [n for n in cmds.ls(nombres.SKIN + "*", nombres.BLENDSHAPE + "*", type="geometryFilter") or []
+              if propios.match(n)]
+    return salida + [n for n in cmds.ls("frn_*", type="geometryFilter") or [] if n not in salida]
+
+
+def _deformadas(deformadores):
+    """Las mallas (forma, ruta larga) que deforman esos deformadores."""
+    salida = []
+    for nodo in deformadores:
+        for forma in cmds.ls(cmds.deformer(nodo, query=True, geometry=True) or [], long=True):
+            if forma not in salida:
+                salida.append(forma)
+    return salida
+
+
+def _deforma(nodo, malla):
+    """¿Deforma ``nodo`` (el skin o el blendShape de la cabeza) a esa malla?"""
+    forma = malla_maya.forma_de(malla) if malla else None
+    return bool(forma) and cmds.objExists(nodo) and cmds.ls(forma, long=True)[0] in _deformadas([nodo])
+
+
+def restos():
+    """Deformadores de FaceRig sin el rig (``_deformadores``): restos de un rig que no se quitó entero (escenas de
+    antes en las que se quitó o se cambió la cabeza con el rig hecho, un rig a medias...). Con ellos, el rig nuevo no
+    se puede construir (Maya no deja poner dos veces las mismas formas). [] con el rig hecho."""
+    return [] if construido() else _deformadores()
+
+
 def respaldo_actual(datos):
-    """Pesos pintados y formas esculpidas, para volver a ponerlos tras reconstruir."""
+    """Pesos pintados y formas esculpidas, para volver a ponerlos tras reconstruir. Solo los del skin y el blendShape
+    que deforman la cabeza de ahora: si es otra malla (cambiada con el rig hecho), no son suyos."""
     salida = {"pesos": None, "formas": {}, "estados": dict(datos.get("formas", {}))}
     cabeza = datos["mallas"].get("cabeza")
-    if cmds.objExists(nombres.SKIN) and malla_maya.es_malla(cabeza):
+    if _deforma(nombres.SKIN, cabeza):
         salida["pesos"] = leer_pesos(nombres.SKIN, cabeza)
-    if formas_maya.existe():
+    if _deforma(nombres.BLENDSHAPE, cabeza):
         for n, (i, d) in formas_maya.leer_todas().items():
             if salida["estados"].get(n, "partida") != "partida":
                 salida["formas"][n] = {"i": list(i), "d": [list(x) for x in d]}
@@ -1536,26 +1553,26 @@ def leer_respaldo():
 
 
 def desmontar(conservar=True):
-    """Quita el rig y deja las mallas como estaban. Con ``conservar`` guarda pesos y formas."""
+    """Quita el rig y deja las mallas como estaban antes de construirlo. Quita todos los deformadores de FaceRig, estén
+    en la malla que estén (``_deformadores``: también si la cabeza de los datos ya no es la del rig), y en cada malla
+    que deformaban, los restos que dejan al quitarlos (la forma de partida...: ``malla_maya.quitar_restos_de_deformar``),
+    para que no quede historial. Con ``conservar`` guarda pesos y formas (``respaldo_actual``)."""
     datos = escena.leer()
     respaldo = respaldo_actual(datos) if conservar and construido() else None
     cmds.undoInfo(openChunk=True, chunkName="facerig_desmontar")
     try:
         formas_maya.terminar()
-        for clave in ("cabeza", "dientes_sup", "dientes_inf", "ojo_L", "ojo_R", "lengua"):
-            m = datos["mallas"].get(clave)
-            if not m or not malla_maya.es_malla(m):
-                continue
-            forma = malla_maya.forma_de(m)
-            for tipo in ("skinCluster", "blendShape"):
-                for nodo in cmds.ls(cmds.listHistory(forma, pruneDagObjects=True) or [], type=tipo):
-                    if nodo.startswith("frn_") or nodo in (nombres.SKIN, nombres.BLENDSHAPE):
-                        cmds.delete(nodo)
-        unidos = _accesorios_unidos(datos)
+        deformadores = _deformadores()
+        deformadas = _deformadas(deformadores)
+        for nodo in deformadores:
+            if cmds.objExists(nodo):  # el squash se lleva su mango, que también es frn_*
+                cmds.delete(nodo)
         for nodo in [nombres.GRUPO] + cmds.ls("facerig_*_SET") + cmds.ls("frn_*"):
             if cmds.objExists(nodo):
                 cmds.delete(nodo)
-        _soltar_accesorios(unidos)
+        for forma in deformadas:
+            if cmds.objExists(forma):
+                malla_maya.quitar_restos_de_deformar(forma)
         guias_maya.mostrar(True)
         datos["construido"] = False
         escena.escribir(datos)

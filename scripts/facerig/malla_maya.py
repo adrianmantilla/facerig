@@ -432,6 +432,58 @@ def tiene_historial(nombre):
     return bool(entradas)
 
 
+# lo que dejan los deformadores al quitarlos entre la forma de partida y la que se ve, y por dónde les entra la malla
+_RESTOS_DEFORMAR = {"groupParts": "inputGeometry", "tweak": "input[0].inputGeometry"}
+
+
+def restos_de_deformar(nombre):
+    """Si a la malla solo la alimentan restos de deformadores ya quitados (un skin, un blendShape...): su forma de
+    partida (una malla intermedia sin entrada, la «Orig») y los nodos que quedan entre ella y la que se ve
+    (``groupParts``, ``tweak``), cada uno sin dar la malla a nada más. Devuelve esos nodos, la forma de partida la
+    última, o [] (sin historial, o con historial de verdad: de modelado, un deformador...)."""
+    forma = forma_de(nombre)
+    if not forma:
+        return []
+    salida, anterior, plug = [], cmds.ls(forma, long=True)[0], forma + ".inMesh"
+    while len(salida) < 64:
+        entradas = cmds.listConnections(plug, source=True, destination=False, shapes=True) or []
+        if not entradas:
+            return []
+        nodo = cmds.ls(entradas[0], long=True)[0]
+        tipo = cmds.nodeType(nodo)
+        sale = "outMesh" if tipo == "mesh" else "outputGeometry"
+        destinos = cmds.ls(cmds.listConnections(nodo + "." + sale, source=False, destination=True, shapes=True) or [],
+                           long=True)
+        if tipo == "mesh":
+            destinos += cmds.ls(cmds.listConnections(nodo + ".worldMesh", source=False, destination=True,
+                                                     shapes=True) or [], long=True)
+        if set(destinos) != {anterior}:  # da la malla a algo más: no es solo un resto
+            return []
+        salida.append(nodo)
+        if tipo == "mesh":
+            partida = cmds.getAttr(nodo + ".intermediateObject") and \
+                not cmds.listConnections(nodo + ".inMesh", source=True, destination=False)
+            return salida if partida else []
+        if tipo not in _RESTOS_DEFORMAR:
+            return []
+        anterior, plug = nodo, "{}.{}".format(nodo, _RESTOS_DEFORMAR[tipo])
+    return []
+
+
+def quitar_restos_de_deformar(nombre):
+    """Deja la malla como antes de deformarla: si solo le quedan restos de deformadores ya quitados
+    (``restos_de_deformar``), borra su historial (los puntos no cambian y los materiales por caras se quedan). Solo el
+    de su forma: borrar el del transform borraría también el de las mallas que cuelgan de él (su historial de
+    modelado o el skin de otro rig). Devuelve si lo ha hecho."""
+    if not restos_de_deformar(nombre):
+        return False
+    try:
+        cmds.delete(forma_de(nombre), constructionHistory=True)
+    except RuntimeError:  # de una referencia, por ejemplo: la forma de partida se queda, sin mover nada
+        return False
+    return True
+
+
 def congelada(nombre):
     t = transform_de(nombre)
     tr = cmds.getAttr(t + ".translate")[0]

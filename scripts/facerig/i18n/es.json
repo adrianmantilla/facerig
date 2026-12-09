@@ -249,6 +249,7 @@
  "rig_sin_guias": "Primero coloca las guías (paso 2).",
  "construido": "Rig construido: {joints} joints, {formas} formas y {controles} controles.",
  "reconstruido": "Rig reconstruido: {joints} joints, {formas} formas y {controles} controles.",
+ "aviso_restos_rig": "Había restos de un rig anterior que no se quitó entero ({lista}): se han quitado antes de construir.",
  "vuelto_a_guias": "Rig quitado. Pesos y formas guardados para la próxima construcción.",
  "sec_formas": "Formas",
  "formas_ayuda": "Cada forma nace aproximada. Elige una, pulsa Esculpir y trabájala con las herramientas de escultura de Maya; luego Terminar.",

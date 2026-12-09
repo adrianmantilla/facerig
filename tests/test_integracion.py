@@ -295,6 +295,7 @@ class Reconstruir(unittest.TestCase):
                 mock.patch.object(api.Controlador, "comprobar_rig", ll("comprobar_rig")), \
                 mock.patch.object(api.guias_maya, "existen", lambda: True), \
                 mock.patch.object(api.rig_maya, "desmontar", ll("desmontar")), \
+                mock.patch.object(api.rig_maya, "restos", lambda: []), \
                 mock.patch.object(api.rig_maya, "leer_respaldo", lambda: "respaldo"), \
                 mock.patch.object(api.rig_maya, "construir", ll("construir", {"joints": 3})), \
                 mock.patch.object(api, "_devolver_guias", ll("devolver_guias")):
