@@ -274,8 +274,9 @@ class Controlador(object):
 
         ``plantilla``: la que elige el usuario; se usa tal cual (y la cartoon trae su módulo). Sin ella se usa la de
         la escena, salvo que el usuario no haya elegido ninguna (``plantilla_elegida``) y la cabeza diga claramente
-        otra (``guias_maya.sugerencia``, con la boca ya colocada): entonces se usa la sugerida, como si la hubiera
-        elegido. La sugerencia queda en los datos (``sugerencia``) para enseñarla y, si es dudosa, preguntar.
+        otra (``guias_maya.sugerencia``, con la boca ya colocada): entonces se usa la sugerida, con su módulo, pero
+        sin darla por elegida (la próxima vez se vuelve a mirar). La sugerencia queda en los datos (``sugerencia``)
+        para enseñarla y, si es dudosa, preguntar.
         """
         datos = self.datos()
         if plantilla:
