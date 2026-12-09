@@ -1281,6 +1281,8 @@ class PanelFaceRig(QtWidgets.QWidget):
         nombre = self._forma_actual()
         if nombre and self._pregunta("restablecer_forma", "restablecer_forma_seguro", forma=t("forma_" + nombre)):
             self.hacer(self.c.restablecer_forma, nombre)
+            if not self.fallo:
+                self.avisar(t("forma_restablecida", forma=t("forma_" + nombre)))
             self._refrescar_formas()
 
     def _exportar_formas(self):
@@ -1664,6 +1666,8 @@ class PanelFaceRig(QtWidgets.QWidget):
     def _quitar_anim(self):
         if self._pregunta("quitar_animacion", "quitar_animacion_seguro"):
             self.hacer(self.c.quitar_animacion)
+            if not self.fallo:
+                self.avisar(t("animacion_quitada"))
             self.picker.leer()
 
     def abrir_expresiones(self):

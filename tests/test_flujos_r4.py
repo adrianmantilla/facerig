@@ -2,6 +2,7 @@
 
 * Con el rig hecho, Construir, Importar guías y la boca en reposo no tocan nada; Exportar guías da las del rig.
 * Con el rig hecho, Auditar solo mira.
+* Mensajes de Restablecer forma y Quitar animación.
 
 Sin Maya: lo de Maya hecho a mano.
 """
@@ -185,6 +186,22 @@ class PanelAuditar(_PanelBase, unittest.TestCase):
         self.c.construir()
         self.p._revisar()
         self.assertEqual(self.p.mensaje.text(), t("revisar_con_rig"))
+
+
+# --- H · mensajes -----------------------------------------------------------------------------------------------
+
+
+class PanelMensajes(_PanelBase, unittest.TestCase):
+    """Restablecer forma y Quitar animación dicen lo que han hecho."""
+
+    def test_mensajes(self):
+        self.c.construir()
+        self.p._pregunta = lambda *a, **k: True
+        self.p._forma_actual = lambda: "sonrisa_L"
+        self.p._restablecer_forma()
+        self.assertEqual(self.p.mensaje.text(), t("forma_restablecida", forma=t("forma_sonrisa_L")))
+        self.p._quitar_anim()
+        self.assertEqual(self.p.mensaje.text(), t("animacion_quitada"))
 
 
 if __name__ == "__main__":
