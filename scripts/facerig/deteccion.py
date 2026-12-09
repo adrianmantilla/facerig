@@ -6,10 +6,14 @@ Se miran todas las mallas por su forma y su sitio, siempre en el mismo orden, y 
   arriba, abajo y atrás chocan con ella (el pelo no envuelve por debajo; el cuerpo y los dientes no llegan). Entre las
   que envuelven, la de caja mayor. Sin ojos aparte, la caja mayor con uno o dos trozos (el pelo tiene decenas).
 - Los ojos, la pareja simétrica más grande de piezas redondas dentro de la cabeza, delante y en la mitad de arriba.
-- La boca se estima con los ojos (D, la distancia vertical ojo-boca). Los dientes son las dos piezas que se muerden:
-  el filo de abajo de los de arriba, visto de frente, llega al filo de arriba de los de abajo. Una malla con las dos
-  arcadas vale para las dos piezas (el rig reparte sus vértices). La lengua, la pieza larga y plana que no pasa de la
-  mordida.
+  Con la cabeza girada a un lado, la simetría se mira respecto al plano que parte por la mitad lo que mide la cabeza a
+  lo largo de la línea de los ojos, y lo de la boca se mide desde la cabeza (``_EnMarco``), como si estuviera derecha.
+- La boca se estima con los ojos (D, la distancia vertical ojo-boca). Primero la lengua, por su nombre o por su forma
+  (larga, plana y llena, por sus ejes propios: da igual que esté inclinada). Los dientes son las dos arcadas, una
+  encima de la otra y de anchos parecidos: el filo de los incisivos de arriba, visto de frente, llega al de los de
+  abajo o, con la boca abierta, queda por encima sin nada en medio. Si el nombre dice cuál es la de arriba y cuál la de
+  abajo, manda. Una malla con las dos arcadas vale para las dos piezas (el rig reparte sus vértices). La lengua no pasa
+  de la mordida.
 - Lo que va pegado a una pieza sale aparte, como «partes» suyas: córnea, iris o pupila (dentro del ojo y tapando su
   centro por delante) y encías sueltas (encima de los dientes de arriba o debajo de los de abajo).
 - Lo que va pegado a la cabeza sin ser una pieza ni una parte (pelo, cejas, pestañas, barba, un gorro, unas gafas...)
@@ -21,6 +25,8 @@ Maya, las de ``deteccion_maya``): ``rayo(nombre, origen, dirección)``, la dista
 (o None), y ``forma(nombre)``, sus puntos y caras en el mundo (o None). Sin ellas decide solo con las cajas.
 """
 
+import bisect
+import math
 import re
 import unicodedata
 from collections import deque, namedtuple
@@ -54,6 +60,14 @@ REDONDEZ_OJO_NOMBRE = 0.4
 MIN_RADIO_OJO = 0.04        # radio / ancho de la cabeza (el máximo es comprobaciones.MAX_RADIO_OJO)
 SIMETRIA_OJOS = 0.1         # |xL + xR| y |yL - yR| frente a la separación de los ojos
 RADIOS_PAREJA = 0.6         # radio del ojo menor / radio del mayor
+GIRO_OJOS = 0.6             # la cabeza girada a un lado: |z| de la línea de los ojos (de largo 1), hasta unos 37°
+GIRO_CAJA = 0.3             # ... y el centro de su caja, a tanto (por la separación) del plano entre los ojos (a 20°,
+                            # las 8 de prueba, hasta 0,16; el medio de lo que mide la cabeza, a 0,012 como mucho)
+CABECEO = 10.0              # grados: la arcada de arriba de una cabeza derecha está casi a nivel (las 8 de prueba, a 4°
+                            # como mucho); más inclinada, puede que la cabeza cabecee: si a la boca le falta algo, se
+                            # mide otra vez enderezada
+LADO_ARCADA = 0.8           # para eso, el eje propio de una arcada que va de lado: |x| (de largo 1) como poco...
+VARIANZAS_ARCADA = 0.6      # ... y de los otros dos, la varianza menor / la mayor, como mucho
 # desde el centro de un ojo: los dos lados, arriba, abajo y atrás (delante suele estar el agujero del ojo)
 DIRECCIONES = ((1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, -1.0))
 CHOQUES = 4                 # direcciones que tienen que chocar para envolver (en las 8 de prueba chocan las 5)
@@ -69,15 +83,23 @@ VENTANA_BOCA = (-0.8, 0.5)  # centro de una pieza de la boca respecto a la boca 
 EJE_BOCA = 0.05             # |x - eje| máximo
 MIN_ANCHO_ARCADA = 0.08     # una arcada sola mide al menos esto del ancho de la cabeza
 HUECO_MORDIDA = (-0.15, 0.3)  # filo de los de arriba - filo de los de abajo (negativo: se solapan por delante)
+HUECO_ABIERTA = 0.9         # con la boca abierta, el hueco llega a tanto (las 8 de prueba: 0,4 D con la mandíbula a -1 y
+                            # 0,55 D con la de abajo girada 25°); de más de HUECO_MORDIDA, sin nada en medio
 SOLAPE_MORDIDA = 0.35       # los perfiles de delante de dos arcadas apenas se solapan (parte del menor)
 ANCHOS_MORDIDA = 0.5        # ancho de la arcada menor / ancho de la mayor
 MORDIDA_BOCA = 0.45         # |mordida - boca estimada| máximo
 FRENTE = 0.1                # el perfil de delante mira el 10 % más adelantado del fondo de la pieza...
 FRANJA = 0.15               # ... en la franja central (|x - centro| ≤ 15 % del ancho)
+# una malla con las dos arcadas: cada parte es una arcada entera (no lo de delante contra lo de detrás)...
+FONDO_ARCADAS = 0.5         # fondo de la parte menor / fondo de la mayor
+SOLAPE_ARCADAS = 0.5        # lo que se solapan sus fondos, por el fondo de la menor
+FRENTE_ARCADA = 0.2         # ... con lo de delante en medio, visto desde arriba (los incisivos: unas muelas solas, no)...
+HUECO_ARCADAS = 4.0         # ... y, abierta, el hueco llega a tantos altos de arcada (como HUECO_ABIERTA)
 # la lengua: larga y plana, más estrecha que la arcada de abajo y sin pasar de la mordida
 LENGUA_REDONDEZ = 0.45
 LENGUA_ALTO = 0.6           # alto / ancho
 LENGUA_FONDO = 1.1          # fondo / ancho
+LENGUA_LADO = 0.7           # por sus ejes propios: lo largo no va de lado (|x| de su eje mayor; una arcada, 1)
 LENGUA_ARCADA = 0.9         # ancho / ancho de la arcada de abajo
 LENGUA_MORDIDA = 0.15       # su centro, como mucho tanto por encima de la mordida
 ENCIA_ANCHO = 0.7           # una encía cubre al menos tanto del ancho de su arcada...
@@ -218,9 +240,10 @@ def perfil_frontal(puntos, indices=None):
     return min(p[1] for p in banda), max(p[1] for p in banda)
 
 
-def _muerden(arriba, abajo, D):
+def _muerden(arriba, abajo, D, hueco_max=HUECO_MORDIDA[1]):
     """¿Se muerden dos arcadas, por sus perfiles de delante ``(lo, hi)``? Devuelve ``(hueco, mordida)`` o None.
-    ``D`` es la medida de los márgenes (la distancia ojo-boca o, sin cara, el alto de las arcadas)."""
+    ``D`` es la medida de los márgenes (la distancia ojo-boca o, sin cara, el alto de las arcadas) y ``hueco_max``, el
+    hueco que se admite entre los filos, en D (con la boca abierta, más que HUECO_MORDIDA)."""
     if not arriba or not abajo:
         return None
     lo_a, hi_a = arriba
@@ -228,7 +251,7 @@ def _muerden(arriba, abajo, D):
     if not (lo_a > lo_b and hi_a > hi_b):
         return None
     hueco = lo_a - hi_b
-    if not HUECO_MORDIDA[0] * D <= hueco <= HUECO_MORDIDA[1] * D:
+    if not HUECO_MORDIDA[0] * D <= hueco <= hueco_max * D:
         return None
     solape = max(0.0, min(hi_a, hi_b) - max(lo_a, lo_b))
     if solape > SOLAPE_MORDIDA * max(min(hi_a - lo_a, hi_b - lo_b), 1e-9):
@@ -236,14 +259,27 @@ def _muerden(arriba, abajo, D):
     return hueco, (lo_a + hi_b) / 2.0
 
 
-def arcadas(puntos, caras):
-    """Una malla con las dos arcadas (los dientes de arriba y de abajo juntos): ``(arriba, abajo, mordida)``, con
-    los índices de los vértices de cada arcada y la altura de la mordida, o None si no se ven dos arcadas.
+def _delante_en_medio(puntos, caras, indices):
+    """¿Llega algo de la pieza (los vértices ``indices``) a lo de delante y en medio, visto desde arriba? Una cara que
+    pisa la franja central (FRANJA del ancho) en el FRENTE_ARCADA más adelantado de su fondo. Una arcada entera, sí
+    (los incisivos); unas muelas solas, a los lados, no."""
+    dentro = set(indices)
+    (x0, _, z0), (x1, _, z1) = _caja_de(puntos, indices)
+    xc, w, zf = (x0 + x1) / 2.0, x1 - x0, z1 - FRENTE_ARCADA * (z1 - z0)
+    for cara in caras:
+        if not cara or cara[0] not in dentro:
+            continue
+        xs = [puntos[i][0] for i in cara]
+        if max(xs) < xc - FRANJA * w or min(xs) > xc + FRANJA * w:
+            continue
+        if max(puntos[i][2] for i in cara) >= zf:
+            return True
+    return False
 
-    Se ordenan los trozos (cada diente suele ser uno; la encía, otro) por la altura de su centro y se busca el corte
-    que deja dos grupos que se muerden, con un cuarto de los vértices como poco y anchos parecidos. Cada grupo tiene
-    dos trozos o más (o los dos, uno: una malla de dos trozos, una arcada cada uno). Entre los cortes que valen, el del
-    salto de altura mayor. Una arcada sola con su encía no se parte: la encía sería un grupo de un solo trozo."""
+
+def _arcadas(puntos, caras):
+    """Lo de ``arcadas`` con, además, el hueco entre los filos y el filo de la de arriba: ``(arriba, abajo, mordida,
+    hueco, filo)``, o None."""
     ts = trozos(caras)
     if len(ts) == 2:
         cortes = [1]
@@ -263,15 +299,137 @@ def arcadas(puntos, caras):
         wa, wb = ca[1][0] - ca[0][0], cb[1][0] - cb[0][0]
         if min(wa, wb) < ANCHOS_MORDIDA * max(wa, wb):
             continue
+        # cada grupo, una arcada entera, una encima de la otra: de fondo parecido y casi en el mismo sitio (la boca
+        # abierta deja los incisivos de abajo más bajos que las muelas; ese corte no es entre arcadas)
+        fa, fb = ca[1][2] - ca[0][2], cb[1][2] - cb[0][2]
+        solape = min(ca[1][2], cb[1][2]) - max(ca[0][2], cb[0][2])
+        if min(fa, fb) < FONDO_ARCADAS * max(fa, fb) or solape < SOLAPE_ARCADAS * min(fa, fb):
+            continue
         # sin la cara, los márgenes de la mordida van en altos de arcada
         alto = max(min(ca[1][1] - ca[0][1], cb[1][1] - cb[0][1]), 1e-9)
-        muerden = _muerden(perfil_frontal(puntos, arriba), perfil_frontal(puntos, abajo), alto)
-        if muerden is None:
+        perfil_a = perfil_frontal(puntos, arriba)
+        muerden = _muerden(perfil_a, perfil_frontal(puntos, abajo), alto, HUECO_ARCADAS)
+        if muerden is None or not (_delante_en_medio(puntos, caras, arriba) and
+                                   _delante_en_medio(puntos, caras, abajo)):
             continue
         salto = orden[k][0] - orden[k - 1][0]
         if mejor is None or salto > mejor[0]:
-            mejor = (salto, sorted(arriba), sorted(abajo), muerden[1])
+            mejor = (salto, sorted(arriba), sorted(abajo), muerden[1], muerden[0], perfil_a[0])
     return mejor[1:] if mejor else None
+
+
+def arcadas(puntos, caras):
+    """Una malla con las dos arcadas (los dientes de arriba y de abajo juntos): ``(arriba, abajo, mordida)``, con
+    los índices de los vértices de cada arcada y la altura de la mordida, o None si no se ven dos arcadas.
+
+    Se ordenan los trozos (cada diente suele ser uno; la encía, otro) por la altura de su centro y se busca el corte
+    que deja dos grupos que se muerden (o que, con la boca abierta, quedan uno encima del otro), con un cuarto de los
+    vértices como poco, anchos y fondos parecidos, casi en el mismo sitio visto desde arriba y con lo de delante en
+    medio (``_delante_en_medio``): cada uno, una arcada entera. Cada grupo tiene dos trozos o más (o los dos, uno: una
+    malla de dos trozos, una arcada cada uno). Entre los cortes que valen, el del salto de altura mayor. Una arcada sola
+    con su encía no se parte: la encía sería un grupo de un solo trozo; ni lo de delante de una arcada (con su encía)
+    contra sus muelas, aunque la mandíbula girada deje las muelas más altas."""
+    partes = _arcadas(puntos, caras)
+    return partes[:3] if partes else None
+
+
+def _jacobi(a):
+    """Los valores y los vectores propios de una matriz simétrica 3×3 (lista de filas), por rotaciones de Jacobi:
+    ``[(valor, vector)] × 3``, con los vectores de largo 1."""
+    a = [list(fila) for fila in a]
+    v = [[1.0 if i == j else 0.0 for j in range(3)] for i in range(3)]
+    escala = abs(a[0][0]) + abs(a[1][1]) + abs(a[2][2]) + 1e-300
+    for _ in range(60):
+        p, q = max(((0, 1), (0, 2), (1, 2)), key=lambda pq: abs(a[pq[0]][pq[1]]))
+        if abs(a[p][q]) <= 1e-14 * escala:
+            break
+        theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q])
+        t = (1.0 if theta >= 0 else -1.0) / (abs(theta) + math.sqrt(theta * theta + 1.0))
+        c = 1.0 / math.sqrt(t * t + 1.0)
+        s = t * c
+        for k in range(3):
+            akp, akq = a[k][p], a[k][q]
+            a[k][p], a[k][q] = c * akp - s * akq, s * akp + c * akq
+        for k in range(3):
+            apk, aqk = a[p][k], a[q][k]
+            a[p][k], a[q][k] = c * apk - s * aqk, s * apk + c * aqk
+        for k in range(3):
+            vkp, vkq = v[k][p], v[k][q]
+            v[k][p], v[k][q] = c * vkp - s * vkq, s * vkp + c * vkq
+    return [(a[j][j], tuple(v[k][j] for k in range(3))) for j in range(3)]
+
+
+def ejes_propios(puntos):
+    """Los ejes propios de unos puntos (los de su covarianza), de mayor a menor extensión: ``[(extensión, eje,
+    varianza)] × 3``, con ``eje`` de largo 1, ``extensión`` lo que miden los puntos a lo largo de él y ``varianza`` lo
+    que se apartan de su media a lo largo de él. No cambian con el giro de la pieza, a diferencia de su caja. None con
+    menos de tres puntos."""
+    n = len(puntos)
+    if n < 3:
+        return None
+    xs, ys, zs = [p[0] for p in puntos], [p[1] for p in puntos], [p[2] for p in puntos]
+    cx, cy, cz = sum(xs) / n, sum(ys) / n, sum(zs) / n
+    dx, dy, dz = [x - cx for x in xs], [y - cy for y in ys], [z - cz for z in zs]
+    sxy, sxz, syz = sum(a * b for a, b in zip(dx, dy)), sum(a * b for a, b in zip(dx, dz)), \
+        sum(a * b for a, b in zip(dy, dz))
+    cov = [[sum(a * a for a in dx), sxy, sxz], [sxy, sum(a * a for a in dy), syz], [sxz, syz, sum(a * a for a in dz)]]
+    salida = []
+    for valor, e in _jacobi(cov):
+        proy = [x * e[0] + y * e[1] + z * e[2] for x, y, z in zip(xs, ys, zs)]
+        salida.append((max(proy) - min(proy), e, max(valor, 0.0) / n))
+    return sorted(salida, key=lambda d: -d[0])
+
+
+def _llena(puntos, caras, a, b):
+    """¿Tapa la malla, vista en el plano de los ejes ``a`` y ``b``, el centro de lo que ocupa en él? Una lengua, sí;
+    una arcada, que es una U, no: ese centro cae en el hueco de dentro."""
+    pa = [p[0] * a[0] + p[1] * a[1] + p[2] * a[2] for p in puntos]
+    pb = [p[0] * b[0] + p[1] * b[1] + p[2] * b[2] for p in puntos]
+    ca, cb = (min(pa) + max(pa)) / 2.0, (min(pb) + max(pb)) / 2.0
+    tope = 1e-12 * max(max(pa) - min(pa), max(pb) - min(pb), 1e-12) ** 2
+    for cara in caras:
+        if len(cara) < 3:
+            continue
+        x0, y0 = pa[cara[0]] - ca, pb[cara[0]] - cb
+        for j in range(1, len(cara) - 1):  # en abanico
+            x1, y1 = pa[cara[j]] - ca, pb[cara[j]] - cb
+            x2, y2 = pa[cara[j + 1]] - ca, pb[cara[j + 1]] - cb
+            d1, d2, d3 = x0 * y1 - x1 * y0, x1 * y2 - x2 * y1, x2 * y0 - x0 * y2
+            if abs(d1 + d2 + d3) <= tope:  # triángulo sin área
+                continue
+            if (d1 >= 0 and d2 >= 0 and d3 >= 0) or (d1 <= 0 and d2 <= 0 and d3 <= 0):
+                return True
+    return False
+
+
+def _alto_de_arcada(ejes):
+    """Hacia dónde va el alto de una arcada (hacia arriba, +y), por sus ejes propios: de los dos que no van de lado,
+    el que va más hacia arriba. None si no se ve claro: ninguno va de lado o los otros dos se apartan casi lo mismo de
+    su media (entonces no se sabe cuál es cuál)."""
+    if not ejes:
+        return None
+    lado = max(range(3), key=lambda k: abs(ejes[k][1][0]))
+    if abs(ejes[lado][1][0]) < LADO_ARCADA:
+        return None
+    otros = [k for k in range(3) if k != lado]
+    varianzas = [ejes[k][2] for k in otros]
+    if min(varianzas) > VARIANZAS_ARCADA * max(varianzas):
+        return None
+    alto = max((ejes[k][1] for k in otros), key=lambda e: abs(e[1]))
+    return alto if alto[1] >= 0 else tuple(-v for v in alto)
+
+
+def _lengua_por_ejes(forma, ejes):
+    """¿Tiene forma de lengua, esté como esté inclinada? Lo de ``_forma_de_lengua``, pero con lo que mide a lo largo de
+    sus ejes propios (``ejes``, los de ``ejes_propios``) en vez de su caja: plana, más larga que ancha, con lo largo
+    hacia delante y no de lado (una arcada es más ancha que honda) y llena (``_llena``: una arcada es una U).
+    ``forma`` es ``(puntos, caras)``."""
+    (largo, a1, _), (ancho, a2, _), (alto, _, _) = ejes
+    if largo <= 1e-12 or ancho <= 1e-12:
+        return False
+    if not (alto < LENGUA_REDONDEZ * largo and alto < LENGUA_ALTO * ancho and largo > LENGUA_FONDO * ancho):
+        return False
+    return abs(a1[0]) < LENGUA_LADO and _llena(forma[0], forma[1], a1, a2)
 
 
 def reparto_arcadas(puntos, caras, y_corte):
@@ -302,7 +460,8 @@ def reparto_arcadas(puntos, caras, y_corte):
 # --- reconocer -------------------------------------------------------------------------------------------
 
 class _Malla(object):
-    """Lo que se sabe de una malla por su caja y su nombre."""
+    """Lo que se sabe de una malla por su caja y su nombre (lo que dice el nombre se mira una vez: con mil mallas en la
+    escena se pregunta muchas veces)."""
 
     def __init__(self, nombre, caja, vertices):
         self.nombre = nombre
@@ -314,14 +473,25 @@ class _Malla(object):
         self.volumen = self.tam[0] * self.tam[1] * self.tam[2]
         self.redondez = _redondez(self.caja)
         self.palabras = palabras(nombre)
+        self._dice = {}
 
     def llamada(self, *grupos):
         """¿Alguna palabra del nombre empieza por una de las de ``grupos``? (para los nombres de las piezas)"""
-        return any(_empieza(self.palabras, opciones) for opciones in grupos)
+        clave = ("llamada",) + grupos
+        if clave not in self._dice:
+            self._dice[clave] = any(_empieza(self.palabras, opciones) for opciones in grupos)
+        return self._dice[clave]
 
     def es(self, *grupos):
         """¿Alguna palabra del nombre es una de las de ``grupos`` (o su plural)? (accesorios, párpados, arriba...)"""
-        return any(_es_palabra(self.palabras, opciones) for opciones in grupos)
+        clave = ("es",) + grupos
+        if clave not in self._dice:
+            self._dice[clave] = any(_es_palabra(self.palabras, opciones) for opciones in grupos)
+        return self._dice[clave]
+
+    def arriba_o_abajo(self):
+        """1 si el nombre dice que es de arriba, -1 si de abajo y 0 si no lo dice (o dice las dos cosas)."""
+        return int(self.es(_ARRIBA)) - int(self.es(_ABAJO))
 
 
 class _Escena(object):
@@ -333,7 +503,11 @@ class _Escena(object):
             self.mallas[nombre] = _Malla(nombre, valor[0], valor[1] if len(valor) > 1 else 0)
         self.con_rayos = rayo is not None
         self._rayo, self._forma = rayo, forma
+        self._vaciar()
+
+    def _vaciar(self):
         self._rayos, self._formas, self._trozos, self._perfiles, self._arcadas = {}, {}, {}, {}, {}
+        self._ejes, self._lenguas, self._extensiones = {}, {}, {}
 
     def nombres(self):
         """Todas, de la caja mayor a la menor (y por nombre si empatan): siempre el mismo orden."""
@@ -381,56 +555,223 @@ class _Escena(object):
         return self._perfiles[nombre]
 
     def arcadas(self, nombre):
+        """Las dos arcadas de una malla con las dos (``_arcadas``: con el hueco y el filo de arriba), o None."""
         if nombre not in self._arcadas:
             f = self.forma(nombre)
-            self._arcadas[nombre] = arcadas(f[0], f[1]) if f else None
+            self._arcadas[nombre] = _arcadas(f[0], f[1]) if f else None
         return self._arcadas[nombre]
 
+    def ejes(self, nombre):
+        """Sus ejes propios (``ejes_propios``), o None sin la malla."""
+        if nombre not in self._ejes:
+            f = self.forma(nombre)
+            self._ejes[nombre] = ejes_propios(f[0]) if f and f[0] else None
+        return self._ejes[nombre]
 
-def _ojos_de(esc, cabeza, minimo, libres):
-    """La mejor pareja de ojos dentro de ``cabeza``: ``(ojo_L, ojo_R, choques)`` o None.
+    def con_forma_de_lengua(self, nombre):
+        """¿Tiene forma de lengua? Por su caja (``_forma_de_lengua``) o, mire hacia donde mire, por sus ejes propios
+        (``_lengua_por_ejes``: inclinada con la boca abierta, su caja ya no es plana)."""
+        if nombre not in self._lenguas:
+            ejes = self.ejes(nombre)
+            self._lenguas[nombre] = _forma_de_lengua(self.mallas[nombre]) or \
+                bool(ejes and _lengua_por_ejes(self.forma(nombre), ejes))
+        return self._lenguas[nombre]
 
-    Candidatas: redondas, de radio entre MIN_RADIO_OJO y MAX_RADIO_OJO del ancho de la cabeza, en su mitad de arriba,
-    delante de su centro, a un lado y envueltas por ella (``minimo`` direcciones). La pareja: una a cada lado,
-    simétricas y de tamaño parecido. Gana la de más volumen (y luego la que más envuelve, la que tiene nombre de ojo
-    y la de más vértices)."""
+    def extension(self, nombre, eje):
+        """``(mín, máx)`` de los puntos de la malla a lo largo de ``eje`` (de largo 1), o None sin la malla."""
+        clave = (nombre, tuple(round(v, 12) for v in eje))
+        if clave not in self._extensiones:
+            f = self.forma(nombre)
+            valor = None
+            if f and f[0]:
+                proy = [p[0] * eje[0] + p[1] * eje[1] + p[2] * eje[2] for p in f[0]]
+                valor = (min(proy), max(proy))
+            self._extensiones[clave] = valor
+        return self._extensiones[clave]
+
+
+class _MallasEnMarco(dict):
+    """``{nombre: _Malla}`` con las cajas en el marco de la cabeza, que se calculan al pedirlas."""
+
+    def __init__(self, vista):
+        dict.__init__(self)
+        self.vista = vista
+
+    def __missing__(self, nombre):
+        m = _Malla(nombre, self.vista.caja(nombre), self.vista.esc.mallas[nombre].vertices)
+        self[nombre] = m
+        return m
+
+    def __contains__(self, nombre):
+        return nombre in self.vista.esc.mallas
+
+
+class _EnMarco(_Escena):
+    """La escena vista desde una cabeza girada (``marco``: un origen, el punto medio de los ojos, que se queda donde
+    está, y sus ejes: x por la línea de los ojos, y hacia arriba y z hacia delante). Lo de la boca se mide aquí como si
+    la cabeza estuviera derecha: las cajas, los perfiles y las formas salen de los puntos de verdad (sin ellos, de las
+    esquinas de la caja). Los rayos no: siguen en el mundo, en ``esc``."""
+
+    def __init__(self, esc, marco):
+        self.esc, self.marco = esc, marco
+        self.mallas = _MallasEnMarco(self)
+        self.con_rayos = esc.con_rayos
+        self._rayo, self._forma = None, None
+        self._vaciar()
+
+    def nombres(self):
+        return self.esc.nombres()
+
+    def rayo(self, nombre, origen, direccion):
+        raise NotImplementedError("los rayos van en el mundo (_Escena)")
+
+    def punto(self, p):
+        """Un punto del mundo en el marco de la cabeza."""
+        o, ejes = self.marco
+        d = (p[0] - o[0], p[1] - o[1], p[2] - o[2])
+        return tuple(o[k] + d[0] * e[0] + d[1] * e[1] + d[2] * e[2] for k, e in enumerate(ejes))
+
+    def forma(self, nombre):
+        if nombre not in self._formas:
+            f = self.esc.forma(nombre)
+            self._formas[nombre] = ([self.punto(p) for p in f[0]], f[1]) if f else None
+        return self._formas[nombre]
+
+    def caja(self, nombre):
+        f = self.forma(nombre)
+        if f and f[0]:
+            return _caja_de(f[0])
+        (x0, y0, z0), (x1, y1, z1) = self.esc.mallas[nombre].caja
+        return _caja_de([self.punto((x, y, z)) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)])
+
+
+def _pareja_recta(c, ml, mr):
+    """¿Son ``ml`` (a la izquierda del personaje, +x) y ``mr`` los dos ojos de la cabeza ``c`` derecha? Uno a cada lado
+    de su centro y simétricos respecto a él, a la misma altura."""
+    eje, ancho = c.centro[0], c.tam[0]
+    xl, xr = ml.centro[0], mr.centro[0]
+    if xl - eje <= 0.05 * ancho or eje - xr <= 0.05 * ancho:
+        return False
+    sep = xl - xr
+    return abs((xl - eje) + (xr - eje)) <= SIMETRIA_OJOS * sep and abs(ml.centro[1] - mr.centro[1]) <= \
+        SIMETRIA_OJOS * sep
+
+
+def _pareja_girada(esc, cabeza, ml, mr):
+    """¿Son ``ml`` y ``mr`` los dos ojos de la cabeza girada a un lado (hasta unos 37°, GIRO_OJOS)? La línea que los une
+    va de lado y casi a nivel, y el plano que los separa por la mitad parte también por la mitad lo que mide la cabeza a
+    lo largo de esa línea (de una oreja a la otra): en una cabeza simétrica es su plano de simetría, esté como esté
+    girada (el centro de su caja no: se va hacia un lado). Hacen falta los puntos de la cabeza."""
     c = esc.mallas[cabeza]
-    y0 = c.caja[0][1]
-    eje, ancho, alto = c.centro[0], c.tam[0], c.tam[1]
-    if min(c.tam) <= 0:
+    d = [ml.centro[k] - mr.centro[k] for k in range(3)]
+    sep = math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+    if sep <= 0.1 * c.tam[0]:
+        return False
+    u = [v / sep for v in d]
+    if abs(u[1]) > SIMETRIA_OJOS or abs(u[2]) > GIRO_OJOS:
+        return False
+    medio = sum((ml.centro[k] + mr.centro[k]) / 2.0 * u[k] for k in range(3))
+    if abs(sum(c.centro[k] * u[k] for k in range(3)) - medio) > GIRO_CAJA * sep:
+        return False
+    extension = esc.extension(cabeza, u)
+    return extension is not None and abs((extension[0] + extension[1]) / 2.0 - medio) <= SIMETRIA_OJOS / 2.0 * sep
+
+
+def _marco(esc, cabeza, ojos):
+    """El marco de la cabeza (``_EnMarco``) si está girada, por sus ojos: ``(origen, (x, y, z))``, con x por la línea
+    de los ojos (del derecho al izquierdo), y lo más cerca de arriba que se pueda y z hacia delante. None si está
+    derecha (o si los ojos no son una pareja: entonces se mide como siempre)."""
+    if not ojos:
         return None
-    lados = {"L": [], "R": []}
-    for n in sorted(libres):
-        if n == cabeza:
-            continue
+    c, ml, mr = esc.mallas[cabeza], esc.mallas[ojos[0]], esc.mallas[ojos[1]]
+    if _pareja_recta(c, ml, mr) or not _pareja_girada(esc, cabeza, ml, mr):
+        return None
+    d = [ml.centro[k] - mr.centro[k] for k in range(3)]
+    largo = math.sqrt(sum(v * v for v in d))
+    x = tuple(v / largo for v in d)
+    y = [-x[1] * x[0], 1.0 - x[1] * x[1], -x[1] * x[2]]  # (0, 1, 0) sin lo que va por x
+    largo = math.sqrt(sum(v * v for v in y))
+    y = tuple(v / largo for v in y)
+    z = (x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0])
+    origen = tuple((ml.centro[k] + mr.centro[k]) / 2.0 for k in range(3))
+    return origen, (x, y, z)
+
+
+def _candidatas_ojo(esc, libres):
+    """Las mallas que pueden ser un ojo por su nombre y por su forma (redondas), una vez para todas las cabezas que se
+    prueban: por cada eje, ``(valores, nombres)`` ordenados por esa coordenada de su centro, para mirar en cada cabeza
+    solo las que caen en su caja (con mil mallas en la escena, mirarlas todas en cada una es lento)."""
+    lista = []
+    for n in libres:
         m = esc.mallas[n]
         if m.es(_NO_OJO, _ACCESORIOS) or m.llamada(_NOMBRES["dientes"], _NOMBRES["lengua"], _ENCIAS):
             continue
-        con_nombre = m.llamada(_NOMBRES["ojo"])
-        if m.redondez <= (REDONDEZ_OJO_NOMBRE if con_nombre else REDONDEZ_OJO):
+        if m.redondez <= (REDONDEZ_OJO_NOMBRE if m.llamada(_NOMBRES["ojo"]) else REDONDEZ_OJO):
             continue
-        if not MIN_RADIO_OJO * ancho <= m.radio <= MAX_RADIO_OJO * ancho:
+        lista.append((m.centro, n))
+    ejes = []
+    for k in range(3):
+        orden = sorted((centro[k], n) for centro, n in lista)
+        ejes.append(([v for v, _ in orden], [n for _, n in orden]))
+    return ejes
+
+
+def _dentro_de(candidatas, c, y_min):
+    """Las candidatas (``_candidatas_ojo``) que pueden caer en la caja de ``c``, delante de su centro y por encima de
+    ``y_min``: las del eje en que quedan menos."""
+    caja = c.caja
+    tramos = ((bisect.bisect_left(candidatas[0][0], caja[0][0]), bisect.bisect_right(candidatas[0][0], caja[1][0])),
+              (bisect.bisect_right(candidatas[1][0], y_min), bisect.bisect_right(candidatas[1][0], caja[1][1])),
+              (bisect.bisect_right(candidatas[2][0], c.centro[2]), bisect.bisect_right(candidatas[2][0], caja[1][2])))
+    k = min(range(3), key=lambda k: tramos[k][1] - tramos[k][0])
+    return sorted(candidatas[k][1][tramos[k][0]:tramos[k][1]])
+
+
+def _ojos_de(esc, cabeza, minimo, candidatas):
+    """La mejor pareja de ojos dentro de ``cabeza``: ``(ojo_L, ojo_R, choques)`` o None. ``candidatas`` son las de
+    ``_candidatas_ojo``.
+
+    Candidatas: redondas, de radio entre MIN_RADIO_OJO y MAX_RADIO_OJO del ancho de la cabeza, en su mitad de arriba,
+    delante de su centro y envueltas por ella (``minimo`` direcciones). La pareja: una a cada lado, simétricas
+    (``_pareja_recta`` o, con la cabeza girada, ``_pareja_girada``) y de tamaño parecido. Gana la de más volumen (y
+    luego la que más envuelve, la que tiene nombre de ojo y la de más vértices). Los rayos se lanzan al final, solo
+    para las parejas que pueden ganar."""
+    c = esc.mallas[cabeza]
+    y0 = c.caja[0][1]
+    ancho, alto = c.tam[0], c.tam[1]
+    if min(c.tam) <= 0:
+        return None
+    dentro = []
+    for n in _dentro_de(candidatas, c, y0 + 0.45 * alto):
+        m = esc.mallas[n]
+        if n == cabeza or not MIN_RADIO_OJO * ancho <= m.radio <= MAX_RADIO_OJO * ancho:
             continue
-        x, y, z = m.centro
-        if y <= y0 + 0.45 * alto or z <= c.centro[2] or abs(x - eje) <= 0.05 * ancho or \
-                not _punto_dentro(m.centro, c.caja):
+        if m.centro[1] <= y0 + 0.45 * alto or m.centro[2] <= c.centro[2] or not _punto_dentro(m.centro, c.caja):
             continue
-        golpes = esc.choques(cabeza, m.centro, ALCANCE * m.radio)
+        dentro.append(n)
+    parejas = []
+    for l in dentro:
+        ml = esc.mallas[l]
+        for r in dentro:
+            mr = esc.mallas[r]
+            if ml.centro[0] <= mr.centro[0] or min(ml.radio, mr.radio) < RADIOS_PAREJA * max(ml.radio, mr.radio):
+                continue
+            parejas.append((-(ml.volumen + mr.volumen), l, r))
+    mejor = None
+    for volumen, l, r in sorted(parejas):
+        if mejor is not None and volumen > mejor[0][0]:  # menos volumen: ya no puede ganar
+            break
+        ml, mr = esc.mallas[l], esc.mallas[r]
+        if not (_pareja_recta(c, ml, mr) or _pareja_girada(esc, cabeza, ml, mr)):
+            continue
+        golpes = min(esc.choques(cabeza, m.centro, ALCANCE * m.radio) for m in (ml, mr))
         if golpes < minimo:
             continue
-        lados["L" if x > eje else "R"].append((n, golpes, con_nombre))
-    parejas = []
-    for l, gl, nl in lados["L"]:
-        for r, gr, nr in lados["R"]:
-            ml, mr = esc.mallas[l], esc.mallas[r]
-            sep = ml.centro[0] - mr.centro[0]
-            if abs((ml.centro[0] - eje) + (mr.centro[0] - eje)) > SIMETRIA_OJOS * sep or \
-                    abs(ml.centro[1] - mr.centro[1]) > SIMETRIA_OJOS * sep or \
-                    min(ml.radio, mr.radio) < RADIOS_PAREJA * max(ml.radio, mr.radio):
-                continue
-            orden = (-(ml.volumen + mr.volumen), -min(gl, gr), -(nl + nr), -(ml.vertices + mr.vertices), l, r)
-            parejas.append((orden, (l, r, min(gl, gr))))
-    return min(parejas)[1] if parejas else None
+        orden = (volumen, -golpes, -(ml.llamada(_NOMBRES["ojo"]) + mr.llamada(_NOMBRES["ojo"])),
+                 -(ml.vertices + mr.vertices), l, r)
+        if mejor is None or orden < mejor[0]:
+            mejor = (orden, (l, r, golpes))
+    return mejor[1] if mejor else None
 
 
 def _cabeza_y_ojos(esc, libres):
@@ -438,10 +779,11 @@ def _cabeza_y_ojos(esc, libres):
     direcciones; si no hay ninguna, con una menos, pero entonces solo mallas de pocos trozos); si no, la cabeza sin
     ojos."""
     nombres = [n for n in esc.nombres() if n in libres and esc.mallas[n].volumen > 0]
+    candidatas = _candidatas_ojo(esc, libres)
     for minimo in (CHOQUES, CHOQUES - 1):
         opciones = []
         for n in nombres:
-            pareja = _ojos_de(esc, n, minimo, libres)
+            pareja = _ojos_de(esc, n, minimo, candidatas)
             if pareja:
                 opciones.append((n, pareja))
         if minimo < CHOQUES:
@@ -508,39 +850,90 @@ def _partes_ojo(esc, ojo, libres):
 
 
 class _Boca(object):
-    """La boca estimada: dónde buscar las piezas de dentro y con qué medida (D)."""
+    """La boca estimada: dónde buscar las piezas de dentro y con qué medida (D). Con la cabeza girada a un lado
+    (``_marco``) o enderezada porque cabecea (``enderezada``), lo de la boca se mide en su marco (``vista``, un
+    ``_EnMarco``); derecha, ``vista`` es la escena misma."""
 
-    def __init__(self, esc, cabeza, ojos):
-        c = esc.mallas[cabeza]
-        self.cabeza = c
+    def __init__(self, esc, cabeza, ojos, marco=None):
+        self.cabeza, self.ojos = esc.mallas[cabeza], ojos
+        self.marco = marco if marco is not None else _marco(esc, cabeza, ojos)
+        self.vista = esc if self.marco is None else _EnMarco(esc, self.marco)
+        c = self.cabeza
         self.eje, self.ancho = c.centro[0], max(c.tam[0], 1e-9)
         y0 = c.caja[0][1]
         if ojos:
             l, r = esc.mallas[ojos[0]], esc.mallas[ojos[1]]
             y_ojo = (l.centro[1] + r.centro[1]) / 2.0
+            sep = abs(l.centro[0] - r.centro[0])
+            if self.marco is not None:  # el plano entre los ojos; la cabeza, en su marco (los ojos, en su origen)
+                en_marco = self.vista.mallas[c.nombre]
+                self.eje, self.ancho = self.marco[0][0], max(en_marco.tam[0], 1e-9)
+                y0 = en_marco.caja[0][1]
+                sep = math.sqrt(_distancia2(l.centro, r.centro))
             # en las 8 cabezas de prueba, a menos de un 11 % de la D de verdad
-            D = min(0.4 * (y_ojo - y0), 1.25 * abs(l.centro[0] - r.centro[0]))
+            D = min(0.4 * (y_ojo - y0), 1.25 * sep)
         else:
             y_ojo = y0 + 0.62 * c.tam[1]
             D = 0.25 * c.tam[1]
         self.D = max(D, 1e-6)
         self.y = y_ojo - self.D
 
+    def candidatas(self, esc, libres):
+        """Las que pueden ser piezas de la boca (``admite``), por nombre."""
+        return [n for n in sorted(libres) if self.admite(esc, n)]
+
+    def enderezada(self, esc, nombres):
+        """La boca de la cabeza enderezada si cabecea: el marco de ahora, girado alrededor de su x hasta dejar a nivel
+        la arcada que llega más arriba de ``nombres`` (la de arriba no se mueve con la mandíbula): la pieza ancha que
+        no es la lengua y de la que se ve hacia dónde va su alto (``_alto_de_arcada``). None si no hay ojos ni arcada
+        o si está casi a nivel (CABECEO)."""
+        if not self.ojos:
+            return None
+        vista, arcadas = self.vista, []
+        for n in nombres:
+            m = vista.mallas[n]
+            if m.tam[0] < MIN_ANCHO_ARCADA * self.ancho or _es_lengua(vista, n):
+                continue
+            alto = _alto_de_arcada(vista.ejes(n))
+            if alto is not None:
+                arcadas.append((-m.caja[1][1], n, alto))
+        if not arcadas:
+            return None
+        alto = min(arcadas)[2]
+        angulo = math.atan2(alto[2], alto[1])
+        if abs(math.degrees(angulo)) <= CABECEO:
+            return None
+        if self.marco is None:
+            l, r = vista.mallas[self.ojos[0]], vista.mallas[self.ojos[1]]
+            origen = tuple((l.centro[k] + r.centro[k]) / 2.0 for k in range(3))
+            x, y, z = (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
+        else:
+            origen, (x, y, z) = self.marco
+        co, se = math.cos(angulo), math.sin(angulo)
+        y = tuple(co * y[k] + se * z[k] for k in range(3))
+        z = (x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0])
+        return _Boca(esc, self.cabeza.nombre, self.ojos, (origen, (x, y, z)))
+
     def admite(self, esc, n):
-        """¿Puede ser una pieza de la boca? Estrecha, no muy alta, centrada, a la altura de la boca, envuelta por la
-        cabeza y sin ser una copia de ella."""
+        """¿Puede ser una pieza de la boca? Dentro de la cabeza (envuelta por ella y sin ser una copia suya) y, en su
+        marco, estrecha, no muy alta, centrada y a la altura de la boca. Lo que cuesta (los puntos con la cabeza girada,
+        los rayos), al final."""
         m, c = esc.mallas[n], self.cabeza
         if n == c.nombre or m.es(_ACCESORIOS, _NO_OJO) or m.llamada(_NOMBRES["ojo"]):
             return False
+        if not _punto_dentro(m.centro, c.caja) or _comun(m.caja, c.caja) > 0.5 * max(c.volumen, 1e-12):
+            return False
+        if self.marco is not None:
+            if max(m.tam) > 2.0 * MAX_PIEZA_BOCA * self.ancho:  # girada, su caja crece menos que esto
+                return False
+            m = self.vista.mallas[n]
         if max(m.tam) > MAX_PIEZA_BOCA * self.ancho or m.tam[1] > ALTO_PIEZA_BOCA * self.D:
             return False
         if abs(m.centro[0] - self.eje) > EJE_BOCA * self.ancho:
             return False
         if not self.y + VENTANA_BOCA[0] * self.D <= m.centro[1] <= self.y + VENTANA_BOCA[1] * self.D:
             return False
-        if not _punto_dentro(m.centro, c.caja) or _comun(m.caja, c.caja) > 0.5 * max(c.volumen, 1e-12):
-            return False
-        return esc.choques(c.nombre, m.centro, 2.0 * max(c.tam)) >= CHOQUES
+        return esc.choques(c.nombre, esc.mallas[n].centro, 2.0 * max(c.tam)) >= CHOQUES
 
 
 def _forma_de_lengua(m):
@@ -569,39 +962,105 @@ def _encia_arriba(esc, n):
     return None
 
 
-def _dientes(esc, boca, candidatas):
-    """``(dientes_sup, dientes_inf, mordida, ancho de la arcada de abajo)``; lo que falte, None.
+def _es_lengua(esc, n):
+    """¿Puede ser la lengua? Por su nombre o por su forma: la de su caja (``_forma_de_lengua``, como siempre) o, si no
+    se llama como unos dientes o una encía, la de sus ejes propios (``_Escena.con_forma_de_lengua``)."""
+    m = esc.mallas[n]
+    if m.llamada(_NOMBRES["lengua"]) or _forma_de_lengua(m):
+        return True
+    return not m.llamada(_NOMBRES["dientes"], _ENCIAS) and esc.con_forma_de_lengua(n)
 
-    1. Dos piezas que se muerden a la altura de la boca. Si hay varias parejas (una encía suelta que muerde a su
-       arcada, las dos encías), la que tiene la mordida más cerca de la boca estimada y menos hueco entre las dos (un
-       solape cuenta doble: una encía se monta sobre sus dientes); si empatan, la mayor.
-    2. Si no, una malla con las dos arcadas: las dos piezas son ella.
+
+def _referencia(mordida, hueco, filo, D):
+    """La altura de la mordida con la que se mira la boca estimada y la lengua: entre los filos de los incisivos; con
+    la boca abierta (más hueco que HUECO_MORDIDA), un poco por debajo del filo de los de arriba, que no se mueven con la
+    mandíbula."""
+    return mordida if hueco <= HUECO_MORDIDA[1] * D else filo - HUECO_MORDIDA[1] * D / 2.0
+
+
+def _sin_nada_en_medio(esc, a, b, posibles):
+    """Con la boca abierta, ¿quedan ``a`` (arriba) y ``b`` (abajo) una encima de la otra y sin otra arcada en medio? Se
+    solapan vistas desde arriba y ninguna otra pieza ancha tiene su perfil de delante entre los dos filos (con la boca
+    cerrada, la encía de arriba y la de abajo también quedan así, pero con los dientes en medio)."""
+    ma, mb = esc.mallas[a], esc.mallas[b]
+    if min(ma.caja[1][2], mb.caja[1][2]) <= max(ma.caja[0][2], mb.caja[0][2]):
+        return False
+    filo_a, filo_b = esc.perfil(a)[0], esc.perfil(b)[1]
+    ancho = ANCHOS_MORDIDA * max(ma.tam[0], mb.tam[0])
+    for n in posibles:
+        if n in (a, b) or esc.mallas[n].tam[0] < ancho:
+            continue
+        lo, hi = esc.perfil(n)
+        if filo_b < (lo + hi) / 2.0 < filo_a:
+            return False
+    return True
+
+
+def _parejas(esc, boca, posibles):
+    """Las parejas ``(arriba, abajo)`` que pueden ser los dientes: de anchos parecidos, una encima de la otra y que se
+    muerden (``_muerden``) o, con la boca abierta, sin nada en medio; con la mordida (``_referencia``) a la altura de la
+    boca estimada. Cada una con su orden: ``(nombre, abierta, puntos, -volumen, arriba, abajo, mordida)``.
+
+    - ``nombre``: si el nombre dice cuál es la de arriba y cuál la de abajo, manda (-2: lo dicen bien).
+    - ``abierta``: las que se muerden van antes, como siempre (con la boca cerrada no cambia nada).
+    - ``puntos``: cerradas, lo lejos que queda la mordida de la boca estimada más el hueco entre las dos (un solape
+      cuenta doble: una encía se monta sobre sus dientes); abiertas, lo lejos que queda el filo de los de arriba (que no
+      se mueve con la mandíbula).
+    - Si empatan, la mayor."""
+    D = boca.D
+    pares = []
+    for a in posibles:
+        ma = esc.mallas[a]
+        for b in posibles:
+            mb = esc.mallas[b]
+            if a == b or min(ma.tam[0], mb.tam[0]) < ANCHOS_MORDIDA * max(ma.tam[0], mb.tam[0]):
+                continue
+            muerden = _muerden(esc.perfil(a), esc.perfil(b), D, HUECO_ABIERTA)
+            if muerden is None:
+                continue
+            hueco, mordida = muerden
+            filo = esc.perfil(a)[0]
+            mordida = _referencia(mordida, hueco, filo, D)
+            if abs(mordida - boca.y) > MORDIDA_BOCA * D:
+                continue
+            if hueco <= HUECO_MORDIDA[1] * D:
+                puntos = (abs(mordida - boca.y) + abs(hueco) + max(0.0, -hueco)) / D
+            elif _sin_nada_en_medio(esc, a, b, posibles):
+                puntos = abs(filo - boca.y) / D
+            else:
+                continue
+            nombre = mb.arriba_o_abajo() - ma.arriba_o_abajo()
+            abierta = hueco > HUECO_MORDIDA[1] * D
+            pares.append((nombre, abierta, puntos, -(ma.volumen + mb.volumen), a, b, mordida))
+    return pares
+
+
+def _dientes(esc, boca, candidatas):
+    """``(dientes_sup, dientes_inf, mordida, ancho de la arcada de abajo)``; lo que falte, None. ``esc`` es lo que se
+    mira de la boca (``_Boca.vista``) y ``candidatas``, las piezas de la boca que no son la lengua.
+
+    1. Dos arcadas una encima de la otra (``_parejas``): si hay varias (una encía suelta que muerde a su arcada, las
+       dos encías), la que tiene el nombre que lo dice y si no, la de la mordida más cerca de la boca estimada.
+    2. Si no, una malla con las dos arcadas (si su nombre no dice que es una sola): las dos piezas son ella.
     3. Si no, una arcada sola: arriba o abajo por el nombre, por dónde tiene la encía o por si queda encima o debajo
        de la boca estimada."""
     D = boca.D
-    posibles = [n for n in candidatas if not _forma_de_lengua(esc.mallas[n]) and
-                not esc.mallas[n].llamada(_NOMBRES["lengua"]) and
-                not (esc.mallas[n].llamada(_ENCIAS) and not esc.mallas[n].llamada(_NOMBRES["dientes"]))]
-    pares = []
-    for a in posibles:
-        for b in posibles:
-            ma, mb = esc.mallas[a], esc.mallas[b]
-            if a == b or min(ma.tam[0], mb.tam[0]) < ANCHOS_MORDIDA * max(ma.tam[0], mb.tam[0]):
-                continue
-            muerden = _muerden(esc.perfil(a), esc.perfil(b), D)
-            if muerden is None or abs(muerden[1] - boca.y) > MORDIDA_BOCA * D:
-                continue
-            hueco, mordida = muerden
-            pares.append(((abs(mordida - boca.y) + abs(hueco) + max(0.0, -hueco)) / D, -(ma.volumen + mb.volumen),
-                          a, b, mordida))
+    posibles = [n for n in candidatas
+                if not (esc.mallas[n].llamada(_ENCIAS) and not esc.mallas[n].llamada(_NOMBRES["dientes"]))]
+    pares = _parejas(esc, boca, posibles)
     if pares:
-        _, _, sup, inf, mordida = min(pares)
+        sup, inf, mordida = min(pares)[-3:]
         return sup, inf, mordida, esc.mallas[inf].tam[0]
     for n in sorted(posibles, key=lambda n: (-esc.mallas[n].volumen, n)):
+        if esc.mallas[n].arriba_o_abajo():  # su nombre dice que es una arcada sola: no se parte
+            continue
         partes = esc.arcadas(n)
-        if partes and abs(partes[2] - boca.y) <= MORDIDA_BOCA * D:
+        if not partes:
+            continue
+        mordida = _referencia(partes[2], partes[3], partes[4], D)
+        if abs(mordida - boca.y) <= MORDIDA_BOCA * D:
             abajo = _caja_de(esc.forma(n)[0], partes[1])
-            return n, n, partes[2], abajo[1][0] - abajo[0][0]
+            return n, n, mordida, abajo[1][0] - abajo[0][0]
     sueltas = [n for n in posibles if esc.mallas[n].tam[0] >= MIN_ANCHO_ARCADA * boca.ancho]
     if not sueltas:
         return None, None, None, None
@@ -620,15 +1079,13 @@ def _dientes(esc, boca, candidatas):
     return (n, None, lo, None) if arriba else (None, n, hi, m.tam[0])
 
 
-def _lengua(esc, boca, candidatas, mordida, ancho_abajo):
-    """La lengua: con forma de lengua (o con su nombre), más estrecha que la arcada de abajo y sin pasar de la
+def _lengua(esc, boca, lenguas, mordida, ancho_abajo):
+    """La lengua, de las que pueden serlo (``_es_lengua``): más estrecha que la arcada de abajo y sin pasar de la
     mordida. Si hay varias, la que se llama lengua y luego la mayor."""
     salida = []
-    for n in candidatas:
+    for n in lenguas:
         m = esc.mallas[n]
         con_nombre = m.llamada(_NOMBRES["lengua"])
-        if not (con_nombre or _forma_de_lengua(m)):
-            continue
         if ancho_abajo and not con_nombre and m.tam[0] >= LENGUA_ARCADA * ancho_abajo:
             continue
         if mordida is not None and (m.centro[1] > mordida + LENGUA_MORDIDA * boca.D or m.caja[0][1] >= mordida):
@@ -658,33 +1115,55 @@ def _encias(esc, boca, candidatas, sup, inf, mordida):
     return salida
 
 
-def _boca(esc, cabeza, ojos, libres):
-    """Dientes y lengua: ``{pieza: nombre}``."""
-    boca = _Boca(esc, cabeza, ojos)
-    candidatas = [n for n in sorted(libres) if boca.admite(esc, n)]
-    sup, inf, mordida, ancho_abajo = _dientes(esc, boca, candidatas)
+def _piezas_boca(esc, boca, libres):
+    """Dientes y lengua medidos con ``boca``: ``({pieza: nombre}, candidatas, lenguas)``. Primero se apartan las que
+    pueden ser la lengua (por su nombre o por su forma, esté como esté inclinada): con la boca abierta, la lengua se
+    tomaba por los dientes de abajo."""
+    vista = boca.vista
+    candidatas = boca.candidatas(esc, libres)
+    lenguas = [n for n in candidatas if _es_lengua(vista, n)]
+    sup, inf, mordida, ancho_abajo = _dientes(vista, boca, [n for n in candidatas if n not in lenguas])
     piezas = {k: v for k, v in (("dientes_sup", sup), ("dientes_inf", inf)) if v}
-    lengua = _lengua(esc, boca, [n for n in candidatas if n not in (sup, inf)], mordida, ancho_abajo)
+    lengua = _lengua(vista, boca, lenguas, mordida, ancho_abajo)
     if lengua:
         piezas["lengua"] = lengua
-    return piezas
+    return piezas, candidatas, lenguas
+
+
+def _boca(esc, cabeza, ojos, libres):
+    """Dientes y lengua: ``({pieza: nombre}, boca)``, con la ``_Boca`` con que se han medido. Si falta una arcada, o
+    la lengua habiendo alguna que puede serlo, y la cabeza parece cabecear (``_Boca.enderezada``), se miden otra vez
+    con ella enderezada y se queda lo que encuentre más piezas (si no, lo de siempre)."""
+    boca = _Boca(esc, cabeza, ojos)
+    piezas, candidatas, lenguas = _piezas_boca(esc, boca, libres)
+    if piezas.get("dientes_sup") and piezas.get("dientes_inf") and ("lengua" in piezas or not lenguas):
+        return piezas, boca
+    enderezada = boca.enderezada(esc, candidatas)
+    if enderezada is not None:
+        otras = _piezas_boca(esc, enderezada, libres)[0]
+        if len(otras) > len(piezas):
+            return otras, enderezada
+    return piezas, boca
 
 
 def _mordida(esc, boca, sup, inf):
-    """La altura de la mordida con unos dientes ya elegidos."""
+    """La altura de la mordida con unos dientes ya elegidos (con la boca abierta, la de ``_referencia``)."""
     if sup and sup == inf:
         partes = esc.arcadas(sup)
-        return partes[2] if partes else None
+        return _referencia(partes[2], partes[3], partes[4], boca.D) if partes else None
     if sup and inf:
-        muerden = _muerden(esc.perfil(sup), esc.perfil(inf), boca.D)
-        return muerden[1] if muerden else (esc.perfil(sup)[0] + esc.perfil(inf)[1]) / 2.0
+        muerden = _muerden(esc.perfil(sup), esc.perfil(inf), boca.D, HUECO_ABIERTA)
+        if muerden:
+            return _referencia(muerden[1], muerden[0], esc.perfil(sup)[0], boca.D)
+        return (esc.perfil(sup)[0] + esc.perfil(inf)[1]) / 2.0
     if sup:
         return esc.perfil(sup)[0]
     return esc.perfil(inf)[1] if inf else None
 
 
-def _partes(esc, piezas, libres):
-    """Las partes de los ojos y de los dientes, con las piezas ya elegidas: ``{pieza: [nombres]}``."""
+def _partes(esc, piezas, libres, boca=None):
+    """Las partes de los ojos y de los dientes, con las piezas ya elegidas: ``{pieza: [nombres]}``. ``boca`` es la
+    ``_Boca`` con que se eligieron los dientes (si no, se estima)."""
     partes = {}
     libres = sorted(n for n in libres if n not in piezas.values())
     for clave in ("ojo_L", "ojo_R"):
@@ -693,10 +1172,11 @@ def _partes(esc, piezas, libres):
             libres = [n for n in libres if n not in partes[clave]]
     sup, inf = piezas.get("dientes_sup"), piezas.get("dientes_inf")
     if piezas.get("cabeza") and (sup or inf):
-        ojos = (piezas["ojo_L"], piezas["ojo_R"]) if piezas.get("ojo_L") and piezas.get("ojo_R") else None
-        boca = _Boca(esc, piezas["cabeza"], ojos)
-        candidatas = [n for n in libres if boca.admite(esc, n)]
-        partes.update(_encias(esc, boca, candidatas, sup, inf, _mordida(esc, boca, sup, inf)))
+        if boca is None:
+            ojos = (piezas["ojo_L"], piezas["ojo_R"]) if piezas.get("ojo_L") and piezas.get("ojo_R") else None
+            boca = _Boca(esc, piezas["cabeza"], ojos)
+        candidatas = boca.candidatas(esc, libres)
+        partes.update(_encias(boca.vista, boca, candidatas, sup, inf, _mordida(boca.vista, boca, sup, inf)))
     return {k: v for k, v in partes.items() if v}
 
 
@@ -716,8 +1196,9 @@ def reconocer(mallas, rayo=None, forma=None):
         libres -= set(ojos)
         for clave in ("ojo_L", "ojo_R"):  # lo de dentro de los ojos no es de la boca
             libres -= set(_partes_ojo(esc, piezas[clave], libres))
-    piezas.update(_boca(esc, cabeza, ojos, libres))
-    return Reconocimiento(piezas, _partes(esc, piezas, set(esc.mallas)))
+    de_la_boca, boca = _boca(esc, cabeza, ojos, libres)
+    piezas.update(de_la_boca)
+    return Reconocimiento(piezas, _partes(esc, piezas, set(esc.mallas), boca))
 
 
 def buscar_partes(mallas, piezas, rayo=None, forma=None):
