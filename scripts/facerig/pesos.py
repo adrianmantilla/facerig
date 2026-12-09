@@ -438,6 +438,80 @@ def factor_parpado(puntos, mapa, lado, ojo, r):
     return salida
 
 
+# Caras finas (casi sin área: las mallas hechas por IA tienen muchas, también en los párpados). Un vértice que casi
+# toca un lado de su cara que no es suyo (a menos de FINA veces el lado más largo de la cara) va hacia lo que vale
+# ese lado en ese punto (en línea recta entre sus dos vértices): si no, con el párpado girando un poco distinto en
+# un vértice que en el de al lado, la cara se da la vuelta. Cuanto más cerca del lado, más fuerte: a FINA, nada; a
+# la mitad, 3 veces lo que ya vale; a la décima parte, 99 veces (como si se quedara con el del lado). Con muchas
+# caras finas juntas un vértice puede tener varios lados cerca: se reparte por esa fuerza, y se repite
+# VUELTAS_FINAS veces, cada vez a medio camino, porque los vértices de esos lados también se mueven.
+FINA = 0.2
+VUELTAS_FINAS = 20
+
+
+def _a_segmento(p, a, b):
+    """``(distancia, t)`` de ``p`` al segmento ``a``-``b`` (``t`` de 0 en ``a`` a 1 en ``b``)."""
+    ab = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    l2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2]
+    t = 0.0 if l2 <= 1e-24 else ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / l2
+    t = 0.0 if t < 0.0 else (1.0 if t > 1.0 else t)
+    q = (a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2])
+    return _distancia(p, q), t
+
+
+def caras_finas(puntos, caras, fina=FINA):
+    """``[(vértice, a, b, t, fuerza)]``: cada vértice de una cara fina de ``caras`` y el punto del lado ``a``-``b``
+    de esa cara (no suyo) que casi toca, a ``t`` de ``a`` hacia ``b``, con la fuerza con que va hacia él (ver
+    ``FINA``)."""
+    salida = []
+    for c in caras:
+        n = len(c)
+        if n < 3:
+            continue
+        largo = max(_distancia(puntos[c[k]], puntos[c[(k + 1) % n]]) for k in range(n))
+        if largo <= 1e-12:
+            continue
+        for k in range(n):
+            v = c[k]
+            mejor = None
+            for j in range(n):
+                a, b = c[j], c[(j + 1) % n]
+                if v == a or v == b:
+                    continue
+                d, t = _a_segmento(puntos[v], puntos[a], puntos[b])
+                if mejor is None or d < mejor[0]:
+                    mejor = (d, a, b, t)
+            if mejor is not None and mejor[0] < fina * largo:
+                fuerza = min((fina * largo / max(mejor[0], 1e-3 * fina * largo)) ** 2, 1e6) - 1.0
+                salida.append((v, mejor[1], mejor[2], mejor[3], fuerza))
+    return salida
+
+
+def lineal_en_caras_finas(valores, finas, vueltas=VUELTAS_FINAS):
+    """``valores`` (por vértice) con los vértices de las caras finas (``caras_finas``) hacia lo que vale el lado
+    que casi tocan. Devuelve una lista nueva; los demás vértices no cambian."""
+    salida = list(valores)
+    if not finas:
+        return salida
+    for _ in range(vueltas):
+        suma, fuerza = {}, {}
+        for v, a, b, t, f in finas:
+            suma[v] = suma.get(v, 0.0) + f * ((1.0 - t) * salida[a] + t * salida[b])
+            fuerza[v] = fuerza.get(v, 0.0) + f
+        for v, s in suma.items():  # a medio camino: dos vértices que casi se tocan no se cambian el uno por el otro
+            salida[v] = 0.5 * salida[v] + 0.5 * (salida[v] + s) / (1.0 + fuerza[v])
+    return salida
+
+
+def mezcla_parpados(tabla, lado):
+    """``blendWeights`` del skin para los párpados de ese lado (``rig_maya._parpados_en_arco``): 1 donde pesa
+    alguno de sus dos joints (``tabla``: ``{influencia: [peso por vértice]}``) y 0 en el resto; [] sin ellos."""
+    columnas = [tabla[j] for j in (parpado(lado, "sup"), parpado(lado, "inf")) if j in tabla]
+    if not columnas:
+        return []
+    return [1.0 if any(c[i] > 0.0 for c in columnas) else 0.0 for i in range(len(columnas[0]))]
+
+
 # tamaño del ojo (cartoon): la piel de alrededor deja de crecer con el ojo entre estas distancias a su
 # centro (en r)
 TAMANO_OJO_ALCANCE = (2.0, 3.0)
@@ -667,6 +741,28 @@ def mandibula_efectiva(tabla):
     return [min(max(v, 0.0), 1.0) for v in salida]
 
 
+def _pesos_parpados(puntos, pos, med, lados):
+    """``{joint de párpado: [peso por vértice]}`` de los dos ojos: ``pesos_parpado`` por ``factor_parpado`` y, con
+    la malla entera, en línea recta en las caras finas de alrededor de cada ojo (``lineal_en_caras_finas``)."""
+    salida = {}
+    for lado in ("L", "R"):
+        r = radio_parpado(pos, lado)
+        factor = factor_parpado(puntos, lados.mapa, lado, pos[lado + "_ojo"], r) if lados.mapa is not None else None
+        sup, inf = [], []
+        for i, p in enumerate(puntos):
+            s, f = pesos_parpado(p, pos, med, lado, lados.arriba_ojo(lado, i, 0.2 * r))
+            k = factor[i] if factor else 1.0
+            sup.append(s * k)
+            inf.append(f * k)
+        if lados.mapa is not None:
+            caras = [c for c in lados.mapa.caras_piel if any(sup[v] > 0.0 or inf[v] > 0.0 for v in c)]
+            finas = caras_finas(puntos, caras)
+            sup, inf = lineal_en_caras_finas(sup, finas), lineal_en_caras_finas(inf, finas)
+        salida[parpado(lado, "sup")] = sup
+        salida[parpado(lado, "inf")] = inf
+    return salida
+
+
 def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=False, retoque=(), lados=None):
     """Pesos de la cabeza: ``{influencia: [peso por vértice]}``, normalizados a 1 por vértice.
 
@@ -676,11 +772,7 @@ def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=Fals
     D = med["D"]
     if lados is None:
         lados = zonas.Lados(puntos, pos, med)
-    radios = {lado: radio_parpado(pos, lado) for lado in ("L", "R")} if con_parpados else {}
-    factores = {}
-    if con_parpados and lados.mapa is not None:
-        factores = {lado: factor_parpado(puntos, lados.mapa, lado, pos[lado + "_ojo"], radios[lado])
-                    for lado in ("L", "R")}
+    parpados = _pesos_parpados(puntos, pos, med, lados) if con_parpados else {}
     lista = influencias(con_parpados, con_mandibula, con_orejas, retoque)
     salida = {n: [0.0] * len(puntos) for n in lista}
     mandibula = pesos_mandibula(puntos, pos, med, lados) if con_mandibula else None
@@ -688,13 +780,8 @@ def calcular(puntos, pos, con_parpados=True, con_mandibula=True, con_orejas=Fals
         valores = {}
         if con_mandibula:
             valores[MANDIBULA] = mandibula[i]
-        if con_parpados:
-            for lado in ("L", "R"):
-                arriba = lados.arriba_ojo(lado, i, 0.2 * radios[lado])
-                s, f = pesos_parpado(p, pos, med, lado, arriba)
-                k = factores[lado][i] if factores.get(lado) else 1.0
-                valores[parpado(lado, "sup")] = s * k
-                valores[parpado(lado, "inf")] = f * k
+        for nombre, columna in parpados.items():
+            valores[nombre] = columna[i]
         if con_orejas:
             for lado in ("L", "R"):
                 b, a = pesos_oreja(p, pos, med, lado)

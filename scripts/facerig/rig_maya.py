@@ -843,6 +843,34 @@ def _conectar_ojo(lado, jo, jc, pos, cierres=None):
             cmds.setAttr(m + ".input2", factor * recorrido)
             cmds.connectAttr(m + ".output", "{}.input1D[{}]".format(nodo, indice))
     _tope_cierre(p, ctrl, rev, sup, inf, recorrido, lado, cierres)
+    _parpados_en_arco(lado)
+
+
+def _parpados_en_arco(lado, skin=nombres.SKIN):
+    """Los párpados giran la piel alrededor del centro del ojo. Con el skin lineal, la piel que va a medias con un
+    párpado y con la cabeza se mueve por la cuerda del giro, más cerca del centro: junto al borde se mete en el ojo
+    al cerrarlo (el de abajo, cuando cierra él solo todo el ojo, gira unos 70°; a medias, la cuerda acerca la piel
+    hasta un 18 %). Esa piel va con dual quaternion: el skin en «weight blended», con ``blendWeights`` 1 donde
+    pesan los párpados de ese lado (``pesos.mezcla_parpados``), gira por el arco, a la misma distancia del centro.
+    Donde no pesan, los dos dan lo mismo: el resto de la cara sigue lineal. Devuelve cuántos vértices."""
+    geometria = cmds.ls(cmds.skinCluster(skin, query=True, geometry=True) or [], long=True) \
+        if cmds.objExists(skin) else []
+    if not geometria:
+        return 0
+    mezcla = pesos.mezcla_parpados(leer_pesos(skin, geometria[0]), lado)
+    indices = [i for i, b in enumerate(mezcla) if b > 0.0]
+    if not indices:
+        return 0
+    sel = om.MSelectionList()
+    sel.add(skin)
+    fn = oma.MFnSkinCluster(sel.getDependNode(0))
+    comp = om.MFnSingleIndexedComponent()
+    obj = comp.create(om.MFn.kMeshVertComponent)
+    comp.addElements(indices)
+    fn.setBlendWeights(malla_maya.dag(malla_maya.forma_de(geometria[0])), obj,
+                       om.MDoubleArray([mezcla[i] for i in indices]))
+    cmds.setAttr(skin + ".skinningMethod", 2)
+    return len(indices)
 
 
 def _tope_cierre(p, ctrl, rev, sup, inf, recorrido, lado, cierres=None):
