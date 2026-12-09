@@ -990,10 +990,14 @@ FORMAS_ACCESORIO = "frn_{}_formas"  # el blendShape de un accesorio con las form
 
 
 def _formas_propias(malla):
-    """Los blendShapes de FaceRig (``frn_*``) de una malla: los de las formas de la cabeza de un accesorio."""
+    """Los blendShapes de FaceRig (``frn_*``) que deforman la propia malla: los de las formas de la cabeza de un
+    accesorio. En su historia también está lo que mueve sus pesos (el de la cabeza, ``facerig_formas``, y lo que lo
+    mueve a él): esos no son suyos, aunque sean de FaceRig."""
     forma = malla_maya.forma_de(malla)
+    if not forma:
+        return []
     return [b for b in cmds.ls(cmds.listHistory(forma, pruneDagObjects=True) or [], type="blendShape")
-            if b.startswith("frn_")] if forma else []
+            if b.startswith("frn_") and _deforma(b, malla)]
 
 
 def _matriz_formas(cabeza, t):

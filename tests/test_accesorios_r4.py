@@ -616,5 +616,35 @@ class FormasSinRig(unittest.TestCase):
             self.assertEqual(rig_maya.formas_accesorios("cab"), [])
 
 
+class FormasPropias(unittest.TestCase):
+    """``rig_maya._formas_propias``: lo que se borra al rehacer las formas de un accesorio."""
+
+    def test_solo_los_que_deforman_la_malla(self):
+        largos = {"peloShape": "|pelo|peloShape", "ojoShape": "|ojo|ojoShape", "cabShape": "|cab|cabShape"}
+        deforman = {"frn_pelo_formas": ["peloShape"], "frn_L_ojo_formas": ["ojoShape"],
+                    "facerig_formas": ["cabShape"], "blendShape1": ["peloShape"]}
+
+        class Cmds(object):
+            def ls(self, nodos, type=None, long=False):
+                nodos = [nodos] if isinstance(nodos, str) else list(nodos)
+                if type:
+                    return [n for n in nodos if n in deforman]
+                return [largos.get(n, n) for n in nodos]
+
+            def listHistory(self, forma, pruneDagObjects=False):
+                # lo que mueve sus pesos también está en su historia: el de la cabeza y, por si acaso, el de un ojo
+                return ["frn_pelo_skin", "frn_pelo_formas", "facerig_formas", "frn_L_ojo_formas", "blendShape1"]
+
+            def deformer(self, nodo, query=False, geometry=False):
+                return deforman[nodo]
+
+            def objExists(self, nodo):
+                return nodo in deforman
+
+        with mock.patch.object(rig_maya, "cmds", Cmds()), \
+                mock.patch.object(rig_maya.malla_maya, "forma_de", lambda malla: "peloShape"):
+            self.assertEqual(rig_maya._formas_propias("|pelo"), ["frn_pelo_formas"])
+
+
 if __name__ == "__main__":
     unittest.main()
