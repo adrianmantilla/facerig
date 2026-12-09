@@ -263,5 +263,69 @@ class TopeDelCierre(unittest.TestCase):
         self.assertAlmostEqual(autocomprobar.cierre_tope(base, con, tope, -4.0), -4.0)
 
 
+class _MapaDeParpado(object):
+    """Lo que mira ``pesos._por_delante_del_borde`` de un ``zonas.Mapa``: un ojo L en el origen (r = 1) con las
+    esquinas en x = ±1, el borde de arriba a y = 0,5 y el de abajo a y = -0,4, y una fila de piel por delante de cada
+    borde (``hondo`` más cerca de la abertura que él, vista de frente), a 0,2 del borde por la piel."""
+
+    def __init__(self, hondo, xs=(-0.95, -0.6, -0.3, 0.0, 0.3, 0.6, 0.95)):
+        self.puntos = [(-1.0, 0.0, 0.5), (1.0, 0.0, 0.5)]
+        arriba, abajo = [], []
+        for x in (-0.6, -0.2, 0.2, 0.6):
+            arriba.append(self._nuevo((x, 0.5, 0.6)))
+            abajo.append(self._nuevo((x, -0.4, 0.6)))
+        self.delante_sup = [self._nuevo((x, 0.5 - hondo, 0.8)) for x in xs]
+        self.delante_inf = [self._nuevo((x, -0.4 + hondo, 0.8)) for x in xs]
+        self.ojos = {"L": (arriba, abajo, (0, 1))}
+
+    def _nuevo(self, p):
+        self.puntos.append(p)
+        return len(self.puntos) - 1
+
+    def dentro(self, i):
+        return False
+
+    def borde_ojo(self, lado, i):
+        return 0.2 if i in self.delante_sup or i in self.delante_inf else 0.0
+
+    def lado_ojo(self, lado, i):
+        return 1 if i in self.delante_sup else (-1 if i in self.delante_inf else 0)
+
+
+class ParpadoConGrosor(unittest.TestCase):
+    """La piel del párpado de arriba más baja que el borde del hueco (el filo de delante de un párpado con grosor)
+    guarda su factor como el borde (``pesos._por_delante_del_borde``)."""
+
+    def test_parpado_con_grosor(self):
+        mapa = _MapaDeParpado(0.2)
+        salida = pesos._por_delante_del_borde(mapa.puntos, mapa, "L", (0.0, 0.0, 0.0), 1.0)
+        # los del medio, sí; los de junto a las esquinas (x = ±0,95, fuera de TRAMO_GROSOR) y los del de abajo, no
+        self.assertEqual(salida, set(mapa.delante_sup[1:-1]))
+
+    def test_filo_apenas_mas_bajo(self):
+        # O4: el filo 0,06 r más bajo que el borde en todo el párpado se alisa como siempre
+        mapa = _MapaDeParpado(0.06)
+        self.assertEqual(pesos._por_delante_del_borde(mapa.puntos, mapa, "L", (0.0, 0.0, 0.0), 1.0), set())
+
+    def test_un_vertice_hondo_basta(self):
+        # con grosor (alguno a más de GROSOR_MINIMO), cuentan también los que están poco más bajos que el borde
+        mapa = _MapaDeParpado(0.06)
+        x, y, z = mapa.puntos[mapa.delante_sup[3]]
+        mapa.puntos[mapa.delante_sup[3]] = (x, 0.5 - 0.2, z)
+        salida = pesos._por_delante_del_borde(mapa.puntos, mapa, "L", (0.0, 0.0, 0.0), 1.0)
+        self.assertEqual(salida, set(mapa.delante_sup[1:-1]))
+
+    def test_cara_de_prueba_y_mapa_sin_lados(self):
+        m, pos, med, mapa = _cara()
+        for lado in ("L", "R"):
+            self.assertEqual(pesos._por_delante_del_borde(m.puntos, mapa, lado, pos[lado + "_ojo"],
+                                                          pesos.radio_parpado(pos, lado)), set())
+
+        class SinLados(object):
+            ojos = mapa.ojos
+
+        self.assertEqual(pesos._por_delante_del_borde(m.puntos, SinLados(), "L", pos["L_ojo"], 1.0), set())
+
+
 if __name__ == "__main__":
     unittest.main()
