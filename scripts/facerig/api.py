@@ -591,19 +591,27 @@ class Controlador(object):
 
     def comprobar_rig(self, corregir=True):
         """Pone la cara en las poses de prueba (boca abierta, ojos cerrados), corrige lo que puede (con
-        ``corregir``) y devuelve los resultados, como ``revisar``. También quedan guardados en la escena."""
+        ``corregir``) y devuelve los resultados, como ``revisar``. También quedan guardados en la escena. Mide con las
+        guías con las que se hizo el rig (las de la escena van pegadas a la piel deformada y se mueven con ella) y
+        dice solo lo que el rig tiene (``_partes_del_rig``)."""
         if not self.construido():
             raise ErrorFaceRig("error_sin_rig")
         datos = self.datos()
         cabeza = self._cabeza()
         self.restablecer()
-        pos = guias_maya.leer(False)
+        pos = self._guias_del_rig(datos, False)
         med = plantillas.medidas(pos)
         mapa = rig_maya.mapa_cabeza(datos["mallas"], cabeza)
         medidas, corregido = rig_maya.autocomprobar(cabeza, mapa, pos, med, corregir)
-        res = autocomprobar.resultados(medidas, corregido)
+        res = autocomprobar.resultados(medidas, corregido, self._partes_del_rig())
         escena.cambiar(comprobacion=[[r.clave, r.estado, r.valores] for r in res])
         return res
+
+    def _partes_del_rig(self):
+        """Lo que tiene el rig de lo que se comprueba (``autocomprobar.resultados``): la boca, si tiene mandíbula (la
+        pose de abrir la mueve), y los párpados de cada lado que los tenga."""
+        return {"boca": bool(cmds.objExists("C_mandibula_CTRL")),
+                "parpados": [lado for lado in nombres.LADOS if rig_maya.recorrido_parpado(lado) is not None]}
 
     def comprobacion(self):
         """Los resultados de la última autocomprobación guardados en la escena (o [])."""

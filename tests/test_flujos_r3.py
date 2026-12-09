@@ -4,6 +4,8 @@ Quitar el rig quita todos los deformadores de FaceRig, estén en la malla que es
 sin historial (sin la forma de partida ni los restos que dejan los deformadores al quitarlos). Los pesos y las formas
 que se guardan al quitarlo son solo los de la cabeza de ahora. Construir quita antes los restos de un rig que no se
 quitó entero (y lo avisa) y no deja un rig a medias si falla.
+
+«Comprobar rig» mide con las guías con las que se hizo el rig y dice solo lo que el rig tiene.
 """
 
 import fnmatch
@@ -12,7 +14,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from facerig import api, malla_maya, nombres, rig_maya
+from facerig import api, autocomprobar, malla_maya, nombres, rig_maya
 from facerig.ajustes import Ajustes
 from facerig.errores import ErrorFaceRig
 from facerig.i18n import t
@@ -312,6 +314,87 @@ class Construir(unittest.TestCase):
         _, llamadas, _, _ = self._construir(metodo="borrar_todo")
         self.assertEqual(llamadas, ["borrar_guias"])
 
+
+def _controlador():
+    carpeta = tempfile.mkdtemp()
+    return api.Controlador(Ajustes(carpeta)), carpeta
+
+
+class Comprobacion(unittest.TestCase):
+    """«Comprobar rig» dice solo lo que el rig tiene y avisa de lo que tiene y no ha podido medir; mide con las guías
+    con las que se hizo el rig."""
+
+    BOCA = {"baja_sup": 0.0, "sigue_inf": 0.97, "sup_malos": [], "inf_flojos": []}
+
+    def setUp(self):
+        self.c, carpeta = _controlador()
+        self.addCleanup(shutil.rmtree, carpeta, True)
+
+    @staticmethod
+    def _lineas(medidas, tiene=None):
+        return [(r.clave, r.estado, r.valores.get("lado")) for r in autocomprobar.resultados(medidas, None, tiene)]
+
+    def test_solo_lo_que_tiene(self):
+        # sin mandíbula, abrir la boca no mueve nada (el labio de abajo «se queda atrás»); sin párpados, el ojo no
+        # cierra: eran avisos de cosas que el rig no tiene
+        quieto = {"boca": dict(self.BOCA, sigue_inf=0.0, inf_flojos=[1, 2]), "parpados": {"L": 30.0, "R": 30.0}}
+        self.assertEqual(self._lineas(quieto, {"boca": False, "parpados": []}), [])
+        self.assertEqual([x[1] for x in self._lineas(quieto)], ["aviso"] * 3)  # sin decir qué tiene, como antes
+        bien = {"boca": self.BOCA, "parpados": {"L": 1.0, "R": -2.0}}
+        self.assertEqual(self._lineas(bien, {"boca": True, "parpados": ["L", "R"]}),
+                         [("rig_boca", "bien", None), ("rig_parpado", "bien", "L"), ("rig_parpado", "bien", "R")])
+        self.assertEqual(self._lineas(bien, {"boca": False, "parpados": ["R"]}), [("rig_parpado", "bien", "R")])
+
+    def test_lo_que_tiene_y_no_se_puede_medir(self):
+        sin = {"boca": None, "parpados": {"L": 1.0}}
+        self.assertEqual(self._lineas(sin, {"boca": True, "parpados": ["L", "R"]}),
+                         [("rig_sin_boca", "aviso", None), ("rig_parpado", "bien", "L"),
+                          ("rig_sin_parpado", "aviso", "R")])
+        self.assertEqual(self._lineas(sin), [("rig_sin_boca", "aviso", None), ("rig_parpado", "bien", "L")])
+        self.assertIn("R", t("rig_sin_parpado_aviso", lado="R"))
+
+    def test_partes_del_rig(self):
+        with mock.patch.object(api.cmds, "objExists", lambda n: n == "C_mandibula_CTRL", create=True), \
+                mock.patch.object(api.rig_maya, "recorrido_parpado", lambda lado: 55.0 if lado == "R" else None):
+            self.assertEqual(self.c._partes_del_rig(), {"boca": True, "parpados": ["R"]})
+        with mock.patch.object(api.cmds, "objExists", lambda n: False, create=True), \
+                mock.patch.object(api.rig_maya, "recorrido_parpado", lambda lado: None):
+            self.assertEqual(self.c._partes_del_rig(), {"boca": False, "parpados": []})
+
+    def _comprobar(self, corregir):
+        ll = _Llamadas()
+        del_rig = {"C_labio_sup": (0.0, 1.0, 2.0)}
+        medidas = {"boca": self.BOCA, "parpados": {"L": 0.5}}
+        guardado = []
+
+        def autocomprobar_(cabeza, mapa, pos, med, corregir_):
+            ll.lista.append(("autocomprobar", (cabeza, mapa, pos, med, corregir_), {}))
+            return medidas, None
+
+        with mock.patch.object(api.Controlador, "construido", lambda self: True), \
+                mock.patch.object(api.Controlador, "datos", lambda self: {"mallas": {"cabeza": "cab"}}), \
+                mock.patch.object(api.Controlador, "_cabeza", lambda self: "cab"), \
+                mock.patch.object(api.Controlador, "restablecer", ll("restablecer")), \
+                mock.patch.object(api.Controlador, "_guias_del_rig", lambda self, d, lengua, orejas=False: del_rig), \
+                mock.patch.object(api.Controlador, "_partes_del_rig",
+                                  lambda self: {"boca": True, "parpados": ["L", "R"]}), \
+                mock.patch.object(api.guias_maya, "leer", mock.Mock(side_effect=AssertionError("de la escena"))), \
+                mock.patch.object(api.plantillas, "medidas", lambda pos: {"D": 1.0, "de": pos}), \
+                mock.patch.object(api.rig_maya, "mapa_cabeza", lambda mallas, cabeza: "mapa"), \
+                mock.patch.object(api.rig_maya, "autocomprobar", autocomprobar_), \
+                mock.patch.object(api.escena, "cambiar", lambda **k: guardado.append(k)):
+            res = self.c.comprobar_rig(corregir=corregir)
+        return res, ll, guardado, del_rig
+
+    def test_con_las_guias_del_rig(self):
+        res, ll, guardado, del_rig = self._comprobar(True)
+        self.assertEqual(ll.nombres(), ["restablecer", "autocomprobar"])
+        cabeza, mapa, pos, med, corregir = ll.lista[1][1]
+        self.assertIs(pos, del_rig)  # no las de la escena, que se mueven con la piel deformada
+        self.assertEqual((cabeza, mapa, med, corregir), ("cab", "mapa", {"D": 1.0, "de": del_rig}, True))
+        self.assertEqual([(r.clave, r.estado) for r in res],
+                         [("rig_boca", "bien"), ("rig_parpado", "bien"), ("rig_sin_parpado", "aviso")])
+        self.assertEqual(guardado[-1]["comprobacion"], [[r.clave, r.estado, r.valores] for r in res])
 
 if __name__ == "__main__":
     unittest.main()

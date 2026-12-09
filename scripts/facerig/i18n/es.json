@@ -165,6 +165,7 @@
  "rig_parpado_bien": "Párpado {lado}: al parpadear, el de arriba llega justo al de abajo ({grados}°).",
  "rig_parpado_corregido_bien": "Párpado {lado}: se ha ajustado cuánto gira al cerrar; ahora llega justo ({grados}°).",
  "rig_parpado_aviso": "Párpado {lado}: al parpadear le faltan {grados}° para cerrar (si es negativo, se pasa). Revisa las guías de ese párpado.",
+ "rig_sin_parpado_aviso": "No se ha podido comprobar el párpado {lado}: no se encuentra el borde del ojo en la piel (Preparar › Revisar).",
  "chk_ojos_tapados_aviso": "La piel tapa los ojos: sigue por encima del globo del ojo en vez de abrirse entre los párpados (pasa en cabezas generadas con IA). Así no se puede parpadear. «Arreglar» quita esa piel y deja el hueco entre los párpados.",
  "chk_labios_aviso": "Los labios están unidos (la piel pasa de uno a otro sin corte): al abrir la boca se estiraría la piel. «Arreglar» los separa por la línea de la boca (la de las guías de los labios y las comisuras, si ya están puestas) para crear después el interior; en reposo seguirán juntos.",
  "sec_colocar": "Colocar",
