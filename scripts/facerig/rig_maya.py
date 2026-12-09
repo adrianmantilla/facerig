@@ -223,6 +223,11 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
             for lado in ojos_j:
                 indices, deltas = pesos.tamano_ojo(puntos, pos, lado)
                 formas_maya.anadir(cabeza, _TAMANO_OJO.format(lado), indices, deltas, bs)
+        if lados.mapa is not None:  # la rendija del ojo cerrado: vacías, las rellena la autocomprobación
+            for lado in ojos_j:
+                if lado in lados.mapa.ojos:
+                    for cual in ("sup", "inf"):
+                        formas_maya.anadir(cabeza, _RENDIJA.format(cual, lado), [], [], bs)
         pegajosos = controles.con_labios_pegajosos(modulos)
         if pegajosos:  # franjas de labios pegajosos (las mueve la mandíbula, no se esculpen)
             for banda in range(1, formas.N_PEGAR + 1):
@@ -432,10 +437,14 @@ def cambiar_recorrido_parpado(lado, nuevo):
 
 def autocomprobar(cabeza, mapa, pos, med, corregir=True, vueltas=3):
     """Pone la cara en las poses de prueba (``autocomprobar.POSES``), mide y, con ``corregir``, corrige lo
-    que puede y vuelve a medir. Devuelve ``(medidas, corregido)`` (ver ``autocomprobar``)."""
+    que puede y vuelve a medir; al final, también con ``corregir``, vuelve a hacer las formas de la rendija de
+    los ojos cerrados (``_rellenar_rendijas``). Devuelve ``(medidas, corregido)`` (ver ``autocomprobar``)."""
     corregido = {"a_cabeza": [], "a_mandibula": [], "parpados": {}}
     medidas = None
     _ajustar_cierres(mapa, pos)
+    rendijas = _rendijas() if corregir else []
+    for nombre in rendijas:  # se miden sin ellas y se vuelven a hacer al final
+        formas_maya.escribir(nombre, [], [])
     for vuelta in range(vueltas + 1):
         reposo = _puntos_mundo(cabeza)
         poses = {nombre: posar_y_leer(cabeza, valores) for nombre, valores in autocomprobar_.POSES}
@@ -456,7 +465,34 @@ def autocomprobar(cabeza, mapa, pos, med, corregir=True, vueltas=3):
         corregido["a_mandibula"].extend(c["a_mandibula"])
         for lado, falta in c["parpados"].items():
             corregido["parpados"][lado] = corregido["parpados"].get(lado, 0.0) + falta
+    if rendijas and mapa is not None and _rellenar_rendijas(mapa, pos, poses["parpadeo"], rendijas):
+        poses["parpadeo"] = posar_y_leer(cabeza, dict(autocomprobar_.POSES)["parpadeo"])
+        medidas = autocomprobar_.medir(reposo, poses, mapa, pos, med)
     return medidas, corregido
+
+
+_RENDIJA = "rendija_{}_{}"  # (párpado, lado)
+
+
+def _rendijas(bs=nombres.BLENDSHAPE):
+    """Las formas de la rendija (``_RENDIJA``) que hay en el blendShape (las escenas de antes no tienen)."""
+    if not cmds.objExists(bs):
+        return []
+    presentes = formas_maya.alias(bs)
+    return [n for n in (_RENDIJA.format(cual, lado) for lado in nombres.LADOS for cual in ("sup", "inf"))
+            if n in presentes]
+
+
+def _rellenar_rendijas(mapa, pos, cerrado, rendijas):
+    """Rellena las formas de la rendija con lo que queda abierto en ``cerrado`` (los puntos con los ojos
+    cerrados, sin ellas; ``autocomprobar.formas_rendija``). Devuelve si ha puesto alguna."""
+    hecho = False
+    for (lado, cual), (indices, deltas) in autocomprobar_.formas_rendija(cerrado, mapa, pos).items():
+        nombre = _RENDIJA.format(cual, lado)
+        if indices and nombre in rendijas:
+            formas_maya.escribir(nombre, indices, deltas)
+            hecho = True
+    return hecho
 
 
 def dientes_para_formas(mallas, cabeza, D):
@@ -647,6 +683,12 @@ def _conectar_ojo(lado, jo, jc, pos, cierres=None):
     cmds.connectAttr(rev + ".outputX", md1 + ".input2X")
     cmds.connectAttr(ctrl + ".parpadeo", md1 + ".input1Y")
     cmds.connectAttr(ctrl + ".altura_cierre", md1 + ".input2Y")
+    # la rendija que queda en algún tramo del ojo cerrado (``_rellenar_rendijas``): cada forma va con lo que
+    # cierra su párpado, así que con el ojo cerrado suman una entera, donde sea que se junten
+    for cual, salida in (("sup", "outputX"), ("inf", "outputY")):
+        forma = _RENDIJA.format(cual, lado)
+        if formas_maya.existe() and forma in formas_maya.alias():
+            cmds.connectAttr(md1 + "." + salida, formas_maya.peso(forma))
     md2 = cmds.createNode("multiplyDivide", name=p + "angulo_md")
     cmds.connectAttr(md1 + ".outputX", md2 + ".input1X")
     cmds.connectAttr(md1 + ".outputY", md2 + ".input1Y")

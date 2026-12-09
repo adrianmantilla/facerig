@@ -1,6 +1,6 @@
 """Párpados y ojos sin Maya: el factor del lagrimal, el alcance por la piel, el filo que se ve en la
-autocomprobación, lo que cierran el ojo las formas (para el tope del cierre) y la piel que crece con el ojo
-(tamano_ojo)."""
+autocomprobación, lo que cierran el ojo las formas (para el tope del cierre), las formas que cierran la rendija
+del ojo cerrado y la piel que crece con el ojo (tamano_ojo)."""
 
 import math
 import unittest
@@ -154,6 +154,106 @@ class CierreDeLasFormas(unittest.TestCase):
         tapada = cara_malla.cara(ojos_tapados=True)  # sin borde del párpado
         sin_borde = zonas.Mapa(tapada, cara_malla.ojos())
         self.assertIsNone(autocomprobar.cierre_forma(tapada.puntos, [], [], sin_borde, "L", centro, r))
+
+
+def _cerrar(m, mapa, pos, rendija=0.0):
+    """Los dos ojos cerrados justo: cada tramo del filo de arriba (el de cada vértice del borde, como lo mide
+    ``autocomprobar``) gira lo que le falta para llegar al de abajo; en el ojo L, ``rendija`` grados menos en
+    el tramo de fuera (0.5 < u < 0.95). Devuelve los puntos y ``{vértice: (centro, grados)}``."""
+    giros = {}
+    for lado in ("L", "R"):
+        centro, r = pos[lado + "_ojo"], pesos.radio_parpado(pos, lado)
+        arriba, _, (e0, e1) = mapa.ojos[lado]
+        tramo = 0.1 * abs(m.puntos[e1][0] - m.puntos[e0][0]) / 2.0
+        filo = autocomprobar.filo_parpado(mapa, lado, r)
+        faltas = autocomprobar._faltas(m.puntos, mapa, lado, centro, r, solo_medio=False)
+        for v, (u, g) in zip(arriba, faltas):
+            for i in filo[0]:
+                if abs(m.puntos[i][0] - m.puntos[v][0]) <= tramo:
+                    giros[i] = (centro, g - (rendija if lado == "L" and 0.5 < u < 0.95 else 0.0))
+    return _posar(m.puntos, giros), giros
+
+
+def _posar(puntos, giros):
+    return [_girar(p, *giros[i]) if i in giros else p for i, p in enumerate(puntos)]
+
+
+class Rendija(unittest.TestCase):
+    """La rendija que queda en un tramo del ojo cerrado y las dos formas que la cierran."""
+
+    def _abierto(self, puntos, mapa, pos, lado="L"):
+        """``{u: grados}`` que les faltan a los filos para tocarse, en cada vértice del borde de arriba."""
+        f = autocomprobar._faltas(puntos, mapa, lado, pos[lado + "_ojo"], pesos.radio_parpado(pos, lado),
+                                  solo_medio=False)
+        return dict(f)
+
+    def test_perfil(self):
+        m, pos, _, mapa = _cara()
+        c, r = pos["L_ojo"], pesos.radio_parpado(pos, "L")
+        cerrado, _ = _cerrar(m, mapa, pos)
+        self.assertTrue(all(abs(g) < 1e-6 for g in self._abierto(cerrado, mapa, pos).values()))
+        us, gs = autocomprobar.perfil_rendija(cerrado, mapa, "L", c, r)
+        self.assertEqual((us[0], us[-1], gs[0], gs[-1]), (0.0, 1.0, 0.0, 0.0))
+        self.assertTrue(all(abs(g) < 1e-6 for g in gs))
+        con, _ = _cerrar(m, mapa, pos, rendija=8.0)
+        us, gs = autocomprobar.perfil_rendija(con, mapa, "L", c, r)
+        self.assertEqual(us, sorted(set(us)))  # una u por tramo, en orden
+        for u, g in zip(us, gs):
+            if u < 0.4:
+                self.assertAlmostEqual(g, 0.0, places=6)
+            if 0.55 < u < 0.95:  # toda la rendija, entera; al lado, un poco
+                self.assertAlmostEqual(g, 8.0, places=6)
+            self.assertTrue(0.0 <= g <= 8.0 + 1e-6)
+        self.assertTrue(0.0 < dict(zip(us, gs))[0.5] < 8.0)
+        self.assertIsNone(autocomprobar.perfil_rendija(con, zonas.Mapa(cara_malla.cara(ojos_tapados=True),
+                                                                        cara_malla.ojos()), "L", c, r))
+
+    def test_las_formas_cierran_la_rendija(self):
+        m, pos, _, mapa = _cara()
+        cerrado, giros = _cerrar(m, mapa, pos, rendija=8.0)
+        formas = autocomprobar.formas_rendija(cerrado, mapa, pos)
+        self.assertEqual(sorted(formas), [("L", "inf"), ("L", "sup")])  # el R está cerrado justo
+        antes = self._abierto(cerrado, mapa, pos)
+        self.assertAlmostEqual(max(antes.values()), 8.0, places=6)
+        altura = 0.3  # como en el rig: la de arriba con lo que cierra el de arriba y la de abajo con el de abajo
+        movido = list(m.puntos)
+        for (_, cual), (indices, deltas) in formas.items():
+            k = 1.0 - altura if cual == "sup" else altura
+            for i, d in zip(indices, deltas):
+                movido[i] = tuple(movido[i][j] + k * d[j] for j in range(3))
+        despues = self._abierto(_posar(movido, giros), mapa, pos)
+        self.assertLess(max(despues.values()), 1e-6)  # no queda nada abierto
+        self.assertGreater(min(despues.values()), -2.5)  # y al lado de la rendija se cruzan poco
+        for u, g in despues.items():
+            if 0.55 < u < 0.95:
+                self.assertAlmostEqual(g, 0.0, delta=1e-6)
+
+    def test_cada_forma_mueve_su_parpado_cerca_del_borde(self):
+        m, pos, _, mapa = _cara()
+        c, r = pos["L_ojo"], pesos.radio_parpado(pos, "L")
+        cerrado, _ = _cerrar(m, mapa, pos, rendija=8.0)
+        us, gs = autocomprobar.perfil_rendija(cerrado, mapa, "L", c, r)
+        u_de = autocomprobar._u_ojo(mapa, "L")
+        for cual, signo in (("sup", 1.0), ("inf", -1.0)):
+            indices, deltas = autocomprobar.forma_rendija(mapa, "L", c, r, (us, gs), cual)
+            self.assertTrue(indices)
+            for i, d in zip(indices, deltas):
+                self.assertGreater(signo * mapa.lado_ojo("L", i), 0.0)
+                self.assertLess(mapa.borde_ojo("L", i), pesos.ALCANCE_PARPADO[1] * r)
+                self.assertGreater(u_de(m.puntos[i]), 0.38)
+                q = tuple(m.puntos[i][j] + d[j] for j in range(3))
+                giro = autocomprobar._angulo(m.puntos[i], c) - autocomprobar._angulo(q, c)
+                cerca = 1.0 - pesos.suave(pesos.ALCANCE_PARPADO[0] * r, pesos.ALCANCE_PARPADO[1] * r,
+                                          mapa.borde_ojo("L", i))
+                g = pesos.interpolar(us, gs, u_de(m.puntos[i]))
+                self.assertAlmostEqual(giro, signo * g * cerca, places=6)  # baja el de arriba, sube el de abajo
+
+    def test_sin_rendija_no_hay_formas(self):
+        m, pos, _, mapa = _cara()
+        cerrado, _ = _cerrar(m, mapa, pos)
+        self.assertEqual(autocomprobar.formas_rendija(cerrado, mapa, pos), {})
+        tapada = cara_malla.cara(ojos_tapados=True)
+        self.assertEqual(autocomprobar.formas_rendija(tapada.puntos, zonas.Mapa(tapada, cara_malla.ojos()), pos), {})
 
 
 class TamanoOjo(unittest.TestCase):

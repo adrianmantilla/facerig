@@ -9,7 +9,9 @@ acaba cada vértice y lo compara con lo que tendría que pasar:
 
 Lo que se puede corregir solo se corrige (``correcciones``): los vértices del labio que van con quien no
 deben cambian de joint, y el giro de cada párpado se ajusta a lo que le falta o le sobra. Después se vuelve a
-medir. Los labios y los párpados salen de ``zonas.Mapa`` (por la piel); sin ese borde no se comprueban.
+medir. Si al final queda una rendija en algún tramo del ojo cerrado, la cierran dos formas que van con el
+parpadeo (``formas_rendija``). Los labios y los párpados salen de ``zonas.Mapa`` (por la piel); sin ese borde
+no se comprueban.
 """
 
 import math
@@ -169,6 +171,87 @@ def medir_parpado(cerrado, mapa, lado, centro, radio=None):
         return None
     valores = sorted(f for _, f in faltas)
     return valores[len(valores) // 2]
+
+
+# La rendija: los párpados giran lo mismo en todo el ojo y el giro se ajusta para que se junten en el medio,
+# pero un ojo que en reposo se abre más en un tramo que en el medio (o una piel junto al borde que no lleva el
+# peso entero del párpado) deja ahí una rendija al cerrar. La cierran dos formas, una por párpado, que lleva el
+# parpadeo: ``perfil_rendija`` mide lo que falta en cada tramo y ``forma_rendija`` hace la forma.
+def perfil_rendija(cerrado, mapa, lado, centro, radio):
+    """``(us, grados)``: la rendija a lo largo del ojo cerrado, en cada vértice del borde de arriba (como
+    ``medir_parpado``, entre los filos que se ven, pero en todo el ojo): solo lo que queda abierto (0 donde los
+    filos se tocan o se cruzan; de dos vértices a la misma ``u``, lo más abierto). Cada valor sube, si es menos,
+    a la media de él (el doble) y sus dos vecinos: así no se queda abierto nada y lo que está al lado de un tramo
+    muy abierto se cierra un poco de más (que el de arriba monte un poco sobre el de abajo no se ve; una rendija,
+    sí). Hasta ``MAX_CORREGIR_PARPADO`` y 0 en las esquinas. ``us`` en orden, de 0 (esquina de dentro) a 1 (la de
+    fuera). None sin borde del párpado."""
+    faltas = _faltas(cerrado, mapa, lado, centro, radio, solo_medio=False)
+    if not faltas:
+        return None
+    abierto = {}
+    for u, f in faltas:
+        if 0.0 < u < 1.0:
+            k = round(u, 6)
+            abierto[k] = max(abierto.get(k, 0.0), f)
+    us = [0.0] + sorted(abierto) + [1.0]
+    gs = [0.0] + [abierto[u] for u in us[1:-1]] + [0.0]
+    suaves = [0.0] + [max(gs[k], (gs[k - 1] + 2.0 * gs[k] + gs[k + 1]) / 4.0) for k in range(1, len(gs) - 1)] + [0.0]
+    return us, [min(g, MAX_CORREGIR_PARPADO) for g in suaves]
+
+
+def _girar(p, centro, grados):
+    """``p`` girado alrededor del eje X que pasa por ``centro`` (positivo: hacia abajo por delante)."""
+    a = math.radians(grados)
+    y, z = p[1] - centro[1], p[2] - centro[2]
+    return (p[0], centro[1] + y * math.cos(a) - z * math.sin(a), centro[2] + y * math.sin(a) + z * math.cos(a))
+
+
+def forma_rendija(mapa, lado, centro, radio, perfil, cual):
+    """``(indices, deltas)`` de la forma que cierra la rendija de ``perfil`` (``perfil_rendija``) con el
+    párpado ``cual`` ("sup" baja, "inf" sube): la piel de ese párpado gira alrededor del eje X que pasa por el
+    centro del ojo lo que falta en su tramo, entera junto al borde y menos cuanto más lejos por la piel, como
+    los pesos del párpado (``pesos.ALCANCE_PARPADO``). Sobre los puntos en reposo de ``mapa``."""
+    u_de = _u_ojo(mapa, lado) if lado in mapa.ojos else None
+    if u_de is None:
+        return [], []
+    us, gs = perfil
+    cerca, lejos = (k * radio for k in pesos.ALCANCE_PARPADO)
+    signo = 1.0 if cual == "sup" else -1.0
+    indices, deltas = [], []
+    for i, p in enumerate(mapa.puntos):
+        d = mapa.borde_ojo(lado, i)
+        if d is None or d >= lejos or mapa.dentro(i):
+            continue
+        s = mapa.lado_ojo(lado, i)
+        if not s or (s > 0) != (cual == "sup"):
+            continue
+        u = u_de(p)
+        g = pesos.interpolar(us, gs, u) if 0.0 < u < 1.0 else 0.0
+        if g < 1e-3:  # una milésima de grado no se ve
+            continue
+        q = _girar(p, centro, signo * g * (1.0 - pesos.suave(cerca, lejos, d)))
+        indices.append(i)
+        deltas.append((q[0] - p[0], q[1] - p[1], q[2] - p[2]))
+    return indices, deltas
+
+
+def formas_rendija(cerrado, mapa, pos):
+    """``{(lado, cual): (indices, deltas)}``: las formas que cierran la rendija de cada ojo, la del párpado de
+    arriba ("sup") y la del de abajo ("inf"), cada una entera (el rig las reparte como la altura del cierre).
+    ``cerrado``: los puntos de la cara con los ojos cerrados, sin estas formas. Un ojo sin borde del párpado o
+    sin ningún tramo abierto más de ``GRADOS_RENDIJA`` no lleva."""
+    salida = {}
+    for lado in ("L", "R"):
+        centro = pos.get(lado + "_ojo")
+        if centro is None or lado not in mapa.ojos:
+            continue
+        radio = pesos.radio_parpado(pos, lado)
+        perfil = perfil_rendija(cerrado, mapa, lado, centro, radio)
+        if perfil is None or max(perfil[1]) <= GRADOS_RENDIJA:
+            continue
+        for cual in ("sup", "inf"):
+            salida[(lado, cual)] = forma_rendija(mapa, lado, centro, radio, perfil, cual)
+    return salida
 
 
 # formas que mueven los filos de los párpados (suben el de abajo o bajan el de arriba): el tope del cierre del
