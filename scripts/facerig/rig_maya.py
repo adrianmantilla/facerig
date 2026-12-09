@@ -1706,7 +1706,8 @@ def _conectar_forma(bs, forma_, conductores, suelta=None):
     """Peso de la forma = suma de sus conductores, como ``controles.peso_forma``: de 0 a 1 con un conductor;
     con varios, pasa de 1 sin esquina hasta 1 + SATURACION. Las que se aflojan al abrir la boca (los correctivos
     de la mandíbula atrás y de lado), por ``controles.factor_al_abrir``; las que solo hacen algo con la mandíbula
-    cerrada más allá del reposo, por ``controles.factor_al_cerrar``. Con ``suelta`` (apertura de la
+    cerrada más allá del reposo, por ``controles.factor_al_cerrar``; y las que solo con la boca abierta (el
+    correctivo de la sonrisa), por ``controles.factor_solo_al_abrir``. Con ``suelta`` (apertura de la
     mandíbula, en unidades del control), la forma se apaga al abrir la boca hasta esa apertura: así «Cerrar
     labios» junta los labios en reposo y los deja como están modelados con la boca abierta."""
     if not conductores:
@@ -1769,6 +1770,19 @@ def _conectar_forma(bs, forma_, conductores, suelta=None):
         cmds.connectAttr(peso, cerrada + ".input1")
         cmds.connectAttr(rv + ".outValue", cerrada + ".input2")
         peso = cerrada + ".output"
+    if controles.solo_al_abrir(forma_):  # × de 0 cerrada a 1 abierta del todo, en línea (sin mandíbula, nada)
+        if not cmds.objExists("C_mandibula_CTRL"):
+            return
+        abre = _nodo("multDoubleLinear", forma_ + "_abierta_mdl")
+        cmds.connectAttr("C_mandibula_CTRL.translateY", abre + ".input1")
+        cmds.setAttr(abre + ".input2", -1.0)
+        cl_abre = _nodo("clamp", forma_ + "_abierta_clamp")
+        cmds.setAttr(cl_abre + ".maxR", 1.0)
+        cmds.connectAttr(abre + ".output", cl_abre + ".inputR")
+        abierta = _nodo("multDoubleLinear", forma_ + "_abierta_peso_mdl")
+        cmds.connectAttr(peso, abierta + ".input1")
+        cmds.connectAttr(cl_abre + ".outputR", abierta + ".input2")
+        peso = abierta + ".output"
     if not suelta:
         cmds.connectAttr(peso, formas_maya.peso(forma_, bs))
         return

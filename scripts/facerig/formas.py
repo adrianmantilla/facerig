@@ -60,16 +60,25 @@ BANDA_APRETAR = 0.1
 
 LS, LI = "C:labio_sup", "C:labio_inf"
 
+# sonrisa: lo que sube la comisura (en D) y cómo cae alrededor (radios, en D). Hacia el centro de la boca cae en
+# 0,45 D y los dos labios suben igual (con las dos comisuras, el centro 0,13 D): la línea de la boca sigue redonda.
+# Cayendo antes (0,40 D), se quebraba en V y, con la mandíbula de lado, los labios se cruzaban más (en
+# CHICO_REALISTA, nota 8,0 → 14,2). Con la boca abierta, en el labio de abajo cae en SONRISA_RADIO_ABIERTA
+# (``sonrisa_abierta_corr``). SONRISA_ATRAS: lo que va hacia atrás la comisura (en D), con la boca abierta del todo
+# deshecho por el mismo correctivo
+SONRISA_SUBE = 0.16
+SONRISA_RADIOS = (0.45, 0.35, 0.45)
+SONRISA_RADIO_ABIERTA = 0.35
+SONRISA_ATRAS = 0.05
+
 FORMAS = (
     # boca (por lado)
-    # sonrisa: la comisura sale (su mitad de la boca se ensancha por igual: ver _encoger), sube y va algo hacia
-    # atrás. Lo que sube cae hacia el centro de la boca en 0,40 D: con 0,45 D, como lo demás, el centro de los labios
-    # subía 0,10 D con las dos, y con la boca abierta el labio de abajo tapaba en el centro los dientes de abajo que
-    # se veían a los lados (la risa)
+    # sonrisa: la comisura sale (su mitad de la boca se ensancha por igual: ver _encoger), sube (SONRISA_SUBE) y va
+    # algo hacia atrás (SONRISA_ATRAS)
     Forma("sonrisa", True, "boca", "boca", (
         C("C:boca", (0.45, 0.35, 0.45), encoger=-0.10),
-        C("comisura", (0.45, 0.35, 0.45), (0.0, 0.0, -0.05)),
-        C("comisura", (0.40, 0.35, 0.45), (0.0, 0.16, 0.0)),
+        C("comisura", (0.45, 0.35, 0.45), (0.0, 0.0, -SONRISA_ATRAS)),
+        C("comisura", SONRISA_RADIOS, (0.0, SONRISA_SUBE, 0.0)),
         C("mejilla", (0.40, 0.30, 0.40), (0.0, 0.05, 0.03)))),
     Forma("tristeza", True, "boca", "boca", (
         C("comisura", (0.40, 0.35, 0.40), (0.02, -0.15, 0.0)),)),
@@ -155,6 +164,17 @@ FORMAS = (
         # (si no, queda un pellizco en ángulo cerrado)
         C("C:menton", (0.56, 0.40, 0.56), (0.0, -0.10, 0.0), desplazar=(0.0, -0.03, -0.65),
           fuera_mandibula=True))),
+    # correctivo de la sonrisa con la boca abierta (por lado): con los labios juntos, el de abajo sube con el de
+    # arriba lo que sube la comisura; abierta, va con la mandíbula y, subiendo así, tapaba en el centro los dientes de
+    # abajo que se veían a los lados (la risa). Abierta del todo, en el labio de abajo lo que sube cae en
+    # SONRISA_RADIO_ABIERTA en lugar de SONRISA_RADIOS: la comisura sube igual y el centro, con las dos, 0,05 D en
+    # lugar de 0,13 D. Y la comisura ya no va hacia atrás (lo deshace, con la misma elipse que la sonrisa): abierta,
+    # iba atrás por detrás de la mejilla, que sube y va hacia delante, y en 3/4 la del fondo quedaba en un pliegue
+    # oscuro (la risa de CHICO_REALISTA). Solo con la boca abierta: controles.SOLO_AL_ABRIR
+    Forma("sonrisa_abierta_corr", True, "boca", "mandibula", (
+        C("comisura", SONRISA_RADIOS, (0.0, -SONRISA_SUBE, 0.0), mascara="inf"),
+        C("comisura", (SONRISA_RADIO_ABIERTA,) + SONRISA_RADIOS[1:], (0.0, SONRISA_SUBE, 0.0), mascara="inf"),
+        C("comisura", (0.45, 0.35, 0.45), (0.0, 0.0, SONRISA_ATRAS)))),
     Forma("cerrar_labios", False, "boca", "boca", ()),  # especial: depende del hueco entre labios
     # correctivo de la mandíbula cerrada más allá del reposo (translateY > 0): los labios ya se tocan, así que no
     # suben con ella (especial: deshace lo que la mandíbula los mueve)

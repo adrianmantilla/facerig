@@ -382,15 +382,37 @@ def factor_al_cerrar(forma, ty):
     return min(max(ty / CIERRE_MANDIBULA, 0.0), 1.0)
 
 
+# correctivos que solo hacen algo con la boca abierta (de los dos lados): su peso va, además, de 0 con la boca cerrada
+# (o más que cerrada) a 1 abierta del todo, en línea. Con los labios juntos, la sonrisa sube el de abajo con el de
+# arriba; abierta, en el centro lo sube menos (formas.SONRISA_RADIO_ABIERTA): en la risa (abierta 0,45), el centro del
+# labio de abajo ya queda por debajo del filo de los dientes de abajo. Y abierta, la comisura ya no va hacia atrás
+SOLO_AL_ABRIR = ("sonrisa_abierta_corr",)
+
+
+def solo_al_abrir(forma):
+    """¿Es de las que solo hacen algo con la boca abierta (``SOLO_AL_ABRIR``)?"""
+    return (forma[:-2] if forma[-2:] in ("_L", "_R") else forma) in SOLO_AL_ABRIR
+
+
+def factor_solo_al_abrir(forma, ty):
+    """Lo que se multiplica el peso de la forma con la mandíbula en translateY = ``ty``: las de ``SOLO_AL_ABRIR``,
+    de 0 con la boca cerrada (o más que cerrada) a 1 abierta del todo, en línea; las demás, 1."""
+    if not solo_al_abrir(forma):
+        return 1.0
+    return min(max(-ty, 0.0), 1.0)
+
+
 def conductores(formas_presentes):
     """``{forma: [(control, canal, factor)]}`` para las formas del rig (algunas, además, se aflojan al abrir la
-    boca: ``factor_al_abrir``; o solo hacen algo cerrada más allá del reposo: ``factor_al_cerrar``)."""
+    boca: ``factor_al_abrir``; o solo hacen algo cerrada más allá del reposo: ``factor_al_cerrar``; o solo con la
+    boca abierta: ``factor_solo_al_abrir``)."""
     tabla = {}
     for lado in nombres.LADOS:
         s = nombres.SIGNO[lado]
         c = lambda base: nombres.control(lado, base)  # noqa: E731
         f = lambda base: nombres.forma(base, lado)    # noqa: E731
         tabla[f("sonrisa")] = [(c("comisura"), TY, 1.0)]
+        tabla[f("sonrisa_abierta_corr")] = [(c("comisura"), TY, 1.0)]
         tabla[f("tristeza")] = [(c("comisura"), TY, -1.0)]
         tabla[f("estirar")] = [(c("comisura"), TX, s)]
         tabla[f("mejilla_arriba")] = [(c("mejilla"), TY, 1.0), (c("comisura"), TY, 0.5)]
