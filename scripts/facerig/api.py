@@ -768,13 +768,15 @@ class Controlador(object):
                              mirrorInverse=(desde == "R"), surfaceAssociation="closestPoint",
                              influenceAssociation=["label", "closestJoint"], normalize=True)
         cabeza = self._cabeza()
+        rig_maya.arco_con_los_pesos()
         formas_maya.rehacer_de_pesos(cabeza, rig_maya.mapa_cabeza(self.datos()["mallas"], cabeza),
                                      rig_maya.leer_pesos(nombres.SKIN, cabeza))
 
     def restablecer_pesos(self):
         """Vuelve a los pesos iniciales por regiones (los que calcula construir, con las guías de entonces, sin lo que
         luego corrige en los labios «Comprobar y corregir») y rehace lo que sale de ellos
-        (``formas_maya.rehacer_de_pesos``: labios pegajosos y correctivos de la mandíbula)."""
+        (``formas_maya.rehacer_de_pesos``: labios pegajosos y correctivos de la mandíbula). Los párpados van en arco,
+        como en un rig nuevo (``rig_maya.arco_con_los_pesos``), también en un rig de antes que iba lineal."""
         if not cmds.objExists(nombres.SKIN):
             raise ErrorFaceRig("error_sin_rig")
         datos = self.datos()
@@ -789,6 +791,7 @@ class Controlador(object):
                                con_parpados=pesos.parpado("L", "sup") in infl, con_mandibula=pesos.MANDIBULA in infl,
                                con_orejas=con_orejas, retoque=retoque, lados=lados)
         rig_maya.poner_pesos(nombres.SKIN, cabeza, tabla)
+        rig_maya.arco_con_los_pesos(activar=True)  # son los pesos calculados: van en arco, también en un rig de antes
         formas_maya.rehacer_de_pesos(cabeza, lados.mapa, tabla, datos)
 
     def tamano_controles(self, valor):

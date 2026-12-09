@@ -530,6 +530,18 @@ def mezcla_parpados(tabla, lado):
     return [1.0 if any(c[i] > 0.0 for c in columnas) else 0.0 for i in range(len(columnas[0]))]
 
 
+def mezcla_ojos(tabla):
+    """``mezcla_parpados`` de los dos ojos a la vez, en todos los vértices: 1 donde pesa algún párpado y 0 en el
+    resto (también donde ya no pesa ninguno: vuelve a lineal); [] sin párpados. Para volver a ponerla cuando cambian
+    los pesos (``rig_maya.arco_con_los_pesos``) y en los accesorios que siguen a los párpados."""
+    salida = []
+    for lado in ("L", "R"):
+        mezcla = mezcla_parpados(tabla, lado)
+        if mezcla:  # un ojo sin párpados no quita los del otro
+            salida = [max(a, b) for a, b in zip(salida, mezcla)] if salida else mezcla
+    return salida
+
+
 def parpados_de_antes(previo, n):
     """¿Trae ``previo`` (``{influencia: [peso por vértice]}``: los pesos de un rig de antes) pesos de los párpados
     de alguno de los dos ojos para una malla de ``n`` vértices? Para los dos lados a la vez

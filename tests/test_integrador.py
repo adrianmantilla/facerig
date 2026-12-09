@@ -1,5 +1,6 @@
 """Lo que une los grupos de la ronda 2, sin Maya (o con lo de Maya hecho a mano): los correctivos de la mandíbula atrás
-y de lado salen de los pesos y se rehacen con ellos y con los dientes de construir."""
+y de lado salen de los pesos y se rehacen con ellos y con los dientes de construir; la piel que va en arco sale de los
+pesos de ahora, también en los accesorios."""
 
 import unittest
 from unittest import mock
@@ -87,3 +88,28 @@ class MandibulaConLosPesos(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ParpadosEnArcoConLosPesos(unittest.TestCase):
+    """Qué piel va en arco (``blendWeights`` 1) sale de los pesos de los dos párpados a la vez
+    (``pesos.mezcla_ojos``): al cambiar los pesos (espejo, restablecer, pintar y comprobar) y en los accesorios que
+    copian los de la piel (en Maya lo prueba ``herramientas/prueba_maya.py``)."""
+
+    def test_los_dos_ojos(self):
+        tabla = {pesos.CABEZA: [1.0, 0.5, 0.5, 0.6, 1.0],
+                 pesos.parpado("L", "sup"): [0.0, 0.5, 0.0, 0.0, 0.0],
+                 pesos.parpado("L", "inf"): [0.0, 0.0, 0.5, 0.0, 0.0],
+                 pesos.parpado("R", "sup"): [0.0, 0.0, 0.0, 0.4, 0.0],
+                 pesos.parpado("R", "inf"): [0.0, 0.0, 0.0, 0.0, 0.0]}
+        self.assertEqual(pesos.mezcla_ojos(tabla), [0.0, 1.0, 1.0, 1.0, 0.0])
+
+    def test_un_ojo_solo(self):
+        # un ojo sin párpados (o con sus joints fuera del skin) no quita el arco del otro, esté antes o después
+        for lado, otro in (("L", "R"), ("R", "L")):
+            tabla = {pesos.CABEZA: [1.0, 0.7, 1.0], pesos.parpado(lado, "sup"): [0.0, 0.3, 0.0]}
+            self.assertEqual(pesos.mezcla_ojos(tabla), [0.0, 1.0, 0.0], lado)
+            tabla[pesos.parpado(otro, "inf")] = [0.0, 0.0, 0.0]
+            self.assertEqual(pesos.mezcla_ojos(tabla), [0.0, 1.0, 0.0], lado)
+
+    def test_sin_parpados(self):
+        self.assertEqual(pesos.mezcla_ojos({pesos.CABEZA: [1.0, 1.0]}), [])

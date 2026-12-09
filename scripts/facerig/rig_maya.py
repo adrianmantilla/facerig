@@ -302,6 +302,7 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         if ojos_j:
             for lado in nombres.LADOS:
                 _conectar_ojo(lado, ojos_j[lado], jc, pos, _cierres_formas(lado, lados.mapa, pos, bs))
+            accesorios_en_arco(unidos)  # las pestañas, como la piel de los párpados
         for i, j in enumerate(lengua_j):
             cmds.connectAttr("C_lengua{:02d}_CTRL.rotate".format(i + 1), j + ".rotate")
         for lado, (j1, j2) in orejas_j.items():
@@ -489,9 +490,12 @@ def autocomprobar(cabeza, mapa, pos, med, corregir=True, vueltas=3):
     """Pone la cara en las poses de prueba (``autocomprobar.POSES``), mide y, con ``corregir``, corrige lo
     que puede y vuelve a medir; al final, también con ``corregir``, rehace lo que sale de los pesos con los de
     ahora (``formas_maya.rehacer_de_pesos``) y las formas de la rendija de los ojos cerrados
-    (``_rellenar_rendijas``). Devuelve ``(medidas, corregido)`` (ver ``autocomprobar``)."""
+    (``_rellenar_rendijas``). Con ``corregir``, antes de nada, la piel que va en arco sale de los pesos de ahora
+    (``arco_con_los_pesos``). Devuelve ``(medidas, corregido)`` (ver ``autocomprobar``)."""
     corregido = {"a_cabeza": [], "a_mandibula": [], "parpados": {}}
     medidas = None
+    if corregir:  # los pesos pueden estar pintados: la piel que va en arco, con los de ahora
+        arco_con_los_pesos()
     _ajustar_cierres(mapa, pos)
     rendijas = _rendijas() if corregir else []
     for nombre in rendijas:  # se miden sin ellas y se vuelven a hacer al final
@@ -1036,6 +1040,84 @@ def _parpados_en_arco(lado, skin=nombres.SKIN):
                        om.MDoubleArray([mezcla[i] for i in indices]))
     cmds.setAttr(skin + ".skinningMethod", 2)
     return len(indices)
+
+
+def _arco_activo():
+    """¿El rig lleva los párpados en arco (``_EN_ARCO`` en el nodo de datos, ``_parpados_en_arco``)?"""
+    nodo = nombres.DATOS
+    return bool(cmds.objExists(nodo) and cmds.attributeQuery(_EN_ARCO, node=nodo, exists=True)
+                and cmds.getAttr(nodo + "." + _EN_ARCO))
+
+
+def leer_mezcla(skin, malla):
+    """Los ``blendWeights`` de ``skin`` en cada vértice de ``malla`` (0 lineal, 1 dual quaternion)."""
+    sel = om.MSelectionList()
+    sel.add(skin)
+    fn = oma.MFnSkinCluster(sel.getDependNode(0))
+    d = malla_maya.dag(malla_maya.forma_de(malla))
+    comp = om.MFnSingleIndexedComponent()
+    obj = comp.create(om.MFn.kMeshVertComponent)
+    comp.addElements(list(range(om.MFnMesh(d).numVertices)))
+    return list(fn.getBlendWeights(d, obj))
+
+
+def _mezcla_en_skin(skin, malla):
+    """Pone en todos los vértices de ``malla`` los ``blendWeights`` de ``skin`` que salen de sus pesos de ahora
+    (``pesos.mezcla_ojos``: arco donde pesa algún párpado, lineal en el resto) y, si alguno va en arco, el skin en
+    «weight blended». Devuelve cuántos van en arco."""
+    mezcla = pesos.mezcla_ojos(leer_pesos(skin, malla))
+    if not mezcla or (not any(mezcla) and cmds.getAttr(skin + ".skinningMethod") != 2):
+        return 0  # sin párpados entre sus influencias, o todo lineal y ya lo estaba
+    sel = om.MSelectionList()
+    sel.add(skin)
+    fn = oma.MFnSkinCluster(sel.getDependNode(0))
+    comp = om.MFnSingleIndexedComponent()
+    obj = comp.create(om.MFn.kMeshVertComponent)
+    comp.addElements(list(range(len(mezcla))))
+    fn.setBlendWeights(malla_maya.dag(malla_maya.forma_de(malla)), obj, om.MDoubleArray(mezcla))
+    if any(mezcla):
+        cmds.setAttr(skin + ".skinningMethod", 2)
+    return sum(1 for b in mezcla if b > 0.0)
+
+
+def accesorios_en_arco(unidos=None):
+    """Los accesorios que se mueven con los párpados (unas pestañas) giran como la piel de la que copian los pesos: si
+    la cabeza va en arco (``_parpados_en_arco``), su skin también, donde pesan los párpados; si no, con el párpado
+    cerrando el ojo, irían por la cuerda y se meterían en la piel que va por el arco. ``unidos``: sus transforms (sin
+    ellos, ``_accesorios_unidos``). Devuelve cuántos vértices van en arco."""
+    if not _arco_activo():
+        return 0
+    if unidos is None:
+        unidos = _accesorios_unidos(escena.leer())
+    n = 0
+    for t in unidos:
+        forma = malla_maya.forma_de(t)
+        for skin in cmds.ls(cmds.listHistory(forma, pruneDagObjects=True) or [], type="skinCluster") if forma else []:
+            if skin.startswith("frn_") and skin != nombres.SKIN:
+                n += _mezcla_en_skin(skin, t)
+    return n
+
+
+def arco_con_los_pesos(activar=False):
+    """Qué piel va en arco sale de los pesos de los párpados (``_parpados_en_arco``): cuando cambian (espejo,
+    restablecer, comprobar después de pintar) se vuelve a sacar con los de ahora, en la cabeza y en los accesorios;
+    si no, la piel que gana peso de párpado iría por la cuerda entre vecinos que van por el arco (una abolladura al
+    parpadear). Un rig de antes que iba lineal sigue así, salvo con ``activar``: sus pesos vuelven a ser los
+    calculados, que son para el arco (``api.restablecer_pesos``; lineales, el parpadeo de O2 doblaba más). Devuelve
+    cuántos vértices de la cabeza van en arco."""
+    if not cmds.objExists(nombres.SKIN):
+        return 0
+    nodo = nombres.DATOS
+    if activar and cmds.objExists(nodo):
+        if not cmds.attributeQuery(_EN_ARCO, node=nodo, exists=True):
+            cmds.addAttr(nodo, longName=_EN_ARCO, attributeType="bool")
+        cmds.setAttr(nodo + "." + _EN_ARCO, True)
+    geometria = cmds.ls(cmds.skinCluster(nombres.SKIN, query=True, geometry=True) or [], long=True)
+    if not _arco_activo() or not geometria:
+        return 0
+    n = _mezcla_en_skin(nombres.SKIN, geometria[0])
+    accesorios_en_arco()
+    return n
 
 
 def _tope_cierre(p, ctrl, rev, sup, inf, recorrido, lado, cierres=None):

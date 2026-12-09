@@ -313,12 +313,31 @@ def main():
             comprobar(False, "esculpir y terminar ({})".format(error))
 
         seccion("5 · Ajustar")
+        # como si se pintara el párpado en un vértice junto al ojo que no lo seguía: el espejo lo pasa al otro lado y
+        # la piel que va en arco sale de los pesos de ahora (si no, ese vértice iría por la cuerda entre vecinos que
+        # van por el arco: una abolladura al parpadear)
+        tabla = rig_maya.leer_pesos(nombres.SKIN, cabeza)
+        sup = pesos.parpado("L", "sup")
+        en_parpado = [any(tabla.get(pesos.parpado(l, p), [0.0] * len(tabla[sup]))[i] > 0.0
+                          for l in "LR" for p in ("sup", "inf")) for i in range(len(tabla[sup]))]
+        ojo = malla_maya.centro_y_radio(piezas["ojo_L"])[0]
+        puntos = malla_maya.puntos(cabeza)
+        pintado = min((i for i, p in enumerate(puntos) if not en_parpado[i] and p[0] > 0.5),
+                      key=lambda i: sum((puntos[i][k] - ojo[k]) ** 2 for k in range(3)))
+        cmds.skinPercent(nombres.SKIN, "{}.vtx[{}]".format(cabeza, pintado), transformValue=[(sup, 0.4)])
         c.espejar_pesos("L")
         comprobar(True, "espejo de pesos")
+        tabla = rig_maya.leer_pesos(nombres.SKIN, cabeza)
+        mezcla = rig_maya.leer_mezcla(nombres.SKIN, cabeza)
+        comprobar(cmds.getAttr(nombres.SKIN + ".skinningMethod") == 2 and mezcla[pintado] == 1.0
+                  and mezcla == pesos.mezcla_ojos(tabla),
+                  "los párpados van en arco donde pesan después del espejo ({} vértices)".format(int(sum(mezcla))))
         c.restablecer_pesos()
         tabla = rig_maya.leer_pesos(nombres.SKIN, cabeza)
         sumas = [sum(v[i] for v in tabla.values()) for i in range(len(tabla[pesos.CABEZA]))]
         comprobar(all(abs(s - 1) < 1e-3 for s in sumas), "los pesos suman 1")
+        comprobar(rig_maya.leer_mezcla(nombres.SKIN, cabeza) == pesos.mezcla_ojos(tabla),
+                  "y van en arco donde pesan los párpados después de restablecerlos")
         c.tamano_controles(1.5)
         c.tamano_controles(1.0)
         comprobar(True, "tamaño de controles")
