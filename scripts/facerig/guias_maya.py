@@ -311,16 +311,16 @@ def rasgos(mallas):
                 # el bucle elegido no es el borde que se ve (o no hay): el borde de la abertura
                 salida["parpados"]["L"] = plantillas.parpados_de_abertura(abertura, ojo_l)
                 salida["parpados_de_abertura"] = True
-    # orejas vistas de lado, detrás de los ojos (delante, párpados, nariz y labios también cortan dos veces)
+    # orejas vistas de lado, detrás de los ojos (delante, párpados, nariz y labios también cortan dos veces); sin
+    # mallas de ojos, detrás de donde los pone plantillas.estimar
     (x0, y0, z0), (x1, y1, z1) = c
-    if ojos:
-        centro, r = ojos.get("L") or ojos["R"]
-        z_ojo = centro[2] - r
-        lateral = rejilla_lateral(cabeza, y_ojo - LATERAL_ABAJO * D, y_ojo + LATERAL_ARRIBA * D,
-                                  (z0 + z1) / 2.0 - 0.5 * (z1 - z0), z_ojo, PASO_LATERAL * D)
-        oreja = plantillas.buscar_oreja(lateral, D, x_min=0.25 * (x1 - x0), z_max=z_ojo)
-        if oreja:
-            salida["oreja"] = oreja
+    centro, r = (ojos.get("L") or ojos["R"]) if ojos else plantillas.ojo_de_caja(c)
+    z_ojo = centro[2] - r
+    lateral = rejilla_lateral(cabeza, y_ojo - LATERAL_ABAJO * D, y_ojo + LATERAL_ARRIBA * D,
+                              (z0 + z1) / 2.0 - 0.5 * (z1 - z0), z_ojo, PASO_LATERAL * D)
+    oreja = plantillas.buscar_oreja(lateral, D, x_min=0.25 * (x1 - x0), z_max=z_ojo)
+    if oreja:
+        salida["oreja"] = oreja
     return salida, bordes
 
 

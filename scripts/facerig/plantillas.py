@@ -105,6 +105,13 @@ def _mezcla(a, b, t):
     return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
 
 
+def ojo_de_caja(caja):
+    """Ojo izquierdo ``(centro, radio)`` por las proporciones de la caja de la cabeza, cuando no hay mallas de ojos."""
+    (x0, y0, z0), (x1, y1, z1) = caja
+    ancho, alto, fondo = x1 - x0, y1 - y0, z1 - z0
+    return (0.17 * ancho, y0 + 0.62 * alto, z1 - 0.12 * fondo), 0.07 * ancho
+
+
 def estimar(rasgos, plantilla="realista"):
     """Coloca todas las guías. Devuelve ``(posiciones, exactas)``.
 
@@ -134,7 +141,7 @@ def estimar(rasgos, plantilla="realista"):
     elif "R" in ojos:
         ojo, r = espejar(ojos["R"][0]), ojos["R"][1]
     else:
-        ojo, r = (0.17 * ancho, y0 + 0.62 * alto, z1 - 0.12 * fondo), 0.07 * ancho
+        ojo, r = ojo_de_caja(rasgos["caja"])
     ojo = (abs(ojo[0]), ojo[1], ojo[2])
 
     boca = rasgos.get("boca")

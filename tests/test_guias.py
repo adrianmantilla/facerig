@@ -58,6 +58,15 @@ class OrejaDeLado(unittest.TestCase):
                     rejilla["x"][i][j] = [x + 0.6, x + 0.4, x, -x]
         self.assertIsNone(plantillas.buscar_oreja(rejilla, D, 0.0, self.z_max - 0.1))
 
+    def test_sin_mallas_de_ojos(self):
+        # sin ojos, la oreja se busca detrás del ojo que estimar pone por la caja de la cabeza
+        ojo, r = plantillas.ojo_de_caja(sintetica.caja())
+        pos, _ = plantillas.estimar({"caja": sintetica.caja()})
+        self.assertEqual(pos["L_ojo"], ojo)
+        o = plantillas.buscar_oreja(sintetica.rejilla_lateral(), D, self.x_min, ojo[2] - r)
+        self.assertIsNotNone(o)
+        self.assertAlmostEqual(o["punta"][1], sintetica.ALETA_Y[1], delta=0.2)
+
 
 
 def _lengua():
