@@ -92,6 +92,11 @@ def _rejilla(columnas, *widgets):
     return w
 
 
+def _accesorios(datos):
+    """Los accesorios de ``datos`` como texto («PELO, pestañas»), o "" si no hay."""
+    return ", ".join(n.split("|")[-1] for n in datos.get("accesorios") or [])
+
+
 def _fila(*widgets, estirar=True):
     w = QtWidgets.QWidget()
     capa = QtWidgets.QHBoxLayout(w)
@@ -540,8 +545,11 @@ class PanelFaceRig(QtWidgets.QWidget):
         if self.paso_normal == 0 and not self.capa_estado_cabeza.count():
             mallas = datos.get("mallas", {})
             piezas = [t("pieza_" + k) for k in PIEZAS if mallas.get(k)]
-            self._estado(self.capa_estado_cabeza, [("bien", t("n_estado_piezas", piezas=", ".join(piezas)))]
-                         if piezas else [(None, t("n_sin_preparar"))])
+            filas = [("bien", t("n_estado_piezas", piezas=", ".join(piezas)))] if piezas else \
+                [(None, t("n_sin_preparar"))]
+            if piezas and _accesorios(datos):
+                filas.append(("bien", t("n_estado_accesorios", mallas=_accesorios(datos))))
+            self._estado(self.capa_estado_cabeza, filas)
         elif self.paso_normal == 1:
             n = sum(len([c for c in claves if not c.startswith("R_")])
                     for claves in (self.hacer(self.c.guias_por_zona) or {}).values())
@@ -584,6 +592,10 @@ class PanelFaceRig(QtWidgets.QWidget):
             return
         filas.append(("bien", t("n_estado_piezas", piezas=", ".join(piezas))))
         filas += [("aviso", a) for a in avisos]
+        accesorios = _accesorios(self.hacer(self.c.datos) or {})
+        if accesorios:
+            filas.append(("bien", t("n_estado_accesorios", mallas=accesorios)))
+        de_piezas = len(filas)  # las filas de las piezas (y sus avisos y accesorios): cambian si se reconocen otra vez
         sin_labios = None
         resultados = self.hacer(self.c.revisar) or []
         if comprobaciones.pendientes(resultados) and not self.hacer(self.c.hay_guias):
@@ -592,10 +604,15 @@ class PanelFaceRig(QtWidgets.QWidget):
                 sin_labios = self.mensaje.text()  # se separan luego con las guías (antes de construir)
             resultados = self.hacer(self.c.revisar) or []
             if hechos and "reiniciar" in hechos:  # datos viejos: las piezas se han vuelto a reconocer
-                mallas = (self.hacer(self.c.datos) or {}).get("mallas", {})
-                piezas_ = ("bien", t("n_estado_piezas", piezas=", ".join(t("pieza_" + k) for k in PIEZAS
-                                                                         if mallas.get(k))))
-                filas[:1 + len(avisos)] = [piezas_] + [("aviso", a) for a in self.hacer(self.c.avisos_piezas) or []]
+                datos = self.hacer(self.c.datos) or {}
+                mallas = datos.get("mallas", {})
+                piezas_ = [("bien", t("n_estado_piezas", piezas=", ".join(t("pieza_" + k) for k in PIEZAS
+                                                                          if mallas.get(k))))]
+                piezas_ += [("aviso", a) for a in self.hacer(self.c.avisos_piezas) or []]
+                accesorios = _accesorios(datos)
+                if accesorios:
+                    piezas_.append(("bien", t("n_estado_accesorios", mallas=accesorios)))
+                filas[:de_piezas] = piezas_
             if hechos:
                 filas.append(("bien", t("n_estado_arreglos", lista=", ".join(t("arreglo_" + h) for h in hechos))))
         malos = [r for r in resultados if r.estado == "error" and r.arreglo != "labios"]
@@ -779,6 +796,16 @@ class PanelFaceRig(QtWidgets.QWidget):
             self.campos_malla[clave] = campo
             if clave == "union":
                 fila.setToolTip(t("pieza_union_ayuda"))
+        self.campo_accesorios = QtWidgets.QLineEdit()
+        self.campo_accesorios.setReadOnly(True)
+        quitar = QtWidgets.QToolButton()
+        quitar.setText("×")
+        quitar.setToolTip(t("accesorios_quitar_ayuda"))
+        quitar.clicked.connect(lambda *_: self._quitar("accesorios"))
+        fila = _fila(self.campo_accesorios, _boton(t("usar_seleccion"), lambda: self._asignar("accesorios"),
+                                                   papel="icono", ayuda=t("accesorios_anadir_ayuda")), quitar)
+        fila.setToolTip(t("accesorios_ayuda"))
+        formulario.addRow(QtWidgets.QLabel(t("pieza_accesorios")), fila)
         s.addLayout(formulario)
 
         s = self._seccion(capa, "sec_estilo")
@@ -811,6 +838,10 @@ class PanelFaceRig(QtWidgets.QWidget):
         mallas = datos.get("mallas", {})
         for clave, campo in self.campos_malla.items():
             campo.setText(mallas.get(clave, ""))
+        accesorios = datos.get("accesorios")
+        self.campo_accesorios.setText(_accesorios(datos))
+        self.campo_accesorios.setPlaceholderText(t("accesorios_al_construir") if accesorios is None
+                                                 else t("sin_accesorios"))
         for combo, valor in ((self.combo_plantilla, datos.get("plantilla")), (self.combo_boca, datos.get("boca"))):
             i = combo.findData(valor)
             if i >= 0 and i != combo.currentIndex():
@@ -828,6 +859,9 @@ class PanelFaceRig(QtWidgets.QWidget):
         avisos = self.hacer(self.c.avisos_piezas) or []  # lo asignado a mano que se queda, las piezas que se vacían
         if piezas:
             texto = t("reconocidas", n=len(piezas), piezas=", ".join(t("pieza_" + k) for k in piezas))
+            accesorios = _accesorios(self.hacer(self.c.datos) or {})
+            if accesorios:
+                texto += " " + t("reconocidos_accesorios", mallas=accesorios)
             self.avisar(" ".join([texto] + avisos), "aviso" if avisos else "bien")
         else:
             self.avisar(" ".join([t("ninguna_reconocida")] + avisos), "aviso")

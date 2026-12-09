@@ -61,7 +61,12 @@ class Controlador(object):
 
     def asignar(self, clave, nombre=None):
         """Pone la malla seleccionada (o ``nombre``) como ``clave`` (cabeza, ojo_L...). Queda como asignada a mano:
-        «Reconocer piezas» la respeta mientras siga en la escena. Se vuelven a buscar las partes de las piezas."""
+        «Reconocer piezas» la respeta mientras siga en la escena. Se vuelven a buscar las partes de las piezas, y si
+        la malla era un accesorio deja de serlo; con otra cabeza, también los accesorios (si no se han tocado a mano:
+        los de una cabeza mal reconocida no son los de esta). Con ``clave`` «accesorios», añade lo seleccionado a los
+        accesorios (``_anadir_accesorios``)."""
+        if clave == "accesorios":
+            return self._anadir_accesorios(nombre)
         if nombre is None:
             sel = cmds.ls(selection=True, long=False, objectsOnly=True) or []
             if not sel:
@@ -77,12 +82,19 @@ class Controlador(object):
             if clave not in datos["a_mano"]:
                 datos["a_mano"].append(clave)
             self._buscar_partes(datos)
+            if clave == "cabeza":
+                self._reconocer_accesorios(datos, a_mano="accesorios" in datos["a_mano"])
+            else:
+                self._accesorios_sin_piezas(datos)
         if clave == "lengua" and "lengua" not in datos["modulos"]:
             datos["modulos"].append("lengua")
         escena.escribir(datos)
         return nombre
 
     def quitar(self, clave):
+        if clave == "accesorios":
+            self._quitar_accesorios()
+            return
         datos = self.datos()
         datos["mallas"][clave] = ""
         if clave in datos["a_mano"]:
@@ -106,17 +118,121 @@ class Controlador(object):
         piezas = {k: v for k, v in datos["mallas"].items() if k in deteccion.PIEZAS and v}
         deteccion_maya.poner_partes(datos, deteccion_maya.buscar_partes(piezas))
 
+    # --- accesorios: lo que va pegado a la cabeza sin ser una pieza (pelo, cejas, pestañas, barba...) ---
+
+    @staticmethod
+    def _largos(nombres_):
+        """Los transforms (ruta larga) de las mallas de ``nombres_``; de un grupo, los de las mallas que se ven dentro
+        de él."""
+        salida = []
+        for n in nombres_:
+            if not cmds.ls(n):
+                continue
+            if malla_maya.es_malla(n):
+                formas_ = [malla_maya.forma_de(n)]
+            else:
+                formas_ = [f for f in cmds.listRelatives(n, allDescendents=True, fullPath=True, type="mesh") or []
+                           if deteccion_maya.visible(f)]
+            for f in formas_:
+                if cmds.getAttr(f + ".intermediateObject"):
+                    continue
+                t = cmds.ls(malla_maya.transform_de(f), long=True)[0]
+                if t not in salida:
+                    salida.append(t)
+        return salida
+
+    def _accesorios_sin_piezas(self, datos):
+        """Quita de los accesorios lo que ya no es una malla o es ahora una pieza o una parte."""
+        if datos.get("accesorios") is None:
+            return
+        fuera = deteccion_maya.no_accesorios(datos)
+        datos["accesorios"] = [n for n in datos["accesorios"] if malla_maya.es_malla(n) and
+                               cmds.ls(malla_maya.transform_de(n), long=True)[0] not in fuera]
+        deteccion_maya.limpiar_ids(datos)
+
+    def _reconocer_accesorios(self, datos, seleccion=None, vistas=None, a_mano=False):
+        """Pone en ``datos`` los accesorios, con las piezas y las partes ya puestas: los que se ven pegados a la cabeza
+        (``deteccion_maya.accesorios``). Mirando toda la escena se vuelven a buscar todos; con una selección
+        (``seleccion``, con ``vistas`` las mallas que se han mirado) solo cambia lo seleccionado. Si se han tocado a
+        mano (``a_mano``) se quedan como estaban, sin lo que es ahora una pieza o una parte."""
+        datos["accesorios"] = datos.get("accesorios") or []
+        self._accesorios_sin_piezas(datos)
+        previos = [cmds.ls(malla_maya.transform_de(n), long=True)[0] for n in datos["accesorios"]]
+        if a_mano:
+            return
+        encontrados = deteccion_maya.accesorios(datos["mallas"].get("cabeza"), deteccion_maya.no_accesorios(datos),
+                                                seleccion if vistas is not None else None)
+        if vistas is not None:
+            encontrados += [p for p in previos if p not in vistas]
+        deteccion_maya.poner_accesorios(datos, sorted(set(encontrados)))
+
+    def _anadir_accesorios(self, nombres_=None):
+        """«Usar selección» de los accesorios: añade las mallas seleccionadas (o ``nombres_``; de un grupo, las que se
+        ven dentro) que no son piezas ni partes. Lo que ya mueve otra cosa (otro rig, una restricción...) no se añade,
+        y se avisa. Los accesorios quedan como tocados a mano: «Reconocer piezas» los deja como están. Devuelve los
+        nombres añadidos, separados por comas."""
+        if nombres_ is None:
+            nombres_ = cmds.ls(selection=True, long=True, objectsOnly=True) or []
+        elif not isinstance(nombres_, (list, tuple)):
+            nombres_ = [nombres_]
+        if not nombres_:
+            raise ErrorFaceRig("error_seleccion")
+        datos = self.datos()
+        fuera = deteccion_maya.no_accesorios(datos)
+        nuevos, piezas, atadas = [], [], []
+        for n in self._largos(nombres_):
+            if n in fuera or deteccion_maya.de_facerig(n):
+                piezas.append(n)
+            elif deteccion_maya.atada(n):
+                atadas.append(n)
+            else:
+                nuevos.append(n)
+        if not nuevos:
+            if atadas:
+                raise ErrorFaceRig("error_accesorio_atado", nombre=atadas[0].split("|")[-1])
+            if piezas:
+                raise ErrorFaceRig("error_accesorio_pieza", nombre=piezas[0].split("|")[-1])
+            raise ErrorFaceRig("error_no_malla", nombre=nombres_[0].split("|")[-1])
+        for n in atadas:
+            cmds.warning("FaceRig: " + t("aviso_accesorio_atado", malla=n.split("|")[-1]))
+        self._accesorios_sin_piezas(datos)
+        previos = [cmds.ls(malla_maya.transform_de(n), long=True)[0] for n in datos.get("accesorios") or []]
+        deteccion_maya.poner_accesorios(datos, previos + [n for n in nuevos if n not in previos])
+        if "accesorios" not in datos["a_mano"]:
+            datos["a_mano"].append("accesorios")
+        escena.escribir(datos)
+        return ", ".join(n.split("|")[-1] for n in nuevos)
+
+    def _quitar_accesorios(self):
+        """× de los accesorios: quita los seleccionados (o los que lleva dentro un grupo seleccionado) o, sin nada
+        seleccionado, todos. Si lo seleccionado no es ningún accesorio (la cabeza, un control...) no quita nada y lo
+        dice. Quedan como tocados a mano: «Reconocer piezas» no los vuelve a poner."""
+        datos = self.datos()
+        seleccion = cmds.ls(selection=True, long=True, objectsOnly=True) or []
+        seleccionados = set(self._largos(seleccion))
+        lista = datos.get("accesorios") or []
+        quitar = [n for n in lista if malla_maya.es_malla(n) and
+                  cmds.ls(malla_maya.transform_de(n), long=True)[0] in seleccionados]
+        if seleccion and not quitar:
+            raise ErrorFaceRig("error_no_accesorio", nombre=seleccion[0].split("|")[-1])
+        datos["accesorios"] = [n for n in lista if n not in quitar] if quitar else []
+        if "accesorios" not in datos["a_mano"]:
+            datos["a_mano"].append("accesorios")
+        deteccion_maya.limpiar_ids(datos)
+        escena.escribir(datos)
+
     def detectar(self):
         """Reconoce las piezas entre lo que se ve de lo seleccionado (o de toda la escena) y las guarda todas, con
         sus partes. Mirando toda la escena, las que no aparecen quedan vacías; con una selección solo cambia lo que
         se reconoce en ella (si lo seleccionado cabe dentro de la cabeza que ya había, se reconoce junto a ella: unos
         dientes o unos ojos nuevos sustituyen a los de antes). Se respeta lo asignado a mano que sigue en la escena
         (y se avisa si se ha reconocido otra malla, o si otra pieza se queda vacía porque se ha reconocido en esa
-        malla: ``avisos_piezas``). Pone o quita el módulo de la lengua según haya lengua. Devuelve
-        ``{pieza: nombre}`` con lo reconocido."""
+        malla: ``avisos_piezas``). Pone o quita el módulo de la lengua según haya lengua. Con las piezas, los
+        accesorios (``_reconocer_accesorios``). Devuelve ``{pieza: nombre}`` con lo reconocido."""
         self._avisos_piezas = []  # si falla, que no queden los de la vez anterior
         seleccion = cmds.ls(selection=True, long=True) or []
         datos = self.datos()
+        accesorios_a_mano = "accesorios" in datos["a_mano"]
         # con una selección cuenta también lo que está oculto (se esconde la cabeza para llegar a los dientes)
         previas = {k: deteccion_maya.sigue(datos["mallas"].get(k), ocultas=True) for k in deteccion.PIEZAS}
         reconocidas, partes, vistas = deteccion_maya.reconocer(seleccion, previas["cabeza"])
@@ -130,6 +246,9 @@ class Controlador(object):
             partes = deteccion_maya.buscar_partes({k: v for k, v in final.items() if v})
         deteccion_maya.poner_partes(datos, partes)
         datos["a_mano"] = [k for k in a_mano if final[k] and final[k] == previas[k]]
+        self._reconocer_accesorios(datos, seleccion, vistas, accesorios_a_mano)
+        if accesorios_a_mano:
+            datos["a_mano"].append("accesorios")
         if final["lengua"] and "lengua" not in datos["modulos"]:
             datos["modulos"].append("lengua")
         elif not final["lengua"] and "lengua" in datos["modulos"]:

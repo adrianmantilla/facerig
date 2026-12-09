@@ -108,6 +108,8 @@ def resolver(datos):
     for clave in deteccion.PIEZAS:  # la unión al cuerpo no es una malla: se queda como está
         datos["mallas"][clave] = uno(datos["mallas"].get(clave, ""))
     datos["partes"] = {k: [uno(n) for n in v] for k, v in (datos.get("partes") or {}).items()}
+    if datos.get("accesorios") is not None:  # None: aún no se han buscado (escenas de antes)
+        datos["accesorios"] = [uno(n) for n in datos["accesorios"]]
     datos["ids"] = nuevos
     return datos
 
@@ -139,10 +141,23 @@ def poner_partes(datos, partes):
 
 
 def limpiar_ids(datos):
-    """Quita de ``datos["ids"]`` lo que ya no es ninguna pieza ni ninguna parte."""
+    """Quita de ``datos["ids"]`` lo que ya no es ninguna pieza, ninguna parte ni ningún accesorio."""
     usados = {n for n in datos["mallas"].values() if n}
     usados |= {n for lista in (datos.get("partes") or {}).values() for n in lista}
+    usados |= set(datos.get("accesorios") or [])
     datos["ids"] = {n: v for n, v in (datos.get("ids") or {}).items() if n in usados}
+
+
+def poner_accesorios(datos, nodos):
+    """Guarda ``nodos`` como los accesorios (con su UUID y su ruta larga, como las piezas)."""
+    lista = []
+    for nodo in nodos:
+        nombre, uuid, largo = referencia(nodo)
+        if nombre not in lista:
+            datos.setdefault("ids", {})[nombre] = [uuid, largo]
+            lista.append(nombre)
+    datos["accesorios"] = lista
+    limpiar_ids(datos)
 
 
 # --- las mallas que pueden ser piezas ----------------------------------------------------------------------
@@ -319,3 +334,71 @@ def cerca_de(cabeza, ampliar=1.2, excluir=()):
         if all(caja[0][k] <= c[k] + m[k] and caja[1][k] >= c[k] - m[k] for k in range(3)):
             salida.append(t)
     return salida
+
+
+# --- accesorios: lo que va pegado a la cabeza sin ser una pieza (pelo, cejas, pestañas, barba...) ---------------
+
+_MUEVEN = ("translate", "rotate", "scale", "offsetParentMatrix") + tuple(
+    a + e for a in ("translate", "rotate", "scale") for e in "XYZ")
+
+
+def _cambia(curva):
+    """¿Cambia de valor una curva de animación? Las fijas (las que trae un FBX) no mueven nada."""
+    valores = cmds.keyframe(curva, query=True, valueChange=True) or []
+    return len(valores) > 1 and max(valores) - min(valores) > 1e-6
+
+
+def atada(nodo):
+    """¿Ya mueve otra cosa a esta malla? Un deformador de otro rig en su historial (un skin, un wrap...; un blendShape
+    no la cambia de sitio y lo de FaceRig no cuenta) o, en ella o en un grupo de encima, una restricción, una expresión
+    o una animación que cambia (las curvas fijas de un FBX, no) en la posición, el giro, la escala o la matriz del
+    padre, o un joint o un control (una curva) por encima: va con otro rig."""
+    t = cmds.ls(malla_maya.transform_de(nodo), long=True)[0]
+    forma = malla_maya.forma_de(t)
+    for d in cmds.ls(cmds.listHistory(forma, pruneDagObjects=True) or [], type="geometryFilter") if forma else []:
+        if cmds.nodeType(d) not in ("blendShape", "tweak") and not d.startswith("frn_") and \
+                d not in (nombres.SKIN, nombres.BLENDSHAPE):
+            return True
+    actual = t
+    while actual:
+        if actual != t and (cmds.nodeType(actual) == "joint" or
+                            cmds.listRelatives(actual, shapes=True, type="nurbsCurve")):
+            return True
+        for canal in _MUEVEN:
+            if not cmds.attributeQuery(canal, node=actual, exists=True):
+                continue
+            for fuente in cmds.listConnections(actual + "." + canal, source=True, destination=False) or []:
+                if not cmds.nodeType(fuente).startswith("animCurve") or _cambia(fuente):
+                    return True
+        padre = cmds.listRelatives(actual, parent=True, fullPath=True)
+        actual = padre[0] if padre else None
+    return False
+
+
+def no_accesorios(datos):
+    """Los transforms (ruta larga) que nunca son un accesorio: las piezas, sus partes y la unión al cuerpo."""
+    nombres_ = [n for n in datos["mallas"].values() if n]
+    nombres_ += [n for lista in (datos.get("partes") or {}).values() for n in lista]
+    salida = set()
+    for n in nombres_:
+        if cmds.ls(n) and len(cmds.ls(n)) == 1:
+            salida.add(cmds.ls(malla_maya.transform_de(n) if malla_maya.es_malla(n) else n, long=True)[0])
+    return salida
+
+
+def accesorios(cabeza, excluir=(), seleccion=None):
+    """Las mallas que se ven y van pegadas a la cabeza sin ser piezas (``deteccion.accesorios``) en toda la escena o,
+    con ``seleccion``, entre lo seleccionado: sus transforms (ruta larga), por orden. Sin las de ``excluir`` (las
+    piezas, sus partes y la unión al cuerpo: ``no_accesorios``) ni las que ya mueve otra cosa (``atada``). Un transform
+    con varias formas que se ven no cuenta."""
+    if not cabeza or not malla_maya.es_malla(cabeza):
+        return []
+    caja = malla_maya.caja(cabeza)
+    c = Candidatas(seleccion)
+    mallas = {}
+    for clave in sorted(c.info):
+        t = c.transformes[clave]
+        if clave != t or t in excluir or not deteccion.toca_cabeza(caja, c.info[clave][0]) or atada(t):
+            continue
+        mallas[t] = (c.info[clave][0], malla_maya.puntos(c.formas[clave]))
+    return deteccion.accesorios(caja, mallas)
