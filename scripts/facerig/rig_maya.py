@@ -1417,7 +1417,8 @@ def _rendija_con_tamano(lado, ctrl):
 
 def _estirar(mallas, jc, pos, med, partes=None, ctrl="C_estirar_CTRL", accesorios=()):
     """Estirar y aplastar la cabeza entera (cara, ojos, dientes, lengua, sus partes y los accesorios) con un squash
-    después del skin."""
+    después del skin. Lo que queda por debajo de su base (el cuello, el pelo largo) no se mueve: el squash empieza
+    suave en la base (``startSmoothness``) para que no se doble ahí."""
     if not cmds.objExists(ctrl):
         return None
     piezas = []
@@ -1437,6 +1438,9 @@ def _estirar(mallas, jc, pos, med, partes=None, ctrl="C_estirar_CTRL", accesorio
     cmds.xform(mango, worldSpace=True, scale=(alto, alto, alto))
     cmds.setAttr(deformador + ".lowBound", 0.0)
     cmds.setAttr(deformador + ".highBound", 1.0)
+    # con 0 (lo de Maya) el ensanche empieza de golpe en la base y la piel y el pelo que la cruzan se doblan en ella
+    # (la pendiente salta ~4,7 en un perfil vertical; con 1, ~0,05)
+    cmds.setAttr(deformador + ".startSmoothness", 1.0)
     cmds.parent(mango, jc)
     md = _nodo("multDoubleLinear", "estirar_mdl")
     cmds.connectAttr(ctrl + ".translateY", md + ".input1")

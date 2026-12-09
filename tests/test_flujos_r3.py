@@ -723,5 +723,27 @@ class AlDejarDePintar(unittest.TestCase):
         self.assertEqual(len(cmds_.trabajos), 1)
 
 
+class Estirar(unittest.TestCase):
+    """El squash de «estirar» empieza suave en su base: el cuello y el pelo que la cruzan no se doblan en ella."""
+
+    def test_empieza_suave(self):
+        cmds_ = mock.MagicMock()
+        cmds_.objExists.return_value = True
+        cmds_.ls.side_effect = lambda x, long=False: [x]
+        cmds_.nonLinear.return_value = ["frn_estirar", "frn_estirarHandle"]
+        pos = {"C_menton": (0.0, 1.0, 0.0), "L_ojo": (1.0, 3.0, 1.0)}
+        with mock.patch.object(rig_maya, "cmds", cmds_), \
+                mock.patch.object(rig_maya, "_nodo", lambda tipo, nombre: "frn_" + nombre), \
+                mock.patch.object(rig_maya.malla_maya, "es_malla", lambda n: True), \
+                mock.patch.object(rig_maya.malla_maya, "transform_de", lambda n: "|" + n):
+            hecho = rig_maya._estirar({"cabeza": "cab"}, "C_cabeza_jnt", pos, {"D": 1.0, "y_arriba": 5.0},
+                                      accesorios=["pelo"])
+        self.assertEqual(hecho, "frn_estirar")
+        self.assertEqual(cmds_.nonLinear.call_args[0][0], ["|cab", "|pelo"])
+        puestos = {c[0][0]: c[0][1] for c in cmds_.setAttr.call_args_list}
+        self.assertEqual((puestos["frn_estirar.lowBound"], puestos["frn_estirar.highBound"],
+                          puestos["frn_estirar.startSmoothness"]), (0.0, 1.0, 1.0))
+
+
 if __name__ == "__main__":
     unittest.main()
