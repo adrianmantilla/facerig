@@ -9,6 +9,8 @@ Maya (lo de Maya está en ``rig_maya``, sus skins y sus formas, y en ``deteccion
 - Formas (``formas_accesorio``): lo que mueve cada forma de la cabeza (cejas, párpados, tamaño del ojo, boca...) el
   punto de la piel más cercano a cada vértice de un accesorio blando. Lo sigue entero si está pegado a la piel y nada si
   está lejos (``acercamiento``): las cejas suben con las cejas y el pelo junto al ojo crece con él.
+- Lo de dentro de la boca, entre los dientes (``en_la_boca``): un diente o una muela sueltos van enteros con su
+  arcada (la de abajo, con la mandíbula), como ella; no se doblan con los labios que tienen delante.
 - Lo que toca la piel aunque se salga de la caja de la cabeza (``grande``): un sombrero de ala ancha, un cigarro.
 - Trozos sueltos diminutos (``diminuto``), para avisar: pueden ser restos del modelo.
 
@@ -36,6 +38,8 @@ DELANTE_OJO = (0.3, 4.0)    # y rígido si está delante de un ojo, lejos de él
                             # parte del ojo; unas pestañas, a menos de 1,2): si lo tapa (el rayo hacia delante desde su
 RODEA_OJO = (0.5, 2.5)      # centro lo cruza) o lo rodea (sus vértices a tantos radios del eje del ojo lo rodean sin
 RODEA_HUECO = 45.0          # un hueco de más de tantos grados: una montura); una ceja no tapa la pupila ni lo rodea
+EN_LA_BOCA = 0.1            # un trozo está entre los dientes si su caja cabe en la de las arcadas ampliada tanto de lo
+                            # que mide (los incisivos asoman por delante de la encía)
 PEGADO_PARPADO = 0.02       # un trozo sigue a un párpado solo si se acerca a la piel a menos de esto (las pestañas,
                             # pegadas al borde; unas gafas, a 0,04 o más, no)
 FORMAS_CERCA = 0.03         # un vértice a menos de esto de la piel sigue entero a sus formas...
@@ -55,17 +59,18 @@ DIMINUTO = 0.05             # ... y no mide más de esto (O2: tripo_part_9, 4 v�
 DIMINUTOS_UNO_A_UNO = 3     # con más, un solo aviso para todos (pestañas sueltas, pecas: seguramente queridos)
 
 
-def rigido(nombre, distancias, alto, n_trozos=1, delante_ojo=False):
+def rigido(nombre, distancias, alto, n_trozos=1, delante_ojo=False, boca=False):
     """¿Es rígido el accesorio ``nombre``? Por su nombre (BLANDOS o RIGIDOS; si dice las dos cosas, blando) o, sin él,
     por dónde está y cómo se apoya en la piel: lo que está delante de un ojo, lejos de él (``delante_ojo``, de
-    ``delante_de_un_ojo``: unas lentes, una montura, una visera), es rígido; uno de muchos trozos (más de
-    ``deteccion.MUCHOS_TROZOS``: pelo, pestañas) es blando, y si no, lo es si al menos PEGADO_BLANDO de sus vértices
-    están a menos de CERCA_BLANDO·``alto`` de la piel (``distancias``, la de cada vértice): unas cejas o una barba van
-    pegadas a ella; unas gafas, un sombrero o un cigarro solo la tocan en un sitio."""
+    ``delante_de_un_ojo``: unas lentes, una montura, una visera) o dentro de la boca, entre los dientes (``boca``, de
+    ``en_la_boca``: un diente suelto), es rígido; uno de muchos trozos (más de ``deteccion.MUCHOS_TROZOS``: pelo,
+    pestañas) es blando, y si no, lo es si al menos PEGADO_BLANDO de sus vértices están a menos de
+    CERCA_BLANDO·``alto`` de la piel (``distancias``, la de cada vértice): unas cejas o una barba van pegadas a ella;
+    unas gafas, un sombrero o un cigarro solo la tocan en un sitio."""
     palabras = deteccion.palabras(nombre)
     if deteccion._es_palabra(palabras, BLANDOS):
         return False
-    if deteccion._es_palabra(palabras, RIGIDOS) or delante_ojo:
+    if deteccion._es_palabra(palabras, RIGIDOS) or delante_ojo or boca:
         return True
     if n_trozos > deteccion.MUCHOS_TROZOS or not distancias:
         return False
@@ -146,11 +151,40 @@ def peso_rigido(cercanos, pesos, influencias, distancias, banda, principal):
     for inf in usadas:
         if total.get(inf, 0.0) > total.get(gana, 0.0) + 1e-9:
             gana = inf
-    n = len(cercanos)
-    salida = {principal: [1.0 if gana == principal else 0.0] * n}
-    if gana != principal:
-        salida[gana] = [1.0] * n
+    return peso_unico(len(cercanos), gana, principal)
+
+
+def peso_unico(n, influencia, principal):
+    """Los pesos de ``n`` vértices que van enteros con ``influencia``, como los de ``peso_rigido`` (``principal``
+    siempre, aunque sea a 0)."""
+    salida = {principal: [1.0 if influencia == principal else 0.0] * n}
+    if influencia != principal:
+        salida[influencia] = [1.0] * n
     return salida
+
+
+def en_la_boca(caja, arcadas):
+    """¿Está un accesorio de caja ``caja`` dentro de la boca, entre los dientes (un diente o una muela sueltos, un
+    piercing de la lengua)? ``arcadas``: ``{pieza: caja}`` de ``dientes_sup`` y ``dientes_inf`` (las que haya). Lo
+    está si su caja cabe en la de las arcadas juntas, ampliada EN_LA_BOCA de lo que mide: entonces devuelve la pieza
+    con la que va, la arcada más cercana a su centro (si empatan, como cuando las dos son la misma malla, la de arriba
+    si su centro queda por encima de en medio de ellas); si no, None. Un trozo que sale de la boca (un cigarro, un
+    lápiz de lado a lado) no cabe."""
+    if not arcadas:
+        return None
+    bajo = [min(c[0][k] for c in arcadas.values()) for k in range(3)]
+    alto = [max(c[1][k] for c in arcadas.values()) for k in range(3)]
+    for k in range(3):
+        margen = EN_LA_BOCA * (alto[k] - bajo[k])
+        if caja[0][k] < bajo[k] - margen or caja[1][k] > alto[k] + margen:
+            return None
+    centro = [(caja[0][k] + caja[1][k]) / 2.0 for k in range(3)]
+    lejos = {p: sum(max(c[0][k] - centro[k], 0.0, centro[k] - c[1][k]) ** 2 for k in range(3))
+             for p, c in arcadas.items()}
+    if len(lejos) == 2 and abs(lejos["dientes_sup"] - lejos["dientes_inf"]) <= 1e-12:
+        medio = sum((c[0][1] + c[1][1]) / 2.0 for c in arcadas.values()) / 2.0
+        return "dientes_sup" if centro[1] >= medio else "dientes_inf"
+    return min(sorted(lejos), key=lambda p: lejos[p])
 
 
 def acercamiento(d, cerca, lejos):

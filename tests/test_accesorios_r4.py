@@ -1,6 +1,6 @@
 """Accesorios y partes de los ojos (ronda 4): los trozos del globo partido y los brillos giran con su ojo
-(``deteccion._partes_ojo``); lo rígido (unas gafas, un sombrero, un cigarro) va entero con un solo peso y lo que
-flota delante del ojo no parpadea (``accesorios``, ``deteccion.pesos_accesorio``); los accesorios blandos siguen a
+(``deteccion._partes_ojo``); lo rígido (unas gafas, un sombrero, un cigarro) va entero con un solo peso, un diente suelto con su arcada, y lo
+que flota delante del ojo no parpadea (``accesorios``, ``deteccion.pesos_accesorio``); los accesorios blandos siguen a
 las formas de la cabeza (``accesorios.formas_accesorio``); lo que toca la piel aunque se salga de su caja (un sombrero
 de ala ancha, un cigarro) también es un accesorio, y se avisa de lo que no la seguirá y de los trozos diminutos
 (``deteccion_maya.accesorios``); y los skins de los accesorios llevan su marca (``rig_maya._accesorios_unidos``).
@@ -305,6 +305,46 @@ class Rigido(unittest.TestCase):
                          {"C_cabeza_jnt": [1.0] * 3})
 
 
+# las arcadas de prueba: la encía de arriba y la de abajo (lo que queda de cada una al partirla en sus dientes), con
+# la mordida en y = 0
+ARCADAS = {"dientes_sup": ((-2.0, 0.2, -2.0), (2.0, 1.0, 1.0)), "dientes_inf": ((-2.0, -1.0, -2.0), (2.0, -0.2, 1.0))}
+
+
+class EnLaBoca(unittest.TestCase):
+    def test_cada_diente_con_su_arcada(self):
+        # un incisivo de arriba que baja hasta la mordida y asoma por delante de la encía; una muela de abajo
+        self.assertEqual(accesorios.en_la_boca(((-0.2, -0.05, 0.6), (0.2, 0.7, 1.2)), ARCADAS), "dientes_sup")
+        self.assertEqual(accesorios.en_la_boca(((1.2, -0.8, -1.5), (1.6, 0.05, -1.0)), ARCADAS), "dientes_inf")
+
+    def test_lo_que_sale_de_la_boca_no(self):
+        # un cigarro que sale 1 D por delante, un lápiz de lado a lado, una barba debajo
+        self.assertIsNone(accesorios.en_la_boca(((-0.1, -0.1, 0.5), (0.1, 0.1, 3.0)), ARCADAS))
+        self.assertIsNone(accesorios.en_la_boca(((-3.5, -0.1, 0.0), (3.5, 0.1, 0.2)), ARCADAS))
+        self.assertIsNone(accesorios.en_la_boca(((-1.5, -2.5, 0.5), (1.5, -1.2, 1.5)), ARCADAS))
+        self.assertIsNone(accesorios.en_la_boca(((-0.1, -0.1, 0.0), (0.1, 0.1, 0.2)), {}))
+
+    def test_las_dos_arcadas_en_una_malla(self):
+        una = {"dientes_sup": ((-2.0, -1.0, -2.0), (2.0, 1.0, 1.0)), "dientes_inf": ((-2.0, -1.0, -2.0), (2.0, 1.0, 1.0))}
+        self.assertEqual(accesorios.en_la_boca(((0.0, 0.3, 0.0), (0.2, 0.8, 0.2)), una), "dientes_sup")
+        self.assertEqual(accesorios.en_la_boca(((0.0, -0.8, 0.0), (0.2, -0.3, 0.2)), una), "dientes_inf")
+        # con una sola arcada, esa (y lo que no cabe en ella, nada)
+        sola = {"dientes_sup": ARCADAS["dientes_sup"]}
+        self.assertEqual(accesorios.en_la_boca(((0.0, 0.3, 0.0), (0.2, 0.8, 0.2)), sola), "dientes_sup")
+        self.assertIsNone(accesorios.en_la_boca(((0.0, -0.8, 0.0), (0.2, -0.3, 0.2)), sola))
+
+    def test_rigido_entre_los_dientes(self):
+        alto = 30.0
+        pegado = [0.01 * alto] * 10  # pegado a la piel de dentro de la boca: sin más, blando
+        self.assertFalse(accesorios.rigido("polySurface21", pegado, alto))
+        self.assertTrue(accesorios.rigido("polySurface21", pegado, alto, boca=True))
+        self.assertFalse(accesorios.rigido("barba", pegado, alto, boca=True))  # el nombre manda
+
+    def test_peso_unico(self):
+        self.assertEqual(accesorios.peso_unico(2, "C_cabeza_jnt", "C_cabeza_jnt"), {"C_cabeza_jnt": [1.0, 1.0]})
+        self.assertEqual(accesorios.peso_unico(2, "C_mandibula_jnt", "C_cabeza_jnt"),
+                         {"C_cabeza_jnt": [0.0, 0.0], "C_mandibula_jnt": [1.0, 1.0]})
+
+
 # la piel para los párpados: 0 cráneo, 1 borde del párpado de arriba
 PIEL = {"C_cabeza_jnt": [1.0, 0.2], "L_parpadoSup_jnt": [0.0, 0.8]}
 VALIDAS = ["C_cabeza_jnt", "C_mandibula_jnt", "L_parpadoSup_jnt", "L_parpadoInf_jnt"]
@@ -592,12 +632,13 @@ class Marca(unittest.TestCase):
 class PesosDelRig(unittest.TestCase):
     """``rig_maya._pesos_accesorio``: rígido (un solo peso, sin párpados) o blando (desde la raíz)."""
 
-    def _pesos(self, nombre, distancias, puntos=None, ojos=()):
+    def _pesos(self, nombre, distancias, puntos=None, ojos=(), arcadas=None):
         tabla = {"C_cabeza_jnt": [1.0, 0.3], "C_mandibula_jnt": [0.0, 0.0], "L_parpadoSup_jnt": [0.0, 0.7]}
         cercanos = [((1, 1, 1), (1.0, 0.0, 0.0))] * 4
         with mock.patch.object(rig_maya, "_cercanos", lambda cabeza, puntos: (cercanos, distancias)), \
                 mock.patch.object(rig_maya, "_caras", lambda t: [[0, 1, 3, 2]]), \
-                mock.patch.object(rig_maya, "_ojos_reposo", lambda: list(ojos)):
+                mock.patch.object(rig_maya, "_ojos_reposo", lambda: list(ojos)), \
+                mock.patch.object(rig_maya, "_arcadas_reposo", lambda medidos=None: dict(arcadas or {})):
             return rig_maya._pesos_accesorio(nombre, "cab", tabla, list(tabla), puntos or [(0.0, 0.0, 0.0)] * 4,
                                              (0.0, 30.0))
 
@@ -616,6 +657,18 @@ class PesosDelRig(unittest.TestCase):
         # sin el ojo detrás, blando: copia el párpado
         p = self._pesos("|polySurface3", [0.0, 0.0, 0.5, 0.5], lente, [((5.0, 0.0, 0.0), 1.0)])
         self.assertIn("L_parpadoSup_jnt", p)
+
+    def test_un_diente_suelto_con_su_arcada(self):
+        # pegado a la piel de dentro de la boca (sin más, blando): entero con la mandíbula si es de abajo, con la
+        # cabeza si es de arriba, aunque la piel que tiene delante pese otra cosa
+        muela = [(1.2, -0.8, -1.5), (1.6, -0.8, -1.5), (1.2, 0.05, -1.0), (1.6, 0.05, -1.0)]
+        p = self._pesos("|polySurface21", [0.0] * 4, muela, arcadas=ARCADAS)
+        self.assertEqual(p, {"C_cabeza_jnt": [0.0] * 4, "C_mandibula_jnt": [1.0] * 4})
+        incisivo = [(-0.2, -0.05, 0.6), (0.2, -0.05, 0.6), (-0.2, 0.7, 1.2), (0.2, 0.7, 1.2)]
+        self.assertEqual(self._pesos("|polySurface1", [0.0] * 4, incisivo, arcadas=ARCADAS),
+                         {"C_cabeza_jnt": [1.0] * 4})
+        # sin dientes en los datos, como antes: blando, copia la piel
+        self.assertIn("L_parpadoSup_jnt", self._pesos("|polySurface21", [0.0] * 4, muela))
 
     def test_lo_blando_que_flota_no_parpadea(self):
         # unas cejas que flotan a 0,03 del alto: con la cabeza, aunque debajo esté el párpado

@@ -799,16 +799,55 @@ def _ojos_reposo():
     return salida
 
 
+def _arcadas_reposo(medidos=None):
+    """Las cajas en reposo (del mundo) de los dientes de los datos, para ``accesorios.en_la_boca``: ``{pieza: caja}``
+    de ``dientes_sup`` y ``dientes_inf``, las que haya. Con ``medidos`` (como en ``_medir``) se guardan."""
+    clave = ("arcadas",)
+    if medidos is not None and clave in medidos:
+        return medidos[clave]
+    salida = {}
+    mallas = escena.leer().get("mallas") or {}
+    for pieza in ("dientes_sup", "dientes_inf"):
+        n = mallas.get(pieza)
+        if not n or not malla_maya.es_malla(n):
+            continue
+        puntos = malla_maya.puntos_base(n, om.MSpace.kWorld)
+        if puntos:
+            salida[pieza] = (tuple(min(p[k] for p in puntos) for k in range(3)),
+                             tuple(max(p[k] for p in puntos) for k in range(3)))
+    if medidos is not None:
+        medidos[clave] = salida
+    return salida
+
+
+def _en_la_boca(t, puntos, medidos=None):
+    """La arcada (``dientes_sup`` o ``dientes_inf``) con la que va el accesorio ``t`` si está dentro de la boca, entre
+    los dientes (``accesorios.en_la_boca``: un diente suelto), o None. ``puntos``: sus vértices en reposo (del
+    mundo); ``medidos``, como en ``_medir``."""
+    clave = ("boca", t)
+    if medidos is not None and clave in medidos:
+        return medidos[clave]
+    boca = None
+    if puntos:
+        caja = (tuple(min(p[k] for p in puntos) for k in range(3)), tuple(max(p[k] for p in puntos) for k in range(3)))
+        boca = reglas_accesorios.en_la_boca(caja, _arcadas_reposo(medidos))
+    if medidos is not None:
+        medidos[clave] = boca
+    return boca
+
+
 def _rigido(t, puntos, distancias, alto, caras, medidos=None):
     """¿Es rígido el accesorio ``t`` (``accesorios.rigido``: unas gafas, un sombrero, un cigarro)? ``puntos``: sus
     vértices en reposo (del mundo); ``distancias``: las de ellos a la piel; ``alto``: el de la cabeza; ``caras``: las
-    suyas (``_caras``). Lo que está delante de un ojo (``accesorios.delante_de_un_ojo``: unas lentes, una montura),
-    también. Con ``medidos`` (como en ``_medir``) se guarda: lo preguntan sus pesos y sus formas."""
+    suyas (``_caras``). Lo que está delante de un ojo (``accesorios.delante_de_un_ojo``: unas lentes, una montura) o
+    entre los dientes (``_en_la_boca``: un diente suelto), también. Con ``medidos`` (como en ``_medir``) se guarda: lo
+    preguntan sus pesos y sus formas."""
     clave = ("rigido", t)
     if medidos is not None and clave in medidos:
         return medidos[clave]
     rigido = reglas_accesorios.rigido(t, distancias, alto, len(deteccion.trozos(caras)),
-                                      reglas_accesorios.delante_de_un_ojo(puntos, caras, _ojos_reposo()))
+                                      reglas_accesorios.delante_de_un_ojo(puntos, caras, _ojos_reposo()),
+                                      bool(_en_la_boca(t, puntos, medidos)))
     if medidos is not None:
         medidos[clave] = rigido
     return rigido
@@ -819,14 +858,18 @@ def _pesos_accesorio(t, cabeza, tabla, influencias, puntos, alto, medidos=None):
     cabeza más cercana a la raíz de cada trozo suyo (``tabla``, los de la cabeza; ``deteccion.pesos_accesorio``): los
     párpados, solo en lo pegado a la piel (las pestañas). Uno rígido (``_rigido``) va entero con un solo peso, el de
     la cabeza o el de la mandíbula que más pesa donde toca la piel (``accesorios.peso_rigido``): unas gafas no
-    parpadean ni un cigarro se parte al abrir la boca. ``alto``: ``(y0, y1)``, de dónde a dónde llega la cabeza en
-    reposo; ``medidos``, lo ya medido (``_medir``)."""
+    parpadean ni un cigarro se parte al abrir la boca; uno de entre los dientes (``_en_la_boca``), el de su arcada.
+    ``alto``: ``(y0, y1)``, de dónde a dónde llega la cabeza en reposo; ``medidos``, lo ya medido (``_medir``)."""
     cercanos, distancias = _medir(t, cabeza, puntos, medidos)
     y0, y1 = alto
     validas = influencias_accesorio(influencias)
     caras = _caras(t)
     fijas = [i for i in validas if i in (pesos.CABEZA, pesos.MANDIBULA)]
     if _rigido(t, puntos, distancias, y1 - y0, caras, medidos):
+        boca = _en_la_boca(t, puntos, medidos)
+        if boca:  # un diente suelto, entero con su arcada: la de abajo, con la mandíbula (como en _skin_dientes)
+            con = pesos.MANDIBULA if boca == "dientes_inf" and pesos.MANDIBULA in fijas else pesos.CABEZA
+            return reglas_accesorios.peso_unico(len(puntos), con, pesos.CABEZA)
         return reglas_accesorios.peso_rigido(cercanos, tabla, fijas, distancias,
                                              deteccion.RAIZ_ACCESORIO * (y1 - y0), pesos.CABEZA)
     return deteccion.pesos_accesorio(cercanos, tabla, validas, pesos.CABEZA,
