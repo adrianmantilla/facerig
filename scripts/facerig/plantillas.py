@@ -457,7 +457,7 @@ def _trozo_desde(semillas, permitidas):
 
 def _contorno_fila(fila, D):
     """Parábola x(z) del contorno de una fila sin lo que sobresale: se ajusta, se quita lo que queda más de 0,02 D
-    por fuera y se vuelve a ajustar. None con pocos puntos o sin puntos a los dos lados."""
+    por fuera y se vuelve a ajustar. None con menos de 5 puntos o si la parábola no se puede ajustar."""
     usar = list(fila)
     for _ in range(6):
         if len(usar) < 5:
