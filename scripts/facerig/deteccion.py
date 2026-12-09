@@ -1414,16 +1414,43 @@ def _mordida(esc, boca, sup, inf):
     return esc.perfil(inf)[1] if inf else None
 
 
-def _partes(esc, piezas, libres, boca=None):
-    """Las partes de los ojos y de los dientes, con las piezas ya elegidas: ``{pieza: [nombres]}``. ``boca`` es la
-    ``_Boca`` con que se eligieron los dientes (si no, se estima). De los dientes, primero las encías (``_encias``) y
-    luego los dientes sueltos (``_dientes_sueltos``)."""
+def _partes_ojos(esc, piezas, libres):
+    """Las partes de cada ojo (``_partes_ojo``, entre ``libres``): ``{ojo: [nombres]}``. Con los dos ojos en una malla
+    (las dos piezas son sus mitades: ``_Escena.mitades``), lo que lleva algo de los dos ojos en otra malla (las córneas
+    o los iris de los dos, o los globos si los ojos son las córneas) se mira además por mitades: si la de cada lado es
+    una parte del ojo de ese lado, la malla es una parte de los dos (para el rig hay que partirla como a los ojos:
+    ``deteccion_maya.elegir``); si solo una mitad lo es, de ninguno."""
     partes = {}
-    libres = sorted(n for n in libres if n not in piezas.values())
+    candidatas = list(libres)
     for clave in ("ojo_L", "ojo_R"):
         if piezas.get(clave):
-            partes[clave] = _partes_ojo(esc, piezas[clave], libres)
-            libres = [n for n in libres if n not in partes[clave]]
+            partes[clave] = _partes_ojo(esc, piezas[clave], candidatas)
+            candidatas = [n for n in candidatas if n not in partes[clave]]
+    ojos = [piezas.get("ojo_L"), piezas.get("ojo_R")]
+    if not (all(ojos) and all(esc.real(o) != o for o in ojos)):
+        return partes
+    zona = _ampliada(esc.mallas[esc.real(ojos[0])].caja, CAJA_PARTE_OJO)  # partir cada malla sería lento
+    mitades = [m for n in candidatas if _contiene(zona, esc.mallas[n].caja) for m in esc.mitades(n)]
+    partidas = []
+    for clave in ("ojo_L", "ojo_R"):
+        de_este = _partes_ojo(esc, piezas[clave], mitades)
+        mitades = [n for n in mitades if n not in de_este]
+        partidas.append({esc.real(n) for n in de_este})
+    for n in sorted(partidas[0] & partidas[1]):
+        partes["ojo_L"].append(n)
+        partes["ojo_R"].append(n)
+    return partes
+
+
+def _partes(esc, piezas, libres, boca=None):
+    """Las partes de los ojos y de los dientes, con las piezas ya elegidas: ``{pieza: [nombres]}``. ``boca`` es la
+    ``_Boca`` con que se eligieron los dientes (si no, se estima). De los ojos, ``_partes_ojos`` (una malla con algo de
+    los dos ojos, partida como los ojos, es una parte de los dos). De los dientes, primero las encías (``_encias``) y
+    luego los dientes sueltos (``_dientes_sueltos``)."""
+    libres = sorted(n for n in libres if n not in piezas.values())
+    partes = _partes_ojos(esc, piezas, libres)
+    usadas = {n for lista in partes.values() for n in lista}
+    libres = [n for n in libres if n not in usadas]
     sup, inf = piezas.get("dientes_sup"), piezas.get("dientes_inf")
     if piezas.get("cabeza") and (sup or inf):
         if boca is None:
@@ -1443,7 +1470,8 @@ def reconocer(mallas, rayo=None, forma=None):
     """``mallas`` es ``{nombre: (caja, vértices)}``. Devuelve ``Reconocimiento(piezas, partes)``: ``{pieza: nombre}``
     con lo reconocido y ``{pieza: [nombres]}`` con lo que va pegado a una pieza. Con los dientes de arriba y de abajo
     en una sola malla, las dos piezas apuntan a ella; con los dos ojos en una sola malla, también los dos ojos (para el
-    rig hay que partirla: ``ojos_juntos`` dice por dónde)."""
+    rig hay que partirla: ``ojos_juntos`` dice por dónde), y lo que lleve algo de los dos en otra malla (las córneas de
+    los dos) es una parte de los dos (``_partes_ojos``: también hay que partirla)."""
     esc = _Escena(mallas, rayo, forma)
     todas = set(esc.mallas)
     libres = set(todas)

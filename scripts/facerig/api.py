@@ -290,7 +290,7 @@ class Controlador(object):
         Con el rig hecho no cambia nada (``_piezas_sin_rig``). Cada pieza queda como la única malla de su nodo: las
         demás mallas de ese nodo (otra pieza, una parte o una malla de más) pasan a uno propio, con copia antes
         (``deteccion_maya.elegir``), y se avisa, como de los nodos de malla vacíos, que no se miran. Una malla con los
-        dos ojos se parte en dos, también con copia antes y aviso."""
+        dos ojos se parte en dos, también con copia antes y aviso, y otra con algo de los dos (sus córneas), igual."""
         self._avisos_piezas = []  # si falla, que no queden los de la vez anterior
         seleccion = cmds.ls(selection=True, long=True) or []
         datos = self.datos()
@@ -1168,8 +1168,9 @@ def avisos_mallas(vacias, separadas):
     """Los avisos de «Reconocer piezas» (textos) sobre las mallas: los nodos de malla vacíos (sin vértices), que no
     se han podido mirar (``vacias``, sus formas), y lo que ha pasado del nodo de una pieza a uno propio
     (``separadas``: ``[(qué, nodo de antes, nodo nuevo)]``, de ``deteccion_maya.elegir``): otra pieza, una malla que
-    no es ninguna (None) o la malla de los dos ojos («ojos», partida en dos). Sin nodo nuevo (None), lo que no se ha
-    podido separar: lo mueve otra cosa o, los ojos, no se pueden partir sin perder algo."""
+    no es ninguna (None), la malla de los dos ojos («ojos», partida en dos) o una parte de los dos («partes_ojos»: las
+    córneas de los dos en una malla, partida también). Sin nodo nuevo (None), lo que no se ha podido separar: lo mueve
+    otra cosa o, lo de los ojos, no se puede partir sin perder algo."""
     salida = []
     if vacias:
         nombres_ = sorted({v.split("|")[-2] if v.count("|") > 1 else v.split("|")[-1] for v in vacias})
@@ -1180,6 +1181,9 @@ def avisos_mallas(vacias, separadas):
         if pieza == "ojos":
             salida.append(t("aviso_ojos_separados", nombre=nombre, nuevo=nuevo.split("|")[-1]) if nuevo else
                           t("aviso_ojos_juntos", nombre=nombre))
+        elif pieza == "partes_ojos":
+            salida.append(t("aviso_partes_ojos_separadas", nombre=nombre, nuevo=nuevo.split("|")[-1]) if nuevo else
+                          t("aviso_partes_ojos_juntas", nombre=nombre))
         elif not nuevo:
             salida.append(t("aviso_pieza_no_separada", pieza=t("pieza_" + pieza), nombre=nombre) if pieza else
                           t("aviso_malla_no_separada", nombre=nombre))

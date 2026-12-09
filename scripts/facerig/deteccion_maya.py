@@ -329,11 +329,13 @@ def elegir(piezas, partes):
     partes o mallas de más, como una copia del ojo ×4) pasan a un transform propio (``una_malla``, con copia antes).
     Si al nodo lo mueve otra cosa, no se separa nada (``una_malla``) y las otras piezas se quedan sin malla.
     Con los dos ojos en una sola malla (las dos piezas, ella), se parte en dos (``partir_ojos``); si no se puede, los
-    ojos se quedan sin malla (y sin partes).
+    ojos se quedan sin malla (y sin partes). Una parte de los dos ojos a la vez (las córneas de los dos en otra malla:
+    ``deteccion._partes_ojos``) también se parte, y cada ojo se queda con su mitad; si no se puede, con ninguna.
 
     ``separadas`` es ``[(qué, transform de antes, transform nuevo o None si no se ha podido)]``, con qué: la pieza,
-    None (una malla que no es ninguna) u «ojos» (la malla de los dos ojos, partida). Las partes van al transform en el
-    que quedan; las que siguen en el transform de una pieza o de otra parte no cuentan: van con él."""
+    None (una malla que no es ninguna), «ojos» (la malla de los dos ojos, partida) o «partes_ojos» (una parte de los
+    dos, partida). Las partes van al transform en el que quedan; las que siguen en el transform de una pieza o de otra
+    parte no cuentan: van con él."""
     padres = {}
 
     def transform(forma):
@@ -363,14 +365,28 @@ def elegir(piezas, partes):
         if not ojos:
             quitar = {"ojo_L", "ojo_R"}
     usados = {v for v in salida.values() if v}
+    # una parte de los dos ojos (las córneas de los dos en una malla, con los ojos en otra): se parte como los ojos
+    # (en el nodo de una pieza, porque no se ha podido separar, no va con ningún ojo: de eso ya se avisa)
+    mitades = {}
+    for forma in [] if quitar else partes.get("ojo_L", []):
+        t = nuevos.get(forma) or transform(forma)
+        if forma not in partes.get("ojo_R", []) or t in usados:
+            continue
+        # se parte la malla del nodo: tiene que ser ella (separada de una pieza, sola en su nodo nuevo)
+        suya = bool(nuevos.get(forma)) or (cmds.ls(malla_maya.forma_de(t), long=True) or [None])[0] == forma
+        mitades[forma] = partir_ojos(t) if suya else None
+        separadas.append(("partes_ojos", t, mitades[forma][1] if mitades[forma] else None))
     salida_partes = {}
     for p, formas in sorted(partes.items()):
         if p in quitar:
             continue
         lista = []
         for forma in formas:
-            t = nuevos.get(forma) or transform(forma)
-            if t not in usados:
+            if forma in mitades:  # la mitad de su lado (si no se ha podido partir, no va con ningún ojo)
+                t = mitades[forma] and mitades[forma][0 if p == "ojo_L" else 1]
+            else:
+                t = nuevos.get(forma) or transform(forma)
+            if t and t not in usados:
                 lista.append(t)
                 usados.add(t)
         if lista:
