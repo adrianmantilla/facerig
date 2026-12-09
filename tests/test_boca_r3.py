@@ -332,8 +332,8 @@ class LenguaConTopes(unittest.TestCase):
         self.assertGreaterEqual(arriba, 2.0 * abajo)  # hacia abajo, poco: ya descansa en el suelo de la boca
         for canal in ("rotateY", "rotateZ"):
             self.assertEqual(g[canal][0], -g[canal][1])  # igual a los dos lados
-        # con los cuatro en el tope, la punta sube como mucho 60 grados y va de lado como mucho 40
-        self.assertLessEqual(4 * arriba, 60.0)
+        # con los cuatro en el tope, la punta sube como mucho 50 grados y va de lado como mucho 40
+        self.assertLessEqual(4 * arriba, 50.0)
         self.assertLessEqual(4 * g["rotateY"][1], 40.0)
 
     def test_al_abrir_gira_a_medias(self):

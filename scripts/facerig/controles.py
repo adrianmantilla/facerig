@@ -54,9 +54,10 @@ ADELANTE_MANDIBULA = 0.12     # en D
 
 # Lengua: cadena de cuatro controles (de la raíz a la punta) orientados a lo largo de la lengua: rotateX sube
 # (negativo) y baja la punta, rotateY la lleva de lado y rotateZ la gira sobre sí misma. Topes de cada control, en
-# grados: con los cuatro en el tope, la punta sigue dentro de la boca abierta (hacia abajo, poco: la lengua ya
-# descansa en el suelo de la boca)
-GIRO_LENGUA = {RX: (-15.0, 5.0), RY: (-10.0, 10.0), RZ: (-12.0, 12.0)}
+# grados: con los cuatro en el tope, la punta sigue dentro de la boca abierta (hacia arriba, hasta detrás de los
+# dientes de arriba: con 15, abierta y de lado, se metía en ellos; hacia abajo, poco: la lengua ya descansa en el
+# suelo de la boca)
+GIRO_LENGUA = {RX: (-12.0, 5.0), RY: (-10.0, 10.0), RZ: (-12.0, 12.0)}
 # Al abrir la boca, lo que gira la lengua de lo que gira la mandíbula, y alrededor de dónde (de la raíz, 0, a la punta,
 # 1): girando toda, su parte de atrás subía hacia el paladar y la lengua llenaba la boca vista de frente; alrededor de
 # la punta, la de atrás bajaba al suelo de la boca y se metía en él (O4). Así, la punta queda algo por encima de los
