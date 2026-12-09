@@ -64,9 +64,12 @@ FORMAS = (
     # mejillas y nariz
     Forma("mejilla_arriba", True, "mejillas", "mejillas", (
         C("mejilla", (0.42, 0.35, 0.42), (0.0, 0.08, 0.02)),)),
+    # hinchar: el aire empuja el carrillo (por fuera de la comisura, a su altura; no el pómulo) hacia fuera y algo
+    # hacia delante, todo en la misma dirección: por la normal de cada punto, junto al pliegue nasolabial las
+    # normales se cruzan y desde unos 0,16 D salen dobleces (así, ni con 0,22 D)
     Forma("hinchar", True, "mejillas", "mejillas", (
-        C("mejilla", (0.50, 0.45, 0.50), normal=0.08, desplazar=(0.0, -0.2, 0.0)),
-        C("comisura", (0.30, 0.30, 0.30), (0.02, 0.0, 0.0), normal=0.03))),
+        C("mejilla", (0.55, 0.50, 0.55), (0.17, 0.0, 0.08), desplazar=(0.08, -0.35, 0.0)),
+        C("comisura", (0.30, 0.30, 0.30), (0.025, 0.0, 0.015)))),
     Forma("arrugar_nariz", True, "nariz", "mejillas", (
         C("aleta", (0.22, 0.20, 0.22), (0.0, 0.07, 0.01)),
         C("ceja_int", (0.25, 0.20, 0.25), (0.0, -0.04, 0.0)))),

@@ -5,6 +5,7 @@
 * Las formas de la boca no meten la piel en los dientes tampoco desde los labios juntos (el reposo del rig).
 * La U (fruncir_U) sigue el arco de la boca: las comisuras salen hacia delante al entrar (sin eso se quedaban
   atrás, en un hoyo, y la boca salía en rombo).
+* Hinchar empuja el carrillo entero en una dirección (por la normal de cada punto salían dobleces).
 """
 
 import unittest
@@ -275,6 +276,34 @@ class BocaEnArco(unittest.TestCase):
         d = dict(zip(indices, deltas))
         _, _, esquinas = self.mapa.boca
         self.assertTrue(all(d[v][2] > 0.05 * self.med["D"] for v in esquinas))
+
+
+class HincharEnUnaDireccion(unittest.TestCase):
+    """Hinchar empuja el carrillo hacia fuera y algo hacia delante, todo en la misma dirección."""
+
+    def test_hacia_fuera_y_adelante(self):
+        m = cara_malla.cara(boca="cerrada")
+        pos = dict(cara_malla.guias())
+        med = plantillas.medidas(pos)
+        normales = _normales(m)
+        D = med["D"]
+        for lado, s in (("L", 1.0), ("R", -1.0)):
+            indices, deltas = formas.generar("hinchar_" + lado, m.puntos, pos, normales, med)
+            mayor = max(range(len(deltas)), key=lambda k: sum(c * c for c in deltas[k]))
+            d = deltas[mayor]
+            self.assertGreater(sum(c * c for c in d) ** 0.5, 0.13 * D)  # antes, 0,08 D: casi no se veía
+            self.assertGreater(d[0] * s, 2.0 * abs(d[2]))  # sobre todo hacia fuera
+            self.assertGreater(d[2], 0.0)
+            # el bulto, en el carrillo: por fuera de la comisura y no más arriba de la mejilla
+            p = m.puntos[indices[mayor]]
+            self.assertGreater(p[0] * s, abs(pos[lado + "_comisura"][0]))
+            self.assertLess(p[1], pos[lado + "_mejilla"][1])
+            # todo en la misma dirección (sin la normal de cada punto)
+            for k in range(len(deltas)):
+                n = sum(c * c for c in deltas[k]) ** 0.5
+                if n > 0.3 * 0.17 * D:
+                    coseno = sum(a * b for a, b in zip(deltas[k], d)) / (n * sum(c * c for c in d) ** 0.5)
+                    self.assertGreater(coseno, 0.95)
 
 
 if __name__ == "__main__":
