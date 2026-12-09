@@ -71,7 +71,7 @@
  "plantilla_realista": "Realista",
  "plantilla_cartoon": "Cartoon",
  "plantilla_auto": "Automático",
- "plantilla_ayuda": "Realista o cartoon: cambia dónde van las guías y la cartoon añade estirar la cabeza, pupilas y tamaño de los ojos. «Automático» usa la que parece la cabeza cada vez que se colocan las guías.",
+ "plantilla_ayuda": "Realista o cartoon: la cartoon añade estirar la cabeza, pupilas y tamaño de los ojos. Las guías salen de la propia cabeza con las dos: solo cambian un poco si no se encuentran en la malla la boca, la nariz o el mentón. «Automático» usa la que parece la cabeza cada vez que se colocan las guías.",
  "plantilla_auto_ayuda": "Automático: al colocar las guías se mira la cabeza y se usa la plantilla que parece (cartoon si los ojos son grandes).",
  "plantilla_sugerida": "La cabeza parece {sugerida}: índice de ojos grandes {indice} (cartoon desde 1), con radio del ojo / D = {r} (en el límite, {limite_r}) y abertura del ojo de frente / D = {abertura} (en el límite, {limite_abertura}).",
  "plantilla_dudosa_titulo": "¿Realista o cartoon?",
