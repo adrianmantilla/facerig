@@ -166,13 +166,15 @@ class Red(unittest.TestCase):
                     self.assertAlmostEqual(fila[b], esperado, places=9)
 
     def test_ventana_centrada_y_con_ancho_minimo(self):
+        # (centrada mientras quepa: acaba como muy tarde abierta del todo, DESPEGUE_FIN; test_labios_revision_r4)
         self.assertEqual(rig_maya.ventana_despegue(1.0, 0.5), (0.25, 0.75))  # [0,5·k, 1,5·k]·despegar
         for k in (1.0, 0.3):
             for despegar in (0.1, 0.2, 0.5, 1.0):
                 desde, hasta = rig_maya.ventana_despegue(k, despegar)
-                self.assertAlmostEqual((desde + hasta) / 2.0, k * despegar)
                 self.assertGreaterEqual(hasta - desde, rig_maya.DESPEGUE_MINIMO - 1e-12)
-                self.assertGreaterEqual(hasta - desde, k * despegar - 1e-12)
+                if hasta < rig_maya.DESPEGUE_FIN:
+                    self.assertAlmostEqual((desde + hasta) / 2.0, k * despegar)
+                    self.assertGreaterEqual(hasta - desde, k * despegar - 1e-12)
 
     def test_ninguna_franja_cae_de_golpe(self):
         """Cada franja se despega en 4 pasos de 24 como poco y en ningún paso pierde más de 0,6 de su pico (antes,

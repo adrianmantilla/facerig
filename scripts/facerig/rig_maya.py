@@ -1617,6 +1617,11 @@ def _estirar(mallas, jc, pos, med, partes=None, ctrl="C_estirar_CTRL", accesorio
 # de apertura; con un mínimo de 0,12, la franja de las comisuras aún caía casi entera en un paso.
 DESPEGUE_ANCHO = 1.0
 DESPEGUE_MINIMO = 0.2
+# ...y que acaba, como muy tarde, con la mandíbula abierta del todo (translateY = -1): centrada, con «despegar» por
+# encima de 2/3 la ventana del centro se salía del rango y, abierta del todo, la boca seguía pegada (con «despegar» a
+# 1, la franja del centro a 1 y «Cerrar labios» a 0,5: el labio de arriba bajaba en V hasta media boca; en v3, que
+# acababa en despegar, abierta del todo siempre estaba suelta)
+DESPEGUE_FIN = 1.0
 # «Cerrar labios» sigue puesto mientras el centro siga pegado (``_cerrar_labios_pegado``), con la ventana del centro
 # pero de este ancho como poco: se soltaba con la franja del centro y, con «despegar» al mínimo, de golpe
 DESPEGUE_CERRAR_MINIMO = 0.3
@@ -1630,16 +1635,17 @@ def franja_despegue(banda, n=None):
 
 def ventana_despegue(k, despegar, minimo=DESPEGUE_MINIMO):
     """``(desde, hasta)``: la apertura en que se despega una franja de k (``franja_despegue``), centrada en
-    k·despegar, de DESPEGUE_ANCHO·k·despegar de ancho y nunca menos de ``minimo`` (lo que hace la red de
-    ``_ventana_despegue``)."""
+    k·despegar, de DESPEGUE_ANCHO·k·despegar de ancho y nunca menos de ``minimo``, y que acaba como muy tarde en
+    DESPEGUE_FIN, abierta del todo (lo que hace la red de ``_ventana_despegue``)."""
     centro = k * despegar
     media = max(0.5 * DESPEGUE_ANCHO * k * despegar, 0.5 * minimo)
-    return centro - media, centro + media
+    return centro - media, min(centro + media, DESPEGUE_FIN)
 
 
 def _ventana_despegue(ctrl, apertura, prefijo, k, minimo):
     """Red de ``ventana_despegue``: un remapValue suave de 1 (pegado) a 0 (suelto) con la apertura; devuelve su
-    salida. La media ventana es un clamp (con el mínimo) de despegar·k·DESPEGUE_ANCHO/2."""
+    salida. La media ventana es un clamp (con el mínimo) de despegar·k·DESPEGUE_ANCHO/2, y el final, otro (hasta
+    DESPEGUE_FIN)."""
     centro = _nodo("multDoubleLinear", prefijo + "centro_mdl")
     cmds.connectAttr(ctrl + ".despegar", centro + ".input1")
     cmds.setAttr(centro + ".input2", k)
@@ -1657,10 +1663,13 @@ def _ventana_despegue(ctrl, apertura, prefijo, k, minimo):
     hasta = _nodo("plusMinusAverage", prefijo + "hasta_pma")
     cmds.connectAttr(centro + ".output", hasta + ".input1D[0]")
     cmds.connectAttr(tope + ".outputR", hasta + ".input1D[1]")
+    fin = _nodo("clamp", prefijo + "hasta_clamp")  # otro clamp: con el de la media habría un ciclo entre nodos
+    cmds.setAttr(fin + ".maxR", DESPEGUE_FIN)
+    cmds.connectAttr(hasta + ".output1D", fin + ".inputR")
     rv = _nodo("remapValue", prefijo + "despegue_rv")
     cmds.connectAttr(apertura, rv + ".inputValue")
     cmds.connectAttr(desde + ".output1D", rv + ".inputMin")
-    cmds.connectAttr(hasta + ".output1D", rv + ".inputMax")
+    cmds.connectAttr(fin + ".outputR", rv + ".inputMax")
     cmds.setAttr(rv + ".outputMin", 1.0)
     cmds.setAttr(rv + ".outputMax", 0.0)
     for j in (0, 1):
