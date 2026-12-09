@@ -1093,40 +1093,49 @@ def formas_accesorios(cabeza, unidos=None, medidos=None):
     las formas como en los joints; uno rígido (``_rigido``: unas gafas) no se dobla. Se rehacen enteras con las formas
     de la cabeza de ahora: al construir, al comprobar (con las de la rendija ya rellenas), al rehacer lo que sale de
     los pesos y al cambiar una forma (esculpir, espejo, restablecer, importar). ``unidos``: los accesorios (sin ellos,
-    ``_accesorios_unidos``); ``medidos``, como en ``_medir``. Devuelve los que tienen formas."""
+    ``_accesorios_unidos``); ``medidos``, como en ``_medir``. Devuelve los que tienen formas.
+
+    Es un solo paso de deshacer: rehacerlas deja uno por cada forma de cada accesorio (en N3, 92; con 300 tarjetas de
+    pelo, más de 500), y una acción del panel (espejar una forma, terminar de esculpir) llenaría la cola de deshacer de
+    Maya (50 pasos, por defecto) sin dejar volver a antes de ella."""
     if not cmds.objExists(nombres.BLENDSHAPE) or not malla_maya.es_malla(cabeza):
         return []
     lista = _accesorios_unidos(escena.leer()) if unidos is None else list(unidos)
     if not lista:
         return []
-    medidos = {} if medidos is None else medidos  # los ojos y los dientes, una vez para todos
-    formas_cabeza = {n: d for n, d in formas_maya.leer_todas().items() if d[0]}
-    alturas = [p[1] for p in malla_maya.puntos_base(cabeza, om.MSpace.kWorld)]
-    alto = max(alturas) - min(alturas)
-    minimo = reglas_accesorios.FORMAS_MINIMO * alto / _escala_mundo(cabeza)  # en el espacio de la cabeza
-    con_formas = []
-    for t in lista:
-        for viejo in _formas_propias(t):
-            cmds.delete(viejo)
-        puntos = malla_maya.puntos_base(t, om.MSpace.kWorld) if formas_cabeza else None
-        if not puntos:
-            continue
-        cercanos, distancias = _medir(t, cabeza, puntos, medidos)
-        caras = _caras(t)
-        if _rigido(t, puntos, distancias, alto, caras, medidos):
-            continue
-        salen = reglas_accesorios.formas_accesorio(cercanos, distancias, formas_cabeza,
-                                                   reglas_accesorios.FORMAS_CERCA * alto,
-                                                   reglas_accesorios.FORMAS_LEJOS * alto, _matriz_formas(cabeza, t),
-                                                   minimo, caras, reglas_accesorios.FORMAS_EXACTO * alto)
-        if not salen:
-            continue
-        corto = t.split("|")[-1].split(":")[-1]
-        bs = formas_maya.crear_en(t, FORMAS_ACCESORIO.format(corto), salen)
-        for nombre in sorted(salen):
-            cmds.connectAttr(formas_maya.peso(nombre), formas_maya.peso(nombre, bs), force=True)
-        con_formas.append(t)
-    return con_formas
+    cmds.undoInfo(openChunk=True, chunkName="facerig_formas_accesorios")
+    try:
+        medidos = {} if medidos is None else medidos  # los ojos y los dientes, una vez para todos
+        formas_cabeza = {n: d for n, d in formas_maya.leer_todas().items() if d[0]}
+        alturas = [p[1] for p in malla_maya.puntos_base(cabeza, om.MSpace.kWorld)]
+        alto = max(alturas) - min(alturas)
+        minimo = reglas_accesorios.FORMAS_MINIMO * alto / _escala_mundo(cabeza)  # en el espacio de la cabeza
+        con_formas = []
+        for t in lista:
+            for viejo in _formas_propias(t):
+                cmds.delete(viejo)
+            puntos = malla_maya.puntos_base(t, om.MSpace.kWorld) if formas_cabeza else None
+            if not puntos:
+                continue
+            cercanos, distancias = _medir(t, cabeza, puntos, medidos)
+            caras = _caras(t)
+            if _rigido(t, puntos, distancias, alto, caras, medidos):
+                continue
+            salen = reglas_accesorios.formas_accesorio(cercanos, distancias, formas_cabeza,
+                                                       reglas_accesorios.FORMAS_CERCA * alto,
+                                                       reglas_accesorios.FORMAS_LEJOS * alto,
+                                                       _matriz_formas(cabeza, t), minimo, caras,
+                                                       reglas_accesorios.FORMAS_EXACTO * alto)
+            if not salen:
+                continue
+            corto = t.split("|")[-1].split(":")[-1]
+            bs = formas_maya.crear_en(t, FORMAS_ACCESORIO.format(corto), salen)
+            for nombre in sorted(salen):
+                cmds.connectAttr(formas_maya.peso(nombre), formas_maya.peso(nombre, bs), force=True)
+            con_formas.append(t)
+        return con_formas
+    finally:
+        cmds.undoInfo(closeChunk=True)
 
 
 def _pin_piel(cabeza, grupo):
