@@ -230,6 +230,15 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
             else:
                 estados[nombre] = "partida"
             formas_maya.anadir(cabeza, nombre, indices, deltas, bs)
+        if "cartoon" in modulos:  # la piel de alrededor del ojo crece con él (tamano_ojo; no se esculpe)
+            for lado in ojos_j:
+                indices, deltas = pesos.tamano_ojo(puntos, pos, lado)
+                formas_maya.anadir(cabeza, _TAMANO_OJO.format(lado), indices, deltas, bs)
+        if lados.mapa is not None:  # la rendija del ojo cerrado: vacías, las rellena la autocomprobación
+            for lado in ojos_j:
+                if lado in lados.mapa.ojos:
+                    for cual in ("sup", "inf"):
+                        formas_maya.anadir(cabeza, _RENDIJA.format(cual, lado), [], [], bs)
         pegajosos = controles.con_labios_pegajosos(modulos)
         if pegajosos:  # franjas de labios pegajosos (las mueve la mandíbula, no se esculpen)
             for banda in range(1, formas.N_PEGAR + 1):
@@ -290,7 +299,7 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
             _conectar_mandibula(jm, D)
         if ojos_j:
             for lado in nombres.LADOS:
-                _conectar_ojo(lado, ojos_j[lado], jc, pos)
+                _conectar_ojo(lado, ojos_j[lado], jc, pos, _cierres_formas(lado, lados.mapa, pos, bs))
         for i, j in enumerate(lengua_j):
             cmds.connectAttr("C_lengua{:02d}_CTRL.rotate".format(i + 1), j + ".rotate")
         for lado, (j1, j2) in orejas_j.items():
@@ -418,12 +427,42 @@ def posar_y_leer(cabeza, valores):
 
 # nodos del párpado cuyo valor sale del recorrido (el ángulo entre las guías de los párpados)
 _DEL_RECORRIDO = ("angulo_md.input2X", "angulo_md.input2Y", "manual_mdl.input2", "inf_0_mdl.input2",
-                  "inf_1_mdl.input2", "apretar_3_mdl.input2", "apretar_4_mdl.input2")
+                  "inf_1_mdl.input2", "apretar_3_mdl.input2", "apretar_4_mdl.input2", "exceso_pma.input1D[2]")
 
 
 def recorrido_parpado(lado):
     nodo = "frn_{}_parpado_angulo_md".format(lado)
     return cmds.getAttr(nodo + ".input2X") if cmds.objExists(nodo) else None
+
+
+# nodos del tope del cierre que cuentan el giro del párpado de abajo en grados del de arriba (las escenas de
+# antes no tienen: los dos párpados giran lo mismo al cerrar)
+_REPARTO = ("inf_reparto_mdl", "altura_reparto_mdl")
+
+
+def con_reparto(lado):
+    """Si el rig de ese ojo gira cada párpado por su cuenta al cerrar (``cambiar_reparto_parpado``)."""
+    return all(cmds.objExists("frn_{}_parpado_{}".format(lado, n)) for n in _REPARTO)
+
+
+def recorrido_inf_parpado(lado):
+    """Lo que gira el párpado de abajo con el ojo cerrado solo con él (la altura del cierre a 1), o None."""
+    nodo = "frn_{}_parpado_angulo_md".format(lado)
+    return -cmds.getAttr(nodo + ".input2Y") if cmds.objExists(nodo) else None
+
+
+def cambiar_reparto_parpado(lado, sup, inf):
+    """Cada párpado gira por su cuenta al cerrar: ``sup`` grados el de arriba con el ojo cerrado solo con él
+    (y lo que depende del recorrido, como ``cambiar_recorrido_parpado``) e ``inf`` el de abajo. El tope del
+    cierre cuenta el de abajo en grados del de arriba (lo que cierra el ojo cada grado suyo) y le devuelve lo
+    que sobra en grados suyos. Nada en un rig sin reparto (``con_reparto``)."""
+    if not con_reparto(lado) or sup <= 0 or inf <= 0:
+        return
+    cambiar_recorrido_parpado(lado, sup)
+    p = "frn_{}_parpado_".format(lado)
+    cmds.setAttr(p + "angulo_md.input2Y", -inf)
+    cmds.setAttr(p + "inf_reparto_mdl.input2", float(sup) / inf)
+    cmds.setAttr(p + "altura_reparto_mdl.input2", float(inf) / sup)
 
 
 def cambiar_recorrido_parpado(lado, nuevo):
@@ -440,14 +479,24 @@ def cambiar_recorrido_parpado(lado, nuevo):
 
 def autocomprobar(cabeza, mapa, pos, med, corregir=True, vueltas=3):
     """Pone la cara en las poses de prueba (``autocomprobar.POSES``), mide y, con ``corregir``, corrige lo
-    que puede y vuelve a medir. Devuelve ``(medidas, corregido)`` (ver ``autocomprobar``)."""
+    que puede y vuelve a medir; al final, también con ``corregir``, vuelve a hacer las formas de la rendija de
+    los ojos cerrados (``_rellenar_rendijas``). Devuelve ``(medidas, corregido)`` (ver ``autocomprobar``)."""
     corregido = {"a_cabeza": [], "a_mandibula": [], "parpados": {}}
     medidas = None
+    _ajustar_cierres(mapa, pos)
+    rendijas = _rendijas() if corregir else []
+    for nombre in rendijas:  # se miden sin ellas y se vuelven a hacer al final
+        formas_maya.escribir(nombre, [], [])
     for vuelta in range(vueltas + 1):
         reposo = _puntos_mundo(cabeza)
         poses = {nombre: posar_y_leer(cabeza, valores) for nombre, valores in autocomprobar_.POSES}
         medidas = autocomprobar_.medir(reposo, poses, mapa, pos, med)
         c = autocomprobar_.correcciones(medidas)
+        # cada párpado por su cuenta donde el rig lo deja; si no, el cierre a la altura de siempre: en las escenas
+        # de antes y cuando un párpado solo no llega ni de lejos (``autocomprobar._repartir``), para que no se quede
+        # sin corregir lo que sí se puede (``cambiar_recorrido_parpado`` cambia los dos giros en la misma proporción)
+        c["reparto"] = {lado: f for lado, f in c["reparto"].items() if con_reparto(lado)}
+        c["parpados"] = {lado: f for lado, f in c["parpados"].items() if lado not in c["reparto"]}
         if not corregir or vuelta == vueltas or not autocomprobar_.hay_que_corregir(c):
             break
         a_cabeza, a_mandibula = [], []  # solo los vértices que cambian de verdad
@@ -460,13 +509,55 @@ def autocomprobar(cabeza, mapa, pos, med, corregir=True, vueltas=3):
             viejo = recorrido_parpado(lado)
             if viejo:
                 cambiar_recorrido_parpado(lado, max(viejo + falta, 5.0))
+        for lado, faltas in c["reparto"].items():
+            altura = cmds.getAttr(nombres.control(lado, "parpado") + ".altura_cierre")  # la de la pose del parpadeo
+            cambiar_reparto_parpado(lado, *autocomprobar_.recorridos_parpado(
+                recorrido_parpado(lado), recorrido_inf_parpado(lado), *(faltas + (altura,))))
         corregido["a_cabeza"].extend(a_cabeza)
         corregido["a_mandibula"].extend(a_mandibula)
         for lado, falta in c["parpados"].items():
             corregido["parpados"][lado] = corregido["parpados"].get(lado, 0.0) + falta
-        if not (a_cabeza or a_mandibula or c["parpados"]):
+        for lado, faltas in c["reparto"].items():
+            corregido["parpados"][lado] = corregido["parpados"].get(lado, 0.0) + max(faltas, key=abs)
+        if not (a_cabeza or a_mandibula or c["parpados"] or c["reparto"]):
             break  # no se ha podido cambiar nada: volver a medir daría lo mismo
+    if rendijas and mapa is not None:
+        # cada forma con el ojo cerrado a la altura de siempre y solo con su párpado (si están esas poses)
+        cerrados = poses["parpadeo"]
+        if "parpadeo_sup" in poses and "parpadeo_inf" in poses:
+            cerrados = {"sup": [poses["parpadeo"], poses["parpadeo_sup"]],
+                        "inf": [poses["parpadeo"], poses["parpadeo_inf"]]}
+        if _rellenar_rendijas(mapa, pos, cerrados, rendijas):
+            for nombre, valores in autocomprobar_.POSES:
+                if nombre.startswith("parpadeo"):
+                    poses[nombre] = posar_y_leer(cabeza, valores)
+            medidas = autocomprobar_.medir(reposo, poses, mapa, pos, med)
     return medidas, corregido
+
+
+_RENDIJA = "rendija_{}_{}"  # (párpado, lado)
+
+
+def _rendijas(bs=nombres.BLENDSHAPE):
+    """Las formas de la rendija (``_RENDIJA``) que hay en el blendShape (las escenas de antes no tienen)."""
+    if not cmds.objExists(bs):
+        return []
+    presentes = formas_maya.alias(bs)
+    return [n for n in (_RENDIJA.format(cual, lado) for lado in nombres.LADOS for cual in ("sup", "inf"))
+            if n in presentes]
+
+
+def _rellenar_rendijas(mapa, pos, cerrado, rendijas):
+    """Rellena las formas de la rendija con lo que queda abierto en ``cerrado`` (los puntos con los ojos
+    cerrados, sin ellas, o ``{"sup": [puntos, ...], "inf": [puntos, ...]}``; ``autocomprobar.formas_rendija``).
+    Devuelve si ha puesto alguna."""
+    hecho = False
+    for (lado, cual), (indices, deltas) in autocomprobar_.formas_rendija(cerrado, mapa, pos).items():
+        nombre = _RENDIJA.format(cual, lado)
+        if indices and nombre in rendijas:
+            formas_maya.escribir(nombre, indices, deltas)
+            hecho = True
+    return hecho
 
 
 def dientes_para_formas(mallas, cabeza, D):
@@ -675,7 +766,9 @@ def _angulo(p, centro):
     return math.degrees(math.atan2(p[1] - centro[1], p[2] - centro[2]))
 
 
-def _conectar_ojo(lado, jo, jc, pos):
+def _conectar_ojo(lado, jo, jc, pos, cierres=None):
+    """Giros de los párpados (y la mirada del ojo). ``cierres``: lo que cierra el ojo cada forma que mueve
+    los párpados (``_cierres_formas``), para el tope del cierre."""
     ctrl = nombres.control(lado, "parpado")
     cmds.aimConstraint(nombres.control(lado, "mirada"), jo, aimVector=(0, 0, 1), upVector=(0, 1, 0),
                        worldUpType="objectrotation", worldUpVector=(0, 1, 0), worldUpObject=jc,
@@ -692,6 +785,12 @@ def _conectar_ojo(lado, jo, jc, pos):
     cmds.connectAttr(rev + ".outputX", md1 + ".input2X")
     cmds.connectAttr(ctrl + ".parpadeo", md1 + ".input1Y")
     cmds.connectAttr(ctrl + ".altura_cierre", md1 + ".input2Y")
+    # la rendija que queda en algún tramo del ojo cerrado (``_rellenar_rendijas``): cada forma va con lo que
+    # cierra su párpado, así que con el ojo cerrado suman una entera, donde sea que se junten
+    for cual, salida in (("sup", "outputX"), ("inf", "outputY")):
+        forma = _RENDIJA.format(cual, lado)
+        if formas_maya.existe() and forma in formas_maya.alias():
+            cmds.connectAttr(md1 + "." + salida, formas_maya.peso(forma))
     md2 = cmds.createNode("multiplyDivide", name=p + "angulo_md")
     cmds.connectAttr(md1 + ".outputX", md2 + ".input1X")
     cmds.connectAttr(md1 + ".outputY", md2 + ".input1Y")
@@ -702,9 +801,17 @@ def _conectar_ojo(lado, jo, jc, pos):
     cmds.connectAttr(ctrl + ".seguimiento", sigue + ".input2X")
     cmds.connectAttr(jo + ".rotateX", sigue + ".input1Y")
     cmds.connectAttr(ctrl + ".seguimiento", sigue + ".input2Y")
+    # el de abajo sigue a la mirada a medias con el ojo abierto y del todo con el ojo cerrado: si no, al mirar
+    # arriba con los ojos cerrados se abre una rendija (y al mirar abajo se cruzan)
+    cuanto = _crear("multDoubleLinear", p + "sigue_inf_parpadeo_mdl")
+    cmds.connectAttr(ctrl + ".parpadeo", cuanto + ".input1")
+    cmds.setAttr(cuanto + ".input2", 0.5)
+    mitad = _crear("addDoubleLinear", p + "sigue_inf_adl")
+    cmds.connectAttr(cuanto + ".output", mitad + ".input1")
+    cmds.setAttr(mitad + ".input2", 0.5)
     medio = _crear("multDoubleLinear", p + "sigue_inf_mdl")
     cmds.connectAttr(sigue + ".outputY", medio + ".input1")
-    cmds.setAttr(medio + ".input2", 0.5)
+    cmds.connectAttr(mitad + ".output", medio + ".input2")
     manual = _crear("multDoubleLinear", p + "manual_mdl")
     cmds.connectAttr(ctrl + ".translateY", manual + ".input1")
     cmds.setAttr(manual + ".input2", -0.25 * recorrido)
@@ -712,7 +819,6 @@ def _conectar_ojo(lado, jo, jc, pos):
     cmds.connectAttr(md2 + ".outputX", sup + ".input1D[0]")
     cmds.connectAttr(sigue + ".outputX", sup + ".input1D[1]")
     cmds.connectAttr(manual + ".output", sup + ".input1D[2]")
-    cmds.connectAttr(sup + ".output1D", pesos.parpado(lado, "sup") + ".rotateX")
     inf = cmds.createNode("plusMinusAverage", name=p + "inf_pma")
     cmds.connectAttr(md2 + ".outputY", inf + ".input1D[0]")
     cmds.connectAttr(medio + ".output", inf + ".input1D[1]")
@@ -736,7 +842,84 @@ def _conectar_ojo(lado, jo, jc, pos):
             cmds.connectAttr(apretar + ".output", m + ".input1")
             cmds.setAttr(m + ".input2", factor * recorrido)
             cmds.connectAttr(m + ".output", "{}.input1D[{}]".format(nodo, indice))
-    cmds.connectAttr(inf + ".output1D", pesos.parpado(lado, "inf") + ".rotateX")
+    _tope_cierre(p, ctrl, rev, sup, inf, recorrido, lado, cierres)
+
+
+def _tope_cierre(p, ctrl, rev, sup, inf, recorrido, lado, cierres=None):
+    """Los párpados no se cruzan: lo que el de arriba y el de abajo se cierran entre los dos (``sup`` -
+    ``inf``, el de abajo en grados del de arriba: ``cambiar_reparto_parpado``), más lo que cierran el ojo las
+    formas que mueven los párpados (``cierres``: grados a peso 1 de cada una, por su peso en el blendShape),
+    no pasa del recorrido. Lo que sobra (al cerrar y además subir el de abajo, bajar el de arriba, mirar abajo
+    o entrecerrar) se les quita a los dos repartido como la altura del cierre, así que se juntan donde
+    siempre. Mientras no se tocan no cambia nada."""
+    exceso = cmds.createNode("plusMinusAverage", name=p + "exceso_pma")
+    cmds.setAttr(exceso + ".operation", 2)  # resta
+    cmds.connectAttr(sup + ".output1D", exceso + ".input1D[0]")
+    # el de abajo, en grados del de arriba (``cambiar_reparto_parpado``; hasta que la autocomprobación lo mida,
+    # los dos cierran lo mismo por grado)
+    inf_reparto = _crear("multDoubleLinear", p + "inf_reparto_mdl")
+    cmds.connectAttr(inf + ".output1D", inf_reparto + ".input1")
+    cmds.setAttr(inf_reparto + ".input2", 1.0)
+    cmds.connectAttr(inf_reparto + ".output", exceso + ".input1D[1]")
+    cmds.setAttr(exceso + ".input1D[2]", recorrido)
+    for k, (forma, grados) in enumerate(sorted((cierres or {}).items())):
+        m = _crear("multDoubleLinear", p + _CIERRE_FORMA.format(forma))
+        cmds.connectAttr(formas_maya.peso(forma), m + ".input1")
+        cmds.setAttr(m + ".input2", -grados)  # se resta: cuenta como cierre de más
+        cmds.connectAttr(m + ".output", "{}.input1D[{}]".format(exceso, k + 3))
+    tope = cmds.createNode("clamp", name=p + "exceso_clamp")
+    cmds.setAttr(tope + ".maxR", 1e4)
+    cmds.connectAttr(exceso + ".output1D", tope + ".inputR")
+    reparto = cmds.createNode("multiplyDivide", name=p + "exceso_md")
+    cmds.connectAttr(tope + ".outputR", reparto + ".input1X")
+    cmds.connectAttr(rev + ".outputX", reparto + ".input2X")
+    cmds.connectAttr(tope + ".outputR", reparto + ".input1Y")
+    altura = _crear("multDoubleLinear", p + "altura_reparto_mdl")  # y lo que se le quita, en grados suyos
+    cmds.connectAttr(ctrl + ".altura_cierre", altura + ".input1")
+    cmds.setAttr(altura + ".input2", 1.0)
+    cmds.connectAttr(altura + ".output", reparto + ".input2Y")
+    sup_t = cmds.createNode("plusMinusAverage", name=p + "sup_tope_pma")
+    cmds.setAttr(sup_t + ".operation", 2)
+    cmds.connectAttr(sup + ".output1D", sup_t + ".input1D[0]")
+    cmds.connectAttr(reparto + ".outputX", sup_t + ".input1D[1]")
+    inf_t = cmds.createNode("plusMinusAverage", name=p + "inf_tope_pma")
+    cmds.connectAttr(inf + ".output1D", inf_t + ".input1D[0]")
+    cmds.connectAttr(reparto + ".outputY", inf_t + ".input1D[1]")
+    cmds.connectAttr(sup_t + ".output1D", pesos.parpado(lado, "sup") + ".rotateX")
+    cmds.connectAttr(inf_t + ".output1D", pesos.parpado(lado, "inf") + ".rotateX")
+
+
+# nodo del tope del cierre con lo que cierra el ojo una forma (detrás de "frn_<lado>_parpado_")
+_CIERRE_FORMA = "cierre_{}_mdl"
+
+
+def _cierres_formas(lado, mapa, pos, bs=nombres.BLENDSHAPE):
+    """``{forma: grados}``: lo que cierra el ojo de ese lado cada forma de ``autocomprobar.FORMAS_CIERRE``
+    que haya en el blendShape, tal como esté (también esculpida). ``mapa``: ``zonas.Mapa`` de la cabeza en
+    reposo; sin él o sin el borde de ese ojo, nada."""
+    if mapa is None or lado not in mapa.ojos or not cmds.objExists(bs):
+        return {}
+    presentes = formas_maya.alias(bs)
+    centro, radio = pos[nombres.con_lado(lado, "ojo")], pesos.radio_parpado(pos, lado)
+    salida = {}
+    for base in autocomprobar_.FORMAS_CIERRE:
+        forma = "{}_{}".format(base, lado)
+        if forma in presentes:
+            indices, deltas = formas_maya.leer(forma, bs)
+            grados = autocomprobar_.cierre_forma(mapa.puntos, indices, deltas, mapa, lado, centro, radio)
+            if grados is not None:
+                salida[forma] = grados
+    return salida
+
+
+def _ajustar_cierres(mapa, pos):
+    """Vuelve a medir lo que cierran el ojo las formas (por si se han esculpido después de construir) y lo
+    pone en el tope del cierre."""
+    for lado in nombres.LADOS:
+        for forma, grados in _cierres_formas(lado, mapa, pos).items():
+            nodo = "frn_{}_parpado_{}".format(lado, _CIERRE_FORMA.format(forma))
+            if cmds.objExists(nodo):
+                cmds.setAttr(nodo + ".input2", -grados)
 
 
 def _conectar_retoque(ctrl, joint, unidad):
@@ -770,6 +953,10 @@ def _espacio_mirada(grupo, ctrl="C_mirada_CTRL"):
     cmds.connectAttr(ctrl + ".sigue_cabeza", rev + ".inputX")
     cmds.connectAttr(rev + ".outputX", "{}.{}".format(pc, pesos_pc[1]))
     cmds.parent(ofs, espacio)
+
+
+# forma de la cabeza con la piel de alrededor del ojo al doble de tamaño (plantilla cartoon)
+_TAMANO_OJO = "tamano_ojo_{}"
 
 
 def _formas_pupila(lado, ojo, centro_mundo):
@@ -808,10 +995,43 @@ def _conectar_pupila_y_tamano(lado, jo):
         cmds.connectAttr(cl + ".outputR", formas_maya.peso("pupila_grande", bs))
         cmds.connectAttr(cl + ".outputG", formas_maya.peso("pupila_pequena", bs))
     if cmds.attributeQuery("tamano_ojo", node=ctrl, exists=True):
-        # el ojo y los dos párpados crecen alrededor del centro del ojo (la piel de alrededor les sigue)
-        for j in (jo, pesos.parpado(lado, "sup"), pesos.parpado(lado, "inf")):
-            for e in "XYZ":
-                cmds.connectAttr(ctrl + ".tamano_ojo", "{}.scale{}".format(j, e))
+        # el ojo crece alrededor de su centro y la piel de alrededor le sigue con su forma (peso tamano_ojo - 1,
+        # pesos.tamano_ojo), sin doblarse; los párpados no crecen: siguen girando sobre el ojo ya grande
+        for e in "XYZ":
+            cmds.connectAttr(ctrl + ".tamano_ojo", "{}.scale{}".format(jo, e))
+        forma = _TAMANO_OJO.format(lado)
+        if formas_maya.existe() and forma in formas_maya.alias():
+            menos = _nodo("addDoubleLinear", "{}_tamano_ojo_adl".format(lado))
+            cmds.connectAttr(ctrl + ".tamano_ojo", menos + ".input1")
+            cmds.setAttr(menos + ".input2", -1.0)
+            cmds.connectAttr(menos + ".output", formas_maya.peso(forma))
+            _rendija_con_tamano(lado, ctrl)
+        else:  # sin la forma (no debería pasar): los párpados crecen con el ojo, como antes
+            for j in (pesos.parpado(lado, "sup"), pesos.parpado(lado, "inf")):
+                for e in "XYZ":
+                    cmds.connectAttr(ctrl + ".tamano_ojo", "{}.scale{}".format(j, e))
+
+
+def _rendija_con_tamano(lado, ctrl):
+    """Las formas de la rendija de ese ojo (``_RENDIJA``) crecen con él: se hacen con el ojo a tamaño 1 y, con
+    la piel del párpado ``tamano_ojo`` veces más lejos del centro (la forma del tamaño; los párpados no crecen),
+    tienen que mover otro tanto para girar lo mismo. Si no, con el ojo grande vuelve la rendija y con el ojo
+    pequeño los párpados se pasan. Su peso (lo que cierra su párpado, ``_conectar_ojo``) por ``tamano_ojo``."""
+    p = "frn_{}_parpado_".format(lado)
+    cierre = p + "cierre_md"
+    if not cmds.objExists(cierre):
+        return
+    presentes = formas_maya.alias()
+    por_tamano = None
+    for cual, eje in (("sup", "X"), ("inf", "Y")):
+        forma = _RENDIJA.format(cual, lado)
+        if forma not in presentes:
+            continue
+        if por_tamano is None:
+            por_tamano = cmds.createNode("multiplyDivide", name=p + "rendija_tamano_md")
+        cmds.connectAttr(cierre + ".output" + eje, por_tamano + ".input1" + eje)
+        cmds.connectAttr(ctrl + ".tamano_ojo", por_tamano + ".input2" + eje)
+        cmds.connectAttr(por_tamano + ".output" + eje, formas_maya.peso(forma), force=True)
 
 
 def _estirar(mallas, jc, pos, med, partes=None, ctrl="C_estirar_CTRL"):

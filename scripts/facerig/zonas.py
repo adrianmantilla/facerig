@@ -126,7 +126,8 @@ def linea_boca(pos):
 class Mapa(object):
     """Zonas de la boca y los ojos de una cabeza (``reparar.Malla`` con las etiquetas de lo de dentro).
 
-    ``ojos``: ``{"L": (centro, radio), ...}`` para reconocer los bordes de los párpados.
+    ``ojos``: ``{"L": (centro, radio), ...}`` para reconocer los bordes de los párpados. ``caras_piel``: las
+    caras de la piel (sin lo que FaceRig añade por dentro).
     """
 
     def __init__(self, m, ojos=None):
@@ -172,6 +173,7 @@ class Mapa(object):
                 self._completar(sup, distancias(g_cuenca, partes[0], n), g_cuenca)
                 self._completar(inf, distancias(g_cuenca, partes[1], n), g_cuenca)
             self._o[lado] = (sup, inf)
+        self.caras_piel = [m.caras[f] for f in range(len(m.caras)) if m.piel(f)]
         self._dentro = set()
         piel_v = set(piel)
         for caras in dentro.values():
