@@ -193,6 +193,23 @@ class BocaAbierta(unittest.TestCase):
             self.assertEqual(r.piezas, dict(COMPLETA, dientes_sup="polySurface9", dientes_inf="polySurface9"),
                              (grados, bajar))
 
+    def test_dientes_juntos_se_reparten_enteros(self):
+        """Las dos arcadas en una malla, con la de abajo girada por la bisagra hasta 30°: se va hacia atrás y sus
+        fondos casi no se solapan con los de la de arriba, pero cada arcada sigue entera (``arcadas`` y
+        ``reparto_arcadas``, que usa el skin): ninguna muela de abajo se queda con la cabeza."""
+        for grados in (0, 10, 20, 25, 30):
+            for bajar in (0.02 * grados, 0.5):
+                ps, cs = arcada_honda(True).forma()
+                pi, ci = Movida(arcada_honda(False), _giro("x", grados), BISAGRA, (0.0, -bajar, 0.0)).forma()
+                n = len(ps)
+                puntos = list(ps) + list(pi)
+                caras = [list(c) for c in cs] + [[i + n for i in c] for c in ci]
+                partes = deteccion.arcadas(puntos, caras)
+                self.assertIsNotNone(partes, (grados, bajar))
+                self.assertEqual(sorted(partes[0]), list(range(n)), (grados, bajar))
+                self.assertEqual(sorted(partes[1]), list(range(n, len(puntos))), (grados, bajar))
+                self.assertEqual(deteccion.reparto_arcadas(puntos, caras, MORDIDA), set(range(n)), (grados, bajar))
+
     def test_el_nombre_desempata(self):
         """Dos mallas iguales donde van los dientes de abajo (una copia encima de la otra): la que se llama así."""
         for copia in ("a_copia", "z_copia"):

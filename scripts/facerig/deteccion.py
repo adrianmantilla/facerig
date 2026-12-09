@@ -91,8 +91,9 @@ MORDIDA_BOCA = 0.45         # |mordida - boca estimada| máximo
 FRENTE = 0.1                # el perfil de delante mira el 10 % más adelantado del fondo de la pieza...
 FRANJA = 0.15               # ... en la franja central (|x - centro| ≤ 15 % del ancho)
 # una malla con las dos arcadas: cada parte es una arcada entera (no lo de delante contra lo de detrás)...
-FONDO_ARCADAS = 0.5         # fondo de la parte menor / fondo de la mayor
-SOLAPE_ARCADAS = 0.5        # lo que se solapan sus fondos, por el fondo de la menor
+FONDO_ARCADAS = 0.5         # fondo de la parte menor / fondo de la mayor (no se mira si están en el mismo sitio visto
+                            # desde arriba: la mandíbula girada lleva la de abajo hacia atrás; en las 8 de prueba, a
+                            # 25°, sus fondos se solapan del 5 % al 90 % del menor, y a 30°, en tres, nada)...
 FRENTE_ARCADA = 0.2         # ... con lo de delante en medio, visto desde arriba (los incisivos: unas muelas solas, no)...
 HUECO_ARCADAS = 4.0         # ... y, abierta, el hueco llega a tantos altos de arcada (como HUECO_ABIERTA)
 # la lengua: larga y plana, más estrecha que la arcada de abajo y sin pasar de la mordida
@@ -299,11 +300,11 @@ def _arcadas(puntos, caras):
         wa, wb = ca[1][0] - ca[0][0], cb[1][0] - cb[0][0]
         if min(wa, wb) < ANCHOS_MORDIDA * max(wa, wb):
             continue
-        # cada grupo, una arcada entera, una encima de la otra: de fondo parecido y casi en el mismo sitio (la boca
-        # abierta deja los incisivos de abajo más bajos que las muelas; ese corte no es entre arcadas)
+        # cada grupo, una arcada entera, una encima de la otra: de fondo parecido (la boca abierta deja los incisivos
+        # de abajo más bajos que las muelas; ese corte no es entre arcadas). Visto desde arriba, no hace falta que
+        # estén en el mismo sitio: con la mandíbula girada, la de abajo se va hacia atrás
         fa, fb = ca[1][2] - ca[0][2], cb[1][2] - cb[0][2]
-        solape = min(ca[1][2], cb[1][2]) - max(ca[0][2], cb[0][2])
-        if min(fa, fb) < FONDO_ARCADAS * max(fa, fb) or solape < SOLAPE_ARCADAS * min(fa, fb):
+        if min(fa, fb) < FONDO_ARCADAS * max(fa, fb):
             continue
         # sin la cara, los márgenes de la mordida van en altos de arcada
         alto = max(min(ca[1][1] - ca[0][1], cb[1][1] - cb[0][1]), 1e-9)
@@ -324,11 +325,12 @@ def arcadas(puntos, caras):
 
     Se ordenan los trozos (cada diente suele ser uno; la encía, otro) por la altura de su centro y se busca el corte
     que deja dos grupos que se muerden (o que, con la boca abierta, quedan uno encima del otro), con un cuarto de los
-    vértices como poco, anchos y fondos parecidos, casi en el mismo sitio visto desde arriba y con lo de delante en
-    medio (``_delante_en_medio``): cada uno, una arcada entera. Cada grupo tiene dos trozos o más (o los dos, uno: una
-    malla de dos trozos, una arcada cada uno). Entre los cortes que valen, el del salto de altura mayor. Una arcada sola
-    con su encía no se parte: la encía sería un grupo de un solo trozo; ni lo de delante de una arcada (con su encía)
-    contra sus muelas, aunque la mandíbula girada deje las muelas más altas."""
+    vértices como poco, anchos y fondos parecidos y con lo de delante en medio (``_delante_en_medio``): cada uno, una
+    arcada entera. Visto desde arriba, no tienen que estar en el mismo sitio: la mandíbula girada lleva la de abajo
+    hacia atrás. Cada grupo tiene dos trozos o más (o los dos, uno: una malla de dos trozos, una arcada cada uno). Entre
+    los cortes que valen, el del salto de altura mayor. Una arcada sola con su encía no se parte: la encía sería un
+    grupo de un solo trozo; ni lo de delante de una arcada (con su encía) contra sus muelas, aunque la mandíbula girada
+    deje las muelas más altas."""
     partes = _arcadas(puntos, caras)
     return partes[:3] if partes else None
 
