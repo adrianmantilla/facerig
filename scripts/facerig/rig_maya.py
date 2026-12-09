@@ -1278,14 +1278,17 @@ def _tope_cierre(p, ctrl, rev, sup, inf, recorrido, lado, cierres=None):
     """Los párpados no se cruzan y el ojo cerrado no se abre: lo que el de arriba y el de abajo se cierran entre los
     dos (``sup`` - ``inf``, el de abajo en grados del de arriba: ``cambiar_reparto_parpado``), más lo que cierran el
     ojo las formas que mueven los párpados (``cierres``: grados a peso 1 de cada una, por su peso en el blendShape;
-    negativos, lo que lo abren), no pasa del recorrido. Lo que sobra (al cerrar y además subir el de abajo, bajar el
-    de arriba, mirar abajo, entrecerrar o bajar la ceja) se les quita a los dos repartido como la altura del cierre,
-    así que se juntan donde siempre. Mientras no se tocan no cambia nada.
+    negativos, lo que lo abren), con el ojo cerrado es justo el recorrido.
 
-    Lo que abren las formas entre todas (la ceja arriba) se lo añaden los párpados por el parpadeo, repartido igual:
-    con el ojo cerrado del todo se juntan donde siempre y, a medio cerrar, el ojo va de lo abierto que lo dejan las
-    formas a cerrado. Se cuenta antes del tope: si los párpados ya se pasaban (el de arriba bajado a mano), no se
-    pasan más."""
+    Lo que cierra (o abre) el ojo todo lo que no es el parpadeo, contado como quedaría con el ojo cerrado
+    (``_resto_cierre``: las formas, el párpado de abajo subido por su control o por la mejilla, el de arriba bajado o
+    subido a mano y la mirada), se lo quitan los párpados por el parpadeo, repartido como la altura del cierre: el
+    ojo va a velocidad constante de como lo dejan los controles a cerrado y los párpados se juntan justo con el
+    parpadeo a 1 (antes, con entrecerrar o el párpado de abajo subido, se juntaban al 55-75% del parpadeo y se paraban
+    de golpe; con el de arriba subido a mano, no llegaban a juntarse). Con el ojo cerrado quedan donde quedaban con el
+    tope solo. Lo que aún sobre (con el ojo abierto, al subir el de abajo y bajar el de arriba a la vez, o apretar a
+    medio parpadeo) se les quita a los dos repartido igual, así que no se cruzan nunca; mientras no se tocan no
+    cambia nada."""
     exceso = cmds.createNode("plusMinusAverage", name=p + "exceso_pma")
     cmds.setAttr(exceso + ".operation", 2)  # resta
     cmds.connectAttr(sup + ".output1D", exceso + ".input1D[0]")
@@ -1304,24 +1307,22 @@ def _tope_cierre(p, ctrl, rev, sup, inf, recorrido, lado, cierres=None):
         cmds.setAttr(m + ".input2", -grados)
         cmds.connectAttr(m + ".output", "{}.input1D[{}]".format(de_formas, k))
     cmds.connectAttr(de_formas + ".output1D", exceso + ".input1D[3]")
-    # lo que abren (lo que no cierran entre todas), por el parpadeo: los párpados lo añaden
-    abren = cmds.createNode("clamp", name=p + "abren_clamp")
-    cmds.setAttr(abren + ".maxR", 1e4)
-    cmds.connectAttr(de_formas + ".output1D", abren + ".inputR")
-    anadir = _crear("multDoubleLinear", p + "abren_mdl")
-    cmds.connectAttr(abren + ".outputR", anadir + ".input1")
-    cmds.connectAttr(ctrl + ".parpadeo", anadir + ".input2")
-    con_anadido = cmds.createNode("plusMinusAverage", name=p + "exceso_abren_pma")
-    cmds.connectAttr(exceso + ".output1D", con_anadido + ".input1D[0]")
-    cmds.connectAttr(anadir + ".output", con_anadido + ".input1D[1]")
+    # lo que se quitan los párpados por el parpadeo (negativo: lo que se añaden)
+    resto = _resto_cierre(p, de_formas, inf_reparto)
+    quitar = _crear("multDoubleLinear", p + "resto_parpadeo_mdl")
+    cmds.connectAttr(resto + ".output1D", quitar + ".input1")
+    cmds.connectAttr(ctrl + ".parpadeo", quitar + ".input2")
+    sin_resto = cmds.createNode("plusMinusAverage", name=p + "exceso_resto_pma")
+    cmds.setAttr(sin_resto + ".operation", 2)
+    cmds.connectAttr(exceso + ".output1D", sin_resto + ".input1D[0]")
+    cmds.connectAttr(quitar + ".output", sin_resto + ".input1D[1]")
     tope = cmds.createNode("clamp", name=p + "exceso_clamp")
     cmds.setAttr(tope + ".maxR", 1e4)
-    cmds.connectAttr(con_anadido + ".output1D", tope + ".inputR")
-    # lo que se les quita (negativo: lo que se les añade)
+    cmds.connectAttr(sin_resto + ".output1D", tope + ".inputR")
+    # lo que se les quita en total
     neto = cmds.createNode("plusMinusAverage", name=p + "exceso_neto_pma")
-    cmds.setAttr(neto + ".operation", 2)
     cmds.connectAttr(tope + ".outputR", neto + ".input1D[0]")
-    cmds.connectAttr(anadir + ".output", neto + ".input1D[1]")
+    cmds.connectAttr(quitar + ".output", neto + ".input1D[1]")
     reparto = cmds.createNode("multiplyDivide", name=p + "exceso_md")
     cmds.connectAttr(neto + ".output1D", reparto + ".input1X")
     cmds.connectAttr(rev + ".outputX", reparto + ".input2X")
@@ -1339,6 +1340,33 @@ def _tope_cierre(p, ctrl, rev, sup, inf, recorrido, lado, cierres=None):
     cmds.connectAttr(reparto + ".outputY", inf_t + ".input1D[1]")
     cmds.connectAttr(sup_t + ".output1D", pesos.parpado(lado, "sup") + ".rotateX")
     cmds.connectAttr(inf_t + ".output1D", pesos.parpado(lado, "inf") + ".rotateX")
+
+
+def _resto_cierre(p, de_formas, inf_reparto):
+    """El nodo con lo que cerrarían el ojo, con el ojo cerrado, los controles que no son el parpadeo (en grados del
+    párpado de arriba; negativo, lo que lo abren): lo que gira el de arriba la mirada y su control
+    (``sigue_md.outputX``, ``manual_mdl``), menos lo que gira el de abajo la mirada (del todo con el ojo cerrado),
+    su control y la mejilla (``sigue_md.outputY``, ``inf_0_mdl``, ``inf_1_mdl``) en grados del de arriba (por lo
+    mismo que ``inf_reparto``, conectado: ``cambiar_reparto_parpado`` lo cambia), más lo que cierran las formas
+    (``de_formas``, con el signo cambiado). Apretar no: con el ojo cerrado no gira los párpados."""
+    resto_sup = cmds.createNode("plusMinusAverage", name=p + "resto_sup_pma")
+    resto_inf = cmds.createNode("plusMinusAverage", name=p + "resto_inf_pma")
+    for nodo, entradas in ((resto_sup, ("sigue_md.outputX", "manual_mdl.output")),
+                           (resto_inf, ("sigue_md.outputY", "inf_0_mdl.output", "inf_1_mdl.output"))):
+        k = 0
+        for entrada in entradas:
+            if cmds.objExists(p + entrada.split(".")[0]):
+                cmds.connectAttr(p + entrada, "{}.input1D[{}]".format(nodo, k))
+                k += 1
+    en_grados = _crear("multDoubleLinear", p + "resto_inf_mdl")
+    cmds.connectAttr(resto_inf + ".output1D", en_grados + ".input1")
+    cmds.connectAttr(inf_reparto + ".input2", en_grados + ".input2")
+    resto = cmds.createNode("plusMinusAverage", name=p + "resto_pma")
+    cmds.setAttr(resto + ".operation", 2)  # resta
+    cmds.connectAttr(resto_sup + ".output1D", resto + ".input1D[0]")
+    cmds.connectAttr(en_grados + ".output", resto + ".input1D[1]")
+    cmds.connectAttr(de_formas + ".output1D", resto + ".input1D[2]")
+    return resto
 
 
 # nodo del tope del cierre con lo que cierra el ojo una forma (detrás de "frn_<lado>_parpado_")
