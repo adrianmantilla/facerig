@@ -50,7 +50,7 @@
  "pieza_union": "Unión al cuerpo",
  "pieza_union_ayuda": "Joint o control de la cabeza del rig del cuerpo: el rig facial lo seguirá",
  "pieza_accesorios": "Accesorios",
- "accesorios_ayuda": "Lo que va pegado a la cabeza sin ser una pieza (pelo, cejas, pestañas, barba, un gorro...): sigue a la piel más cercana (la cabeza, la mandíbula o un párpado), pero no a las formas. «Reconocer piezas» los busca; lo que añadas o quites a mano se queda así. Con el rig hecho, vuelve a construir para que cuente.",
+ "accesorios_ayuda": "Lo que va pegado a la cabeza sin ser una pieza (pelo, cejas, pestañas, barba, un gorro, unas gafas...): el pelo, las cejas, las pestañas o una barba siguen a la piel más cercana (la cabeza, la mandíbula o un párpado) y a sus formas; unas gafas, un sombrero o un cigarro van enteros, sin doblarse, con la cabeza o con la mandíbula. «Reconocer piezas» los busca; lo que añadas o quites a mano se queda así. Con el rig hecho, vuelve a construir para que cuente.",
  "accesorios_anadir_ayuda": "Añade a los accesorios las mallas seleccionadas (de un grupo, las que lleva dentro)",
  "accesorios_quitar_ayuda": "Quita de los accesorios lo seleccionado (sin nada seleccionado, todos)",
  "sin_accesorios": "(ninguno)",

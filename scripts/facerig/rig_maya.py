@@ -311,8 +311,11 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
                 poner_pesos(s, lengua_m, {j: cad[i] for i, j in enumerate(lengua_j)})
             else:
                 _skin_fijo(lengua_m, jm or jc)
-        # accesorios (pelo, cejas, pestañas...): su skin, con los pesos de la piel más cercana
-        unidos, buscados = _skin_accesorios(datos, cabeza, tabla, influencias)
+        # accesorios (pelo, cejas, pestañas...): su skin, con los pesos de la piel más cercana, y las formas de la
+        # cabeza (las de la rendija, vacías: se rehacen al comprobar)
+        medidos = {}
+        unidos, buscados = _skin_accesorios(datos, cabeza, tabla, influencias, medidos)
+        formas_accesorios(cabeza, unidos, medidos)
 
         # controles
         definidos = controles.definir(pos, med, modulos, cerrar_labios=med["hueco"] > 0)
@@ -630,8 +633,9 @@ def rehacer_de_los_pesos(cabeza, mapa, pos):
     """Lo que sale de los pesos de la cabeza, otra vez con los de ahora y sin tocarlos (como al final de
     ``autocomprobar``, pero sin corregir nada, que desharía lo pintado): los accesorios (``refrescar_accesorios``), la
     piel que va en arco (``arco_con_los_pesos``), las formas que salen de los pesos (``formas_maya.rehacer_de_pesos``),
-    las de la rendija del ojo cerrado (``_rellenar_rendijas``) y, con el ojo cerrado como queda con ellas, lo que el
-    tope del cierre quita por las formas que mueven los párpados (``_ajustar_cierres``). Con la cara en reposo;
+    las de la rendija del ojo cerrado (``_rellenar_rendijas``), con el ojo cerrado como queda con ellas, lo que el
+    tope del cierre quita por las formas que mueven los párpados (``_ajustar_cierres``) y, con las formas ya
+    rehechas, las de los accesorios (``formas_accesorios``). Con la cara en reposo;
     después vuelve a la pose en que estuviera. Para después de pintar o espejar los pesos. ``mapa``: el
     ``zonas.Mapa`` de la cabeza en reposo; ``pos``: las guías con las que se hizo el rig. Devuelve ``{"accesorios":
     [...], "arco": vértices en arco, "formas": [...], "rendijas": [...]}`` con lo que ha cambiado (las rendijas, las
@@ -643,7 +647,7 @@ def rehacer_de_los_pesos(cabeza, mapa, pos):
     try:
         with _cara_en_reposo():
             tabla = leer_pesos(nombres.SKIN, cabeza)
-            hecho["accesorios"] = refrescar_accesorios(cabeza, tabla)
+            hecho["accesorios"] = refrescar_accesorios(cabeza, tabla, formas_=False)  # sus formas, al final
             hecho["arco"] = arco_con_los_pesos()  # también los accesorios, con sus pesos nuevos
             hecho["formas"] = formas_maya.rehacer_de_pesos(cabeza, mapa, tabla)
             rendijas = _rendijas()
@@ -661,6 +665,7 @@ def rehacer_de_los_pesos(cabeza, mapa, pos):
             # el tope del cierre se mide con el ojo cerrado, que con otros pesos en los párpados ya no queda igual:
             # sin esto, bajar las cejas o apretar con el ojo cerrado volvería a cruzar los párpados o a abrir el ojo
             _ajustar_cierres(mapa, pos, cabeza)
+            formas_accesorios(cabeza)  # con las formas de la cabeza ya rehechas (labios pegajosos, rendija)
     finally:
         cmds.undoInfo(closeChunk=True)
     return hecho
@@ -948,24 +953,26 @@ def _mismos_pesos(a, b, tolerancia=1e-6):
     return all(abs(x - y) <= tolerancia for inf in set(a) | set(b) for x, y in zip(a.get(inf, cero), b.get(inf, cero)))
 
 
-def refrescar_accesorios(cabeza, tabla=None):
+def refrescar_accesorios(cabeza, tabla=None, formas_=True):
     """Los pesos de los accesorios unidos (``_accesorios_unidos``) otra vez con los de la piel de la cabeza de ahora
     (``tabla``; sin ella, los del skin): se copian al construir (``_skin_accesorio``) y, si después cambian los de la
     cabeza (pintar, espejo, restablecer, comprobar y corregir), el pelo o las pestañas seguirían con los de antes. Con
     los puntos en reposo de la cabeza y del accesorio (``malla_maya.puntos_base``), como al construir. Si un accesorio
-    necesita una influencia que no tenía (pestañas que ahora pesan en el párpado de abajo), se le añade. Devuelve los
-    que han cambiado."""
+    necesita una influencia que no tenía (pestañas que ahora pesan en el párpado de abajo), se le añade. Con
+    ``formas_``, también sus formas, con las de la cabeza de ahora (``formas_accesorios``: las de la rendija se
+    rellenan al comprobar). Devuelve los que han cambiado de pesos."""
     if not cmds.objExists(nombres.SKIN) or not malla_maya.es_malla(cabeza):
         return []
     tabla = tabla if tabla is not None else leer_pesos(nombres.SKIN, cabeza)
     alturas = [p[1] for p in malla_maya.puntos_base(cabeza, om.MSpace.kWorld)]
-    cambiados = []
+    cambiados, unidos, medidos = [], [], {}
     for t in _accesorios_unidos(escena.leer()):
         skin = _skin_propio(t)
         puntos = malla_maya.puntos_base(t, om.MSpace.kWorld) if skin else None
         if not puntos:
             continue
-        nuevos = _pesos_accesorio(t, cabeza, tabla, list(tabla), puntos, (min(alturas), max(alturas)))
+        unidos.append(t)
+        nuevos = _pesos_accesorio(t, cabeza, tabla, list(tabla), puntos, (min(alturas), max(alturas)), medidos)
         actuales = leer_pesos(skin, t)
         if _mismos_pesos(nuevos, actuales):
             continue
@@ -974,7 +981,71 @@ def refrescar_accesorios(cabeza, tabla=None):
                 _anadir_influencia(skin, inf)
         poner_pesos(skin, t, nuevos)
         cambiados.append(t)
+    if formas_:
+        formas_accesorios(cabeza, unidos, medidos)
     return cambiados
+
+
+FORMAS_ACCESORIO = "frn_{}_formas"  # el blendShape de un accesorio con las formas de la cabeza (``formas_accesorios``)
+
+
+def _formas_propias(malla):
+    """Los blendShapes de FaceRig (``frn_*``) de una malla: los de las formas de la cabeza de un accesorio."""
+    forma = malla_maya.forma_de(malla)
+    return [b for b in cmds.ls(cmds.listHistory(forma, pruneDagObjects=True) or [], type="blendShape")
+            if b.startswith("frn_")] if forma else []
+
+
+def _matriz_formas(cabeza, t):
+    """Lo que lleva un delta de las formas de la cabeza (en su espacio) al espacio del accesorio ``t``: 3×3 por filas,
+    con el delta a la izquierda como en Maya, o None si es el mismo (lo normal: las dos mallas congeladas)."""
+    def mundo(n):
+        return om.MMatrix(cmds.xform(malla_maya.transform_de(n), query=True, worldSpace=True, matrix=True))
+    m = mundo(cabeza) * mundo(t).inverse()
+    filas = [[m.getElement(i, j) for j in range(3)] for i in range(3)]
+    if all(abs(filas[i][j] - (1.0 if i == j else 0.0)) <= 1e-9 for i in range(3) for j in range(3)):
+        return None
+    return filas
+
+
+def formas_accesorios(cabeza, unidos=None, medidos=None):
+    """Las formas de la cabeza llevadas a los accesorios blandos (``accesorios.formas_accesorio``): cada uno, con su
+    blendShape (``FORMAS_ACCESORIO``, delante de su skin) con las formas que lo mueven y sus pesos conectados a los de
+    las de la cabeza (``facerig_formas``). Así las cejas suben con las cejas y el pelo junto al ojo crece con él, en
+    las formas como en los joints; uno rígido (``_rigido``: unas gafas) no se dobla. Se rehacen enteras con las formas
+    de la cabeza de ahora: al construir, al comprobar (con las de la rendija ya rellenas), al rehacer lo que sale de
+    los pesos y al cambiar una forma (esculpir, espejo, restablecer, importar). ``unidos``: los accesorios (sin ellos,
+    ``_accesorios_unidos``); ``medidos``, como en ``_medir``. Devuelve los que tienen formas."""
+    if not cmds.objExists(nombres.BLENDSHAPE) or not malla_maya.es_malla(cabeza):
+        return []
+    lista = _accesorios_unidos(escena.leer()) if unidos is None else list(unidos)
+    if not lista:
+        return []
+    formas_cabeza = {n: d for n, d in formas_maya.leer_todas().items() if d[0]}
+    alturas = [p[1] for p in malla_maya.puntos_base(cabeza, om.MSpace.kWorld)]
+    alto = max(alturas) - min(alturas)
+    con_formas = []
+    for t in lista:
+        for viejo in _formas_propias(t):
+            cmds.delete(viejo)
+        puntos = malla_maya.puntos_base(t, om.MSpace.kWorld) if formas_cabeza else None
+        if not puntos:
+            continue
+        cercanos, distancias = _medir(t, cabeza, puntos, medidos)
+        if _rigido(t, puntos, distancias, alto, _caras(t), medidos):
+            continue
+        salen = reglas_accesorios.formas_accesorio(cercanos, distancias, formas_cabeza,
+                                                   reglas_accesorios.FORMAS_CERCA * alto,
+                                                   reglas_accesorios.FORMAS_LEJOS * alto, _matriz_formas(cabeza, t),
+                                                   reglas_accesorios.FORMAS_MINIMO * alto)
+        if not salen:
+            continue
+        corto = t.split("|")[-1].split(":")[-1]
+        bs = formas_maya.crear_en(t, FORMAS_ACCESORIO.format(corto), salen)
+        for nombre in sorted(salen):
+            cmds.connectAttr(formas_maya.peso(nombre), formas_maya.peso(nombre, bs), force=True)
+        con_formas.append(t)
+    return con_formas
 
 
 def _pin_piel(cabeza, grupo):

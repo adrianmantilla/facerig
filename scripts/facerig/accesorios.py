@@ -1,10 +1,14 @@
 """Accesorios: lo que va pegado a la cabeza sin ser una pieza ni una parte (pelo, cejas, pestañas, barba, unas gafas,
 un sombrero, un cigarro...). Cuáles son lo decide ``deteccion.accesorios``; aquí, cómo siguen a la cara. No depende de
-Maya (lo de Maya está en ``rig_maya``, sus skins).
+Maya (lo de Maya está en ``rig_maya``, sus skins y sus formas).
 
 - Rígidos y blandos (``rigido``): unas gafas, un sombrero o un cigarro no se doblan. Van enteros con un solo peso, el
-  de la cabeza o el de la mandíbula, el que más pesa donde tocan la piel (``peso_rigido``). El pelo, las cejas, las
-  pestañas o una barba copian los pesos de la piel trozo a trozo (``deteccion.pesos_accesorio``).
+  de la cabeza o el de la mandíbula, el que más pesa donde tocan la piel (``peso_rigido``), y no siguen a las formas.
+  El pelo, las cejas, las pestañas o una barba copian los pesos de la piel trozo a trozo
+  (``deteccion.pesos_accesorio``) y siguen a las formas de la cabeza (``formas_accesorio``).
+- Formas (``formas_accesorio``): lo que mueve cada forma de la cabeza (cejas, párpados, tamaño del ojo, boca...) el
+  punto de la piel más cercano a cada vértice de un accesorio blando. Lo sigue entero si está pegado a la piel y nada si
+  está lejos (``acercamiento``): las cejas suben con las cejas y el pelo junto al ojo crece con él.
 
 Las distancias van por el alto de la cabeza (``alto``), como las de ``deteccion.pesos_accesorio``.
 """
@@ -32,6 +36,10 @@ RODEA_OJO = (0.5, 2.5)      # centro lo cruza) o lo rodea (sus vértices a tanto
 RODEA_HUECO = 45.0          # un hueco de más de tantos grados: una montura); una ceja no tapa la pupila ni lo rodea
 PEGADO_PARPADO = 0.02       # un trozo sigue a un párpado solo si se acerca a la piel a menos de esto (las pestañas,
                             # pegadas al borde; unas gafas, a 0,04 o más, no)
+FORMAS_CERCA = 0.03         # un vértice a menos de esto de la piel sigue entero a sus formas...
+FORMAS_LEJOS = 0.08         # ... y a más de esto, nada (suave en medio; como deteccion.SUELTO_ACCESORIO)
+FORMAS_MINIMO = 1e-5        # lo que una forma mueve menos que esto no cuenta (los blendShapes, con la precisión de
+                            # los puntos)
 
 
 def rigido(nombre, distancias, alto, n_trozos=1, delante_ojo=False):
@@ -129,4 +137,66 @@ def peso_rigido(cercanos, pesos, influencias, distancias, banda, principal):
     salida = {principal: [1.0 if gana == principal else 0.0] * n}
     if gana != principal:
         salida[gana] = [1.0] * n
+    return salida
+
+
+def acercamiento(d, cerca, lejos):
+    """Cuánto sigue a la piel un vértice a ``d`` de ella: entero hasta ``cerca``, nada desde ``lejos`` y suave en medio
+    (sin esquinas: un mechón que se aleja de la piel se dobla poco a poco)."""
+    if d <= cerca:
+        return 1.0
+    if d >= lejos:
+        return 0.0
+    t = (lejos - d) / (lejos - cerca)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def formas_accesorio(cercanos, distancias, formas_cabeza, cerca, lejos, matriz=None, minimo=0.0):
+    """Las formas de la cabeza llevadas a un accesorio blando: ``{forma: (indices, deltas)}``. Cada vértice del
+    accesorio se mueve como el punto de la piel más cercano en reposo (``cercanos``: los tres vértices de la cabeza de
+    su triángulo y sus baricéntricas, como en ``deteccion.pesos_accesorio``), por lo que sigue a la piel según su
+    distancia a ella (``distancias``; ``acercamiento`` con ``cerca`` y ``lejos``). ``formas_cabeza`` es ``{forma:
+    (indices, deltas)}`` de la cabeza; ``matriz`` (3×3, por filas), si se da, lleva cada delta ``d`` del espacio de la
+    cabeza al del accesorio como en Maya, con el delta a la izquierda (``d·matriz``). Solo salen las formas que mueven
+    algún vértice del accesorio más de ``minimo``, y en cada una, esos vértices."""
+    puntos_piel = {}  # vértice de la cabeza -> vértices del accesorio que lo usan
+    de_vertice = []
+    for v, ((vertices, baricentricas), d) in enumerate(zip(cercanos, distancias)):
+        f = acercamiento(d, cerca, lejos)
+        if f <= 0.0:
+            de_vertice.append(None)
+            continue
+        b = [max(0.0, float(x)) for x in baricentricas]
+        suma = sum(b)
+        b = [x / suma for x in b] if suma > 1e-12 else [1.0 / len(b)] * len(b)
+        de_vertice.append((tuple(vertices), b, f))
+        for i in vertices:
+            puntos_piel.setdefault(i, []).append(v)
+    salida = {}
+    minimo2 = minimo * minimo
+    for nombre in sorted(formas_cabeza):
+        indices, deltas = formas_cabeza[nombre]
+        delta = {i: dl for i, dl in zip(indices, deltas) if i in puntos_piel}
+        if not delta:
+            continue
+        idx, dts = [], []
+        for v in sorted({v for i in delta for v in puntos_piel[i]}):
+            vertices, b, f = de_vertice[v]
+            x = y = z = 0.0
+            for i, w in zip(vertices, b):
+                dl = delta.get(i)
+                if dl is not None:
+                    x += w * dl[0]
+                    y += w * dl[1]
+                    z += w * dl[2]
+            x, y, z = f * x, f * y, f * z
+            if matriz is not None:
+                x, y, z = (x * matriz[0][0] + y * matriz[1][0] + z * matriz[2][0],
+                           x * matriz[0][1] + y * matriz[1][1] + z * matriz[2][1],
+                           x * matriz[0][2] + y * matriz[1][2] + z * matriz[2][2])
+            if x * x + y * y + z * z > minimo2:
+                idx.append(v)
+                dts.append((x, y, z))
+        if idx:
+            salida[nombre] = (idx, dts)
     return salida

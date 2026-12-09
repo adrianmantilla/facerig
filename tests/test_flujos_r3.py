@@ -465,6 +465,7 @@ class LoQueSaleDeLosPesos(unittest.TestCase):
                 mock.patch.object(rig_maya, "posar_y_leer", posar), \
                 mock.patch.object(rig_maya, "_rellenar_rendijas", rellenar), \
                 mock.patch.object(rig_maya, "_ajustar_cierres", con_pose("cierres")), \
+                mock.patch.object(rig_maya, "formas_accesorios", con_pose("formas_acc")), \
                 mock.patch("facerig.animacion_maya.todos_los_canales", lambda: ["C_x_CTRL.pose"]), \
                 mock.patch("facerig.animacion_maya.leer", lambda lista: {"C_x_CTRL.pose": cara["pose"]}), \
                 mock.patch("facerig.animacion_maya.defectos", lambda lista: {"C_x_CTRL.pose": "reposo"}), \
@@ -480,7 +481,8 @@ class LoQueSaleDeLosPesos(unittest.TestCase):
         self.assertEqual(hecho, {"accesorios": ["|pelo"], "arco": 120, "formas": ["pegar_labios_1"],
                                  "rendijas": ["rendija_sup_L", "rendija_inf_L"]})
         self.assertEqual(ll.nombres(), ["deshacer_abre", "refrescar", "arco", "formas", "escribir", "escribir",
-                                        "posar", "posar", "posar", "rellenar", "cierres", "deshacer_cierra"])
+                                        "posar", "posar", "posar", "rellenar", "cierres", "formas_acc",
+                                        "deshacer_cierra"])
         # todo con la cara en reposo (las rendijas, sin ellas) y después, la pose de antes
         self.assertEqual({x[2]["pose"] for x in ll.lista if "pose" in x[2]}, {"reposo"})
         self.assertEqual(cara["pose"], "sonrisa")
@@ -528,7 +530,7 @@ class LoQueSaleDeLosPesos(unittest.TestCase):
         tabla = {"C_cabeza_jnt": [1.0, 1.0], "L_parpadoSup_jnt": [0.0, 0.0]}
         calculados, ll = [], _Llamadas()
 
-        def pesos_accesorio(t_, cabeza, tabla_, influencias, puntos_, alto):
+        def pesos_accesorio(t_, cabeza, tabla_, influencias, puntos_, alto, medidos=None):
             calculados.append((t_, cabeza, tabla_, influencias, puntos_, alto))
             return nuevos[t_]
 
@@ -541,11 +543,14 @@ class LoQueSaleDeLosPesos(unittest.TestCase):
                 mock.patch.object(rig_maya, "_pesos_accesorio", pesos_accesorio), \
                 mock.patch.object(rig_maya, "leer_pesos", lambda skin, malla: actuales[malla]), \
                 mock.patch.object(rig_maya, "_anadir_influencia", ll("anadir")), \
-                mock.patch.object(rig_maya, "poner_pesos", ll("poner")):
+                mock.patch.object(rig_maya, "poner_pesos", ll("poner")), \
+                mock.patch.object(rig_maya, "formas_accesorios", ll("formas")):
             cambiados = rig_maya.refrescar_accesorios("cab", tabla)
         self.assertEqual(cambiados, ["|pestanas"])  # el pelo sigue igual y el suelto no es de FaceRig
-        self.assertEqual(ll.lista, [("anadir", ("frn_pestanas_skin", "L_parpadoInf_jnt"), {}),
-                                    ("poner", ("frn_pestanas_skin", "|pestanas", nuevos["|pestanas"]), {})])
+        self.assertEqual(ll.lista[:2], [("anadir", ("frn_pestanas_skin", "L_parpadoInf_jnt"), {}),
+                                        ("poner", ("frn_pestanas_skin", "|pestanas", nuevos["|pestanas"]), {})])
+        # y las formas de la cabeza, otra vez en los dos (aunque no cambien sus pesos)
+        self.assertEqual([x[1][:2] for x in ll.lista[2:]], [("cab", ["|pelo", "|pestanas"])])
         # como al construir: con los puntos en reposo, todas las influencias de la cabeza y el alto de la cabeza
         self.assertEqual([x[0] for x in calculados], ["|pelo", "|pestanas"])
         self.assertEqual(calculados[1][1:], ("cab", tabla, list(tabla), puntos["|pestanas"], (0.0, 10.0)))

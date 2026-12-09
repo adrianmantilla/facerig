@@ -78,6 +78,21 @@ def anadir(cabeza, nombre, indices, deltas, bs=nombres.BLENDSHAPE):
     return i
 
 
+def crear_en(malla, nombre, formas_):
+    """Un blendShape ``nombre`` delante de la cadena de ``malla`` (antes de su skin) con ``formas_`` (``{forma:
+    (indices, deltas)}``, los deltas en el espacio del objeto) y los pesos a 0. Sin mallas de destino: los deltas van
+    directos a cada target, como los escribe ``escribir``. Para llevar las formas de la cabeza a un accesorio
+    (``rig_maya.formas_accesorios``). Devuelve el blendShape."""
+    bs = cmds.blendShape(malla_maya.forma_de(malla), name=nombre, frontOfChain=True)[0]
+    for i, forma in enumerate(sorted(formas_)):
+        plug = "{}.weight[{}]".format(bs, i)
+        cmds.setAttr(plug, 0.0)
+        cmds.aliasAttr(forma, plug)
+        indices, deltas = formas_[forma]
+        escribir(forma, indices, deltas, bs)
+    return bs
+
+
 def _atributos(bs, i):
     base = "{}.inputTarget[0].inputTargetGroup[{}].inputTargetItem[{}]".format(bs, i, ITEM)
     return base + ".inputPointsTarget", base + ".inputComponentsTarget"

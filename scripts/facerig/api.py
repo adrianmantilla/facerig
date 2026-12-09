@@ -832,13 +832,20 @@ class Controlador(object):
             espacio_maya.referencia_neutra(self._cabeza())
 
     def terminar(self):
-        """Cierra la edición: la forma vuelve a su control y queda como esculpida."""
+        """Cierra la edición: la forma vuelve a su control y queda como esculpida (y así llega a los accesorios:
+        ``_formas_a_los_accesorios``)."""
         nombre = formas_maya.en_edicion()
         formas_maya.terminar()
         if nombre:
             self._marcar(nombre, "esculpida")
+            self._formas_a_los_accesorios()
         self._soltar_vistas()
         return nombre
+
+    def _formas_a_los_accesorios(self):
+        """Después de cambiar una forma de la cabeza, los accesorios la siguen como es ahora
+        (``rig_maya.formas_accesorios``)."""
+        rig_maya.formas_accesorios(self._cabeza())
 
     def en_edicion(self):
         return formas_maya.en_edicion()
@@ -846,11 +853,13 @@ class Controlador(object):
     def espejar_forma(self, nombre):
         destino = formas_maya.espejar(nombre, self._cabeza())
         self._marcar(destino, "espejo")
+        self._formas_a_los_accesorios()
         return destino
 
     def simetrizar_forma(self, nombre, desde="L"):
         formas_maya.simetrizar(nombre, self._cabeza(), desde)
         self._marcar(nombre, "esculpida")
+        self._formas_a_los_accesorios()
 
     def _guias_del_rig(self, datos, con_lengua, con_orejas=False):
         """Las guías con las que se hizo el rig (``formas_maya.guias_del_rig``): las de la escena se mueven con la
@@ -878,6 +887,7 @@ class Controlador(object):
                                          formas.Zonas(lados, mandibula))
         formas_maya.escribir(nombre, indices, deltas)
         self._marcar(nombre, "partida")
+        self._formas_a_los_accesorios()
 
     def exportar_formas(self, ruta):
         return formas_maya.exportar(ruta, len(malla_maya.puntos_base(self._cabeza())))
@@ -888,6 +898,8 @@ class Controlador(object):
         for n in cargadas:
             datos.setdefault("formas", {})[n] = "importada"
         escena.escribir(datos)
+        if cargadas:
+            self._formas_a_los_accesorios()
         return cargadas
 
     # --- 5 · ajustar -------------------------------------------------------------------------------
