@@ -8,6 +8,9 @@
 * De lado, los labios van juntos: el labio de arriba sigue a la mandíbula con el de abajo (``formas.ARRASTRE_LABIO``,
   en ``mandibula_lado_labios_corr``, que se suelta del todo al abrir la boca); antes el de abajo se deslizaba bajo el
   de arriba y, como la línea de la boca no es recta, se abría una rendija larga con los dientes detrás.
+* Lo de dentro de la boca junto a los labios sigue al borde de su labio (``pesos.dentro_sigue_al_borde``): junto a
+  las comisuras el forro del labio de abajo bajaba entero con la mandíbula pegado a un borde que casi no baja, y esas
+  caras se daban la vuelta al abrir la boca o al mover la mandíbula de lado.
 
 La red de nodos se comprueba sin Maya: ``GrafoFalso`` hace de ``cmds`` (crea, conecta y pone valores) y calcula lo
 que darían los nodos (multDL, clamp, plusMinusAverage, reverse y remapValue con la curva suave de dos puntos)."""
@@ -17,7 +20,7 @@ import math
 import unittest
 from unittest import mock
 
-from facerig import controles, formas, rig_maya
+from facerig import controles, formas, pesos, rig_maya
 from test_mandibula_atras import _Cara
 
 PASOS = 24
@@ -267,6 +270,99 @@ class LabiosJuntosDeLado(unittest.TestCase):
         self.assertEqual(formas._y_en_x(borde, 1.0), (1.0, "b", "b"))
         self.assertEqual(formas._y_en_x(espejo, -1.0), (1.0, "b", "b"))
         self.assertEqual(formas._y_en_x(borde, 0.5), (0.5, "a", "b"))
+
+
+class MapaFalso(object):
+    """Lo justo de ``zonas.Mapa`` para ``pesos.dentro_sigue_al_borde``: los dos arcos del borde de la boca y sus
+    comisuras, y por dentro el forro de cada labio, de la comisura al centro, a varias distancias del borde."""
+
+    def __init__(self, D=1.0):
+        self.puntos, self._lado, self._borde, self._dentro = [], {}, {}, set()
+        self.xs = [0.05 * k for k in range(-5, 6)]  # x de -0,25 a 0,25 (k de 0 a 10; el centro, 5)
+        self.arriba = [self._punto((x, 0.005, 0.0)) for x in self.xs]
+        self.abajo = [self._punto((x, -0.005, 0.0)) for x in self.xs]
+        self.esquinas = (self._punto((-0.3, 0.0, 0.0)), self._punto((0.3, 0.0, 0.0)))
+        self.boca = (self.arriba, self.abajo, self.esquinas)
+        self.forro = {}
+        for k, x in enumerate(self.xs):
+            for hondo in (0.02, 0.06, 0.1, 0.15, 0.25, 0.4):
+                for signo in (1.0, -1.0):
+                    i = self._punto((x, -signo * 0.01, -hondo * D))
+                    self._dentro.add(i)
+                    self._lado[i] = signo * 0.01 * D
+                    self._borde[i] = hondo * D
+                    self.forro[(k, hondo, signo > 0.0)] = i
+
+    def _punto(self, p):
+        self.puntos.append(p)
+        return len(self.puntos) - 1
+
+    def dentro(self, i):
+        return i in self._dentro
+
+    def borde_boca(self, i):
+        return self._borde.get(i, 0.0)
+
+    def lado_boca(self, i):
+        return self._lado.get(i, 0.0)
+
+
+class DentroSigueAlBorde(unittest.TestCase):
+    """El forro de dentro de la boca va como el borde de su labio junto a él y con su propio peso más al fondo."""
+
+    def _pesos(self, mapa):
+        # el borde de abajo baja entero en el centro y poco junto a las comisuras (se suaviza con la mejilla); el de
+        # arriba no baja; por dentro, cada forro con su labio (lo que da ``zonas.Lados.abajo`` sin suavizar)
+        w = [0.0] * len(mapa.puntos)
+        for v in mapa.abajo:
+            w[v] = 1.0 - 0.85 * pesos.suave(0.15, 0.3, abs(mapa.puntos[v][0]))
+        for v in mapa.esquinas:
+            w[v] = 0.15
+        for (_, _, de_abajo), i in mapa.forro.items():
+            w[i] = 1.0 if de_abajo else 0.0
+        return w
+
+    def test_junto_a_la_comisura_sigue_al_borde(self):
+        mapa = MapaFalso()
+        w = self._pesos(mapa)
+        nuevo = pesos.dentro_sigue_al_borde(w, mapa, 1.0, 0.2)
+        k = 10  # x = 0,25, junto a la comisura
+        borde = mapa.abajo[k]
+        cerca, lejos = mapa.forro[(k, 0.02, True)], mapa.forro[(k, 0.25, True)]
+        self.assertLess(abs(nuevo[cerca] - w[borde]), 0.05)  # junto al borde, como él
+        self.assertEqual(nuevo[lejos], w[lejos])  # al fondo, como estaba
+        serie = [nuevo[mapa.forro[(k, h, True)]] for h in (0.02, 0.06, 0.1, 0.15, 0.25)]
+        self.assertEqual(serie, sorted(serie))  # y de uno a otro, poco a poco
+        # el salto de una arista entre el borde y el forro, que era de más de 0,5, se queda en nada
+        self.assertGreater(w[cerca] - w[borde], 0.5)
+        self.assertLess(nuevo[cerca] - nuevo[borde], 0.05)
+
+    def test_el_centro_y_lo_hondo_no_cambian(self):
+        mapa = MapaFalso()
+        w = self._pesos(mapa)
+        nuevo = pesos.dentro_sigue_al_borde(w, mapa, 1.0, 0.2)
+        for (k, hondo, de_abajo), i in mapa.forro.items():
+            if abs(mapa.xs[k]) < 0.12 or hondo >= 0.2:
+                self.assertAlmostEqual(nuevo[i], w[i], places=9)  # el labio entero baja con la mandíbula, el de
+            if not de_abajo:  # arriba no (ni el paladar)
+                self.assertLessEqual(nuevo[i], 0.15 + 1e-9)
+        for v in list(mapa.arriba) + list(mapa.abajo) + list(mapa.esquinas):
+            self.assertEqual(nuevo[v], w[v])  # la piel no se toca
+
+    def test_cada_forro_con_su_labio(self):
+        # el forro de abajo no toma el peso del borde de arriba aunque lo tenga más cerca (labios casi juntos)
+        mapa = MapaFalso()
+        w = self._pesos(mapa)
+        nuevo = pesos.dentro_sigue_al_borde(w, mapa, 1.0, 0.2)
+        self.assertGreater(nuevo[mapa.forro[(5, 0.02, True)]], 0.99)
+        self.assertLess(nuevo[mapa.forro[(5, 0.02, False)]], 0.01)
+
+    def test_sin_rampa_o_sin_boca_no_hace_nada(self):
+        mapa = MapaFalso()
+        w = self._pesos(mapa)
+        self.assertEqual(pesos.dentro_sigue_al_borde(w, mapa, 1.0, 0.0), w)
+        mapa.boca = None
+        self.assertEqual(pesos.dentro_sigue_al_borde(w, mapa, 1.0, 0.2), w)
 
 
 if __name__ == "__main__":

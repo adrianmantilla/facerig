@@ -239,10 +239,43 @@ def _hondos(mapa, cx, ys, D):
     return mapa.tapados(caja, TAPADO_MARGEN * D)
 
 
+# lo de dentro de la boca (el saco, que no se suaviza con la piel) sigue al borde de su labio hasta esta distancia
+# de él por dentro (en D) y de ahí hacia el fondo va con su propio peso (con 0,1 D, en la cabeza de tripo se seguían
+# dando la vuelta con la boca abierta del todo la mitad de esas caras)
+RAMPA_DENTRO = 0.2
+
+
+def dentro_sigue_al_borde(w, mapa, D, rampa=RAMPA_DENTRO):
+    """Lo de dentro de la boca (``mapa.dentro``, que no se suaviza con la piel) a menos de ``rampa`` D del borde de
+    los labios (por dentro, ``mapa.borde_boca``) va como el vértice más cercano del borde de su labio (su arco y las
+    comisuras) y, cuanto más hondo, más con su propio peso. Junto a las comisuras el borde se suaviza con la mejilla
+    y baja poco con la mandíbula, mientras que el forro del labio de abajo bajaba entero: entre los dos quedaba un
+    corte seco a una arista del borde, y esas caras se daban la vuelta al abrir la boca o al mover la mandíbula de
+    lado. Lo hondo (el paladar, el fondo del saco) no cambia. Devuelve una lista nueva."""
+    salida = list(w)
+    if not mapa.boca or not rampa:
+        return salida
+    arriba, abajo, esquinas = mapa.boca
+    borde = {False: list(arriba) + list(esquinas), True: list(abajo) + list(esquinas)}
+    P = mapa.puntos
+    hasta = rampa * D
+    for i in range(len(w)):
+        if not mapa.dentro(i):
+            continue
+        d, s = mapa.borde_boca(i), mapa.lado_boca(i)
+        if d is None or s is None or d >= hasta:
+            continue
+        p = P[i]
+        b = min(borde[s > 0.0], key=lambda v: (P[v][0] - p[0]) ** 2 + (P[v][1] - p[1]) ** 2 + (P[v][2] - p[2]) ** 2)
+        salida[i] = w[b] + (w[i] - w[b]) * suave(0.0, hasta, d)
+    return salida
+
+
 def pesos_mandibula(puntos, pos, med, lados):
     """Peso de la mandíbula en cada vértice (``peso_mandibula`` con el lado de la boca de ``lados``). Si se tiene
     la piel (``lados.mapa``), la línea mandíbula-mentón acaba en el fondo de la barbilla cuando la guía del mentón
-    se queda en la punta, y el peso se suaviza por la piel (``suavizar``, sin tocar el corte de los labios)."""
+    se queda en la punta, el peso se suaviza por la piel (``suavizar``, sin tocar el corte de los labios) y lo de
+    dentro de la boca junto a los labios sigue a su borde (``dentro_sigue_al_borde``)."""
     D = med["D"]
     mapa = lados.mapa
     med = dict(med)
@@ -251,6 +284,7 @@ def pesos_mandibula(puntos, pos, med, lados):
     w = [peso_mandibula(p, pos, med, lados.abajo(i, banda_mandibula(p[0], D, lados.cx))) for i, p in enumerate(puntos)]
     if mapa is not None:
         w = suavizar(w, mapa.piel, fijos_mandibula(lados, D))
+        w = dentro_sigue_al_borde(w, mapa, D, RAMPA_DENTRO)
     return w
 
 
