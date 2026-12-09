@@ -8,9 +8,12 @@ acaba cada vértice y lo compara con lo que tendría que pasar:
 * Parpadeo: el párpado de arriba llega al de abajo, ni se queda corto ni se pasa.
 
 Lo que se puede corregir solo se corrige (``correcciones``): los vértices del labio que van con quien no
-deben cambian de joint, y el giro de cada párpado se ajusta a lo que le falta o le sobra. Después se vuelve a
-medir. Si al final queda una rendija en algún tramo del ojo cerrado, la cierran dos formas que van con el
-parpadeo (``formas_rendija``). Los labios y los párpados salen de ``zonas.Mapa`` (por la piel); sin ese borde
+deben cambian de joint, y el giro de cada párpado se ajusta a lo que le falta o le sobra. El de cada párpado
+por su cuenta, con el ojo cerrado solo con él (la altura del cierre a 0 y a 1, ``recorridos_parpado``): el
+filo del de abajo no lleva el peso entero de su joint y, con un solo giro para los dos, se juntarían a la
+altura de siempre pero, cerrando más abajo, el de arriba se pasaría y, cerrando más arriba, quedaría una
+rendija. Después se vuelve a medir. Si al final queda una rendija en algún tramo del ojo cerrado, la cierran
+dos formas que van con el parpadeo (``formas_rendija``). Los labios y los párpados salen de ``zonas.Mapa`` (por la piel); sin ese borde
 no se comprueban.
 """
 
@@ -21,6 +24,11 @@ from facerig import comprobaciones, controles, pesos
 POSES = (
     ("abrir", {"C_mandibula_CTRL.translateY": -1.0}),
     ("parpadeo", {"L_parpado_CTRL.parpadeo": 1.0, "R_parpado_CTRL.parpadeo": 1.0}),
+    # el ojo cerrado solo con el párpado de arriba (la altura del cierre a 0) y solo con el de abajo (a 1)
+    ("parpadeo_sup", {"L_parpado_CTRL.parpadeo": 1.0, "R_parpado_CTRL.parpadeo": 1.0,
+                      "L_parpado_CTRL.altura_cierre": 0.0, "R_parpado_CTRL.altura_cierre": 0.0}),
+    ("parpadeo_inf", {"L_parpado_CTRL.parpadeo": 1.0, "R_parpado_CTRL.parpadeo": 1.0,
+                      "L_parpado_CTRL.altura_cierre": 1.0, "R_parpado_CTRL.altura_cierre": 1.0}),
 )
 
 # lo más que puede bajar el labio de arriba con la boca abierta del todo (en D)
@@ -238,18 +246,27 @@ def forma_rendija(mapa, lado, centro, radio, perfil, cual):
 def formas_rendija(cerrado, mapa, pos):
     """``{(lado, cual): (indices, deltas)}``: las formas que cierran la rendija de cada ojo, la del párpado de
     arriba ("sup") y la del de abajo ("inf"), cada una entera (el rig las reparte como la altura del cierre).
-    ``cerrado``: los puntos de la cara con los ojos cerrados, sin estas formas. Un ojo sin borde del párpado o
-    sin ningún tramo abierto más de ``GRADOS_RENDIJA`` no lleva."""
+    ``cerrado``: los puntos de la cara con los ojos cerrados, sin estas formas: los mismos para las dos o
+    ``{"sup": [puntos, ...], "inf": [puntos, ...]}``: cada una cierra en cada tramo lo más abierto de sus
+    poses. Con el ojo cerrado a la altura de siempre y solo con su párpado (la altura del cierre a 0 la de
+    arriba y a 1 la de abajo), repartidas como la altura cierran la rendija de siempre y la de cualquier altura
+    (la de en medio es más o menos la mezcla de las dos). Un ojo sin borde del párpado o sin ningún tramo
+    abierto más de ``GRADOS_RENDIJA`` no lleva."""
+    cerrados = cerrado if isinstance(cerrado, dict) else {"sup": [cerrado], "inf": [cerrado]}
     salida = {}
     for lado in ("L", "R"):
         centro = pos.get(lado + "_ojo")
         if centro is None or lado not in mapa.ojos:
             continue
         radio = pesos.radio_parpado(pos, lado)
-        perfil = perfil_rendija(cerrado, mapa, lado, centro, radio)
-        if perfil is None or max(perfil[1]) <= GRADOS_RENDIJA:
-            continue
         for cual in ("sup", "inf"):
+            perfiles = [perfil_rendija(c, mapa, lado, centro, radio) for c in cerrados[cual]]
+            if not perfiles or None in perfiles:
+                continue
+            us = perfiles[0][0]
+            perfil = (us, [max(pesos.interpolar(p[0], p[1], u) for p in perfiles) for u in us])
+            if max(perfil[1]) <= GRADOS_RENDIJA:
+                continue
             salida[(lado, cual)] = forma_rendija(mapa, lado, centro, radio, perfil, cual)
     return salida
 
@@ -284,20 +301,54 @@ def medir(reposo, poses, mapa, pos, med):
             falta = medir_parpado(poses["parpadeo"], mapa, lado, pos[lado + "_ojo"], pesos.radio_parpado(pos, lado))
             if falta is not None:
                 salida["parpados"][lado] = falta
+    if "parpadeo_sup" in poses and "parpadeo_inf" in poses:
+        salida["cierres"] = {}
+        for lado in ("L", "R"):
+            faltas = [medir_parpado(poses[nombre], mapa, lado, pos[lado + "_ojo"], pesos.radio_parpado(pos, lado))
+                      for nombre in ("parpadeo_sup", "parpadeo_inf")]
+            if None not in faltas:
+                salida["cierres"][lado] = tuple(faltas)
     return salida
 
 
 def correcciones(medidas):
     """Qué se puede corregir solo: ``{"a_cabeza": [vértices], "a_mandibula": [...], "parpados": {lado:
-    grados de más}}``."""
+    grados de más}, "reparto": {lado: (grados de más, del de arriba solo, del de abajo solo)}}``. ``reparto``,
+    también con el ojo cerrado solo con cada párpado (``medir``, "cierres"), para un rig que gira cada uno por
+    su cuenta (``recorridos_parpado``); ``parpados``, para uno que no: el cierre a la altura de siempre."""
     boca = medidas.get("boca") or {}
     return {"a_cabeza": list(boca.get("sup_malos", [])), "a_mandibula": list(boca.get("inf_flojos", [])),
             "parpados": {lado: falta for lado, falta in medidas.get("parpados", {}).items()
-                         if (falta > GRADOS_RENDIJA or falta < -GRADOS_PARPADO) and abs(falta) <= MAX_CORREGIR_PARPADO}}
+                         if (falta > GRADOS_RENDIJA or falta < -GRADOS_PARPADO) and abs(falta) <= MAX_CORREGIR_PARPADO},
+            "reparto": {lado: (medidas["parpados"][lado],) + tuple(faltas)
+                        for lado, faltas in medidas.get("cierres", {}).items()
+                        if lado in medidas.get("parpados", {}) and _repartir(medidas["parpados"][lado], *faltas)}}
+
+
+def _repartir(falta, falta_sup, falta_inf):
+    """Si hay que corregir el giro de los párpados de un rig que gira cada uno por su cuenta: el ojo cerrado a la
+    altura de siempre se queda abierto o se pasa, o cada párpado solo no llega igual que el otro."""
+    if max(abs(falta), abs(falta_sup), abs(falta_inf)) > MAX_CORREGIR_PARPADO:
+        return False
+    return falta > GRADOS_RENDIJA or falta < -GRADOS_PARPADO or abs(falta_inf - falta_sup) > GRADOS_RENDIJA
 
 
 def hay_que_corregir(c):
-    return bool(c["a_cabeza"] or c["a_mandibula"] or c["parpados"])
+    return bool(c["a_cabeza"] or c["a_mandibula"] or c["parpados"] or c.get("reparto"))
+
+
+def recorridos_parpado(sup, inf, falta, falta_sup, falta_inf, altura):
+    """Los giros nuevos de los párpados al cerrar (``(arriba, abajo)``, grados, cada uno lo que gira su joint
+    con el ojo cerrado solo con él). ``falta``: lo que le falta al ojo cerrado a la altura de siempre
+    (``altura``, la del cierre) para cerrarse justo; ``falta_sup`` y ``falta_inf``: lo que le falta a cada
+    párpado solo (``medir``, "cierres"; negativo: se pasa). Lo primero es que se cierre justo a la altura de
+    siempre y, sin cambiar eso, que los dos lleguen igual: si los párpados giraran el ojo cerrado como una
+    bisagra, sería que cada uno llegue justo solo, pero no siempre es así (párpados gruesos de cartoon) y una
+    rendija con el ojo cerrado normal se ve; que se pasen un poco cerrando muy arriba o muy abajo, no. Grado
+    por grado: el filo del de abajo gira algo menos que su joint, así que se queda un poco corto y la vuelta
+    siguiente lo acerca más. Nunca menos de 5 grados."""
+    d = falta_inf - falta_sup
+    return max(sup + falta - altura * d, 5.0), max(inf + falta + (1.0 - altura) * d, 5.0)
 
 
 def pasar_pesos(tabla, vertices, a, desde):

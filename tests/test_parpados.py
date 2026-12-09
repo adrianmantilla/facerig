@@ -1,6 +1,7 @@
 """Párpados y ojos sin Maya: el factor del lagrimal, el alcance por la piel, el factor alisado por la malla,
 el filo que se ve en la autocomprobación, lo que cierran el ojo las formas (para el tope del cierre), las formas
-que cierran la rendija del ojo cerrado y la piel que crece con el ojo (tamano_ojo)."""
+que cierran la rendija del ojo cerrado, lo que gira cada párpado al cerrar y la piel que crece con el ojo
+(tamano_ojo)."""
 
 import math
 import unittest
@@ -248,10 +249,11 @@ class CierreDeLasFormas(unittest.TestCase):
         self.assertIsNone(autocomprobar.cierre_forma(tapada.puntos, [], [], sin_borde, "L", centro, r))
 
 
-def _cerrar(m, mapa, pos, rendija=0.0):
+def _cerrar(m, mapa, pos, rendija=0.0, abierto=0.0):
     """Los dos ojos cerrados justo: cada tramo del filo de arriba (el de cada vértice del borde, como lo mide
     ``autocomprobar``) gira lo que le falta para llegar al de abajo; en el ojo L, ``rendija`` grados menos en
-    el tramo de fuera (0.5 < u < 0.95). Devuelve los puntos y ``{vértice: (centro, grados)}``."""
+    el tramo de fuera (0.5 < u < 0.95) y ``abierto`` grados menos en todo el ojo. Devuelve los puntos y
+    ``{vértice: (centro, grados)}``."""
     giros = {}
     for lado in ("L", "R"):
         centro, r = pos[lado + "_ojo"], pesos.radio_parpado(pos, lado)
@@ -262,7 +264,8 @@ def _cerrar(m, mapa, pos, rendija=0.0):
         for v, (u, g) in zip(arriba, faltas):
             for i in filo[0]:
                 if abs(m.puntos[i][0] - m.puntos[v][0]) <= tramo:
-                    giros[i] = (centro, g - (rendija if lado == "L" and 0.5 < u < 0.95 else 0.0))
+                    giros[i] = (centro, g - (rendija if lado == "L" and 0.5 < u < 0.95 else 0.0)
+                                - (abierto if lado == "L" else 0.0))
     return _posar(m.puntos, giros), giros
 
 
@@ -340,12 +343,71 @@ class Rendija(unittest.TestCase):
                 g = pesos.interpolar(us, gs, u_de(m.puntos[i]))
                 self.assertAlmostEqual(giro, signo * g * cerca, places=6)  # baja el de arriba, sube el de abajo
 
+    def test_cada_forma_con_sus_poses(self):
+        """Cada forma con lo más abierto de sus poses (en el rig, el ojo cerrado a la altura de siempre y solo con
+        su párpado): si solo deja rendija la pose del de abajo, solo hay la de abajo, la misma que con esa pose
+        para las dos."""
+        m, pos, _, mapa = _cara()
+        justo, _ = _cerrar(m, mapa, pos)
+        con, _ = _cerrar(m, mapa, pos, rendija=8.0)
+        formas = autocomprobar.formas_rendija({"sup": [justo], "inf": [justo, con]}, mapa, pos)
+        self.assertEqual(sorted(formas), [("L", "inf")])
+        self.assertEqual(formas[("L", "inf")], autocomprobar.formas_rendija(con, mapa, pos)[("L", "inf")])
+        formas = autocomprobar.formas_rendija({"sup": [con, justo], "inf": [justo]}, mapa, pos)
+        self.assertEqual(sorted(formas), [("L", "sup")])
+        self.assertEqual(formas[("L", "sup")], autocomprobar.formas_rendija(con, mapa, pos)[("L", "sup")])
+
     def test_sin_rendija_no_hay_formas(self):
         m, pos, _, mapa = _cara()
         cerrado, _ = _cerrar(m, mapa, pos)
         self.assertEqual(autocomprobar.formas_rendija(cerrado, mapa, pos), {})
         tapada = cara_malla.cara(ojos_tapados=True)
         self.assertEqual(autocomprobar.formas_rendija(tapada.puntos, zonas.Mapa(tapada, cara_malla.ojos()), pos), {})
+
+
+class RepartoDelCierre(unittest.TestCase):
+    """Cada párpado gira por su cuenta al cerrar: lo que le falta a cada uno con el ojo cerrado solo con él."""
+
+    def test_lo_que_falta_a_cada_parpado(self):
+        m, pos, med, mapa = _cara()
+        justo, _ = _cerrar(m, mapa, pos)
+        corto, _ = _cerrar(m, mapa, pos, abierto=3.0)  # el de abajo, que no llega: 3 grados en todo el ojo L
+        salida = autocomprobar.medir(m.puntos, {"parpadeo_sup": justo, "parpadeo_inf": corto}, mapa, pos, med)
+        self.assertEqual(sorted(salida["cierres"]), ["L", "R"])
+        for valor, esperado in zip(salida["cierres"]["L"] + salida["cierres"]["R"], (0.0, 3.0, 0.0, 0.0)):
+            self.assertAlmostEqual(valor, esperado, places=6)
+        self.assertNotIn("cierres", autocomprobar.medir(m.puntos, {"parpadeo_sup": justo}, mapa, pos, med))
+
+    def test_correcciones(self):
+        medidas = {"parpados": {"L": 0.5, "R": 0.2}, "cierres": {"L": (-2.3, 3.0), "R": (0.4, -0.6)}}
+        c = autocomprobar.correcciones(medidas)
+        self.assertEqual(c["reparto"], {"L": (0.5, -2.3, 3.0)})  # el R, ya bien
+        self.assertEqual(c["parpados"], {})
+        self.assertTrue(autocomprobar.hay_que_corregir(c))
+        # abierto a la altura de siempre aunque cada uno solo llegue igual que el otro
+        self.assertEqual(autocomprobar.correcciones({"parpados": {"L": 2.0}, "cierres": {"L": (0.5, 0.2)}})["reparto"],
+                         {"L": (2.0, 0.5, 0.2)})
+        lejos = autocomprobar.correcciones({"parpados": {"L": 0.0},
+                                            "cierres": {"L": (0.0, autocomprobar.MAX_CORREGIR_PARPADO + 1.0)}})
+        self.assertEqual(lejos["reparto"], {})  # tanto no se corrige solo: las guías estarán mal
+        self.assertFalse(autocomprobar.hay_que_corregir(lejos))
+        self.assertEqual(autocomprobar.correcciones({"parpados": {"L": 2.0}})["reparto"], {})
+
+    def test_recorridos(self):
+        r = autocomprobar.recorridos_parpado
+        self.assertEqual(r(50.0, 50.0, 1.0, 0.0, 0.0, 0.3), (51.0, 51.0))  # los dos igual: lo que falta, a los dos
+        sup, inf = r(50.0, 50.0, 0.0, -1.0, 2.0, 0.3)  # el de arriba se pasa y el de abajo no llega
+        self.assertAlmostEqual(sup, 49.1, places=9)
+        self.assertAlmostEqual(inf, 52.1, places=9)
+        self.assertAlmostEqual(0.7 * (sup - 50.0) + 0.3 * (inf - 50.0), 0.0, places=9)  # a la altura de siempre, igual
+        self.assertEqual(r(50.0, 50.0, -60.0, 0.0, 0.0, 0.3), (5.0, 5.0))
+        # como una bisagra, con el filo del de abajo al 85 % de su joint: en pocas vueltas cada uno llega solo
+        sup, inf, hueco = 50.0, 50.0, 50.0
+        for _ in range(3):
+            falta = hueco - 0.7 * sup - 0.3 * 0.85 * inf
+            sup, inf = r(sup, inf, falta, hueco - sup, hueco - 0.85 * inf, 0.3)
+        self.assertAlmostEqual(sup, hueco, delta=0.05)
+        self.assertAlmostEqual(0.85 * inf, hueco, delta=0.05)
 
 
 class TamanoOjo(unittest.TestCase):
