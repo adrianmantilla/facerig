@@ -628,11 +628,13 @@ def _cara_en_reposo():
 def rehacer_de_los_pesos(cabeza, mapa, pos):
     """Lo que sale de los pesos de la cabeza, otra vez con los de ahora y sin tocarlos (como al final de
     ``autocomprobar``, pero sin corregir nada, que desharía lo pintado): los accesorios (``refrescar_accesorios``), la
-    piel que va en arco (``arco_con_los_pesos``), las formas que salen de los pesos (``formas_maya.rehacer_de_pesos``)
-    y las de la rendija del ojo cerrado (``_rellenar_rendijas``). Con la cara en reposo; después vuelve a la pose en
-    que estuviera. Para después de pintar o espejar los pesos. ``mapa``: el ``zonas.Mapa`` de la cabeza en reposo;
-    ``pos``: las guías con las que se hizo el rig. Devuelve ``{"accesorios": [...], "arco": vértices en arco,
-    "formas": [...], "rendijas": [...]}`` con lo que ha cambiado (las rendijas, las que se han rellenado)."""
+    piel que va en arco (``arco_con_los_pesos``), las formas que salen de los pesos (``formas_maya.rehacer_de_pesos``),
+    las de la rendija del ojo cerrado (``_rellenar_rendijas``) y, con el ojo cerrado como queda con ellas, lo que el
+    tope del cierre quita por las formas que mueven los párpados (``_ajustar_cierres``). Con la cara en reposo;
+    después vuelve a la pose en que estuviera. Para después de pintar o espejar los pesos. ``mapa``: el
+    ``zonas.Mapa`` de la cabeza en reposo; ``pos``: las guías con las que se hizo el rig. Devuelve ``{"accesorios":
+    [...], "arco": vértices en arco, "formas": [...], "rendijas": [...]}`` con lo que ha cambiado (las rendijas, las
+    que se han rellenado)."""
     hecho = {"accesorios": [], "arco": 0, "formas": [], "rendijas": []}
     if not cmds.objExists(nombres.SKIN):
         return hecho
@@ -655,6 +657,9 @@ def rehacer_de_los_pesos(cabeza, mapa, pos):
                                 "inf": [poses["parpadeo"], poses["parpadeo_inf"]]}
                 if _rellenar_rendijas(mapa, pos, cerrados, rendijas):
                     hecho["rendijas"] = rendijas
+            # el tope del cierre se mide con el ojo cerrado, que con otros pesos en los párpados ya no queda igual:
+            # sin esto, bajar las cejas o apretar con el ojo cerrado volvería a cruzar los párpados o a abrir el ojo
+            _ajustar_cierres(mapa, pos, cabeza)
     finally:
         cmds.undoInfo(closeChunk=True)
     return hecho

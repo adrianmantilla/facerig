@@ -424,7 +424,7 @@ class _CmdsUndo(object):
 
 class LoQueSaleDeLosPesos(unittest.TestCase):
     """Cuando los pesos cambian desde el panel, lo que sale de ellos se rehace con los de ahora: los accesorios, la
-    piel que va en arco, las formas de los pesos y las de la rendija del ojo cerrado."""
+    piel que va en arco, las formas de los pesos, las de la rendija del ojo cerrado y el tope del cierre."""
 
     def setUp(self):
         self.c, carpeta = _controlador()
@@ -464,6 +464,7 @@ class LoQueSaleDeLosPesos(unittest.TestCase):
                 mock.patch.object(rig_maya, "_rendijas", lambda: ["rendija_sup_L", "rendija_inf_L"]), \
                 mock.patch.object(rig_maya, "posar_y_leer", posar), \
                 mock.patch.object(rig_maya, "_rellenar_rendijas", rellenar), \
+                mock.patch.object(rig_maya, "_ajustar_cierres", con_pose("cierres")), \
                 mock.patch("facerig.animacion_maya.todos_los_canales", lambda: ["C_x_CTRL.pose"]), \
                 mock.patch("facerig.animacion_maya.leer", lambda lista: {"C_x_CTRL.pose": cara["pose"]}), \
                 mock.patch("facerig.animacion_maya.defectos", lambda lista: {"C_x_CTRL.pose": "reposo"}), \
@@ -479,7 +480,7 @@ class LoQueSaleDeLosPesos(unittest.TestCase):
         self.assertEqual(hecho, {"accesorios": ["|pelo"], "arco": 120, "formas": ["pegar_labios_1"],
                                  "rendijas": ["rendija_sup_L", "rendija_inf_L"]})
         self.assertEqual(ll.nombres(), ["deshacer_abre", "refrescar", "arco", "formas", "escribir", "escribir",
-                                        "posar", "posar", "posar", "rellenar", "deshacer_cierra"])
+                                        "posar", "posar", "posar", "rellenar", "cierres", "deshacer_cierra"])
         # todo con la cara en reposo (las rendijas, sin ellas) y después, la pose de antes
         self.assertEqual({x[2]["pose"] for x in ll.lista if "pose" in x[2]}, {"reposo"})
         self.assertEqual(cara["pose"], "sonrisa")
@@ -489,6 +490,8 @@ class LoQueSaleDeLosPesos(unittest.TestCase):
         self.assertEqual(ll.lista[3][1], ("cab", "mapa", tabla))
         self.assertEqual(rellenadas, [("mapa", "guias", {"sup": ["P", "S"], "inf": ["P", "I"]},
                                        ["rendija_sup_L", "rendija_inf_L"])])
+        # el tope del cierre, con el ojo cerrado como queda con las rendijas nuevas (como en autocomprobar)
+        self.assertEqual([x[1] for x in ll.lista if x[0] == "cierres"], [("mapa", "guias", "cab")])
 
     def test_rehacer_si_falla_deja_la_pose_y_cierra_el_bloque(self):
         error = RuntimeError("pose")
