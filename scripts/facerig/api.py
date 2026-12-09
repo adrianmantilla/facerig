@@ -362,6 +362,14 @@ class Controlador(object):
                 salida["L" if malla_maya.centro_y_radio(m)[0][0] >= 0 else "R"] = m
         return salida
 
+    def _partes_ojos(self, mallas):
+        """Las partes de cada ojo (córneas, iris...: ``datos["partes"]``) por el lado de ``_mallas_ojos``: ``{lado:
+        [mallas]}``. El arreglo de los ojos las mueve con su ojo."""
+        partes = self.datos().get("partes") or {}
+        lados = {m: lado for lado, m in self._mallas_ojos(mallas).items()}
+        return {lados[mallas[k]]: [p for p in partes.get(k, []) if malla_maya.es_malla(p)]
+                for k in ("ojo_L", "ojo_R") if mallas.get(k) in lados}
+
     def _arreglar_formas(self, mallas):
         """«Arreglar» las formas de más de las piezas (``malla_maya.formas_sobrantes``) sin perder nada: antes se guarda
         una copia de la pieza como estaba (``malla_maya.respaldo``); las intermedias que no mueven nada se borran y las
@@ -431,7 +439,7 @@ class Controlador(object):
             reparar_maya.abrir_ojos(cabeza, self._ojos(mallas))
         elif que == "ojos":  # si la piel aún los tapa, primero se abren (con los ojos movidos ya no se vería)
             reparar_maya.abrir_ojos(cabeza, self._ojos(mallas))
-            reparar_maya.ojos(cabeza, self._mallas_ojos(mallas))
+            reparar_maya.ojos(cabeza, self._mallas_ojos(mallas), self._partes_ojos(mallas))
         elif que == "labios":  # por las guías de la boca si valen; si no, por el pliegue que se ve junto a los dientes
             ojos = self._ojos(mallas)
             reparar_maya.labios(cabeza, guias_maya.leer(False) if guias_maya.existen() else None, ojos,
