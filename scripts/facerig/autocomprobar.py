@@ -296,6 +296,37 @@ def cierre_forma(reposo, indices, deltas, mapa, lado, centro, radio):
     return None if con_forma is None else abierto - con_forma
 
 
+# tramos del ojo (u) donde el tope del cierre mira que una forma no deje rendija y donde mira que no cruce los
+# párpados: junto a las esquinas los filos se juntan y lo que se cruzan no se mide bien
+U_TOPE_RENDIJA = (0.05, 0.95)
+U_TOPE_CRUCE = (0.15, 0.85)
+
+
+def cierre_tope(base, con, con_tope, medio):
+    """Lo que el tope del cierre le quita al parpadeo por una forma a peso 1 (en grados; negativo: lo que le añade,
+    la forma abre el ojo): lo que cierra en el medio del ojo (``medio``), pero sin dejar en ningún tramo del ojo
+    cerrado una rendija de más de ``GRADOS_RENDIJA`` (o más de la que ya había) ni cruzar los párpados
+    ``GRADOS_PARPADO`` más que sin la forma; si no se puede todo, sin rendija. El tope gira los párpados lo mismo en
+    todo el ojo y una forma que cierra un tramo menos que el medio dejaba ahí una rendija (entrecerrar en N3: 2,2°
+    junto al lagrimal; ojo_apretar en O4: 1,6°).
+
+    ``base``, ``con`` y ``con_tope``: ``[(u, grados)]`` de ``_faltas`` (``solo_medio=False``, los mismos vértices)
+    del ojo cerrado sin la forma, con ella y con ella y el tope quitándole ``medio``: de los dos últimos sale lo que
+    el tope abre cada tramo (junto al lagrimal los párpados giran menos: ``pesos.factor_lagrimal``)."""
+    if not medio:
+        return medio
+    hi, lo = math.inf, -math.inf
+    for (u, b), (_, c), (_, t) in zip(base, con, con_tope):
+        r = (t - c) / medio  # lo que se abre ese tramo por cada grado que el tope le quita
+        if r < 0.05:  # el tope casi no lo mueve: nada que hacer ahí
+            continue
+        if U_TOPE_RENDIJA[0] <= u <= U_TOPE_RENDIJA[1]:
+            hi = min(hi, (max(GRADOS_RENDIJA, b) - c) / r)
+        if U_TOPE_CRUCE[0] <= u <= U_TOPE_CRUCE[1]:
+            lo = max(lo, (b - GRADOS_PARPADO - c) / r)
+    return min(max(medio, lo), hi)
+
+
 def medir(reposo, poses, mapa, pos, med):
     """Todo lo que se comprueba, con las poses de ``POSES`` ya leídas (``{nombre: puntos}``)."""
     salida = {"boca": None, "parpados": {}}

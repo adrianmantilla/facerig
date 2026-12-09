@@ -140,5 +140,56 @@ class FormasDelCierre(unittest.TestCase):
             formas.buscar(base + "_L")  # existen
 
 
+def _perfil(f, us=None):
+    us = us or [k / 20.0 for k in range(1, 20)]
+    return [(u, f(u)) for u in us]
+
+
+class TopeDelCierre(unittest.TestCase):
+    """Lo que el tope del cierre le quita al parpadeo por una forma (``autocomprobar.cierre_tope``)."""
+
+    def test_forma_que_cierra_igual_en_todo_el_ojo(self):
+        base = _perfil(lambda u: 0.0)
+        con = _perfil(lambda u: -5.0)
+        tope = _perfil(lambda u: 0.0)  # el tope abre lo mismo en todo el ojo
+        self.assertAlmostEqual(autocomprobar.cierre_tope(base, con, tope, 5.0), 5.0)
+        self.assertEqual(autocomprobar.cierre_tope(base, base, base, 0.0), 0.0)
+
+    def test_sin_rendija_donde_la_forma_cierra_menos(self):
+        # junto al lagrimal la forma cierra 0,5° y en el medio 5: quitando 5 quedaría una rendija de 4,5°
+        base = _perfil(lambda u: 0.0)
+        con = _perfil(lambda u: -0.5 if u < 0.15 else -5.0)
+        tope = [(u, c + 5.0) for u, c in con]
+        g = autocomprobar.cierre_tope(base, con, tope, 5.0)
+        self.assertAlmostEqual(g, 0.5 + autocomprobar.GRADOS_RENDIJA)
+        self.assertLessEqual(max(c + g for _, c in con), autocomprobar.GRADOS_RENDIJA + 1e-9)
+
+    def test_donde_el_tope_no_llega_no_cuenta(self):
+        # junto al lagrimal los párpados giran menos: el tope casi no abre ahí y no hace falta quitar menos
+        base = _perfil(lambda u: 0.0)
+        con = _perfil(lambda u: -0.5 if u < 0.15 else -5.0)
+        tope = [(u, c + (0.2 if u < 0.15 else 1.0) * 5.0) for u, c in con]
+        self.assertAlmostEqual(autocomprobar.cierre_tope(base, con, tope, 5.0), 5.0)
+
+    def test_sin_cruzar_de_mas(self):
+        # con el parpadeo solo ya se cruzan 4°; la forma cierra 2° en casi todo el ojo y 9 en un tramo: quitando 2,
+        # ese tramo se cruzaría 7° más que sin la forma
+        base = _perfil(lambda u: -4.0)
+        con = _perfil(lambda u: -13.0 if 0.45 < u < 0.55 else -6.0)
+        tope = [(u, c + 2.0) for u, c in con]
+        self.assertAlmostEqual(autocomprobar.cierre_tope(base, con, tope, 2.0), 9.0 - autocomprobar.GRADOS_PARPADO)
+        # y si así queda una rendija en otro tramo, mejor cruzados que con rendija
+        con = _perfil(lambda u: -13.0 if 0.45 < u < 0.55 else (-4.0 if u < 0.15 else -6.0))
+        tope = [(u, c + 2.0) for u, c in con]
+        self.assertAlmostEqual(autocomprobar.cierre_tope(base, con, tope, 2.0), 4.0 + autocomprobar.GRADOS_RENDIJA)
+
+    def test_forma_que_abre(self):
+        # la ceja arriba abre 4° el medio y 1 junto a las esquinas: el tope cierra los 4 (sin cruzar más de 3)
+        base = _perfil(lambda u: 0.0)
+        con = _perfil(lambda u: 4.0 if 0.2 < u < 0.8 else 1.0)
+        tope = [(u, c - 4.0) for u, c in con]
+        self.assertAlmostEqual(autocomprobar.cierre_tope(base, con, tope, -4.0), -4.0)
+
+
 if __name__ == "__main__":
     unittest.main()

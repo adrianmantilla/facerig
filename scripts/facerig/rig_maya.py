@@ -491,12 +491,12 @@ def autocomprobar(cabeza, mapa, pos, med, corregir=True, vueltas=3):
     que puede y vuelve a medir; al final, también con ``corregir``, rehace lo que sale de los pesos con los de
     ahora (``formas_maya.rehacer_de_pesos``) y las formas de la rendija de los ojos cerrados
     (``_rellenar_rendijas``). Con ``corregir``, antes de nada, la piel que va en arco sale de los pesos de ahora
-    (``arco_con_los_pesos``). Devuelve ``(medidas, corregido)`` (ver ``autocomprobar``)."""
+    (``arco_con_los_pesos``). Al final, siempre, vuelve a medir lo que cierran el ojo las formas para el tope del
+    cierre (``_ajustar_cierres``). Devuelve ``(medidas, corregido)`` (ver ``autocomprobar``)."""
     corregido = {"a_cabeza": [], "a_mandibula": [], "parpados": {}}
     medidas = None
     if corregir:  # los pesos pueden estar pintados: la piel que va en arco, con los de ahora
         arco_con_los_pesos()
-    _ajustar_cierres(mapa, pos, cabeza)
     rendijas = _rendijas() if corregir else []
     for nombre in rendijas:  # se miden sin ellas y se vuelven a hacer al final
         formas_maya.escribir(nombre, [], [])
@@ -552,6 +552,9 @@ def autocomprobar(cabeza, mapa, pos, med, corregir=True, vueltas=3):
                 if nombre.startswith("parpadeo"):
                     poses[nombre] = posar_y_leer(cabeza, valores)
             medidas = autocomprobar_.medir(reposo, poses, mapa, pos, med)
+    # lo que cierran las formas, con el ojo cerrado como queda (el giro de los párpados y las formas de la rendija,
+    # ya corregidos): el parpadeo solo no lo usa
+    _ajustar_cierres(mapa, pos, cabeza)
     return medidas, corregido
 
 
@@ -1189,6 +1192,8 @@ def _tope_cierre(p, ctrl, rev, sup, inf, recorrido, lado, cierres=None):
 
 # nodo del tope del cierre con lo que cierra el ojo una forma (detrás de "frn_<lado>_parpado_")
 _CIERRE_FORMA = "cierre_{}_mdl"
+# lo que cierra una forma con el ojo cerrado por debajo de lo cual no se mira tramo a tramo (en grados)
+_CIERRE_MINIMO = 0.25
 
 
 def _cierres_formas(lado, mapa, pos, bs=nombres.BLENDSHAPE):
@@ -1224,12 +1229,12 @@ def _ajustar_cierres(mapa, pos, cabeza=None):
 
 
 def _cierres_cerrado(cabeza, lado, mapa, pos, formas_):
-    """``{forma: grados}``: lo que cierra el ojo de ese lado cada una de ``formas_`` a peso 1, medido con el ojo
-    cerrado (parpadeo 1, a la altura del cierre de siempre), sin lo que les quita el tope del cierre. En reposo
-    (``_cierres_formas``) no siempre es lo mismo: la piel que mueve una forma no es la misma que se junta con el
-    ojo cerrado, y el tope quitaba lo que no cerraba (con el ojo apretado, en O4, 7° medidos en reposo y 5,4 con el
-    ojo cerrado: quedaba una rendija; en N3, la ceja arriba abre 1,7° el ojo abierto y nada el cerrado: el ojo
-    cerrado se pasaba). Las que no se pueden medir así no salen."""
+    """``{forma: grados}``: lo que el tope del cierre tiene que quitar al parpadeo por cada una de ``formas_`` a peso
+    1, medido con el ojo de ese lado cerrado (parpadeo 1, a la altura del cierre de siempre): lo que cierra en el
+    medio, sin dejar rendija en otro tramo (``autocomprobar.cierre_tope``). En reposo (``_cierres_formas``) no es
+    lo mismo: la piel que mueve una forma no es la misma que se junta con el ojo cerrado (ojo_apretar en O4: 7°
+    medidos en reposo y 5,2 con el ojo cerrado) y, con un tramo que se cierra menos que el medio, el tope deja ahí
+    una rendija. Las que no se pueden medir así no salen."""
     p = "frn_{}_parpado_".format(lado)
     ctrl = nombres.control(lado, "parpado")
     if not cmds.objExists(ctrl) or not cmds.attributeQuery("parpadeo", node=ctrl, exists=True):
@@ -1238,15 +1243,21 @@ def _cierres_cerrado(cabeza, lado, mapa, pos, formas_):
     nodos = {f: n for f, n in nodos.items() if cmds.objExists(n)}
     centro, radio = pos[nombres.con_lado(lado, "ojo")], pesos.radio_parpado(pos, lado)
     cerrado = {ctrl + ".parpadeo": 1.0}
+
+    def medir():
+        puntos = posar_y_leer(cabeza, cerrado)
+        return (autocomprobar_.medir_parpado(puntos, mapa, lado, centro, radio),
+                autocomprobar_._faltas(puntos, mapa, lado, centro, radio, solo_medio=False))
+
     antes = {n: cmds.getAttr(n + ".input2") for n in nodos.values()}
     salida = {}
     try:
         for n in nodos.values():
             cmds.setAttr(n + ".input2", 0.0)
-        base = autocomprobar_.medir_parpado(posar_y_leer(cabeza, cerrado), mapa, lado, centro, radio)
+        base, perfil = medir()
         if base is None:
             return {}
-        for forma in nodos:
+        for forma, nodo in nodos.items():
             attr = formas_maya.peso(forma)
             entrada = cmds.listConnections(attr, source=True, destination=False, plugs=True) or []
             valor = cmds.getAttr(attr)
@@ -1254,14 +1265,21 @@ def _cierres_cerrado(cabeza, lado, mapa, pos, formas_):
                 if entrada:
                     cmds.disconnectAttr(entrada[0], attr)
                 cmds.setAttr(attr, 1.0)
-                con = autocomprobar_.medir_parpado(posar_y_leer(cabeza, cerrado), mapa, lado, centro, radio)
+                con, perfil_con = medir()
+                if con is None:
+                    continue
+                grados = base - con
+                if abs(grados) >= _CIERRE_MINIMO:  # lo que hace el tope en cada tramo: con él quitándole eso
+                    cmds.setAttr(nodo + ".input2", -grados)
+                    _, perfil_tope = medir()
+                    cmds.setAttr(nodo + ".input2", 0.0)
+                    grados = autocomprobar_.cierre_tope(perfil, perfil_con, perfil_tope, grados)
+                salida[forma] = grados
             finally:
                 if entrada:
                     cmds.connectAttr(entrada[0], attr, force=True)
                 else:
                     cmds.setAttr(attr, valor)
-            if con is not None:
-                salida[forma] = base - con
     finally:
         for n, v in antes.items():
             cmds.setAttr(n + ".input2", v)
