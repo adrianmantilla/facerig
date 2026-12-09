@@ -294,6 +294,22 @@ class Bordes(unittest.TestCase):
         r = comprobaciones.reconocer_bordes([boca, cerca], m.caja(), OJOS, m.puntos)
         self.assertEqual(r["indices"]["agujeros"], [1])
 
+    def test_un_agujerito_entre_los_labios_se_tapa_antes_de_separarlos(self):
+        # con los labios unidos, una cara que falta en la línea de la boca, junto a los dientes: si no se tapa,
+        # «Separar labios» corta por su lado (no corta por los bordes) y se queda abierta junto a la boca
+        m = cara_malla.cara(boca="cerrada", pliegue=0.25)
+        P = m.puntos
+        m.quitar_caras([min(range(len(m.caras)), key=lambda f: sum(
+            abs(P[v][0]) + abs(P[v][1] - cara_malla.Y_BOCA) for v in m.caras[f]))])
+        _, ciclos, ind = reparar.reconocer(m, OJOS, cara_malla.Y_BOCA)
+        self.assertEqual([len(ciclos[i]) for i in ind["agujeros"]], [4])
+        self.assertEqual(ind["protegidos"], [])
+        self.assertEqual(reparar.arreglar_agujeros(m, OJOS, y_dientes=cara_malla.Y_BOCA)[1], 1)
+        self.assertGreater(labios.separar_labios(m, None, OJOS, cara_malla.Y_BOCA), 10)
+        _, ciclos, ind = reparar.reconocer(m, OJOS, cara_malla.Y_BOCA)
+        self.assertIn("boca", ind)
+        self.assertEqual((ind["agujeros"], ind["protegidos"]), ([], []))
+
     def test_aviso_si_la_boca_no_esta_a_la_altura_de_los_dientes(self):
         datos = {"es_malla": True, "caras": 8000, "ngons": 0, "historial": False, "congelada": True,
                  "pivote_origen": True, "caja": sintetica.caja(), "simetria": 1.0, "boca_interior": True,

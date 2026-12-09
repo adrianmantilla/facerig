@@ -86,7 +86,8 @@ def reconocer_bordes(bordes, caja, ojos=None, puntos=None, y_dientes=None):
     Con ``y_dientes`` (la altura del hueco entre los incisivos) y los ojos, la boca es el borde que llega a esa
     altura (con ``CERCA_DIENTES`` D de holgura) si lo hay y, si no, uno lejos de ella solo si es tan ancho como una
     boca (``ANCHO_BOCA``): un desgarro pequeño en la barbilla no es la boca. Los demás bordes del centro de la cara
-    que llegan a esa altura no son agujeros que tapar, son ``"protegidos"`` (pueden ser la boca entreabierta).
+    que llegan a esa altura (de al menos ``MIN_PUNTOS_BORDE`` puntos) no son agujeros que tapar, son
+    ``"protegidos"`` (pueden ser la boca entreabierta).
     """
     (x0, y0, z0), (x1, y1, z1) = caja
     ancho = max(x1 - x0, 1e-6)
@@ -173,7 +174,10 @@ def reconocer_bordes(bordes, caja, ojos=None, puntos=None, y_dientes=None):
     for b in info:
         if any(b is u for u in usados):
             continue
-        if a_la_altura is not None and abs(b[0][0]) < 0.06 * ancho and b[0][2] > zc and a_la_altura(b):
+        # uno con menos de MIN_PUNTOS_BORDE puntos no puede ser la boca: se tapa, que «Separar labios» no corta
+        # por los bordes y lo dejaría abierto junto a la boca
+        if (a_la_altura is not None and len(b[1]) >= MIN_PUNTOS_BORDE and abs(b[0][0]) < 0.06 * ancho
+                and b[0][2] > zc and a_la_altura(b)):
             indices["protegidos"].append(b[4])
         elif len(b[1]) <= MAX_PUNTOS_AGUJERO:
             salida["agujeros"].append(b[1])
