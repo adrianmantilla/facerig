@@ -111,25 +111,48 @@ def escala(piezas, altura=ALTURA):
     return f
 
 
-def _mover_ojo(nombre, antes, despues):
+def _con_el_ojo(nombre, partes=()):
+    """Los transforms (ruta larga) que se mueven con el ojo ``nombre``: el suyo y los de sus ``partes`` (córneas,
+    iris...), sin los que cuelgan de otro de ellos (van con él)."""
+    todas = []
+    for n in [nombre] + list(partes):
+        largo = cmds.ls(malla_maya.transform_de(n), long=True)[0]
+        if largo not in todas:
+            todas.append(largo)
+    return [t for t in todas if not any(t.startswith(otra + "|") for otra in todas)]
+
+
+def _mover_ojo(nombre, antes, despues, partes=()):
+    """Lleva el ojo ``nombre`` de ``antes`` a ``despues`` (``(centro, radio)``): escalado desde su centro y movido, y
+    sus ``partes`` con él, igual (si no, el iris o la córnea se quedarían fuera del ojo). De cada una se guarda antes
+    una copia (``malla_maya.respaldo``). El ojo queda con el pivote en su centro; las partes, con el suyo donde iba."""
     (c0, r0), (c1, r1) = antes, despues
-    malla_maya.respaldo(nombre)
-    t = malla_maya.transform_de(nombre)
-    malla_maya.soltar_animacion(t)
-    cmds.xform(t, worldSpace=True, pivots=c0)
     f = r1 / max(r0, 1e-9)
-    if abs(f - 1.0) > 1e-6:
-        cmds.scale(f, f, f, t, pivot=c0, relative=True)
-    cmds.move(c1[0] - c0[0], c1[1] - c0[1], c1[2] - c0[2], t, relative=True, worldSpace=True)
-    cmds.makeIdentity(t, apply=True, translate=True, rotate=True, scale=True, normal=0)
-    cmds.xform(t, worldSpace=True, pivots=c1)
+    ojo = cmds.ls(malla_maya.transform_de(nombre), long=True)[0]
+    for t in _con_el_ojo(nombre, partes):
+        malla_maya.respaldo(t)
+        p = c0 if t == ojo else cmds.xform(t, query=True, worldSpace=True, rotatePivot=True)
+        malla_maya.soltar_animacion(t)
+        cmds.xform(t, worldSpace=True, pivots=c0)
+        if abs(f - 1.0) > 1e-6:
+            cmds.scale(f, f, f, t, pivot=c0, relative=True)
+        cmds.move(c1[0] - c0[0], c1[1] - c0[1], c1[2] - c0[2], t, relative=True, worldSpace=True)
+        cmds.makeIdentity(t, apply=True, translate=True, rotate=True, scale=True, normal=0)
+        cmds.xform(t, worldSpace=True, pivots=[c1[k] + f * (p[k] - c0[k]) for k in range(3)])
 
 
-def ojos(cabeza, mallas_ojos):
+def ojos(cabeza, mallas_ojos, partes=None):
     """Ojos en espejo, sin atravesar los párpados, y el párpado cerrado por dentro hasta el ojo.
 
-    ``mallas_ojos`` es ``{lado: malla}``. Devuelve ``{lado: (centro, radio)}`` de los ojos ya movidos.
+    ``mallas_ojos`` es ``{lado: malla}`` y ``partes``, ``{lado: [mallas]}``: las partes de cada ojo (córneas, iris...),
+    que se mueven con él. Si algo de eso está conectado (una restricción...), da error antes de mover nada. Devuelve
+    ``{lado: (centro, radio)}`` de los ojos ya movidos.
     """
+    partes = partes or {}
+    for lado, nombre in sorted(mallas_ojos.items()):  # antes de tocar nada: que no se quede un ojo movido y otro no
+        for t in _con_el_ojo(nombre, partes.get(lado, ())):
+            if _movida(t):
+                raise ErrorFaceRig("error_pieza_conectada", nombre=t.split("|")[-1])
     t = _base(cabeza)
     actuales = {lado: malla_maya.centro_y_radio(n) for lado, n in mallas_ojos.items()}
     m = malla_maya.leer(t)
@@ -138,7 +161,7 @@ def ojos(cabeza, mallas_ojos):
         m.quitar_caras(viejas)
     nuevos = reparar.ajuste_ojos(malla_maya.puntos_piel(m), actuales)
     for lado, nombre in mallas_ojos.items():
-        _mover_ojo(nombre, actuales[lado], nuevos[lado])
+        _mover_ojo(nombre, actuales[lado], nuevos[lado], partes.get(lado, ()))
     _, ciclos, indices = reparar.reconocer(m, nuevos)
     hechas = 0
     for lado, (c, r) in sorted(nuevos.items()):

@@ -19,6 +19,28 @@ def _atributo(nodo, atributo, defecto):
     return defecto if valor is None else valor
 
 
+def _se_ve_solo(nodo):
+    """¿Se ve el nodo, sin mirar los de encima? (``visible``)."""
+    if not _atributo(nodo, "visibility", True) or not _atributo(nodo, "lodVisibility", True) or \
+            _atributo(nodo, "template", False):
+        return False
+    return not (_atributo(nodo, "overrideEnabled", False) and (not _atributo(nodo, "overrideVisibility", True) or
+                                                                _atributo(nodo, "overrideDisplayType", 0) == 1))
+
+
+def _se_ve(largo, vistos):
+    """¿Se ven el nodo de la ruta larga ``largo`` y todos los de encima en esa ruta? ``vistos`` guarda lo que ya se
+    ha mirado de cada nodo: los grupos de encima se miran una vez aunque lleven dentro muchas mallas."""
+    actual = largo
+    while actual:
+        if actual not in vistos:
+            vistos[actual] = _se_ve_solo(actual)
+        if not vistos[actual]:
+            return False
+        actual = actual.rsplit("|", 1)[0]  # el de encima en esta ruta («» al llegar arriba del todo)
+    return True
+
+
 def visible(nodo):
     """¿Se ve en el visor? Mira el nodo y todos los de encima: ``visibility``, ``lodVisibility``, plantilla
     (``template``) y el override de visualización (oculto o en plantilla), que es también por donde lo esconde su
@@ -26,25 +48,28 @@ def visible(nodo):
     largos = cmds.ls(nodo, long=True) or []
     if len(largos) != 1:
         return False
-    actual = largos[0]
-    if cmds.nodeType(actual) == "mesh" and _atributo(actual, "intermediateObject", False):
+    if cmds.nodeType(largos[0]) == "mesh" and _atributo(largos[0], "intermediateObject", False):
         return False
-    while actual:
-        if not _atributo(actual, "visibility", True) or not _atributo(actual, "lodVisibility", True) or \
-                _atributo(actual, "template", False):
-            return False
-        if _atributo(actual, "overrideEnabled", False) and (not _atributo(actual, "overrideVisibility", True) or
-                                                            _atributo(actual, "overrideDisplayType", 0) == 1):
-            return False
-        padre = cmds.listRelatives(actual, parent=True, fullPath=True)
-        actual = padre[0] if padre else None
-    return True
+    return _se_ve(largos[0], {})
 
 
 def de_facerig(nodo):
     """¿Es de FaceRig? Está en uno de sus grupos (o es su referencia) o es una copia de respaldo."""
     largo = (cmds.ls(nodo, long=True) or [nodo])[0]
     return any(p.split(":")[-1] in EXCLUIDOS for p in largo.split("|") if p) or malla_maya.es_respaldo(largo)
+
+
+def _respaldos():
+    """Los nodos (ruta larga) marcados como copia de respaldo (``malla_maya.RESPALDO_DE``), para mirar muchas mallas
+    de una vez sin preguntar a cada una (``de_facerig``)."""
+    marcados = [p.rsplit(".", 1)[0] for p in cmds.ls("*." + malla_maya.RESPALDO_DE, recursive=True) or []]
+    return set(cmds.ls(marcados, long=True) or []) if marcados else set()
+
+
+def _forma_de_facerig(forma, respaldos):
+    """``de_facerig`` de una forma de malla (ruta larga) con los respaldos ya buscados (``_respaldos``)."""
+    return any(p.split(":")[-1] in EXCLUIDOS for p in forma.split("|") if p) or \
+        forma.rsplit("|", 1)[0] in respaldos
 
 
 def _corto(largo):
@@ -174,8 +199,10 @@ def _formas_visibles(seleccion=None, ademas=()):
     else:
         formas = cmds.ls(type="mesh", long=True, noIntermediate=True) or []
     salida = []
+    vistos, respaldos = {}, _respaldos()  # una escena grande (un personaje con ropa) tiene miles de mallas
     for f in sorted(set(formas)):
-        if not _atributo(f, "intermediateObject", False) and not de_facerig(f) and visible(f):
+        if not _atributo(f, "intermediateObject", False) and not _forma_de_facerig(f, respaldos) and \
+                _se_ve(f, vistos):
             salida.append(f)
     for n in ademas:
         forma = malla_maya.forma_de(n) if n else None
@@ -185,24 +212,45 @@ def _formas_visibles(seleccion=None, ademas=()):
     return salida
 
 
+def _vertices(forma):
+    """Los vértices de una forma de malla; 0 si no tiene geometría: un nodo de malla vacío (``createNode mesh``) no
+    lo abre ni OpenMaya."""
+    try:
+        return om.MFnMesh(malla_maya.dag(forma)).numVertices
+    except (ValueError, RuntimeError):
+        return 0
+
+
+def vacia(nombre):
+    """¿Es una malla sin geometría (``_vertices``)? No puede ser una pieza."""
+    forma = malla_maya.forma_de(nombre)
+    return bool(forma) and not _vertices(forma)
+
+
 class Candidatas(object):
     """Las mallas que pueden ser piezas, como las quiere ``deteccion``.
 
     ``info`` es ``{clave: (caja, vértices)}``: la clave es el transform (ruta larga) o, si un transform tiene varias
     formas que se ven, cada forma por separado. ``transformes`` y ``formas`` dicen el transform y la forma de cada
-    clave; ``rayo`` y ``forma`` miran la forma de verdad. Las mallas de ``ademas`` entran aunque estén ocultas."""
+    clave; ``rayo`` y ``forma`` miran la forma de verdad. Las mallas de ``ademas`` entran aunque estén ocultas. Las
+    formas sin vértices (``_vertices``) no son nada: quedan en ``vacias`` (ruta larga), para avisar de ellas."""
 
     def __init__(self, seleccion=None, ademas=()):
         por_transform = {}
+        self.vacias = []
         for f in _formas_visibles(seleccion, ademas):
+            n = _vertices(f)
+            if not n:
+                self.vacias.append(f)
+                continue
             t = cmds.listRelatives(f, parent=True, fullPath=True)[0]
-            por_transform.setdefault(t, []).append(f)
+            por_transform.setdefault(t, []).append((f, n))
         self.info, self.transformes, self.formas = {}, {}, {}
         self._fn = {}
         for t in sorted(por_transform):
             fs = por_transform[t]
-            for clave, f in zip([t] if len(fs) == 1 else fs, fs):
-                self.info[clave] = (malla_maya.caja(f), om.MFnMesh(malla_maya.dag(f)).numVertices)
+            for clave, (f, n) in zip([t] if len(fs) == 1 else [f for f, _ in fs], fs):
+                self.info[clave] = (malla_maya.caja(f), n)
                 self.transformes[clave] = t
                 self.formas[clave] = f
 
@@ -245,20 +293,15 @@ class Candidatas(object):
         forma = cmds.ls(malla_maya.forma_de(transform), long=True)
         return forma[0] if forma and forma[0] in claves else sorted(claves)[0]
 
-    def elegir(self, clave):
-        """El transform de una clave reconocida. Si la pieza es una de varias formas del transform, la pone la primera,
-        que es la que mira FaceRig (``malla_maya.forma_de``)."""
-        t = self.transformes[clave]
-        forma = self.formas[clave]
-        if (cmds.ls(malla_maya.forma_de(t), long=True) or [None])[0] != forma:
-            cmds.reorder(forma, front=True)
-        return t
-
 
 def reconocer(seleccion=None, cabeza=None):
     """Reconoce las piezas entre lo que se ve de lo seleccionado (o de toda la escena, si no hay selección o en ella
-    no se ve ninguna malla): ``(piezas, partes, vistas)``, con ``{pieza: transform}``, ``{pieza: [transforms]}`` y,
-    si se ha mirado solo lo seleccionado, los transforms seleccionados que se han mirado (si no, None). Rutas largas.
+    no se ve ninguna malla). Solo mira la escena: lo que haya que cambiar en ella para usar lo reconocido lo hace
+    ``elegir``.
+
+    Devuelve ``(piezas, partes, vistas, vacias)``: ``{pieza: forma}`` y ``{pieza: [formas]}`` con la forma de malla
+    reconocida (ruta larga); si se ha mirado solo lo seleccionado, los transforms seleccionados que se han mirado (si
+    no, None), y las formas sin geometría que no se han podido mirar (``Candidatas.vacias``).
 
     Si todo lo seleccionado cabe dentro de ``cabeza`` (la que ya había, sin seleccionar y aunque esté oculta), se
     reconoce junto a ella: unos dientes o unos ojos nuevos se reconocen sin seleccionar también la cabeza (o
@@ -272,15 +315,114 @@ def reconocer(seleccion=None, cabeza=None):
         if all(deteccion._contiene(dentro, caja) for caja, _ in c.info.values()):
             c = Candidatas(seleccion, ademas=[cabeza])
     r = deteccion.reconocer(c.info, c.rayo, c.forma)
-    piezas = {p: c.elegir(k) for p, k in sorted(r.piezas.items())}
-    usados = set(piezas.values())
-    partes = {}
-    for p, claves in sorted(r.partes.items()):
-        lista = [c.transformes[k] for k in claves if c.transformes[k] not in usados]
-        usados.update(lista)
+    piezas = {p: c.formas[k] for p, k in r.piezas.items()}
+    partes = {p: [c.formas[k] for k in claves] for p, claves in r.partes.items()}
+    return piezas, partes, vistas, c.vacias
+
+
+def elegir(piezas, partes):
+    """Los transforms (ruta larga) de lo reconocido por formas (``reconocer``): ``(piezas, partes, separadas)``.
+
+    Cada pieza tiene que ser la única malla de su transform: un skin no se puede hacer en un nodo con dos (construir
+    falla a medias) y los arreglos miran la primera. Si un transform lleva varias piezas (las dos arcadas como dos
+    formas del mismo nodo), una se queda en él (``_la_que_queda``); las demás formas de malla del nodo (otras piezas,
+    partes o mallas de más, como una copia del ojo ×4) pasan a un transform propio (``una_malla``, con copia antes).
+    ``separadas`` es ``[(pieza o None, transform de antes, transform nuevo)]``. Las partes van al transform en el que
+    quedan; las que siguen en el transform de una pieza o de otra parte no cuentan: van con él."""
+    padres = {}
+
+    def transform(forma):
+        if forma not in padres:
+            padres[forma] = cmds.listRelatives(forma, parent=True, fullPath=True)[0]
+        return padres[forma]
+
+    por_transform = {}
+    for p in deteccion.PIEZAS:
+        forma = piezas.get(p)
+        if forma and forma not in por_transform.setdefault(transform(forma), []):
+            por_transform[transform(forma)].append(forma)
+    nuevos, antes = {}, {}
+    for t, formas in sorted(por_transform.items()):
+        primera = (cmds.ls(malla_maya.forma_de(t), long=True) or [None])[0]
+        for forma, nuevo in una_malla(_la_que_queda(t, formas, primera)).items():
+            nuevos[forma], antes[forma] = nuevo, t
+    salida = {p: nuevos.get(forma) or transform(forma) for p, forma in sorted(piezas.items())}
+    separadas = [(p, antes[forma], nuevos[forma]) for p, forma in sorted(piezas.items()) if forma in nuevos]
+    separadas += [(None, antes[f], nuevos[f]) for f in sorted(nuevos) if f not in set(piezas.values())]
+    usados = set(salida.values())
+    salida_partes = {}
+    for p, formas in sorted(partes.items()):
+        lista = []
+        for forma in formas:
+            t = nuevos.get(forma) or transform(forma)
+            if t not in usados:
+                lista.append(t)
+                usados.add(t)
         if lista:
-            partes[p] = lista
-    return piezas, partes, vistas
+            salida_partes[p] = lista
+    return salida, salida_partes, separadas
+
+
+def una_malla(forma):
+    """Deja ``forma`` (ruta larga) como la única malla de su transform, la que mira FaceRig (``malla_maya.forma_de``):
+    las demás formas de malla que no son intermedias (se vean o no) pasan cada una a un transform propio
+    (``separar``, que antes guarda una copia). Devuelve ``{forma separada: transform nuevo}``."""
+    t = cmds.listRelatives(forma, parent=True, fullPath=True)[0]
+    otras = [f for f in cmds.listRelatives(t, shapes=True, type="mesh", noIntermediate=True, fullPath=True) or []
+             if f != forma]
+    return {f: separar(f) for f in sorted(otras)}
+
+
+def _sin_shape(forma):
+    """El nombre de un transform para la forma ``forma``: el suyo sin «Shape» (DENTADURA_INFShape: DENTADURA_INF), o
+    con «_malla» si no lo lleva. Sin grupos ni espacio de nombres."""
+    corto = forma.split("|")[-1].split(":")[-1]
+    i = corto.rfind("Shape")
+    return corto[:i] + corto[i + 5:] if i > 0 else corto + "_malla"
+
+
+def _la_que_queda(transform, formas, primera):
+    """De las ``formas`` de ``transform`` que son piezas, la que se queda en él: la que se llama como él
+    (DENTADURA_SUP: DENTADURA_SUPShape), para que ningún nodo se quede con el nombre de otra pieza; si ninguna, la que
+    ya era su primera forma (``primera``), y si tampoco, la primera de la lista."""
+    corto = transform.split("|")[-1].split(":")[-1]
+    for forma in formas:
+        if _sin_shape(forma) == corto:
+            return forma
+    return primera if primera in formas else formas[0]
+
+
+def _sin_nombres_repetidos(copia):
+    """Las formas de la copia de respaldo ``copia`` que se llaman como otro nodo pasan a llamarse como ella: al
+    duplicar un nodo de varias formas, solo la primera toma el nombre de la copia, y con dos nodos con el mismo nombre
+    corto (DENTADURA_INFShape, la de la copia y la que pasa a su propio nodo) no se pueden seleccionar por su nombre."""
+    corto = copia.split("|")[-1]
+    for f in cmds.listRelatives(copia, shapes=True, fullPath=True) or []:
+        if len(cmds.ls(f.split("|")[-1]) or []) > 1:
+            cmds.rename(f, corto + "Shape#")
+
+
+def separar(forma):
+    """Pasa ``forma`` (una de las formas de malla de un transform que lleva varias) a un transform propio, en el mismo
+    grupo, en el mismo sitio y en las mismas capas, y lo devuelve (ruta larga). La forma es el mismo nodo: se queda con
+    su material, su historial y sus deformadores. Antes se guarda una copia del transform tal como estaba
+    (``malla_maya.respaldo``, con sus formas con nombres propios: ``_sin_nombres_repetidos``). El transform nuevo se
+    llama como la forma sin «Shape» (DENTADURA_INFShape: DENTADURA_INF)."""
+    forma = cmds.ls(forma, long=True)[0]
+    t = cmds.listRelatives(forma, parent=True, fullPath=True)[0]
+    _sin_nombres_repetidos(malla_maya.respaldo(t))
+    nombre = _sin_shape(forma)
+    padre = cmds.listRelatives(t, parent=True, fullPath=True)
+    opciones = {"parent": padre[0]} if padre else {}
+    nuevo = cmds.ls(cmds.createNode("transform", name=nombre, skipSelect=True, **opciones), long=True)[0]
+    uuid = cmds.ls(nuevo, uuid=True)[0]
+    cmds.setAttr(nuevo + ".inheritsTransform", cmds.getAttr(t + ".inheritsTransform"))
+    cmds.xform(nuevo, worldSpace=True, matrix=cmds.xform(t, query=True, worldSpace=True, matrix=True))
+    cmds.xform(nuevo, worldSpace=True, pivots=cmds.xform(t, query=True, worldSpace=True, rotatePivot=True))
+    for capa in cmds.listConnections(t + ".drawOverride", source=True, destination=False, type="displayLayer") or []:
+        cmds.editDisplayLayerMembers(capa, nuevo, noRecurse=True)
+    cmds.parent(forma, nuevo, shape=True, relative=True)
+    return cmds.ls(uuid, long=True)[0]
 
 
 def buscar_partes(piezas):
@@ -348,31 +490,47 @@ def _cambia(curva):
     return len(valores) > 1 and max(valores) - min(valores) > 1e-6
 
 
-def atada(nodo):
+def _movido(nodo):
+    """¿Mueve a ``nodo`` otra cosa por la posición, el giro, la escala o la matriz del padre (``_MUEVEN``): una
+    restricción, una expresión o una animación que cambia (las curvas fijas de un FBX, no)? Una sola pregunta a Maya
+    por nodo: sus conexiones de entrada, cada una con el atributo al que llega."""
+    conexiones = cmds.listConnections(nodo, source=True, destination=False, connections=True, plugs=True) or []
+    for destino, fuente in zip(conexiones[0::2], conexiones[1::2]):
+        if destino.split(".", 1)[-1] in _MUEVEN:
+            origen = fuente.split(".", 1)[0]
+            if not cmds.nodeType(origen).startswith("animCurve") or _cambia(origen):
+                return True
+    return False
+
+
+def _con_otro_rig(nodo, vistos):
+    """¿Va con otro rig el grupo ``nodo`` (de encima de una malla)? Es un joint o un control (una curva), lo mueve otra
+    cosa (``_movido``) o le pasa a uno de los de encima. ``vistos`` guarda lo ya mirado de cada nodo: los grupos de
+    encima se miran una vez aunque lleven dentro muchas mallas."""
+    if nodo not in vistos:
+        padre = cmds.listRelatives(nodo, parent=True, fullPath=True)
+        vistos[nodo] = cmds.nodeType(nodo) == "joint" or \
+            bool(cmds.listRelatives(nodo, shapes=True, type="nurbsCurve")) or _movido(nodo) or \
+            bool(padre and _con_otro_rig(padre[0], vistos))
+    return vistos[nodo]
+
+
+def atada(nodo, vistos=None):
     """¿Ya mueve otra cosa a esta malla? Un deformador de otro rig en su historial (un skin, un wrap...; un blendShape
     no la cambia de sitio y lo de FaceRig no cuenta) o, en ella o en un grupo de encima, una restricción, una expresión
     o una animación que cambia (las curvas fijas de un FBX, no) en la posición, el giro, la escala o la matriz del
-    padre, o un joint o un control (una curva) por encima: va con otro rig."""
+    padre, o un joint o un control (una curva) por encima: va con otro rig. Para mirar muchas mallas, ``vistos`` (un
+    dict) guarda lo ya mirado de los grupos de encima (``_con_otro_rig``)."""
     t = cmds.ls(malla_maya.transform_de(nodo), long=True)[0]
     forma = malla_maya.forma_de(t)
     for d in cmds.ls(cmds.listHistory(forma, pruneDagObjects=True) or [], type="geometryFilter") if forma else []:
         if cmds.nodeType(d) not in ("blendShape", "tweak") and not d.startswith("frn_") and \
                 d not in (nombres.SKIN, nombres.BLENDSHAPE):
             return True
-    actual = t
-    while actual:
-        if actual != t and (cmds.nodeType(actual) == "joint" or
-                            cmds.listRelatives(actual, shapes=True, type="nurbsCurve")):
-            return True
-        for canal in _MUEVEN:
-            if not cmds.attributeQuery(canal, node=actual, exists=True):
-                continue
-            for fuente in cmds.listConnections(actual + "." + canal, source=True, destination=False) or []:
-                if not cmds.nodeType(fuente).startswith("animCurve") or _cambia(fuente):
-                    return True
-        padre = cmds.listRelatives(actual, parent=True, fullPath=True)
-        actual = padre[0] if padre else None
-    return False
+    if _movido(t):
+        return True
+    padre = cmds.listRelatives(t, parent=True, fullPath=True)
+    return bool(padre) and _con_otro_rig(padre[0], {} if vistos is None else vistos)
 
 
 def no_accesorios(datos):
@@ -395,10 +553,10 @@ def accesorios(cabeza, excluir=(), seleccion=None):
         return []
     caja = malla_maya.caja(cabeza)
     c = Candidatas(seleccion)
-    mallas = {}
+    mallas, vistos = {}, {}
     for clave in sorted(c.info):
         t = c.transformes[clave]
-        if clave != t or t in excluir or not deteccion.toca_cabeza(caja, c.info[clave][0]) or atada(t):
+        if clave != t or t in excluir or not deteccion.toca_cabeza(caja, c.info[clave][0]) or atada(t, vistos):
             continue
         mallas[t] = (c.info[clave][0], malla_maya.puntos(c.formas[clave]))
     return deteccion.accesorios(caja, mallas)

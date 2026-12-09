@@ -778,8 +778,10 @@ class PanelFaceRig(QtWidgets.QWidget):
     def _pagina_preparar(self, capa):
         s = self._seccion(capa, "sec_mallas")
         s.addWidget(estilo.etiqueta(t("mallas_ayuda"), "tenue", ajuste=True))
-        s.addWidget(_boton(t("reconocer_piezas"), self._detectar, "primario", t("reconocer_piezas_ayuda")))
+        self.boton_reconocer = _boton(t("reconocer_piezas"), self._detectar, "primario", t("reconocer_piezas_ayuda"))
+        s.addWidget(self.boton_reconocer)
         self.campos_malla = {}
+        self.botones_piezas = []  # con el rig hecho no se usan, como Construir (los de los accesorios, sí)
         formulario = estilo.formulario()
         for clave in PIEZAS + ("union",):
             campo = QtWidgets.QLineEdit()
@@ -790,6 +792,7 @@ class PanelFaceRig(QtWidgets.QWidget):
             quitar.setText("×")
             quitar.setToolTip(t("quitar"))
             quitar.clicked.connect(lambda *_, k=clave: self._quitar(k))
+            self.botones_piezas += [usar, quitar]
             fila = _fila(campo, usar, quitar)
             etiqueta = QtWidgets.QLabel(t("pieza_" + clave))
             formulario.addRow(etiqueta, fila)
@@ -838,6 +841,11 @@ class PanelFaceRig(QtWidgets.QWidget):
         mallas = datos.get("mallas", {})
         for clave, campo in self.campos_malla.items():
             campo.setText(mallas.get(clave, ""))
+        # con el rig hecho, las piezas no se cambian: antes hay que volver a guías (el controlador tampoco lo deja)
+        construido = bool(self.hacer(self.c.construido))
+        for boton in [self.boton_reconocer] + self.botones_piezas:
+            boton.setEnabled(not construido)
+        self.boton_reconocer.setToolTip(t("rig_construido") if construido else t("reconocer_piezas_ayuda"))
         accesorios = datos.get("accesorios")
         self.campo_accesorios.setText(_accesorios(datos))
         self.campo_accesorios.setPlaceholderText(t("accesorios_al_construir") if accesorios is None
