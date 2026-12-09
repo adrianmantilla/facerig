@@ -708,15 +708,19 @@ class Dientes(object):
             return 0.0
         return min(f, math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]))
 
-    def apartar(self, salida, puntos, suave=0.12, suelo=True):
+    def apartar(self, salida, puntos, suave=0.12, suelo=True, tambien=None):
         """Corrige los deltas de ``salida`` para que la piel que estaba delante de los dientes no acabe
         detrás: la adelanta lo justo (:meth:`falta`, con su ``suelo``), y a los vecinos (hasta ``suave`` D) un
-        poco menos, para que no quede un escalón."""
+        poco menos, para que no quede un escalón. ``tambien``: los puntos en otro sitio desde el que se mueven a
+        veces (con los labios juntos, :func:`_labios_juntos`); se adelanta lo que haga falta en el peor de los
+        dos."""
         falta = {}
         for i, d in salida.items():
             if i in self.interiores:
                 continue
             f = self.falta(puntos[i], d, suelo)
+            if tambien is not None and tambien[i] is not puntos[i]:
+                f = max(f, self.falta(tambien[i], d, suelo))
             if f > 0.0:
                 falta[i] = f
         if not falta:
@@ -735,6 +739,28 @@ class Dientes(object):
                 if r2 < 1.0:
                     mas = max(mas, f * (1.0 - r2) ** 2)
             d[2] += mas
+
+
+def _labios_juntos(puntos, med, zonas=None, dientes=None):
+    """Los puntos como quedan en reposo en el rig, con «Cerrar labios» puesta (y apartada de los dientes como la
+    forma): una lista como ``puntos`` en la que los que no mueve son los mismos objetos. ``puntos`` tal cual si el
+    modelo tiene la boca cerrada. Con ``zonas``, se guarda en ella para las demás formas."""
+    guardado = getattr(zonas, "_labios_juntos", None) if zonas is not None else None
+    if guardado is not None and guardado[0] is puntos and guardado[1] is dientes and guardado[2] == med["D"]:
+        return guardado[3]
+    cerrar = {}
+    _cerrar_labios(puntos, med, cerrar, zonas)
+    if dientes is not None and cerrar:
+        dientes.apartar(cerrar, puntos, suelo=False)
+    salida = puntos
+    if cerrar:
+        salida = list(puntos)
+        for i, d in cerrar.items():
+            p = puntos[i]
+            salida[i] = (p[0] + d[0], p[1] + d[1], p[2] + d[2])
+    if zonas is not None:
+        zonas._labios_juntos = (puntos, dientes, med["D"], salida)
+    return salida
 
 
 def _iguala_labios(forma):
@@ -791,9 +817,15 @@ def generar(nombre, puntos, pos, normales=None, med=None, dientes=None, zonas=No
                 for l in nombres.LADOS:
                     _componente(comp, l, puntos, normales, pos, med, salida, zonas, parejas)
     if dientes is not None and forma.zona == "boca" and forma.modulo != "mandibula":
-        # cerrar_labios está puesta en reposo: su empuje es la cara en reposo, y se queda con la holgura de
-        # alrededor tal cual (con el suelo de los dientes de detrás cambia el reposo, y con él todas las poses)
-        dientes.apartar(salida, puntos, suelo=forma.base != "cerrar_labios")
+        if forma.base == "cerrar_labios":
+            # está puesta en reposo: su empuje es la cara en reposo, y se queda con la holgura de alrededor tal cual
+            # (con el suelo de los dientes de detrás cambia el reposo, y con él todas las poses)
+            dientes.apartar(salida, puntos, suelo=False)
+        else:
+            # las demás se suman a los labios juntos (con la boca cerrada) o separados (al abrirla «Cerrar labios» se
+            # suelta): que no metan la piel en los dientes desde ninguno de los dos sitios (el labio de abajo, que
+            # sube al juntarlos, queda delante de los dientes de arriba)
+            dientes.apartar(salida, puntos, tambien=_labios_juntos(puntos, med, zonas, dientes))
     indices = sorted(i for i, d in salida.items() if abs(d[0]) + abs(d[1]) + abs(d[2]) > 1e-7)
     return indices, [tuple(salida[i]) for i in indices]
 
