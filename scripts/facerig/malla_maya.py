@@ -5,7 +5,7 @@ import re
 import maya.api.OpenMaya as om
 from maya import cmds
 
-from facerig import comprobaciones, espejo, nombres, reparar
+from facerig import comprobaciones, espejo, labios, nombres, reparar
 from facerig.errores import ErrorFaceRig
 
 
@@ -463,7 +463,7 @@ def puntos_piel(m):
 
 def datos(cabeza, ojos=None, y_dientes=None):
     """Lo que necesita ``comprobaciones.revisar`` (y los rasgos para colocar guías). ``y_dientes``: altura del hueco
-    entre los incisivos, si se sabe."""
+    entre los incisivos (``y_dientes``), si se sabe."""
     if not es_malla(cabeza):
         return {"es_malla": False}
     ojos = ojos or {}
@@ -546,6 +546,23 @@ def rayo_frontal(cabeza, x, y, z_min=None):
             return None
         return (p.x, p.y, p.z)
     return None
+
+
+def y_dientes(mallas, ojos=None):
+    """Altura del hueco entre los incisivos de arriba y los de abajo (``labios.hueco_incisivos``), o None si
+    faltan los dientes o no cuadran con los ojos (la boca tiene que quedar entre 0,4 y 2,5 veces la separación
+    de los ojos por debajo de ellos)."""
+    sup, inf = (mallas or {}).get("dientes_sup"), (mallas or {}).get("dientes_inf")
+    if not es_malla(sup) or not es_malla(inf) or transform_de(sup) == transform_de(inf):
+        return None
+    y = labios.hueco_incisivos(puntos(sup), puntos(inf))
+    if y is None or not ojos:
+        return y
+    y_ojo = sum(c[1] for c, _ in ojos.values()) / len(ojos)
+    sep = abs(ojos["L"][0][0] - ojos["R"][0][0]) if len(ojos) == 2 else 2.0 * abs(list(ojos.values())[0][0][0])
+    if sep > 0.0 and not 0.4 * sep <= y_ojo - y <= 2.5 * sep:
+        return None
+    return y
 
 
 def comisura_hundida(cabeza, boca):

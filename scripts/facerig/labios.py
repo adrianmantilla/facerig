@@ -8,10 +8,15 @@ salvo las comisuras, se duplica para el labio de abajo) y se separan un poco los
 el interior de la boca a ese borde y los cierra en reposo con «Cerrar labios», así que la cara se ve igual.
 
 La línea sale de las guías (centro entre las de los labios, curva hasta las comisuras); por el centro se
-afina con el punto más hondo entre los dos labios si la malla lo marca. Sin guías, se busca en la cara vista de
-frente el pliegue horizontal más largo que pasa por el centro, entre los ojos y el cuello (``buscar_linea``):
-la línea entre los labios es el pliegue más largo de la parte de abajo de la cara (el de debajo de la nariz y
-el de encima de la barbilla son más cortos). Si la malla no lo marca, hay que poner las guías.
+afina con el punto más hondo entre los dos labios si la malla lo marca. Las guías solo valen si su línea cae en
+la muesca entre los labios (en el perfil de delante) y, con dientes, a la altura del hueco entre los incisivos:
+unas guías mal puestas (o colocadas por proporciones) abrirían una boca falsa en la barbilla o bajo la nariz.
+
+Sin guías (o con guías que no valen), la línea se busca en la cara vista de frente (``buscar_linea``): con
+dientes, el pliegue que pasa por el centro más cerca del hueco entre los incisivos (``hueco_incisivos``), y si
+no hay pliegue, a la altura de ese hueco; sin dientes, el centro de la boca abierta en el perfil o, si está
+cerrada, el pliegue más cerca de donde suele estar la boca (tan por debajo de la nariz como la nariz está por
+debajo de los ojos). Si la malla no marca nada, hay que poner las guías.
 """
 
 import heapq
@@ -21,6 +26,19 @@ from facerig import reparar
 
 # cuánto se separan los labios al cortar (en D, en el centro; nada en las comisuras)
 ABRIR = 0.02
+
+# hueco entre los incisivos: franja del centro de la arcada y lo de delante de ella (en anchos de la arcada; así no
+# cuentan las muelas ni la encía de detrás)
+FRANJA_INCISIVOS = 0.15
+FONDO_INCISIVOS = 0.15
+# con dientes, la línea de la boca se busca hasta tan lejos del hueco entre los incisivos (en D)
+CERCA_DIENTES = 0.15
+# las guías de los labios no valen si su línea queda más lejos que esto del hueco entre los incisivos (en D)
+GUIAS_DIENTES = 0.1
+# boca abierta: lo que se ve de frente queda tan por detrás de los labios (en D)
+HONDO = 0.15
+# media anchura de la boca cuando no se ve el pliegue (en D; las comisuras suelen estar a 0,27-0,36 D)
+MEDIA_BOCA = 0.33
 
 
 class Linea(object):
@@ -78,19 +96,130 @@ def relieve(m, x0, x1, y0, y1, paso, valida=None):
     return z, nx, ny
 
 
-def buscar_linea(m, ojos):
-    """Sin guías: la línea entre los labios como el pliegue horizontal más largo de la parte de abajo de la
-    cara que pasa por el centro. ``ojos``: ``{"L": (centro, radio), "R": ...}``. None si no lo hay claro."""
-    if "L" not in ojos or "R" not in ojos:
+def hueco_incisivos(sup, inf):
+    """Altura del hueco entre los dientes de arriba y los de abajo: a medio camino entre lo más bajo de los
+    incisivos de arriba y lo más alto de los de abajo (en la franja del centro de la arcada, solo lo de delante).
+
+    ``sup``, ``inf``: puntos de cada arcada. None si falta alguna o no están una encima de la otra."""
+    if not sup or not inf:
         return None
-    (_, y_suelo, _), _ = m.caja()
-    (cl, rl), (cr, rr) = ojos["L"], ojos["R"]
+    ancho = max(max(p[0] for p in pts) - min(p[0] for p in pts) for pts in (sup, inf))
+    if ancho <= 0.0:
+        return None
+    bordes = []
+    for pts, arriba in ((sup, True), (inf, False)):
+        cx = (max(p[0] for p in pts) + min(p[0] for p in pts)) / 2.0
+        franja = [p for p in pts if abs(p[0] - cx) < FRANJA_INCISIVOS * ancho]
+        if not franja:
+            return None
+        z_delante = max(p[2] for p in franja)
+        delante = [p for p in franja if p[2] >= z_delante - FONDO_INCISIVOS * ancho]
+        bordes.append(min(p[1] for p in delante) if arriba else max(p[1] for p in delante))
+    y = (bordes[0] + bordes[1]) / 2.0
+    medio_sup = sum(p[1] for p in sup) / len(sup)
+    medio_inf = sum(p[1] for p in inf) / len(inf)
+    if not medio_inf < y < medio_sup:  # arcadas cambiadas o una sola pieza con las dos
+        return None
+    return y
+
+
+def _ojos(ojos):
+    """``(altura de los ojos, separación)`` o None."""
+    if not ojos or "L" not in ojos or "R" not in ojos:
+        return None
+    (cl, _), (cr, _) = ojos["L"], ojos["R"]
     d = abs(cl[0] - cr[0])
     if d <= 0.0:
         return None
-    y_ojo = (cl[1] + cr[1]) / 2.0
+    return (cl[1] + cr[1]) / 2.0, d
+
+
+def perfil(m, y0, y1, paso, x=0.0, valida=None):
+    """La cara vista de frente en la columna ``x``: ``[(y, z)]`` de abajo arriba, con z lo más adelantado de la
+    piel (None donde no hay piel)."""
+    z, _, ny = relieve(m, x, x, y0, y1, paso, valida)
+    return [(y0 + j * paso, z.get((0, j))) for j in range(ny)]
+
+
+def _hondura(pf, j, alcance):
+    """Cuánto queda la fila ``j`` del perfil por detrás de lo más adelantado de encima y de debajo (hasta
+    ``alcance`` filas). None si falta un lado; una fila sin piel cuenta como muy honda."""
+    arriba = [z for _, z in pf[j + 1:j + 1 + alcance] if z is not None]
+    abajo = [z for _, z in pf[max(j - alcance, 0):j] if z is not None]
+    if not arriba or not abajo:
+        return None
+    z = pf[j][1]
+    return min(max(arriba), max(abajo)) - (z if z is not None else -1e30)
+
+
+def nariz_perfil(m, ojos):
+    """Altura de la punta de la nariz: lo más adelantado del perfil del centro por debajo de los ojos. None sin
+    los dos ojos."""
+    ref = _ojos(ojos)
+    if ref is None:
+        return None
+    y_ojo, d = ref
+    pf = [(y, z) for y, z in perfil(m, y_ojo - 0.9 * d, y_ojo - 0.2 * d, 0.01 * d) if z is not None]
+    return max(pf, key=lambda a: a[1])[0] if pf else None
+
+
+def boca_abierta(m, ojos):
+    """Sin dientes: la altura de la boca abierta en el perfil del centro, entre la nariz y la barbilla (el centro
+    del tramo en el que lo que se ve de frente queda muy por detrás de los labios). None si no la hay."""
+    ref = _ojos(ojos)
+    y_nariz = nariz_perfil(m, ojos)
+    if ref is None or y_nariz is None:
+        return None
+    y_ojo, d = ref
+    D = 2.0 * (y_ojo - y_nariz)  # la nariz suele quedar a medio camino entre los ojos y la boca
+    if D <= 0.0:
+        return None
+    paso = 0.01 * D
+    pf = perfil(m, y_nariz - 1.2 * D, y_nariz - 0.05 * D, paso)
+    alcance = int(round(0.25 * D / paso))
+    hondas = [j for j in range(len(pf)) if (_hondura(pf, j, alcance) or 0.0) > HONDO * D]
+    tramos = []
+    for j in hondas:
+        if tramos and j == tramos[-1][1] + 1:
+            tramos[-1][1] = j
+        else:
+            tramos.append([j, j])
+    if not tramos:
+        return None
+    objetivo = y_nariz - 0.5 * D
+    a, b = min(tramos, key=lambda t: abs((pf[t[0]][0] + pf[t[1]][0]) / 2.0 - objetivo))
+    return (pf[a][0] + pf[b][0]) / 2.0
+
+
+def buscar_linea(m, ojos, y_dientes=None):
+    """Sin guías: la línea entre los labios, un pliegue horizontal de la cara vista de frente que pasa por el
+    centro. ``ojos``: ``{"L": (centro, radio), "R": ...}``.
+
+    Con ``y_dientes`` (el hueco entre los incisivos, ``hueco_incisivos``) se busca cerca de él (``CERCA_DIENTES``)
+    y gana el pliegue más cercano (el largo solo desempata); si no hay ninguno, la línea va a esa altura. Sin
+    dientes vale lo mismo con el centro de la boca abierta (``boca_abierta``); con la boca cerrada, el pliegue
+    más cercano a donde suele estar la boca (tan por debajo de la nariz como la nariz por debajo de los ojos).
+    None si no lo hay claro."""
+    ref = _ojos(ojos)
+    if ref is None:
+        return None
+    y_ojo, d = ref
+    (cl, rl), (cr, rr) = ojos["L"], ojos["R"]
+    ancla = y_dientes if y_dientes is not None else boca_abierta(m, ojos)
+    if ancla is not None and y_ojo - ancla <= 0.0:
+        ancla = None
     paso = 0.03 * d
-    x0, y0, y1 = -0.6 * d, y_suelo + 0.1 * (y_ojo - y_suelo), y_ojo - 0.6 * (rl + rr)
+    x0 = -0.6 * d
+    if ancla is not None:
+        D0 = y_ojo - ancla
+        y0, y1 = ancla - CERCA_DIENTES * D0 - paso, ancla + CERCA_DIENTES * D0 + paso
+        objetivo, minimo = ancla, 0.2 * d
+    else:
+        (_, y_suelo, _), _ = m.caja()
+        y0, y1 = y_suelo + 0.1 * (y_ojo - y_suelo), y_ojo - 0.6 * (rl + rr)
+        y_nariz = nariz_perfil(m, ojos)
+        objetivo = 2.0 * y_nariz - y_ojo if y_nariz is not None else None
+        minimo = 0.4 * d
     z, nx, ny = relieve(m, x0, -x0, y0, y1, paso)
     umbral, tope = 0.004 * d, 0.03 * d
 
@@ -101,8 +230,10 @@ def buscar_linea(m, ojos):
         return (a + b) / 2.0 - c
 
     medio = nx // 2
-    mejor = None
+    filas = []  # (j, largo, fuerza, a, b) de cada fila con pliegue por el centro
     for j in range(1, ny - 1):
+        if ancla is not None and abs(y0 + j * paso - ancla) > CERCA_DIENTES * D0:
+            continue
         hondo = [(pliegue(i, j) or -1.0) > umbral for i in range(nx)]
         inicio = next((i for i in sorted(range(nx), key=lambda i: abs(i - medio)) if abs(i - medio) <= 3 and hondo[i]),
                       None)
@@ -114,16 +245,49 @@ def buscar_linea(m, ojos):
         while b < nx - 1 and hondo[b + 1]:
             b += 1
         largo = (b - a + 1) * paso
-        fuerza = sum(min(pliegue(i, j), tope) for i in range(a, b + 1))
-        if mejor is None or (largo, fuerza) > mejor[:2]:
-            mejor = (largo, fuerza, j, a, b)
-    if mejor is None or mejor[0] < 0.4 * d:
-        return None
-    largo, _, j, a, b = mejor
+        if largo >= minimo:
+            filas.append((j, largo, sum(min(pliegue(i, j), tope) for i in range(a, b + 1)), a, b))
+    if objetivo is None:
+        mejor = max(filas, key=lambda f: (f[1], f[2])) if filas else None
+    else:
+        # filas seguidas son el mismo pliegue: de cada uno, su fila más honda; gana el más cercano
+        pliegues = []
+        for f in filas:
+            if pliegues and f[0] == pliegues[-1][-1][0] + 1:
+                pliegues[-1].append(f)
+            else:
+                pliegues.append([f])
+        candidatos = [max(p, key=lambda f: (f[2], f[1])) for p in pliegues]
+        mejor = min(candidatos, key=lambda f: (round(abs(y0 + f[0] * paso - objetivo) / paso), -f[1])) \
+            if candidatos else None
+    if mejor is None:
+        if ancla is None:
+            return None
+        j = int(round((ancla - y0) / paso))
+        zs = [z[(i, k)] for i in range(medio - 1, medio + 2) for k in (j - 1, j, j + 1) if (i, k) in z]
+        return Linea(ancla, MEDIA_BOCA * D0, ancla, max(zs) if zs else 0.0)
+    j, largo, _, a, b = mejor
     y = y0 + j * paso
     media = max(abs(x0 + a * paso), abs(x0 + b * paso))
     z_c = z.get((medio, j), 0.0)
     return Linea(y, media, y, z_c)
+
+
+def linea_valida(m, linea, D, y_dientes=None):
+    """Si se puede cortar por ``linea``: en el centro cae en una muesca del perfil de delante (entre dos labios)
+    y, con ``y_dientes``, a menos de ``GUIAS_DIENTES`` del hueco entre los incisivos."""
+    if y_dientes is not None and abs(linea.y_centro - y_dientes) > GUIAS_DIENTES * D:
+        return False
+    paso = 0.01 * D
+    pf = perfil(m, linea.y_centro - 0.25 * D, linea.y_centro + 0.25 * D, paso)
+    alcance = int(round(0.2 * D / paso))
+    for j, (y, z) in enumerate(pf):
+        if z is None or abs(y - linea.y_centro) > 0.05 * D:
+            continue
+        h = _hondura(pf, j, alcance)
+        if h is not None and h >= 0.005 * D:
+            return True
+    return False
 
 
 def _vecinos(m, valida):
@@ -379,14 +543,17 @@ def _abrir(m, arriba, abajo, linea, D, abrir):
             m.puntos[v] = (p[0], p[1] + dy, p[2])
 
 
-def separar_labios(m, pos=None, ojos=None):
-    """Todo junto: la línea (de las guías ``pos`` o, sin ellas, buscada con ``ojos``), afinada; camino;
-    corte. Devuelve cuántos vértices se cortaron (0 si no se pudo)."""
+def separar_labios(m, pos=None, ojos=None, y_dientes=None):
+    """Todo junto: la línea (de las guías ``pos`` si valen, ``linea_valida``; si no, buscada con ``ojos`` y
+    ``y_dientes``), afinada; camino; corte. Devuelve cuántos vértices se cortaron (0 si no se pudo)."""
+    linea = None
     if pos is not None:
         linea = Linea.de_guias(pos)
         D = max(pos["L_ojo"][1] - linea.y_centro, 1e-3)
-    else:
-        linea = buscar_linea(m, ojos or {})
+        if not linea_valida(m, linea, D, y_dientes):
+            linea = None
+    if linea is None:
+        linea = buscar_linea(m, ojos or {}, y_dientes)
         if linea is None:
             return 0
         y_ojo = sum(c[1] for c, _ in ojos.values()) / len(ojos)

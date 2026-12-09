@@ -160,7 +160,9 @@ class Controlador(object):
         viejos = self._datos_viejos(datos)
         if not malla_maya.es_malla(cabeza):
             return comprobaciones.revisar({"es_malla": False, "datos_viejos": viejos})
-        info = malla_maya.datos(cabeza, self._ojos(datos["mallas"]))
+        ojos = self._ojos(datos["mallas"])
+        y_dientes = malla_maya.y_dientes(datos["mallas"], ojos)
+        info = malla_maya.datos(cabeza, ojos, y_dientes)
         info["datos_viejos"] = viejos
         if not self.construido():  # con el rig hecho, las piezas llevan sus deformadores y sus grupos
             info.update(self._auditoria(datos["mallas"]))
@@ -224,7 +226,8 @@ class Controlador(object):
         elif que == "normales":  # con guías puestas, sin cambiar la malla (solo las normales)
             reparar_maya.normales(cabeza, desplegar=not guias_maya.existen())
         elif que == "agujeros":
-            reparar_maya.agujeros(cabeza, self._ojos(mallas))
+            ojos = self._ojos(mallas)
+            reparar_maya.agujeros(cabeza, ojos, malla_maya.y_dientes(mallas, ojos))
         elif que == "simetria":
             reparar_maya.simetria(cabeza)
         elif que == "abrir_ojos":  # quita piel, no mueve la cara: vale con las guías puestas
@@ -232,9 +235,10 @@ class Controlador(object):
         elif que == "ojos":  # si la piel aún los tapa, primero se abren (con los ojos movidos ya no se vería)
             reparar_maya.abrir_ojos(cabeza, self._ojos(mallas))
             reparar_maya.ojos(cabeza, self._mallas_ojos(mallas))
-        elif que == "labios":  # por las guías de la boca si ya están; si no, por el pliegue que se ve
-            reparar_maya.labios(cabeza, guias_maya.leer(False) if guias_maya.existen() else None,
-                                self._ojos(mallas))
+        elif que == "labios":  # por las guías de la boca si valen; si no, por el pliegue que se ve junto a los dientes
+            ojos = self._ojos(mallas)
+            reparar_maya.labios(cabeza, guias_maya.leer(False) if guias_maya.existen() else None, ojos,
+                                malla_maya.y_dientes(mallas, ojos))
         elif que == "boca":
             interiores = [mallas.get(k) for k in ("dientes_sup", "dientes_inf", "lengua")]
             reparar_maya.boca(cabeza, [m for m in interiores if malla_maya.es_malla(m)], self._ojos(mallas))

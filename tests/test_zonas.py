@@ -174,7 +174,10 @@ class Formas(unittest.TestCase):
 
 class Labios(unittest.TestCase):
     def test_separar_con_guias(self):
-        m = cara_malla.cara(boca="cerrada")
+        # las guías valen si su línea cae en la muesca entre los labios (en la piel lisa no se corta)
+        m = cara_malla.cara(boca="cerrada", pliegue=0.25)
+        self.assertEqual(labios.separar_labios(cara_malla.cara(boca="cerrada"), cara_malla.guias(),
+                                               cara_malla.ojos()), 0)
         ojos = cara_malla.ojos()
         self.assertNotIn("boca", reparar.reconocer(m, ojos)[2])
         cortados = labios.separar_labios(m, cara_malla.guias(), ojos)

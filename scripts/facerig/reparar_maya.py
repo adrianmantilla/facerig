@@ -24,12 +24,12 @@ def _base(cabeza):
     return t
 
 
-def agujeros(cabeza, ojos=None):
+def agujeros(cabeza, ojos=None, y_dientes=None):
     """Quita las caras sobrantes, tapa los agujeros pequeños, separa los vértices pellizcados y quita las
     arrugas y las solapas. Devuelve (quitadas, tapados, separados, arrugas, solapas)."""
     t = _base(cabeza)
     m = malla_maya.leer(t)
-    hecho = reparar.arreglar_agujeros(m, ojos)
+    hecho = reparar.arreglar_agujeros(m, ojos, y_dientes=y_dientes)
     if any(hecho):
         malla_maya.escribir(t, m)
     return hecho
@@ -117,16 +117,16 @@ def abrir_ojos(cabeza, ojos):
     return hechas
 
 
-def labios(cabeza, pos=None, ojos=None):
+def labios(cabeza, pos=None, ojos=None, y_dientes=None):
     """Separa los labios unidos por la línea de la boca: la de las guías ``pos`` (las de los labios y las
-    comisuras) o, sin guías, la que se ve en la malla. Devuelve cuántos vértices cortó; 0 si la boca ya
-    tenía su borde."""
+    comisuras) si caen entre los labios y a la altura de los dientes, o la que se ve en la malla cerca del hueco
+    entre los incisivos (``y_dientes``). Devuelve cuántos vértices cortó; 0 si la boca ya tenía su borde."""
     t = _base(cabeza)
     m = malla_maya.leer(t)
-    _, _, indices = reparar.reconocer(m, ojos)
+    _, _, indices = reparar.reconocer(m, ojos, y_dientes)
     if "boca" in indices:
         return 0
-    hecho = labios_.separar_labios(m, pos, ojos)
+    hecho = labios_.separar_labios(m, pos, ojos, y_dientes)
     if not hecho:
         raise ErrorFaceRig("error_sin_labios")
     malla_maya.escribir(t, m)
