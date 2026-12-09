@@ -160,6 +160,16 @@ class Comisura(unittest.TestCase):
         # lo que se ve queda demasiado lejos del borde: no es su piel
         self.assertEqual(labios.comisura(self.BORDE, 5.0, lambda x, y: 20.0)[2], 8.6)
 
+    def test_con_una_d_absurda_pocos_rayos(self):
+        rayos = []
+
+        def frente(x, y):
+            rayos.append(x)
+            return None if abs(x) < 2.0 else 9.0
+        x, _, _ = labios.comisura(self.BORDE, 1e-3, frente)  # la D mínima de guias_maya
+        self.assertAlmostEqual(x, 2.0, delta=0.01)
+        self.assertLess(len(rayos), 1000)
+
 
 class Guias(unittest.TestCase):
     def test_sin_borde_la_boca_donde_se_encontro_la_linea(self):
@@ -189,6 +199,16 @@ class Rayos(unittest.TestCase):
         self.assertEqual(r.primero((0.2, 0.3, 5.0), (0.0, 0.0, -1.0), excluir=(0,))[1], 1)
         self.assertIsNone(r.primero((0.2, 0.3, 5.0), (0.0, 0.0, -1.0), largo=4.0))
         self.assertEqual(r.cortes((3.0, 0.3, 5.0), (0.0, 0.0, -1.0)), [])
+
+    def test_malla_plana(self):
+        # sin volumen: la rejilla no se hace de celdas diminutas (antes no acababa)
+        n = 40
+        m = reparar.Malla([(i, j, 0.0) for j in range(n + 1) for i in range(n + 1)],
+                          [[j * (n + 1) + i, j * (n + 1) + i + 1, (j + 1) * (n + 1) + i + 1, (j + 1) * (n + 1) + i]
+                           for j in range(n) for i in range(n)])
+        r = reparar.Rayos(m)
+        self.assertLessEqual(max(r.n), reparar.MAX_CELDAS)
+        self.assertAlmostEqual(r.primero((10.5, 20.5, 3.0), (0.0, 0.0, -1.0))[0], 3.0)
 
     def test_rangos(self):
         self.assertEqual(reparar.rangos([9, 3, 4, 5]), [[3, 5], [9, 9]])

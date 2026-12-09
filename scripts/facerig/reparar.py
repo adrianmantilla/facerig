@@ -988,6 +988,10 @@ MIRA_INTERIOR = 1.2
 HONDO_INTERIOR = 0.15
 
 
+# celdas por lado de la rejilla de Rayos, como mucho
+MAX_CELDAS = 256
+
+
 class Rayos(object):
     """Rayos contra las caras de una malla (las que ``valida`` deja), en una rejilla de triángulos."""
 
@@ -1005,7 +1009,8 @@ class Rayos(object):
         if celda is None:  # unas pocas aristas medias
             vol = max((self.hi[0] - self.lo[0]) * (self.hi[1] - self.lo[1]) * (self.hi[2] - self.lo[2]), 1e-12)
             celda = 2.0 * (vol / max(len(self.tris), 1)) ** (1.0 / 3.0)
-        self.celda = max(celda, 1e-9)
+        # como mucho MAX_CELDAS por lado: una malla plana (sin volumen) daría celdas diminutas y una rejilla enorme
+        self.celda = max(celda, max(self.hi[i] - self.lo[i] for i in range(3)) / MAX_CELDAS, 1e-9)
         self.n = tuple(max(int(math.ceil((self.hi[i] - self.lo[i]) / self.celda)), 1) for i in range(3))
         self.rejilla = {}
         P = self.P

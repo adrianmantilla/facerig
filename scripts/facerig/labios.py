@@ -336,8 +336,9 @@ def comisura(borde, D, frente, paso=0.01):
     if centro is None or not centro[0]:
         return en_la_piel(extremo[0], extremo[1], extremo[2])
     x = 0.0
+    avance = max(paso * D, extremo[0] / 500.0)  # con una D absurda (ojos a la altura de la boca), pocos rayos
     while True:
-        x += paso * D
+        x += avance
         if x >= extremo[0]:
             break
         h = hondo(x)
