@@ -367,7 +367,8 @@ CEJA_TRAMOS = ("ceja_int", "ceja_med", "ceja_ext")
 # en X de los tramos. Con las guías muy juntas, de una a otra el paso era muy brusco: un tramo solo (o uno que sube
 # y el de al lado que no) hacía picos en la piel (N1, con las guías a 0,16 D: en el llanto, con el de dentro arriba,
 # de 0,12 a 0,46 % de picos) y en O2 alguna cara del revés. Con las guías así de juntas, un tramo solo ya no llega
-# entero a su guía (en N1, el del medio, a 0,85)
+# entero a su guía: en N1 (a 0,14 y 0,15 D en X, que es lo que cuenta aquí) los de las puntas llegan a 0,84 y 0,86 y
+# el del medio solo a 0,70 (su control solo sube o baja el centro de la ceja un 70 % de lo de antes); en N3, a 0,92
 PASO_CEJA = 0.28
 
 

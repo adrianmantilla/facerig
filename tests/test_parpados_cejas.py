@@ -231,7 +231,7 @@ class EnArco(unittest.TestCase):
 
 
 class TramosCeja(unittest.TestCase):
-    # guías de la ceja izquierda muy juntas (en D), como en N1: 0,16 y 0,22
+    # guías de la ceja izquierda muy juntas (en D, en X): a 0,16 y 0,22 (las de N1, aún más: 0,14 y 0,15)
     POS = {"L_ceja_int": (0.30, 1.0, 0.50), "L_ceja_med": (0.46, 1.03, 0.47), "L_ceja_ext": (0.68, 1.0, 0.40),
            "R_ceja_int": (-0.30, 1.0, 0.50), "R_ceja_med": (-0.46, 1.03, 0.47), "R_ceja_ext": (-0.68, 1.0, 0.40)}
     MED = {"D": 1.0}
@@ -288,8 +288,8 @@ class TramosCeja(unittest.TestCase):
         self.assertNotIn(2, salida)
 
     def test_guias_muy_juntas_paso_mas_largo(self):
-        # a 0,16 y 0,22 D (N1), con el paso de 0,28 D: sigue sumando 1, nada es negativo, el paso es más suave y
-        # cada tramo solo llega casi entero a su guía
+        # a 0,16 y 0,22 D, con el paso de 0,28 D: sigue sumando 1, nada es negativo, el paso es más suave y cada
+        # tramo solo llega casi entero a su guía
         ts = [self.POS["L_ceja_" + z][0] for z in ("int", "med", "ext")]
         paso = formas.PASO_CEJA
         self.assertGreater(paso, ts[1] - ts[0])
@@ -305,6 +305,17 @@ class TramosCeja(unittest.TestCase):
             self.assertLessEqual(pendiente, 1.5 / paso + 1e-6)
             sin_paso = [formas.reparto_ceja(ts, k, t) for t in ts_finos]
             self.assertGreater(max(abs(b - a) for a, b in zip(sin_paso, sin_paso[1:])) / 0.0005, 1.5 / paso)
+
+    def test_lo_que_llega_cada_tramo_en_n1(self):
+        # las guías de N1 (en X, en D: 0,139 y 0,147 entre ellas): el precio del paso largo (``PASO_CEJA``) es que el
+        # tramo del medio solo, como mucho, sube el 70 % de su forma (los de las puntas, enteros más allá de su guía)
+        ts = [0.2804, 0.4191, 0.5660]
+        paso = formas.PASO_CEJA
+        medio = max(formas.reparto_ceja(ts, 1, ts[0] + 0.001 * j, paso) for j in range(300))
+        self.assertAlmostEqual(medio, 0.70, delta=0.01)
+        self.assertAlmostEqual(formas.reparto_ceja(ts, 0, ts[0], paso), 0.84, delta=0.01)
+        self.assertAlmostEqual(formas.reparto_ceja(ts, 2, ts[2], paso), 0.86, delta=0.01)
+        self.assertEqual(formas.reparto_ceja(ts, 0, ts[0] - paso, paso), 1.0)
 
     def test_el_otro_lado_igual(self):
         puntos = [(0.38, 1.01, 0.49), (-0.38, 1.01, 0.49), (0.75, 1.0, 0.4), (-0.75, 1.0, 0.4)]
