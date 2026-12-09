@@ -360,6 +360,7 @@
  "restablecer_pesos_seguro": "¿Volver a los pesos iniciales por regiones? Se pierde lo pintado.",
  "pesos_espejados": "Pesos copiados de izquierda a derecha.",
  "pesos_restablecidos": "Pesos iniciales puestos.",
+ "aviso_rehacer_pesos": "No se ha podido rehacer con los pesos pintados lo que sale de ellos (párpados en arco, rendija, accesorios, labios pegajosos): {error}. Pulsa «Comprobar y corregir».",
  "sec_controles": "Controles",
  "tamano_controles": "Tamaño",
  "sec_reconstruir": "Reconstruir conservando el trabajo",

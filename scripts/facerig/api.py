@@ -593,7 +593,8 @@ class Controlador(object):
         """Pone la cara en las poses de prueba (boca abierta, ojos cerrados), corrige lo que puede (con
         ``corregir``) y devuelve los resultados, como ``revisar``. También quedan guardados en la escena. Mide con las
         guías con las que se hizo el rig (las de la escena van pegadas a la piel deformada y se mueven con ella) y
-        dice solo lo que el rig tiene (``_partes_del_rig``)."""
+        dice solo lo que el rig tiene (``_partes_del_rig``). Con ``corregir``, los accesorios copian otra vez los
+        pesos de la piel, que han podido cambiar (``rig_maya.refrescar_accesorios``)."""
         if not self.construido():
             raise ErrorFaceRig("error_sin_rig")
         datos = self.datos()
@@ -603,6 +604,8 @@ class Controlador(object):
         med = plantillas.medidas(pos)
         mapa = rig_maya.mapa_cabeza(datos["mallas"], cabeza)
         medidas, corregido = rig_maya.autocomprobar(cabeza, mapa, pos, med, corregir)
+        if corregir and rig_maya.refrescar_accesorios(cabeza):
+            rig_maya.accesorios_en_arco()  # con sus pesos nuevos
         res = autocomprobar.resultados(medidas, corregido, self._partes_del_rig())
         escena.cambiar(comprobacion=[[r.clave, r.estado, r.valores] for r in res])
         return res
@@ -776,6 +779,8 @@ class Controlador(object):
             return []
         return cmds.skinCluster(nombres.SKIN, query=True, influence=True) or []
 
+    _trabajo_pintar = None  # el scriptJob que espera a que se deje de pintar (``_al_dejar_de_pintar``)
+
     def pintar_pesos(self, influencia=None):
         if not cmds.objExists(nombres.SKIN):
             raise ErrorFaceRig("error_sin_rig")
@@ -786,23 +791,59 @@ class Controlador(object):
                 mel.eval('artSkinSelectInfluence("artAttrSkinPaintCtx", "{}")'.format(influencia))
             except RuntimeError:
                 pass
+        self._al_dejar_de_pintar(cmds.currentCtx())
+
+    def _al_dejar_de_pintar(self, pintando):
+        """Cuando se deja la herramienta de pintar pesos (``pintando``, la que acaba de poner Maya) por otra, rehace lo
+        que sale de los pesos con los pintados (``_rehacer_de_los_pesos``): si no, lo pintado en los párpados no iría
+        en arco ni cerraría la rendija del ojo, y los accesorios y los labios pegajosos seguirían con los pesos de
+        antes hasta «Comprobar y corregir». Un scriptJob que se quita solo la primera vez (y con la escena); uno solo
+        aunque se vuelva a pintar con otra influencia. Sin interfaz (``mayapy``) no hay herramientas: nada."""
+        if cmds.about(batch=True):
+            return
+        if self._trabajo_pintar is not None and cmds.scriptJob(exists=self._trabajo_pintar):
+            return
+        trabajo = {"id": None}
+
+        def al_cambiar():
+            if trabajo["id"] is None or cmds.currentCtx() == pintando:
+                return  # ya hecho, o sigue pintando
+            uno, trabajo["id"], self._trabajo_pintar = trabajo["id"], None, None
+            cmds.evalDeferred(lambda: cmds.scriptJob(exists=uno) and cmds.scriptJob(kill=uno, force=True))
+            try:
+                self._rehacer_de_los_pesos()
+            except Exception as error:  # noqa: BLE001 - desde un scriptJob: que se vea, sin romper nada
+                cmds.warning("FaceRig: " + t("aviso_rehacer_pesos", error=str(error).strip()))
+
+        trabajo["id"] = self._trabajo_pintar = cmds.scriptJob(event=["ToolChanged", al_cambiar], killWithScene=True)
+
+    def _rehacer_de_los_pesos(self):
+        """Rehace lo que sale de los pesos con los de ahora, sin corregirlos (``rig_maya.rehacer_de_los_pesos``: la
+        piel que va en arco, los accesorios, los labios pegajosos y los correctivos de la mandíbula y la rendija del
+        ojo cerrado): después de pintarlos o de espejarlos. Con las guías con las que se hizo el rig. None sin el
+        rig."""
+        if not self.construido() or not cmds.objExists(nombres.SKIN):
+            return None
+        datos = self.datos()
+        cabeza = self._cabeza()
+        return rig_maya.rehacer_de_los_pesos(cabeza, rig_maya.mapa_cabeza(datos["mallas"], cabeza),
+                                             self._guias_del_rig(datos, False))
 
     def espejar_pesos(self, desde="L"):
+        """Copia los pesos de un lado al otro y rehace lo que sale de ellos (``_rehacer_de_los_pesos``)."""
         if not cmds.objExists(nombres.SKIN):
             raise ErrorFaceRig("error_sin_rig")
         cmds.copySkinWeights(sourceSkin=nombres.SKIN, destinationSkin=nombres.SKIN, mirrorMode="YZ",
                              mirrorInverse=(desde == "R"), surfaceAssociation="closestPoint",
                              influenceAssociation=["label", "closestJoint"], normalize=True)
-        cabeza = self._cabeza()
-        rig_maya.arco_con_los_pesos()
-        formas_maya.rehacer_de_pesos(cabeza, rig_maya.mapa_cabeza(self.datos()["mallas"], cabeza),
-                                     rig_maya.leer_pesos(nombres.SKIN, cabeza))
+        self._rehacer_de_los_pesos()
 
     def restablecer_pesos(self):
-        """Vuelve a los pesos iniciales por regiones (los que calcula construir, con las guías de entonces, sin lo que
-        luego corrige en los labios «Comprobar y corregir») y rehace lo que sale de ellos
-        (``formas_maya.rehacer_de_pesos``: labios pegajosos y correctivos de la mandíbula). Los párpados van en arco,
-        como en un rig nuevo (``rig_maya.arco_con_los_pesos``), también en un rig de antes que iba lineal."""
+        """Vuelve a los pesos iniciales por regiones (los que calcula construir, con las guías de entonces) y comprueba
+        el rig como al construir (``comprobar_rig``): corrige los labios y el recorrido de los párpados para esos
+        pesos y rehace lo que sale de ellos (labios pegajosos, correctivos de la mandíbula, la rendija del ojo cerrado
+        y los accesorios). Queda como recién construido. Los párpados van en arco, como en un rig nuevo
+        (``rig_maya.arco_con_los_pesos``), también en un rig de antes que iba lineal."""
         if not cmds.objExists(nombres.SKIN):
             raise ErrorFaceRig("error_sin_rig")
         datos = self.datos()
@@ -818,7 +859,7 @@ class Controlador(object):
                                con_orejas=con_orejas, retoque=retoque, lados=lados)
         rig_maya.poner_pesos(nombres.SKIN, cabeza, tabla)
         rig_maya.arco_con_los_pesos(activar=True)  # son los pesos calculados: van en arco, también en un rig de antes
-        formas_maya.rehacer_de_pesos(cabeza, lados.mapa, tabla, datos)
+        self._comprobar_al_construir()  # como al construir: si la comprobación falla, los pesos se quedan
 
     def tamano_controles(self, valor):
         """Cambia el tamaño de las curvas de los controles (no mueve nada)."""
