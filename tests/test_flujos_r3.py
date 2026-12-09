@@ -11,12 +11,13 @@ accesorios, la piel que va en arco, las formas de los pesos y las de la rendija 
 """
 
 import fnmatch
+import json
 import shutil
 import tempfile
 import unittest
 from unittest import mock
 
-from facerig import api, autocomprobar, malla_maya, nombres, rig_maya
+from facerig import api, autocomprobar, formas_maya, malla_maya, nombres, rig_maya
 from facerig.ajustes import Ajustes
 from facerig.errores import ErrorFaceRig
 from facerig.i18n import t
@@ -586,6 +587,45 @@ class LoQueSaleDeLosPesos(unittest.TestCase):
         self.assertEqual(len(resueltos), 1)
         self.assertIsNot(resueltos[0], guardados)
         self.assertEqual(guardados["mallas"]["ojo_L"], "ojo_L")
+
+    def test_formas_de_los_pesos_con_los_dientes_renombrados(self):
+        # los dientes se han renombrado después de construir: los correctivos de la mandíbula se rehacen con ellos
+        guardados = {"mallas": {"cabeza": "cab", "dientes_sup": "dientes", "dientes_inf": ""}, "partes": {},
+                     "formas": {}}
+        vistos = []
+
+        def resolver(datos):
+            datos["mallas"] = dict(datos["mallas"], dientes_sup="dientes_renombrados")
+            return datos
+
+        def dientes(mallas, cabeza, D):
+            vistos.append(("dientes", mallas["dientes_sup"]))
+            return "los dientes" if mallas["dientes_sup"] == "dientes_renombrados" else None
+
+        def generar(n, puntos, pos, normales, med, con_dientes, en_zonas):
+            vistos.append((n, con_dientes))
+            return [0], [(0.0, 0.0, 0.0)]
+
+        with mock.patch.object(formas_maya, "existe", lambda bs=None: True), \
+                mock.patch.object(formas_maya, "alias", lambda bs=None: {"mandibula_atras_corr": 0}), \
+                mock.patch.object(formas_maya, "de_los_pesos", lambda presentes, estados=None: list(presentes)), \
+                mock.patch.object(formas_maya, "guias_del_rig", lambda datos: {"C_menton": (0.0, 0.0, 0.0)}), \
+                mock.patch.object(formas_maya, "medidas_del_rig", lambda datos, pos: {"D": 1.0}), \
+                mock.patch.object(formas_maya.escena, "leer", lambda: json.loads(json.dumps(guardados))), \
+                mock.patch("facerig.deteccion_maya.resolver", resolver), \
+                mock.patch.object(formas_maya.malla_maya, "puntos_base", lambda cabeza: []), \
+                mock.patch.object(formas_maya.malla_maya, "normales_base", lambda cabeza: []), \
+                mock.patch.object(formas_maya.zonas, "Lados", lambda *a: None), \
+                mock.patch.object(formas_maya.formas, "Zonas", lambda *a: None), \
+                mock.patch.object(formas_maya, "dientes", dientes), \
+                mock.patch.object(formas_maya.formas, "generar", generar), \
+                mock.patch.object(formas_maya, "leer", lambda n, bs=None: ([0], [(0.0, 0.0, 0.0)])):
+            self.assertEqual(formas_maya.rehacer_de_pesos("cab", None, {}), [])
+            self.assertEqual(vistos, [("dientes", "dientes_renombrados"), ("mandibula_atras_corr", "los dientes")])
+            # con los datos que le dan, esos
+            del vistos[:]
+            formas_maya.rehacer_de_pesos("cab", None, {}, guardados)
+            self.assertEqual(vistos, [("dientes", "dientes"), ("mandibula_atras_corr", None)])
 
     def test_anadir_influencia_unida_como_en_la_cabeza(self):
         class _Cmds(object):
