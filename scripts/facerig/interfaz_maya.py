@@ -12,6 +12,7 @@ from facerig.qt import QtCore, QtGui, QtWidgets, destruir, shiboken, sigue_vivo,
 
 CONTROL = "FaceRigWorkspaceControl"
 CONTROL_EXPRESIONES = "FaceRigExpresionesWorkspaceControl"
+CONTROL_PISTAS = "FaceRigPistasWorkspaceControl"
 MENU = "FaceRigMenu"
 COMANDOS = {
     "FaceRigPanel": ("cmd_panel", "alternar()"),
@@ -105,7 +106,8 @@ def restaurar(padre=None):
     padre = padre or _padre_actual()
     p = panel()
     if p is None:
-        p = PanelFaceRig(controlador(), padre_dialogos=ventana_maya(), abrir_grande=expresiones)
+        p = PanelFaceRig(controlador(), padre_dialogos=ventana_maya(), abrir_grande=expresiones,
+                         abrir_pistas=pistas, cerrar_pistas=cerrar_pistas)
         _estado["panel"] = p
     padre.layout().addWidget(p)
     if grande() is not None:
@@ -165,6 +167,53 @@ def al_cerrar_expresiones():
         g.picker.temporizador.stop()
     _estado["grande"] = None
     _mirar_espacio_luego()
+
+
+def editor_pistas():
+    return _estado.get("pistas") if _estado.get("pistas") is not None and sigue_vivo(_estado["pistas"]) else None
+
+
+def restaurar_pistas(padre=None):
+    """Maya lo llama al crear (o recuperar) el panel del editor de pistas."""
+    from facerig.editor_pistas import EditorPistas, FondoMaya
+    padre = padre or _padre_actual()
+    e = editor_pistas()
+    if e is None:
+        e = EditorPistas(FondoMaya(controlador()))
+        _estado["pistas"] = e
+    padre.layout().addWidget(e)
+
+
+def pistas(sitio=None):
+    """Abre el editor de pistas del modo Animar (un panel de Maya, como el de expresiones): abajo, a lo ancho,
+    si no se dice otro sitio."""
+    if cmds.workspaceControl(CONTROL_PISTAS, exists=True) and _contiene(CONTROL_PISTAS, editor_pistas()):
+        cmds.workspaceControl(CONTROL_PISTAS, edit=True, restore=True, visible=True)
+        return editor_pistas()
+    if sitio is None:
+        sitio = {"dockToMainWindow": ("bottom", False)}
+    _crear(CONTROL_PISTAS, restaurar_pistas, lambda: _contiene(CONTROL_PISTAS, editor_pistas()),
+           t("panel_pistas"), 1100, 300, 160, "restaurar_pistas", "al_cerrar_pistas", sitio)
+    return editor_pistas()
+
+
+def al_cerrar_pistas():
+    """Al cerrar el editor se quita lo que se veía de la línea de tiempo (la línea queda guardada en la escena)."""
+    e = editor_pistas()
+    if e is not None:
+        e.cerrar()
+    _estado["pistas"] = None
+
+
+def cerrar_pistas():
+    e = editor_pistas()
+    if e is not None:
+        e.cerrar()
+    if cmds.workspaceControl(CONTROL_PISTAS, exists=True):
+        cmds.deleteUI(CONTROL_PISTAS)
+    if e is not None:
+        destruir(e)
+    _estado["pistas"] = None
 
 
 def alternar():
@@ -227,6 +276,8 @@ def _mirar_espacio():
         return
     if espacio_maya.modo_actual() == modo and ajustes()["modo"] == modo:
         return
+    if modo == "avanzado" and ajustes()["modo"] == "animar" and espacio_maya.modo_actual() == modo:
+        return  # Animar va en el espacio de Avanzado
     _con_errores(controlador().entrar_modo, modo)
     p.poner_modo(modo)
 
@@ -405,6 +456,7 @@ def detener():
         if cmds.scriptJob(exists=trabajo):
             cmds.scriptJob(kill=trabajo, force=True)
     _estado["trabajos"] = []
+    cerrar_pistas()
     p = panel()
     if p is not None:
         p.cerrar()

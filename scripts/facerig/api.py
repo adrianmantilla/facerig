@@ -1512,7 +1512,8 @@ class Controlador(object):
     def entrar_modo(self, modo=None):
         """Entra en el espacio de trabajo de ``modo`` (sencillo | avanzado; por defecto, el de los ajustes)
         o cambia de uno a otro, y pone los visores del paso."""
-        espacio_maya.entrar(modo or self.ajustes["modo"])
+        modo = modo or self.ajustes["modo"]
+        espacio_maya.entrar("avanzado" if modo == "animar" else modo)  # Animar va en el espacio de Avanzado
         self.visores_paso(self.paso())
 
     def salir_modo(self):
