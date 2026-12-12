@@ -207,6 +207,17 @@ def vista_previa(linea, datos_canales=None):
     return puestas
 
 
+def ajenos(lista):
+    """De ``lista``, los canales que mueve algo que no es la vista previa (una curva del usuario, una restricción):
+    al retocar con los tiradores no se miran, porque no dan lo que calcula la línea de tiempo."""
+    salida = set()
+    for plug in lista:
+        entrada = _entrada(plug)
+        if entrada is not None and not cmds.attributeQuery(MARCA, node=entrada.split(".")[0], exists=True):
+            salida.add(plug)
+    return salida
+
+
 def quitar_vista_previa():
     """Quita toda la vista previa: los canales vuelven a su curva de antes o a su reposo."""
     for plug, curva in curvas_previa().items():

@@ -90,6 +90,24 @@ def main():
     otra = pistas_maya.leer()
     comprobar(otra["pistas"][0]["bloques"][0]["pose"] == "enfado", "la línea se guarda en la escena")
 
+    # retocar con los tiradores: mover un control en el visor cambia la pose del bloque
+    from facerig.editor_pistas import FondoMaya
+    fondo = FondoMaya(None)
+    bloque_id = linea["pistas"][0]["bloques"][0]["id"]
+    pistas_maya.vista_previa(linea)
+    cmds.currentTime(12)
+    comprobar(fondo.retoques(linea, bloque_id, 12) == {}, "sin tocar nada no hay retoques")
+    cmds.setAttr("L_ceja_CTRL.translateY", 0.55)
+    movidos = fondo.retoques(linea, bloque_id, 12)
+    comprobar(list(movidos) == ["L_ceja_CTRL.translateY"], "ve el control movido: {}".format(movidos))
+    pistas.retocar(linea, bloque_id, 12, movidos, fondo.defectos())
+    pistas_maya.vista_previa(linea)
+    cmds.currentTime(13)
+    cmds.currentTime(12)
+    comprobar(abs(cmds.getAttr("L_ceja_CTRL.translateY") - 0.55) < 1e-4,
+              "y la vista previa lo mantiene: {:.4f}".format(cmds.getAttr("L_ceja_CTRL.translateY")))
+    comprobar(fondo.retoques(linea, bloque_id, 12) == {}, "después ya no hay nada pendiente")
+
     # crear la animación en una capa
     pistas_maya.vista_previa(linea)
     capa = pistas_maya.crear_animacion(linea)

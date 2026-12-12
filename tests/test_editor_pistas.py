@@ -23,6 +23,14 @@ class FondoFalso(object):
         self.creadas = []
         self.t = 1.0
         self.quitada = False
+        self.movidos = {}
+
+    def defectos(self):
+        return {}
+
+    def retoques(self, linea, bloque_id, t):
+        cambios, self.movidos = self.movidos, {}
+        return cambios
 
     def poses(self):
         return sorted(poses.INCLUIDAS)
@@ -185,6 +193,111 @@ class Editor(unittest.TestCase):
         self.assertEqual(otro.linea["pistas"][0]["bloques"][0]["pose"], "alegria")
         otro.cerrar()
         otro.deleteLater()
+
+
+def rueda(widget, delta, mods=QtCore.Qt.NoModifier, horizontal=False):
+    from PySide6.QtGui import QWheelEvent
+    pos = QtCore.QPointF(400, 60)
+    angulo = QtCore.QPoint(delta, 0) if horizontal else QtCore.QPoint(0, delta)
+    ev = QWheelEvent(pos, widget.mapToGlobal(pos), QtCore.QPoint(0, 0), angulo, QtCore.Qt.NoButton, mods,
+                     QtCore.Qt.NoScrollPhase, False)
+    QtWidgets.QApplication.sendEvent(widget, ev)
+
+
+def clic(widget, pos):
+    from PySide6.QtGui import QMouseEvent
+    for tipo, botones in ((QtCore.QEvent.MouseButtonPress, QtCore.Qt.LeftButton),
+                          (QtCore.QEvent.MouseButtonRelease, QtCore.Qt.NoButton)):
+        QtWidgets.QApplication.sendEvent(widget, QMouseEvent(tipo, pos, widget.mapToGlobal(pos), QtCore.Qt.LeftButton,
+                                                             botones, QtCore.Qt.NoModifier))
+
+
+class Navegar(unittest.TestCase):
+
+    def setUp(self):
+        from facerig.editor_pistas import EditorPistas
+        self.fondo = FondoFalso()
+        self.e = EditorPistas(self.fondo)
+        self.e.resize(1000, 300)
+        self.e.show()
+        APP.processEvents()
+
+    def tearDown(self):
+        self.e.cerrar()
+        self.e.deleteLater()
+        APP.processEvents()
+
+    def test_scroll_vertical_con_muchas_pistas(self):
+        for zona in ("boca", "ojos", "cejas", "mejillas", "mandibula", "boca", "ojos"):
+            self.e.cambiar(lambda l, z=zona: pistas.anadir_pista(l, "expresion", z))
+        APP.processEvents()
+        v = self.e.vista
+        self.assertGreater(v.desp_maximo(), 0)
+        self.assertTrue(self.e.barra_v.isVisible())
+        rueda(v, -240)
+        self.assertGreater(v.desp_y, 0)
+        self.assertEqual(self.e.barra_v.value(), int(v.desp_y))
+        # la última pista se alcanza y se puede soltar en ella
+        self.e.barra_v.setValue(self.e.barra_v.maximum())
+        ultima, y, alto = v.filas()[-1]
+        self.assertLessEqual(y + alto, v.height() + 1)
+        self.assertEqual(v.fila_en(y + alto / 2.0)[0]["id"], ultima["id"])
+        self.assertIsNone(v.fila_en(5))  # la regla no es una pista
+
+    def test_zoom(self):
+        v = self.e.vista
+        antes = v.escala
+        rueda(v, 120, QtCore.Qt.ControlModifier)
+        self.assertGreater(v.escala, antes)
+        antes = v.escala
+        rueda(v, -120, QtCore.Qt.AltModifier, horizontal=True)  # el Mac vuelve horizontal la rueda con Alt
+        self.assertLess(v.escala, antes)
+        antes = v.escala
+        self.e.zoom(1.25)
+        self.assertGreater(v.escala, antes)
+        self.e.soltar_pose("alegria", 200, None)
+        self.e.ver_todo()
+        self.assertLessEqual(v.x_de(224), v.width())
+        origen = v.origen
+        rueda(v, -120, QtCore.Qt.ShiftModifier)
+        self.assertGreater(v.origen, origen)
+
+    def test_clic_abre_las_opciones(self):
+        b = self.e.soltar_pose("sorpresa", 10, None)
+        v = self.e.vista
+        _, y, alto = next(f for f in v.filas() if f[0]["bloques"])
+        r = v.rect_bloque(b, y, alto)
+        clic(v, r.center())
+        menu = self.e._menu
+        self.assertTrue(menu.isVisible())
+        textos = [a.text() for a in menu.actions()]
+        self.assertIn("Duplicar", textos)
+        espejo = menu.findChild(QtWidgets.QCheckBox)
+        espejo.setChecked(True)
+        self.assertTrue(pistas.bloque(self.e.linea, b["id"])[1]["espejo"])
+        deslizador = menu.findChild(QtWidgets.QSlider)
+        deslizador.setValue(50)
+        self.assertAlmostEqual(pistas.bloque(self.e.linea, b["id"])[1]["intensidad"], 0.5)
+        menu.close()
+
+    def test_retocar_con_los_tiradores(self):
+        b = self.e.soltar_pose("alegria", 0, None)
+        self.e.retocar.setChecked(True)
+        self.e.poner_tiempo(12)
+        esperar()
+        self.fondo.movidos = {"L_ceja_CTRL.translateY": 0.7}
+        self.e._mirar_tiempo()
+        b = pistas.bloque(self.e.linea, b["id"])[1]
+        self.assertTrue(b.get("retocada"))
+        self.assertAlmostEqual(pistas.evaluar(self.e.linea, 12, ["L_ceja_CTRL.translateY"], {})[
+            "L_ceja_CTRL.translateY"], 0.7)
+        self.e.deshacer()
+        self.assertFalse(pistas.bloque(self.e.linea, b["id"])[1].get("retocada"))
+        # apagado no retoca
+        self.e.retocar.setChecked(False)
+        self.fondo.movidos = {"L_ceja_CTRL.translateY": 0.7}
+        self.e._mirar_tiempo()
+        self.assertFalse(pistas.bloque(self.e.linea, b["id"])[1].get("retocada"))
 
 
 class ModoAnimar(unittest.TestCase):

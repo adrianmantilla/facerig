@@ -653,7 +653,7 @@
  "pista_audio": "Voz",
  "pistas_anadir": "Añadir pista",
  "pistas_biblioteca": "Expresiones: arrástralas a una pista",
- "pistas_ayuda": "Arrastra un bloque para moverlo y sus bordes para estirarlo. Dos bloques que se solapan hacen la transición solos. Supr borra, C corta en el cursor, Ctrl+D duplica, Ctrl+Z deshace. Arrastra aquí un WAV o AIFF desde el Finder para la voz.",
+ "pistas_ayuda": "Arrastra un bloque para moverlo y sus bordes para estirarlo; un clic en él abre sus opciones. Dos bloques que se solapan hacen la transición solos. La rueda sube y baja por las pistas; Mayús + rueda va por el tiempo y Cmd o Alt + rueda (o pellizcar) acerca y aleja. Supr borra, C corta en el cursor, Ctrl+D duplica, Ctrl+Z deshace. Arrastra aquí un WAV o AIFF desde el Finder para la voz.",
  "pistas_parpadeo_auto": "Parpadeos automáticos",
  "pistas_parpadeo_ayuda": "Llena la pista de parpadeo con parpadeos naturales (cada 2 a 5 segundos, alguno doble) en el tramo que ocupan los bloques.",
  "pistas_cortar": "Cortar",
@@ -676,5 +676,15 @@
  "pistas_entrada": "Entrada",
  "pistas_entrada_ayuda": "Fotogramas que tarda la expresión en llegar a su valor (al solaparse con otra, la transición dura el solape).",
  "pistas_salida": "Salida",
- "pistas_salida_ayuda": "Fotogramas que tarda la expresión en irse al final del bloque."
+ "pistas_salida_ayuda": "Fotogramas que tarda la expresión en irse al final del bloque.",
+ "pistas_alejar": "Alejar la línea de tiempo (también Cmd o Alt con la rueda, o pellizcando en el trackpad).",
+ "pistas_acercar": "Acercar la línea de tiempo (también Cmd o Alt con la rueda, o pellizcando en el trackpad).",
+ "pistas_ver_todo": "Ver todo",
+ "pistas_ver_todo_ayuda": "Encaja todos los bloques en lo que se ve.",
+ "pistas_retocar": "Retocar con los tiradores",
+ "pistas_retocar_ayuda": "Retocar con los tiradores: elige un bloque, pon el cursor de tiempo dentro de él y mueve los controles en el visor o en el picker. Al soltar, la expresión de ese bloque se queda como la has dejado (solo ese bloque; la de la biblioteca no cambia).",
+ "pistas_retocada": "{}: {} canales retocados.",
+ "pistas_duracion": "Duración",
+ "pistas_ir": "Llevar el cursor al bloque",
+ "pistas_restaurar": "Volver a la expresión de la biblioteca"
 }

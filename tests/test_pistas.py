@@ -166,5 +166,49 @@ class Guardar(unittest.TestCase):
         self.assertEqual(len(pistas.de_texto("")["pistas"]), 3)
 
 
+
+class Retocar(unittest.TestCase):
+
+    def setUp(self):
+        self.l = pistas.nueva(24)
+        self.cara = self.l["pistas"][0]["id"]
+        self.canales = ["L_comisura_CTRL.translateY", "R_comisura_CTRL.translateY", "L_ceja_CTRL.translateY"]
+        self.defectos = {c: 0.0 for c in self.canales}
+
+    def test_lleno_queda_como_se_ha_dejado(self):
+        b = pistas.anadir_expresion(self.l, self.cara, "x", {"L_comisura_CTRL.translateY": 0.5}, 0, 40)
+        hechos = pistas.retocar(self.l, b["id"], 20, {"L_comisura_CTRL.translateY": 0.8,
+                                                      "L_ceja_CTRL.translateY": 0.3}, self.defectos)
+        self.assertEqual(sorted(hechos), ["L_ceja_CTRL.translateY", "L_comisura_CTRL.translateY"])
+        v = pistas.evaluar(self.l, 20, self.canales, self.defectos)
+        self.assertAlmostEqual(v["L_comisura_CTRL.translateY"], 0.8)
+        self.assertAlmostEqual(v["L_ceja_CTRL.translateY"], 0.3)
+        self.assertTrue(b["retocada"])
+
+    def test_con_intensidad_entrada_y_espejo(self):
+        b = pistas.anadir_expresion(self.l, self.cara, "x", {"L_comisura_CTRL.translateY": 0.5}, 0, 40,
+                                    intensidad=0.5, espejo=True)
+        t = 2.0  # dentro de la entrada: pesa menos
+        pistas.retocar(self.l, b["id"], t, {"R_comisura_CTRL.translateY": 0.2}, self.defectos)
+        v = pistas.evaluar(self.l, t, self.canales, self.defectos)
+        self.assertAlmostEqual(v["R_comisura_CTRL.translateY"], 0.2)
+        self.assertIn("L_comisura_CTRL.translateY", b["valores"])  # guardado en el lado de la pose
+
+    def test_sin_peso_no_toca_y_restaurar(self):
+        b = pistas.anadir_expresion(self.l, self.cara, "x", {"L_comisura_CTRL.translateY": 0.5}, 10, 40)
+        self.assertEqual(pistas.retocar(self.l, b["id"], 10, {"L_comisura_CTRL.translateY": 0.9},
+                                        self.defectos), [])
+        pistas.retocar(self.l, b["id"], 30, {"L_comisura_CTRL.translateY": 0.9}, self.defectos)
+        pistas.restaurar_pose(self.l, b["id"], {"L_comisura_CTRL.translateY": 0.5})
+        self.assertEqual(b["valores"], {"L_comisura_CTRL.translateY": 0.5})
+        self.assertNotIn("retocada", b)
+
+    def test_solo_su_zona(self):
+        boca = pistas.anadir_pista(self.l, "expresion", "boca")["id"]
+        b = pistas.anadir_expresion(self.l, boca, "x", {"L_comisura_CTRL.translateY": 0.5}, 0, 40)
+        self.assertEqual(pistas.canales_de(self.l, b["id"], self.canales),
+                         ["L_comisura_CTRL.translateY", "R_comisura_CTRL.translateY"])
+        self.assertEqual(pistas.retocar(self.l, b["id"], 20, {"L_ceja_CTRL.translateY": 0.3}, self.defectos), [])
+
 if __name__ == "__main__":
     unittest.main()

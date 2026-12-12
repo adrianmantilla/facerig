@@ -37,6 +37,7 @@ class FondoMaya(object):
         self.c = controlador
         self.pm = pistas_maya
         self._canales = None
+        self._ajenos = None   # canales que mueve otra cosa (una curva del usuario sin vista previa encima)
 
     def poses(self):
         return self.c.poses()
@@ -56,10 +57,36 @@ class FondoMaya(object):
     def guardar(self, linea):
         self.pm.guardar(linea)
 
-    def vista_previa(self, linea):
+    def _datos(self):
         if self._canales is None:
             self._canales = self.pm.canales()
-        self.pm.vista_previa(linea, self._canales)
+        return self._canales
+
+    def defectos(self):
+        return self._datos()[1]
+
+    def retoques(self, linea, bloque_id, t_, tolerancia=1e-4):
+        """``{canal: valor}`` de los canales del bloque que se han movido en el visor (con los tiradores o el
+        picker) y ya no dan lo que calcula la línea en ``t_``."""
+        from maya import cmds
+        lista, defectos, limites = self._datos()
+        if self._ajenos is None:
+            self._ajenos = self.pm.ajenos(lista)
+        claves = [k for k in pistas.canales_de(linea, bloque_id, lista) if k not in self._ajenos]
+        esperado = pistas.evaluar(linea, t_, claves, defectos, limites)
+        cambios = {}
+        for k in claves:
+            try:
+                v = cmds.getAttr(k)
+            except (RuntimeError, ValueError):
+                continue
+            if abs(v - esperado[k]) > tolerancia:
+                cambios[k] = v
+        return cambios
+
+    def vista_previa(self, linea):
+        self.pm.vista_previa(linea, self._datos())
+        self._ajenos = None
         self.pm.poner_audio(linea)
 
     def quitar_vista_previa(self):
@@ -119,12 +146,14 @@ class LineaTiempo(QtWidgets.QWidget):
         self.editor = editor
         self.escala = 6.0          # píxeles por fotograma
         self.origen = 0.0          # fotograma a la izquierda
+        self.desp_y = 0.0          # píxeles que se han bajado las pistas (la regla se queda arriba)
         self.seleccion = None      # id del bloque elegido
         self._arrastre = None
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setMinimumHeight(REGLA + 3 * 40)
+        self.setMinimumHeight(REGLA + 60)
+        self.setAttribute(Qt.WA_AcceptTouchEvents, True)
 
     # --- geometría -------------------------------------------------------------------------------------------
 
@@ -139,8 +168,8 @@ class LineaTiempo(QtWidgets.QWidget):
         return self.origen + (x - CABECERA) / self.escala
 
     def filas(self):
-        """``[(pista, y, alto)]``."""
-        y = REGLA
+        """``[(pista, y, alto)]`` (y en la ventana: ya con el desplazamiento vertical)."""
+        y = REGLA - self.desp_y
         salida = []
         for p in self.linea["pistas"]:
             alto = ALTO_PISTA[p["tipo"]]
@@ -148,14 +177,36 @@ class LineaTiempo(QtWidgets.QWidget):
             y += alto
         return salida
 
+    def alto_pistas(self):
+        return sum(ALTO_PISTA[p["tipo"]] for p in self.linea["pistas"])
+
+    def desp_maximo(self):
+        return max(0.0, self.alto_pistas() - (self.height() - REGLA))
+
+    def poner_desp(self, y):
+        self.desp_y = min(max(float(y), 0.0), self.desp_maximo())
+        self.update()
+        self.editor.sincronizar_barras()
+
+    def poner_origen(self, f):
+        self.origen = max(float(f), -10.0)
+        self.update()
+        self.editor.sincronizar_barras()
+
+    def resizeEvent(self, e):
+        super(LineaTiempo, self).resizeEvent(e)
+        self.poner_desp(self.desp_y)
+
     def sizeHint(self):
-        return QtCore.QSize(800, REGLA + sum(ALTO_PISTA[p["tipo"]] for p in self.linea["pistas"]) + 8)
+        return QtCore.QSize(800, REGLA + self.alto_pistas() + 8)
 
     def rect_bloque(self, b, y, alto):
         x0, x1 = self.x_de(b["inicio"]), self.x_de(pistas.fin(b))
         return QtCore.QRectF(x0, y + 3, max(x1 - x0, 2.0), alto - 6)
 
     def fila_en(self, y):
+        if y < REGLA:
+            return None
         for p, y0, alto in self.filas():
             if y0 <= y < y0 + alto:
                 return p, y0, alto
@@ -198,8 +249,11 @@ class LineaTiempo(QtWidgets.QWidget):
         p.setRenderHint(QtGui.QPainter.Antialiasing)
         ancho = self.width()
         p.fillRect(self.rect(), QtGui.QColor(estilo.HUNDIDA))
-        self._regla(p, ancho)
+        p.save()
+        p.setClipRect(QtCore.QRectF(0, REGLA, ancho, self.height() - REGLA))
         for pista, y, alto in self.filas():
+            if y + alto < REGLA or y > self.height():
+                continue
             fondo = QtGui.QColor(estilo.FONDO if pista["tipo"] == "expresion" else estilo.ELEVADA_ABAJO)
             p.fillRect(QtCore.QRectF(0, y, ancho, alto - 1), fondo)
             p.setPen(QtGui.QColor(estilo.FILO_OSCURO))
@@ -207,6 +261,8 @@ class LineaTiempo(QtWidgets.QWidget):
             for b in pista["bloques"]:
                 self._bloque(p, pista, b, y, alto)
             self._cabecera(p, pista, y, alto)
+        p.restore()
+        self._regla(p, ancho)
         # cursor de tiempo
         x = self.x_de(self.editor.tiempo)
         if x >= CABECERA:
@@ -268,7 +324,7 @@ class LineaTiempo(QtWidgets.QWidget):
         if apagado:
             color.setAlpha(90)
         p.save()
-        p.setClipRect(QtCore.QRectF(CABECERA, 0, self.width() - CABECERA, self.height()))
+        p.setClipRect(QtCore.QRectF(CABECERA, REGLA, self.width() - CABECERA, self.height() - REGLA))
         p.setPen(QtGui.QPen(QtGui.QColor(estilo.TEXTO), 2) if b["id"] == self.seleccion else
                  QtGui.QPen(color.darker(160), 1))
         p.setBrush(color.darker(115))
@@ -295,6 +351,8 @@ class LineaTiempo(QtWidgets.QWidget):
                 texto += " · {:.0f} %".format(100 * b["intensidad"])
             if b.get("espejo"):
                 texto += " · ⇋"
+            if b.get("retocada"):
+                texto += " · ✎"
             p.setPen(QtGui.QColor(estilo.TEXTO))
             p.drawText(QtCore.QRectF(x_texto, r.top(), r.right() - x_texto - 4, r.height()),
                        Qt.AlignVCenter | Qt.AlignLeft, texto)
@@ -330,7 +388,7 @@ class LineaTiempo(QtWidgets.QWidget):
                         clave, not pistas.pista(l, p["id"]).get(clave)))
                     return
             if e.button() == Qt.RightButton:
-                self.editor.menu_pista(p, self.mapToGlobal(pos.toPoint()))
+                self.editor.menu_pista(p, self.mapToGlobal(QtCore.QPointF(pos).toPoint()))
             return
         cosa = self.bloque_en(pos)
         if cosa is None:
@@ -339,7 +397,7 @@ class LineaTiempo(QtWidgets.QWidget):
         p, b, parte = cosa
         self.elegir(b["id"])
         if e.button() == Qt.RightButton:
-            self.editor.menu_bloque(b, self.mapToGlobal(pos.toPoint()))
+            self.editor.menu_bloque(b, self.mapToGlobal(QtCore.QPointF(pos).toPoint()))
             return
         self._arrastre = {"modo": parte, "id": b["id"], "x0": pos.x(), "inicio": b["inicio"], "fin": pistas.fin(b),
                           "antes": pistas.a_texto(self.linea), "movido": False}
@@ -377,6 +435,13 @@ class LineaTiempo(QtWidgets.QWidget):
         if a and a.get("movido"):
             self.editor.apuntar_deshacer(a["antes"])
             self.editor.al_cambiar()
+        elif a and a["modo"] != "tiempo" and e.button() == Qt.LeftButton:
+            # un clic sin arrastrar: las opciones del bloque
+            try:
+                b = pistas.bloque(self.linea, a["id"])[1]
+            except KeyError:
+                return
+            self.editor.menu_bloque(b, self.mapToGlobal(QtCore.QPointF(posicion_local(e)).toPoint()))
 
     def mouseDoubleClickEvent(self, e):
         cosa = self.bloque_en(posicion_local(e))
@@ -384,14 +449,37 @@ class LineaTiempo(QtWidgets.QWidget):
             self.editor.poner_tiempo(cosa[1]["inicio"] + cosa[1]["duracion"] / 2.0)
 
     def wheelEvent(self, e):
+        """Rueda: arriba y abajo entre pistas; a los lados (o con Mayús), por el tiempo; con Cmd/Ctrl o Alt, zoom
+        (en el Mac, Alt vuelve horizontal la rueda: se mira el eje que traiga)."""
         d = e.angleDelta()
-        if e.modifiers() & (Qt.ControlModifier | Qt.MetaModifier) or abs(d.y()) > abs(d.x()) and \
-                e.modifiers() & Qt.AltModifier:
-            self.editor.zoom(1.15 if d.y() > 0 else 1 / 1.15, posicion_local(e).x())
+        if not d.x() and not d.y():
+            d = e.pixelDelta()
+        mods = e.modifiers()
+        if mods & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier):
+            v = d.y() if abs(d.y()) >= abs(d.x()) else d.x()
+            if v:
+                self.editor.zoom(1.0 + min(abs(v), 240) / 800.0 if v > 0 else 1.0 / (1.0 + min(abs(v), 240) / 800.0),
+                                 posicion_local(e).x())
+        elif mods & Qt.ShiftModifier:
+            self.poner_origen(self.origen - (d.y() or d.x()) / 120.0 * 40 / self.escala)
         else:
-            paso = (d.x() or d.y()) / 120.0
-            self.origen = max(self.origen - paso * 40 / self.escala, -10.0)
-            self.update()
+            if d.x():
+                self.poner_origen(self.origen - d.x() / 120.0 * 40 / self.escala)
+            if d.y():
+                self.poner_desp(self.desp_y - d.y() / 120.0 * 30)
+        e.accept()
+
+    def event(self, e):
+        # pellizco del trackpad: zoom
+        if e.type() == QtCore.QEvent.NativeGesture:
+            try:
+                tipo = e.gestureType()
+                if tipo == Qt.ZoomNativeGesture:
+                    self.editor.zoom(1.0 + e.value(), posicion_local(e).x())
+                    return True
+            except AttributeError:
+                pass
+        return super(LineaTiempo, self).event(e)
 
     def elegir(self, bloque_id):
         if bloque_id != self.seleccion:
@@ -480,11 +568,17 @@ class EditorPistas(QtWidgets.QWidget):
         capa_der.setContentsMargins(0, 0, 0, 0)
         self.vista = LineaTiempo(self)
         self.vista.seleccion_cambiada.connect(self._leer_propiedades)
-        area = QtWidgets.QScrollArea()
-        area.setWidgetResizable(True)
-        area.setWidget(self.vista)
-        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        capa_der.addWidget(area, 1)
+        rejilla = QtWidgets.QGridLayout()
+        rejilla.setContentsMargins(0, 0, 0, 0)
+        rejilla.setSpacing(0)
+        self.barra_v = QtWidgets.QScrollBar(Qt.Vertical)
+        self.barra_h = QtWidgets.QScrollBar(Qt.Horizontal)
+        self.barra_v.valueChanged.connect(lambda v: self.vista.poner_desp(v) if v != int(self.vista.desp_y) else None)
+        self.barra_h.valueChanged.connect(self._barra_h_movida)
+        rejilla.addWidget(self.vista, 0, 0)
+        rejilla.addWidget(self.barra_v, 0, 1)
+        rejilla.addWidget(self.barra_h, 1, 0)
+        capa_der.addLayout(rejilla, 1)
         capa_der.addWidget(self._propiedades())
         division.addWidget(derecha)
         division.setStretchFactor(1, 4)
@@ -536,6 +630,21 @@ class EditorPistas(QtWidgets.QWidget):
                 b.setToolTip(ayuda)
             b.clicked.connect(lambda *_, a=accion: a())
             fila.addWidget(b)
+        fila.addSpacing(8)
+        for texto, accion, ayuda in (("−", lambda: self.zoom(0.8), t("pistas_alejar")),
+                                     ("+", lambda: self.zoom(1.25), t("pistas_acercar")),
+                                     (t("pistas_ver_todo"), self.ver_todo, t("pistas_ver_todo_ayuda"))):
+            b = QtWidgets.QPushButton(texto)
+            b.setToolTip(ayuda)
+            if len(texto) == 1:
+                b.setFixedWidth(28)
+            b.clicked.connect(lambda *_, a=accion: a())
+            fila.addWidget(b)
+        fila.addSpacing(8)
+        self.retocar = QtWidgets.QCheckBox(t("pistas_retocar"))
+        self.retocar.setToolTip(t("pistas_retocar_ayuda"))
+        self.retocar.toggled.connect(lambda v: self.aviso.setText(t("pistas_retocar_ayuda") if v else t("pistas_ayuda")))
+        fila.addWidget(self.retocar)
         fila.addStretch(1)
         self.boton_quitar = QtWidgets.QPushButton(t("pistas_quitar_capa"))
         self.boton_quitar.setToolTip(t("pistas_quitar_capa_ayuda"))
@@ -633,6 +742,29 @@ class EditorPistas(QtWidgets.QWidget):
         if ahora != self.tiempo:
             self.tiempo = ahora
             self.vista.update()
+            return
+        if self.retocar.isChecked():
+            self._mirar_retoques()
+
+    def _mirar_retoques(self):
+        """Con «Retocar con los tiradores»: si se ha movido algún control de la zona del bloque elegido (con el
+        cursor dentro de él), la pose del bloque se cambia para que la cara quede así en ese fotograma. Espera a
+        que se suelte el ratón y a que la vista previa esté al día."""
+        b = self._elegido()
+        if b is None or b["tipo"] != "expresion" or not b["inicio"] <= self.tiempo <= pistas.fin(b):
+            return
+        if self._temporizador.isActive() or self.vista._arrastre is not None or \
+                QtWidgets.QApplication.mouseButtons() != Qt.NoButton:
+            return
+        try:
+            deseados = self.fondo.retoques(self.linea, b["id"], self.tiempo)
+        except Exception:
+            return
+        if deseados:
+            t_, defectos = self.tiempo, self.fondo.defectos()
+            hechos = self.cambiar(lambda l: pistas.retocar(l, b["id"], t_, deseados, defectos))
+            if hechos:
+                self.aviso.setText(t("pistas_retocada").format(self.texto_pose(b["pose"]), len(hechos)))
 
     def poner_tiempo(self, f):
         self.tiempo = float(round(f))
@@ -671,7 +803,7 @@ class EditorPistas(QtWidgets.QWidget):
         """Redibuja y, enseguida, rehace la vista previa (sin esperar a soltar el ratón, pero sin hacerlo en cada
         píxel)."""
         self.vista.updateGeometry()
-        self.vista.update()
+        self.vista.poner_desp(self.vista.desp_y)
         self._leer_propiedades()
         self._guardar = guardar or getattr(self, "_guardar", False)
         self._temporizador.start()
@@ -750,12 +882,50 @@ class EditorPistas(QtWidgets.QWidget):
             self.vista.elegir(nuevo["id"])
 
     def zoom(self, factor, x=None):
+        """Acerca (factor > 1) o aleja la línea de tiempo dejando quieto el fotograma bajo ``x``."""
         v = self.vista
-        x = v.width() / 2.0 if x is None else x
+        x = (CABECERA + v.width()) / 2.0 if x is None else max(x, CABECERA)
         f = v.f_de(x)
-        v.escala = min(max(v.escala * factor, 0.5), 60.0)
-        v.origen = f - (x - CABECERA) / v.escala
-        v.update()
+        v.escala = min(max(v.escala * factor, 0.3), 60.0)
+        v.poner_origen(f - (x - CABECERA) / v.escala)
+
+    def ver_todo(self):
+        """Encaja todos los bloques en lo que se ve."""
+        v = self.vista
+        r = pistas.rango(self.linea) or (0.0, 10.0 * self.linea["fps"])
+        ancho = max(v.width() - CABECERA - 20, 100)
+        v.escala = min(max(ancho / max(r[1] - r[0], 1.0), 0.3), 60.0)
+        v.poner_origen(r[0] - 10.0 / v.escala)
+
+    def _final_visible(self):
+        r = pistas.rango(self.linea)
+        fin = r[1] if r else 0.0
+        return max(fin + 2 * self.linea["fps"], self.vista.f_de(self.vista.width()))
+
+    def sincronizar_barras(self):
+        """Pone las barras de desplazamiento de acuerdo con lo que se ve."""
+        if not hasattr(self, "barra_v"):
+            return
+        v = self.vista
+        for barra in (self.barra_v, self.barra_h):
+            barra.blockSignals(True)
+        maximo = int(v.desp_maximo())
+        self.barra_v.setRange(0, maximo)
+        self.barra_v.setPageStep(max(int(v.height() - REGLA), 1))
+        self.barra_v.setSingleStep(20)
+        self.barra_v.setValue(int(v.desp_y))
+        self.barra_v.setVisible(maximo > 0)
+        visibles = (v.width() - CABECERA) / v.escala
+        self.barra_h.setRange(-10, int(max(self._final_visible() - visibles, -10)) + 1)
+        self.barra_h.setPageStep(max(int(visibles), 1))
+        self.barra_h.setSingleStep(max(int(visibles / 20), 1))
+        self.barra_h.setValue(int(round(v.origen)))
+        for barra in (self.barra_v, self.barra_h):
+            barra.blockSignals(False)
+
+    def _barra_h_movida(self, valor):
+        if int(round(self.vista.origen)) != valor:
+            self.vista.poner_origen(valor)
 
     def crear_animacion(self):
         if pistas.rango(self.linea) is None:
@@ -781,13 +951,91 @@ class EditorPistas(QtWidgets.QWidget):
         menu.exec_(donde) if hasattr(menu, "exec_") else menu.exec(donde)
 
     def menu_bloque(self, b, donde):
+        """Las opciones de un bloque (clic en él): intensidad, espejo, duración, entrada y salida, y cortar,
+        duplicar, volver a la expresión de la biblioteca y borrar. No bloquea: se cierra al pulsar fuera."""
+        self.vista.elegir(b["id"])
         menu = QtWidgets.QMenu(self)
+        estilo.aplicar(menu, "FaceRigPistasMenu")
+        caja = QtWidgets.QWidget()
+        rejilla = QtWidgets.QGridLayout(caja)
+        rejilla.setContentsMargins(12, 8, 12, 8)
+        rejilla.setHorizontalSpacing(8)
+        bid = b["id"]
+        nombre = self.texto_pose(b["pose"]) if b["tipo"] == "expresion" else (
+            t("pista_parpadeo") if b["tipo"] == "parpadeo" else os.path.basename(b["ruta"]))
+        rejilla.addWidget(estilo.etiqueta(nombre, "grande"), 0, 0, 1, 3)
+        fila = 1
+        if b["tipo"] in ("expresion", "parpadeo"):
+            deslizador = QtWidgets.QSlider(Qt.Horizontal)
+            deslizador.setRange(int(100 * pistas.INTENSIDAD[0]), int(100 * pistas.INTENSIDAD[1]))
+            deslizador.setValue(int(round(100 * b.get("intensidad", 1.0))))
+            deslizador.setMinimumWidth(150)
+            valor = QtWidgets.QLabel("{:.0f} %".format(100 * b.get("intensidad", 1.0)))
+            antes = {"texto": None}
+
+            def mover(v):
+                valor.setText("{} %".format(v))
+                if deslizador.isSliderDown():
+                    if antes["texto"] is None:
+                        antes["texto"] = pistas.a_texto(self.linea)
+                    pistas.poner(self.linea, bid, intensidad=v / 100.0)
+                    self.al_cambiar(guardar=False)
+                else:
+                    self.cambiar(lambda l: pistas.poner(l, bid, intensidad=v / 100.0))
+
+            def soltar():
+                if antes["texto"] is not None:
+                    self.apuntar_deshacer(antes["texto"])
+                    antes["texto"] = None
+                self.al_cambiar()
+            deslizador.valueChanged.connect(mover)
+            deslizador.sliderReleased.connect(soltar)
+            rejilla.addWidget(QtWidgets.QLabel(t("intensidad")), fila, 0)
+            rejilla.addWidget(deslizador, fila, 1)
+            rejilla.addWidget(valor, fila, 2)
+            fila += 1
+        duracion = QtWidgets.QDoubleSpinBox()
+        duracion.setRange(pistas.DURACION_MINIMA, 99999.0)
+        duracion.setDecimals(0)
+        duracion.setSuffix(" f")
+        duracion.setValue(b["duracion"])
+        duracion.setEnabled(b["tipo"] != "audio")
+        duracion.editingFinished.connect(lambda: self.cambiar(
+            lambda l: pistas.estirar(l, bid, "fin", pistas.bloque(l, bid)[1]["inicio"] + duracion.value())))
+        rejilla.addWidget(QtWidgets.QLabel(t("pistas_duracion")), fila, 0)
+        rejilla.addWidget(duracion, fila, 1)
+        fila += 1
+        if b["tipo"] == "expresion":
+            for texto, clave in ((t("pistas_entrada"), "entrada"), (t("pistas_salida"), "salida")):
+                caja_n = QtWidgets.QDoubleSpinBox()
+                caja_n.setRange(0.0, 9999.0)
+                caja_n.setDecimals(0)
+                caja_n.setSuffix(" f")
+                caja_n.setValue(b[clave])
+                caja_n.editingFinished.connect(lambda c=caja_n, k=clave: self.cambiar(
+                    lambda l: pistas.poner(l, bid, **{k: c.value()})))
+                rejilla.addWidget(QtWidgets.QLabel(texto), fila, 0)
+                rejilla.addWidget(caja_n, fila, 1)
+                fila += 1
+            espejo = QtWidgets.QCheckBox(t("pistas_espejo"))
+            espejo.setChecked(bool(b.get("espejo")))
+            espejo.toggled.connect(lambda v: self.cambiar(lambda l: pistas.poner(l, bid, espejo=v)))
+            rejilla.addWidget(espejo, fila, 0, 1, 3)
+        accion = QtWidgets.QWidgetAction(menu)
+        accion.setDefaultWidget(caja)
+        menu.addAction(accion)
+        menu.addSeparator()
+        menu.addAction(t("pistas_ir"), lambda: self.poner_tiempo(b["inicio"]))
         menu.addAction(t("pistas_cortar"), self.cortar)
         menu.addAction(t("pistas_duplicar"), self.duplicar)
-        if b["tipo"] == "expresion":
-            menu.addAction(t("pistas_espejo"), lambda: self._poner(espejo=not b.get("espejo")))
+        if b["tipo"] == "expresion" and b.get("retocada"):
+            menu.addAction(t("pistas_restaurar"), lambda: self.cambiar(
+                lambda l: pistas.restaurar_pose(l, bid, self.fondo.pose(b["pose"]))))
+        menu.addSeparator()
         menu.addAction(t("pistas_borrar"), self.borrar)
-        menu.exec_(donde) if hasattr(menu, "exec_") else menu.exec(donde)
+        self._menu = menu
+        menu.popup(donde)
+        return menu
 
     # --- propiedades del bloque elegido ----------------------------------------------------------------------
 

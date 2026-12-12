@@ -420,6 +420,55 @@ def evaluar(linea, t, canales, defectos, limites=None, preparada=None):
     return salida
 
 
+def canales_de(linea, bloque_id, canales):
+    """De ``canales``, los que mueve el bloque (según su pista y su pose)."""
+    p, b = bloque(linea, bloque_id)
+    if b["tipo"] != "expresion":
+        return []
+    return [c for c in canales if _mueve(p, b, c)]
+
+
+def _poner_valor(b, clave, valor):
+    """Cambia el valor de un canal en la pose del bloque (si va en espejo, en el canal del otro lado)."""
+    b["valores"].update(poses.espejar({clave: valor}) if b.get("espejo") else {clave: valor})
+    b.pop("_valores", None)
+
+
+def retocar(linea, bloque_id, t, deseados, defectos, umbral=0.05):
+    """Retoca la pose del bloque para que en el fotograma ``t`` la cara dé ``deseados`` (``{canal: valor}``, lo que
+    se ha movido con los tiradores). Tiene en cuenta cuánto pesa el bloque en ``t`` (entrada, salida, transiciones,
+    intensidad): el valor de un canal es lineal en el de la pose, y la pendiente se mide. Si el bloque apenas pesa
+    en ``t`` (menos de ``umbral``) no se toca ese canal. Devuelve los canales retocados."""
+    p, b = bloque(linea, bloque_id)
+    if b["tipo"] != "expresion":
+        return []
+    cambiados = []
+    for clave, quiero in deseados.items():
+        if not _mueve(p, b, clave):
+            continue
+        reposo = defectos.get(clave, 0.0)
+        objetivo = _valores(b).get(clave, reposo)
+        ahora = evaluar(linea, t, [clave], defectos)[clave]
+        _poner_valor(b, clave, objetivo + 1.0)
+        pendiente = evaluar(linea, t, [clave], defectos)[clave] - ahora
+        if abs(pendiente) < umbral:
+            _poner_valor(b, clave, objetivo)
+            continue
+        _poner_valor(b, clave, objetivo + (quiero - ahora) / pendiente)
+        cambiados.append(clave)
+    if cambiados:
+        b["retocada"] = True
+    return cambiados
+
+
+def restaurar_pose(linea, bloque_id, valores):
+    """Devuelve el bloque a la pose de la biblioteca (``valores``), quitando los retoques."""
+    _, b = bloque(linea, bloque_id)
+    b["valores"] = dict(valores)
+    b.pop("_valores", None)
+    b.pop("retocada", None)
+
+
 def muestrear(linea, canales, defectos, limites=None, inicio=None, final=None, paso=1.0):
     """``{canal: [(fotograma, valor)...]}`` de cada fotograma, solo de los canales que se mueven en algún momento.
     Por defecto del primer bloque al último, con un fotograma de reposo a cada lado."""
