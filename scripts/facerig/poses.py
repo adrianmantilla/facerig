@@ -25,7 +25,7 @@ _ZONAS = {"cabeza": "cabeza", "estirar": "cabeza", "mandibula": "mandibula", "me
           "cuello": "mandibula", "mirada": "ojos", "parpado": "ojos", "parpado_inf": "ojos",
           "ceja": "cejas", "ceja_int": "cejas", "ceja_med": "cejas", "ceja_ext": "cejas",
           "comisura": "boca", "labio_sup": "boca", "labio_inf": "boca", "boca": "boca", "boca_entera": "boca",
-          "mejilla": "mejillas", "nariz": "mejillas", "aleta": "mejillas", "oreja": "orejas",
+          "mejilla": "mejillas", "nariz": "mejillas", "punta_nariz": "mejillas", "aleta": "mejillas", "oreja": "orejas",
           "oreja_punta": "orejas"}
 
 

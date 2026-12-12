@@ -335,9 +335,11 @@ class TramosCeja(unittest.TestCase):
         indices, deltas = formas.generar("ceja_med_subir_L", puntos, pos, None, med)
         elipse = {}
         formas._componente(comp._replace(mascara=None), "L", puntos, None, pos, med, elipse)
+        # más lo que sube la frente con ella (la segunda componente)
+        formas._componente(formas.buscar("ceja_med_subir_L")[0].componentes[1], "L", puntos, None, pos, med, frente := {})
         self.assertEqual(indices, [0, 1])
-        self.assertAlmostEqual(deltas[0][1], 0.10, places=9)
-        self.assertAlmostEqual(deltas[1][1], elipse[1][1], places=9)
+        self.assertAlmostEqual(deltas[0][1], 0.10 + frente.get(0, (0, 0, 0))[1], places=9)
+        self.assertAlmostEqual(deltas[1][1], elipse[1][1] + frente.get(1, (0, 0, 0))[1], places=9)
 
     def test_sin_corte_en_las_guias_de_las_puntas(self):
         # las guías de N1 (en D): la de fuera 0,14 D más atrás que la del medio. Con el paso más largo que la
