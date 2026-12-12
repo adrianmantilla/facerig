@@ -78,8 +78,8 @@ SONRISA_ATRAS = 0.05
 PUNTA_RADIOS = (0.16, 0.14, 0.22)
 TABIQUE = (0.0, -0.06, -0.02)
 NARIZ_RADIOS = (0.14, 0.12, 0.14)
-FRENTE_RADIOS = (0.24, 0.45, 0.35)
-FRENTE = (0.0, 0.28, -0.02)
+FRENTE_RADIOS = (0.24, 0.40, 0.35)
+FRENTE = (0.0, 0.35, -0.02)
 
 FORMAS = (
     # boca (por lado)
@@ -162,8 +162,7 @@ FORMAS = (
         C(LI, (0.50, 0.20, 0.30), (0.0, 0.0, 0.12), mascara="inf"))),
     Forma("labio_sup_arriba", False, "boca", "boca", (
         C(LS, (0.55, 0.20, 0.35), (0.0, 0.09, 0.02), mascara="sup"),
-        C("C:nariz", PUNTA_RADIOS, (0.0, 0.020, 0.0), desplazar=TABIQUE),
-        C("aleta", NARIZ_RADIOS, (0.0, 0.015, 0.0)))),
+        C("C:nariz", PUNTA_RADIOS, (0.0, 0.015, 0.0), desplazar=TABIQUE))),
     Forma("labio_sup_abajo", False, "boca", "boca", (
         C(LS, (0.55, 0.20, 0.35), (0.0, -0.05, 0.0), mascara="sup"),
         C("C:nariz", PUNTA_RADIOS, (0.0, -0.012, 0.0), desplazar=TABIQUE))),
