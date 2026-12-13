@@ -19,6 +19,7 @@ ATRIBUTO = "pistas"              # en el nodo facerig_datos: la línea de tiempo
 MARCA = "facerig_previa"         # en las curvas de la vista previa
 ORIGINAL = "facerig_original"    # en ellas: la curva del usuario que había en el canal (para devolvérsela)
 CAPA = "FaceRig_animacion"
+TOLERANCIA_PREVIA = 1e-4             # al quitar claves de la vista previa que salen interpolando
 HUELLA = "facerig_huella"         # en la capa: cómo dejó FaceRig sus claves (si no cuadra, se han tocado a mano)
 PREFIJO_AUDIO = "facerig_audio_"
 AUDIO = (".wav", ".aif", ".aiff")
@@ -214,6 +215,9 @@ def vista_previa(linea, datos_canales=None):
             _quitar(plug, curva, defectos.get(plug))
     puestas = []
     for plug, puntos in curvas.items():
+        # solo las claves que hacen falta: con una por fotograma, la barra de tiempo de Maya enseñaba siempre las
+        # mismas marcas aunque se movieran o borraran los bloques
+        puntos = pistas.simplificar(puntos, TOLERANCIA_PREVIA)
         if _poner_curva(plug, puntos, viejas.get(plug)) is not None:
             puestas.append(plug)
     return puestas
