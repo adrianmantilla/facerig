@@ -223,6 +223,20 @@ def vista_previa(linea, datos_canales=None):
     return puestas
 
 
+def refrescar_visor():
+    """Que el visor enseñe enseguida lo nuevo: vacía la caché de reproducción (con «Cached Playback» Maya podía
+    seguir reproduciendo la animación de antes) y redibuja."""
+    try:
+        if cmds.evaluator(query=True, name="cache", enable=True):
+            cmds.cacheEvaluator(flushCache="destroy")
+    except (RuntimeError, TypeError, AttributeError):
+        pass
+    try:
+        cmds.refresh(currentView=True)
+    except RuntimeError:
+        pass
+
+
 def ajenos(lista):
     """De ``lista``, los canales que mueve algo que no es la vista previa (una curva del usuario, una restricción):
     al retocar con los tiradores no se miran, porque no dan lo que calcula la línea de tiempo."""

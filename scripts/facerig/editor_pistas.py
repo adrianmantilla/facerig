@@ -166,6 +166,7 @@ class FondoMaya(object):
         self.pm.vista_previa(linea, self._datos())
         self._ajenos = None
         self.pm.poner_audio(linea)
+        self.pm.refrescar_visor()
 
     def quitar_vista_previa(self):
         self.pm.quitar_vista_previa()
@@ -183,7 +184,9 @@ class FondoMaya(object):
 
     def actualizar_animacion(self, linea, capa, forzar=False):
         self._canales = None
-        return self.pm.actualizar_animacion(linea, capa, forzar)
+        capa = self.pm.actualizar_animacion(linea, capa, forzar)
+        self.pm.refrescar_visor()
+        return capa
 
     def quitar_capa(self, capa):
         self.pm.quitar_capa(capa)
