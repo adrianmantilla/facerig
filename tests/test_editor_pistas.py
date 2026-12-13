@@ -24,6 +24,20 @@ class FondoFalso(object):
         self.t = 1.0
         self.quitada = False
         self.movidos = {}
+        self.guardadas = {}
+        self.secuencias_ = {}
+
+    def guardar_pose(self, nombre, valores):
+        self.guardadas[nombre] = dict(valores)
+
+    def secuencias(self):
+        return dict(self.secuencias_)
+
+    def guardar_secuencia(self, nombre, datos):
+        self.secuencias_[nombre] = datos
+
+    def borrar_secuencia(self, nombre):
+        self.secuencias_.pop(nombre, None)
 
     def defectos(self):
         return {}
@@ -298,6 +312,178 @@ class Navegar(unittest.TestCase):
         self.fondo.movidos = {"L_ceja_CTRL.translateY": 0.7}
         self.e._mirar_tiempo()
         self.assertFalse(pistas.bloque(self.e.linea, b["id"])[1].get("retocada"))
+
+
+def raton(widget, pasos, mods=QtCore.Qt.NoModifier):
+    """``pasos``: [(tipo, QPointF)] con tipo «p» (pulsar), «m» (mover) o «s» (soltar)."""
+    from PySide6.QtGui import QMouseEvent
+    tipos = {"p": QtCore.QEvent.MouseButtonPress, "m": QtCore.QEvent.MouseMove, "s": QtCore.QEvent.MouseButtonRelease,
+             "d": QtCore.QEvent.MouseButtonDblClick}
+    for tipo, pos in pasos:
+        botones = QtCore.Qt.NoButton if tipo == "s" else QtCore.Qt.LeftButton
+        QtWidgets.QApplication.sendEvent(widget, QMouseEvent(tipos[tipo], pos, widget.mapToGlobal(pos),
+                                                             QtCore.Qt.LeftButton, botones, mods))
+
+
+class Comodidades(unittest.TestCase):
+
+    def setUp(self):
+        from facerig.editor_pistas import EditorPistas
+        self.fondo = FondoFalso()
+        self.e = EditorPistas(self.fondo)
+        self.e.resize(1100, 400)
+        self.e.show()
+        self.e.pedir_texto = lambda *a, **k: self.respuesta
+        self.respuesta = "nombre"
+        APP.processEvents()
+        self.v = self.e.vista
+
+    def tearDown(self):
+        menu = getattr(self.e, "_menu", None)
+        if menu is not None:
+            menu.close()
+        self.e.cerrar()
+        self.e.deleteLater()
+        APP.processEvents()
+
+    def centro(self, b):
+        p, b = pistas.bloque(self.e.linea, b["id"])
+        _, y, alto = next(f for f in self.v.filas() if f[0]["id"] == p["id"])
+        return self.v.rect_bloque(b, y, alto).center()
+
+    def test_seleccion_multiple_y_mover_juntos(self):
+        a = self.e.soltar_pose("alegria", 10, None)
+        b = self.e.soltar_pose("enfado", 60, None)
+        raton(self.v, [("p", self.centro(a)), ("s", self.centro(a))], QtCore.Qt.ControlModifier)
+        self.assertEqual(self.v.seleccionados, {a["id"], b["id"]})
+        if getattr(self.e, "_menu", None):
+            self.e._menu.close()
+        desde = self.centro(b)
+        hasta = desde + QtCore.QPointF(10 * self.v.escala, 0)
+        raton(self.v, [("p", desde), ("m", desde + QtCore.QPointF(4, 0)), ("m", hasta), ("s", hasta)])
+        inicios = sorted(x["inicio"] for x in self.e.linea["pistas"][0]["bloques"])
+        self.assertEqual(inicios, [20, 70])
+        self.e.deshacer()
+        self.assertEqual(sorted(x["inicio"] for x in self.e.linea["pistas"][0]["bloques"]), [10, 60])
+        # caja de selección
+        self.v.elegir(None)
+        _, y, alto = self.v.filas()[0]
+        raton(self.v, [("p", QtCore.QPointF(self.v.x_de(0), y + 2)), ("m", QtCore.QPointF(self.v.x_de(100), y + alto - 2)),
+                       ("s", QtCore.QPointF(self.v.x_de(100), y + alto - 2))])
+        self.assertEqual(len(self.v.seleccionados), 2)
+        # borrar los dos
+        self.e.borrar()
+        self.assertEqual(self.e.linea["pistas"][0]["bloques"], [])
+
+    def test_variante_e_intensidad_con_rueda(self):
+        b = self.e.soltar_pose("alegria", 10, None)
+        raton(self.v, [("p", self.centro(b)), ("s", self.centro(b))], QtCore.Qt.ShiftModifier)
+        b = pistas.bloque(self.e.linea, b["id"])[1]
+        familia = self.e.familia("alegria")
+        self.assertEqual(b["pose"], familia[(familia.index("alegria") + 1) % len(familia)])
+        self.assertNotIn("vis_A", familia)
+        from PySide6.QtGui import QWheelEvent
+        pos = self.centro(b)
+        QtWidgets.QApplication.sendEvent(self.v, QWheelEvent(pos, self.v.mapToGlobal(pos), QtCore.QPoint(0, 0),
+                                                             QtCore.QPoint(120, 0), QtCore.Qt.NoButton,
+                                                             QtCore.Qt.AltModifier, QtCore.Qt.NoScrollPhase, False))
+        self.assertAlmostEqual(pistas.bloque(self.e.linea, b["id"])[1]["intensidad"], 1.05)
+
+    def test_soltar_encima_reemplaza(self):
+        from PySide6.QtGui import QDropEvent
+        b = self.e.soltar_pose("alegria", 10, None)
+        datos = QtCore.QMimeData()
+        datos.setData("application/x-facerig-pose", QtCore.QByteArray(b"enfado"))
+        ev = QDropEvent(self.centro(b), QtCore.Qt.CopyAction, datos, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier)
+        self.v.dropEvent(ev)
+        bloques = self.e.linea["pistas"][0]["bloques"]
+        self.assertEqual([x["pose"] for x in bloques], ["enfado"])
+
+    def test_guardar_pose_y_secuencia(self):
+        a = self.e.soltar_pose("alegria", 10, None)
+        self.respuesta = "mi sonrisa"
+        self.e.guardar_en_biblioteca(a)
+        self.assertIn("mi sonrisa", self.fondo.guardadas)
+        self.assertEqual(pistas.bloque(self.e.linea, a["id"])[1]["pose"], "mi sonrisa")
+        b = self.e.soltar_pose("enfado", 40, None)
+        self.v.elegir(a["id"])
+        self.v.elegir(b["id"], alternar=True)
+        self.respuesta = "reacción"
+        self.e.guardar_secuencia()
+        textos = [self.e.lista.item(i).text() for i in range(self.e.lista.count())]
+        self.assertIn("▶ reacción", textos)
+        nuevos = self.e.soltar_secuencia("reacción", 200)
+        self.assertEqual([x["inicio"] for x in nuevos], [200, 230])
+        self.assertEqual(self.v.seleccionados, {x["id"] for x in nuevos})
+
+    def test_marcadores(self):
+        raton(self.v, [("d", QtCore.QPointF(self.v.x_de(30), 12))])
+        self.assertEqual([m["t"] for m in self.e.linea["marcadores"]], [30])
+        self.e.anadir_marcador(80)
+        self.e.poner_tiempo(0)
+        self.e.saltar_marcador(True)
+        self.assertEqual(self.e.tiempo, 30)
+        self.e.saltar_marcador(True)
+        self.assertEqual(self.e.tiempo, 80)
+        # arrastrar un marcador
+        x = self.v.x_de(30)
+        raton(self.v, [("p", QtCore.QPointF(x, 4)), ("m", QtCore.QPointF(x + 5 * self.v.escala, 4)),
+                       ("s", QtCore.QPointF(x + 5 * self.v.escala, 4))])
+        self.assertEqual(self.e.linea["marcadores"][0]["t"], 35)
+
+    def test_exportar_importar(self):
+        self.e.soltar_pose("alegria", 10, None)
+        ruta = os.path.join(tempfile.mkdtemp(), "linea.json")
+        self.e.exportar_a(ruta)
+        self.e.borrar()
+        self.e.cambiar(lambda l: pistas.borrar(l, [b["id"] for p in l["pistas"] for b in p["bloques"]]))
+        self.assertTrue(self.e.importar_de(ruta))
+        self.assertEqual(self.e.linea["pistas"][0]["bloques"][0]["pose"], "alegria")
+        self.e.deshacer()
+        self.assertEqual(self.e.linea["pistas"][0]["bloques"], [])
+
+    def test_cara_en_directo(self):
+        self.e.soltar_pose("sorpresa", 0, None)
+        mapa = self.e.cara_en(12)
+        self.assertFalse(mapa.isNull())
+        raton(self.v, [("m", QtCore.QPointF(self.v.x_de(12), 10))])
+        self.assertTrue(self.v.cara.isVisible())
+        raton(self.v, [("m", QtCore.QPointF(self.v.x_de(12), 200))])
+        self.assertFalse(self.v.cara.isVisible())
+
+    def test_voz_lipsync_acentos_y_vida(self):
+        from test_pistas_extra import voz_sintetica
+        ruta = os.path.join(tempfile.mkdtemp(), "voz.wav")
+        voz_sintetica(ruta)
+        self.e.soltar_pose("alegria", 0, None)
+        self.e.soltar_audio(ruta, 10)  # hace el lip sync solo
+        lip = next(p for p in self.e.linea["pistas"] if p["nombre"] == "Lip sync")
+        self.assertGreaterEqual(len(lip["bloques"]), 6)
+        self.assertTrue(all(b["inicio"] >= 10 - 4 for b in lip["bloques"]))
+        self.respuesta = "ma pe mo ma pe mo"
+        self.e.lipsync(pedir=True)
+        lip = next(p for p in self.e.linea["pistas"] if p["nombre"] == "Lip sync")
+        self.assertEqual("".join(b["pose"][4:] for b in lip["bloques"]), "MAMEMOMAMEMO")
+        self.e.acentos()
+        self.assertTrue(any(p["nombre"] == "Acentos" for p in self.e.linea["pistas"]))
+        self.e.vida_automatica()
+        self.assertTrue(any(p["tipo"] == "vida" and p["bloques"] for p in self.e.linea["pistas"]))
+        self.v.repaint()
+        # sin lip sync al soltar
+        self.e.accion_lipsync.setChecked(False)
+        self.assertFalse(self.e.linea["lipsync_al_soltar"])
+        n = len(lip["bloques"])
+        self.e.soltar_audio(ruta, 200)
+        lip = next(p for p in self.e.linea["pistas"] if p["nombre"] == "Lip sync")
+        self.assertEqual(len(lip["bloques"]), n)
+
+    def test_opciones_de_la_linea(self):
+        self.e.accion_mirada.setChecked(False)
+        self.assertEqual(self.e.linea["mirada_adelanto"], 0.0)
+        self.e.accion_variar.setChecked(False)
+        self.assertFalse(self.e.linea["variar"])
+        self.e.deshacer()
+        self.assertTrue(self.e.accion_variar.isChecked())
 
 
 class ModoAnimar(unittest.TestCase):

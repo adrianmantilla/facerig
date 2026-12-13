@@ -111,3 +111,75 @@ def pixmap(nombre, lado=40, color="#dcdcdc"):
             p.drawEllipse(QtCore.QPointF(trazo[1], trazo[2]), trazo[3], trazo[4])
     p.end()
     return mapa
+
+
+# --- la cara en directo (para el editor de pistas) ----------------------------------------------------------------
+
+# canales que mira la cara en directo
+CANALES_CARA = ("L_ceja_CTRL.translateY", "R_ceja_CTRL.translateY", "L_ceja_CTRL.rotateZ", "R_ceja_CTRL.rotateZ",
+                "L_parpado_CTRL.parpadeo", "R_parpado_CTRL.parpadeo", "L_parpado_CTRL.translateY",
+                "R_parpado_CTRL.translateY", "C_mandibula_CTRL.translateY", "L_comisura_CTRL.translateY",
+                "R_comisura_CTRL.translateY", "L_comisura_CTRL.translateX", "R_comisura_CTRL.translateX",
+                "C_boca_CTRL.vis_A", "C_boca_CTRL.vis_E", "C_boca_CTRL.vis_O", "C_boca_CTRL.vis_M",
+                "C_boca_CTRL.fruncir_O", "C_boca_CTRL.fruncir_U", "C_cabeza_CTRL.rotateZ",
+                "C_mirada_CTRL.translateX", "C_mirada_CTRL.translateY")
+
+
+def cara(valores, lado=96, color="#dcdcdc", escala_mirada=1.0):
+    """Una cara dibujada a partir de los valores de los canales (``{"control.canal": valor}``): cejas, ojos que
+    parpadean y miran, y una boca que abre, sonríe y se redondea. Aproximada: para ver de un vistazo qué hace la
+    línea en un fotograma."""
+    from facerig.qt import QtCore, QtGui
+
+    def v(clave, defecto=0.0):
+        return float(valores.get(clave, defecto))
+    mapa = QtGui.QPixmap(lado, lado)
+    mapa.fill(QtCore.Qt.transparent)
+    p = QtGui.QPainter(mapa)
+    p.setRenderHint(QtGui.QPainter.Antialiasing, True)
+    p.scale(lado / 24.0, lado / 24.0)
+    p.translate(12, 12)
+    p.rotate(-v("C_cabeza_CTRL.rotateZ") * 2.0)
+    p.translate(-12, -12)
+    lapiz = QtGui.QPen(QtGui.QColor(color), 1.3)
+    lapiz.setCapStyle(QtCore.Qt.RoundCap)
+    p.setPen(lapiz)
+    p.setBrush(QtCore.Qt.NoBrush)
+    p.drawEllipse(QtCore.QRectF(2.5, 1.5, 19, 21.5))
+    mx = max(min(v("C_mirada_CTRL.translateX") / (0.1 * escala_mirada or 1.0), 1.0), -1.0)
+    my = max(min(v("C_mirada_CTRL.translateY") / (0.1 * escala_mirada or 1.0), 1.0), -1.0)
+    for lado_, x in (("L", 15.5), ("R", 8.5)):
+        sube = max(min(v(lado_ + "_ceja_CTRL.translateY"), 1.0), -1.0)
+        giro = v(lado_ + "_ceja_CTRL.rotateZ") / 30.0 * (1 if lado_ == "L" else -1)
+        y = 7.0 - 1.6 * sube
+        p.drawLine(QtCore.QPointF(x - 2.4, y + giro), QtCore.QPointF(x + 2.4, y - giro))
+        cierre = max(v(lado_ + "_parpado_CTRL.parpadeo"), -v(lado_ + "_parpado_CTRL.translateY"), 0.0)
+        alto = max(2.6 * (1.0 - min(cierre, 1.0)), 0.15)
+        p.drawEllipse(QtCore.QRectF(x - 1.8, 10.2 - alto / 2, 3.6, alto))
+        if alto > 0.6:
+            p.setBrush(QtGui.QColor(color))
+            p.drawEllipse(QtCore.QPointF(x + 0.7 * mx, 10.2 - 0.5 * my), 0.7, 0.7)
+            p.setBrush(QtCore.Qt.NoBrush)
+    abre = max(-v("C_mandibula_CTRL.translateY"), 0.0) * 4.0 + v("C_boca_CTRL.vis_A") * 1.2 \
+        + v("C_boca_CTRL.vis_O") * 1.0 + v("C_boca_CTRL.vis_E") * 0.4
+    abre *= 1.0 - min(v("C_boca_CTRL.vis_M"), 1.0)
+    redondo = min(v("C_boca_CTRL.vis_O") + v("C_boca_CTRL.fruncir_O") + v("C_boca_CTRL.fruncir_U"), 1.0)
+    sonrisa = (v("L_comisura_CTRL.translateY") + v("R_comisura_CTRL.translateY")) / 2.0
+    ancho = 4.2 * (1.0 - 0.45 * redondo) + 0.8 * (v("L_comisura_CTRL.translateX") + v("R_comisura_CTRL.translateX"))
+    ancho = max(ancho, 1.2)
+    y = 17.0
+    abre = min(abre, 4.0)
+    curva = -2.2 * sonrisa
+    arriba = QtGui.QPainterPath()
+    arriba.moveTo(12 - ancho, y + curva)
+    arriba.quadTo(12, y - abre * 0.25, 12 + ancho, y + curva)
+    if abre > 0.3:
+        arriba.quadTo(12, y + abre + curva * 0.3, 12 - ancho, y + curva)
+        arriba.closeSubpath()
+    else:
+        arriba = QtGui.QPainterPath()
+        arriba.moveTo(12 - ancho, y + curva)
+        arriba.quadTo(12, y - curva * 0.6, 12 + ancho, y + curva)
+    p.drawPath(arriba)
+    p.end()
+    return mapa

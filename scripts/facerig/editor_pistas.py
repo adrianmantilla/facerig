@@ -5,28 +5,38 @@ a la que se arrastran expresiones de la biblioteca y archivos de sonido.
 * Dos bloques de pistas distintas que se solapan hacen la transición solos durante el solape.
 * Nada de esto pone claves: se ve en el visor (vista previa) y «Crear animación» lo pasa a claves en una capa aparte.
   Borrar un bloque lo quita también de lo que se ve.
+* Un clic en un bloque abre sus opciones. Cmd/Ctrl + clic o una caja arrastrada eligen varios (se mueven, se
+  estiran en el tiempo y se cambian juntos). Mayús + clic cambia la expresión por la siguiente de su familia y
+  Alt + rueda sobre un bloque cambia su intensidad. Soltar una expresión encima de un bloque la reemplaza.
+* La voz se analiza al soltarla: lip sync (con el texto de la frase, mejor) y acentos.
+* Pista de vida, marcadores en la regla (doble clic), la cara en directo al pasar por la regla, secuencias
+  guardadas, y exportar e importar la línea.
 * Atajos: Supr borra, C corta en el cursor de tiempo, Ctrl+D duplica, Ctrl+Z / Ctrl+Mayús+Z deshacen y rehacen,
-  + y - acercan y alejan, espacio reproduce.
+  + y - acercan y alejan, M pone un marcador, [ y ] saltan entre marcadores, espacio reproduce.
 
 La parte de Maya va en un «fondo» (``FondoMaya``): así el editor se puede probar sin Maya con uno falso.
 """
 
+import json
 import math
 import os
 
-from facerig import estilo, miniaturas, pistas
+from facerig import estilo, miniaturas, pistas, poses
 from facerig.i18n import t
 from facerig.qt import QtCore, QtGui, QtWidgets, posicion_local
 
 Qt = QtCore.Qt
 MIME_POSE = "application/x-facerig-pose"
+MIME_SECUENCIA = "application/x-facerig-secuencia"
+ROL_TIPO = Qt.UserRole + 1   # en la biblioteca: «pose» o «secuencia»
 CABECERA = 128         # ancho de la columna con el nombre de cada pista
 REGLA = 24             # alto de la regla de fotogramas
-ALTO_PISTA = {"expresion": 46, "parpadeo": 30, "audio": 52}
+ALTO_PISTA = {"expresion": 46, "parpadeo": 30, "audio": 52, "vida": 30}
 BORDE = 6              # píxeles en los que se agarra el borde de un bloque para estirarlo
 IMAN = 6               # píxeles a los que un borde se pega a otro, al cursor o a un fotograma entero
 COLORES = {None: "#c8683c", "boca": "#d0794f", "ojos": "#4f8fd0", "cejas": "#8f6fd0", "mejillas": "#4fb08f",
-           "mandibula": "#b0904f", "parpadeo": "#5a9fd8", "audio": "#6f8f6f"}
+           "mandibula": "#b0904f", "parpadeo": "#5a9fd8", "audio": "#6f8f6f", "vida": "#7fae5a",
+           "propios": "#d6a13c", "suma": "#a77fd0"}
 
 
 class FondoMaya(object):
@@ -52,7 +62,42 @@ class FondoMaya(object):
         return self.pm.fps()
 
     def leer(self):
-        return self.pm.leer()
+        linea = self.pm.leer()
+        linea["escala_mirada"] = self.pm.escala_mirada()
+        return linea
+
+    def canales_editor(self):
+        return self._datos()
+
+    def guardar_pose(self, nombre, valores):
+        self.c.biblioteca.anadir(nombre, valores)
+
+    def _ruta_secuencias(self):
+        return os.path.join(os.path.dirname(self.c.ajustes.ruta_poses), "secuencias_pistas.json")
+
+    def secuencias(self):
+        try:
+            with open(self._ruta_secuencias(), encoding="utf-8") as f:
+                datos = json.load(f)
+            return datos if isinstance(datos, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def guardar_secuencia(self, nombre, datos):
+        todas = self.secuencias()
+        todas[nombre] = datos
+        self._escribir_secuencias(todas)
+
+    def borrar_secuencia(self, nombre):
+        todas = self.secuencias()
+        todas.pop(nombre, None)
+        self._escribir_secuencias(todas)
+
+    def _escribir_secuencias(self, todas):
+        ruta = self._ruta_secuencias()
+        os.makedirs(os.path.dirname(ruta), exist_ok=True)
+        with open(ruta, "w", encoding="utf-8") as f:
+            json.dump(todas, f, ensure_ascii=False, indent=1)
 
     def guardar(self, linea):
         self.pm.guardar(linea)
@@ -131,6 +176,8 @@ class FondoMaya(object):
 def _texto_pista(p):
     if p["nombre"]:
         return p["nombre"]
+    if p["tipo"] == "vida":
+        return t("pista_vida")
     if p["tipo"] == "expresion":
         return t("pista_cara") if p["zona"] is None else t("zona_" + p["zona"])
     return t("pista_" + p["tipo"])
@@ -147,8 +194,14 @@ class LineaTiempo(QtWidgets.QWidget):
         self.escala = 6.0          # píxeles por fotograma
         self.origen = 0.0          # fotograma a la izquierda
         self.desp_y = 0.0          # píxeles que se han bajado las pistas (la regla se queda arriba)
-        self.seleccion = None      # id del bloque elegido
+        self.seleccion = None      # id del bloque elegido (el último)
+        self.seleccionados = set()  # todos los elegidos
         self._arrastre = None
+        self._caja = None          # la caja de selección mientras se arrastra
+        self.cara = QtWidgets.QLabel(self)  # la cara en directo al pasar por la regla
+        self.cara.setStyleSheet("background: rgba(20,21,23,220); border: 1px solid #44464b; border-radius: 6px;")
+        self.cara.setAlignment(Qt.AlignCenter)
+        self.cara.hide()
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -229,6 +282,14 @@ class LineaTiempo(QtWidgets.QWidget):
                     return p, b, "cuerpo"
         return None
 
+    def marcador_en(self, pos):
+        if pos.y() >= REGLA:
+            return None
+        for m in self.linea.get("marcadores", []):
+            if abs(pos.x() - self.x_de(m["t"])) <= 6 and pos.x() >= CABECERA:
+                return m
+        return None
+
     def iman(self, f, ignorar=None):
         """El fotograma ``f`` pegado a un borde de otro bloque o al cursor si queda a menos de IMAN píxeles; si no,
         al fotograma entero."""
@@ -261,6 +322,12 @@ class LineaTiempo(QtWidgets.QWidget):
             for b in pista["bloques"]:
                 self._bloque(p, pista, b, y, alto)
             self._cabecera(p, pista, y, alto)
+        if self._caja is not None:
+            p.setPen(QtGui.QPen(QtGui.QColor(estilo.ACENTO_CLARO), 1, Qt.DashLine))
+            relleno = QtGui.QColor(estilo.ACENTO)
+            relleno.setAlpha(40)
+            p.setBrush(relleno)
+            p.drawRect(self._caja.normalized())
         p.restore()
         self._regla(p, ancho)
         # cursor de tiempo
@@ -291,6 +358,17 @@ class LineaTiempo(QtWidgets.QWidget):
                     texto = "{:g}s".format(f / fps)
                 p.drawText(QtCore.QPointF(x + 3, REGLA - 8), texto)
             f += paso
+        for m in self.linea.get("marcadores", []):
+            x = self.x_de(m["t"])
+            if x < CABECERA or x > ancho:
+                continue
+            p.setPen(Qt.NoPen)
+            p.setBrush(QtGui.QColor(estilo.AVISO))
+            p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(x - 5, 0), QtCore.QPointF(x + 5, 0),
+                                           QtCore.QPointF(x, 9)]))
+            if m["nombre"]:
+                p.setPen(QtGui.QColor(estilo.AVISO))
+                p.drawText(QtCore.QPointF(x + 6, 9), m["nombre"])
 
     def _cabecera(self, p, pista, y, alto):
         p.fillRect(QtCore.QRectF(0, y, CABECERA, alto - 1), QtGui.QColor(estilo.ELEVADA_ARRIBA))
@@ -319,13 +397,15 @@ class LineaTiempo(QtWidgets.QWidget):
         if r.right() < CABECERA:
             return
         clave = pista["zona"] if pista["tipo"] == "expresion" else pista["tipo"]
+        if pista["tipo"] == "expresion" and pista.get("modo", "normal") != "normal":
+            clave = pista["modo"]
         color = QtGui.QColor(COLORES.get(clave, estilo.ACENTO))
         apagado = pista.get("silencio")
         if apagado:
             color.setAlpha(90)
         p.save()
         p.setClipRect(QtCore.QRectF(CABECERA, REGLA, self.width() - CABECERA, self.height() - REGLA))
-        p.setPen(QtGui.QPen(QtGui.QColor(estilo.TEXTO), 2) if b["id"] == self.seleccion else
+        p.setPen(QtGui.QPen(QtGui.QColor(estilo.TEXTO), 2) if b["id"] in self.seleccionados else
                  QtGui.QPen(color.darker(160), 1))
         p.setBrush(color.darker(115))
         p.drawRoundedRect(r, 5, 5)
@@ -342,12 +422,14 @@ class LineaTiempo(QtWidgets.QWidget):
                                            QtCore.QPointF(r.right() - s, r.bottom())]))
             icono = self.editor.icono(b["pose"])
             x_texto = r.left() + 6
-            if icono is not None and r.width() > 60:
+            if icono is not None and r.width() > 60 and not pista.get("solapes"):
                 lado = r.height() - 8
                 p.drawPixmap(QtCore.QRectF(r.left() + 4, r.top() + 4, lado, lado), icono, QtCore.QRectF(icono.rect()))
                 x_texto += lado + 4
             texto = self.editor.texto_pose(b["pose"])
-            if b.get("intensidad", 1.0) != 1.0:
+            if pista.get("solapes"):  # lip sync y acentos: bloques cortos, solo la letra
+                texto = b["pose"][4:] if b["pose"].startswith("vis_") else "!"
+            elif b.get("intensidad", 1.0) != 1.0:
                 texto += " · {:.0f} %".format(100 * b["intensidad"])
             if b.get("espejo"):
                 texto += " · ⇋"
@@ -356,6 +438,12 @@ class LineaTiempo(QtWidgets.QWidget):
             p.setPen(QtGui.QColor(estilo.TEXTO))
             p.drawText(QtCore.QRectF(x_texto, r.top(), r.right() - x_texto - 4, r.height()),
                        Qt.AlignVCenter | Qt.AlignLeft, texto)
+        elif b["tipo"] == "vida":
+            p.setPen(QtGui.QColor(estilo.TEXTO))
+            texto = t("pista_vida")
+            if b.get("intensidad", 1.0) != 1.0:
+                texto += " · {:.0f} %".format(100 * b["intensidad"])
+            p.drawText(r.adjusted(6, 0, -4, 0), Qt.AlignVCenter | Qt.AlignLeft, texto)
         elif b["tipo"] == "audio":
             picos = self.editor.picos(b["ruta"])
             if picos:
@@ -375,7 +463,16 @@ class LineaTiempo(QtWidgets.QWidget):
     def mousePressEvent(self, e):
         pos = posicion_local(e)
         self.setFocus()
+        mods = e.modifiers()
         if pos.y() < REGLA:
+            m = self.marcador_en(pos)
+            if m is not None:
+                if e.button() == Qt.RightButton:
+                    self.editor.menu_marcador(m, self.mapToGlobal(QtCore.QPointF(pos).toPoint()))
+                    return
+                self._arrastre = {"modo": "marcador", "id": m["id"], "x0": pos.x(), "t0": m["t"],
+                                  "antes": pistas.a_texto(self.linea), "movido": False}
+                return
             self._arrastre = {"modo": "tiempo"}
             self.editor.poner_tiempo(max(self.f_de(pos.x()), 0.0) if pos.x() >= CABECERA else self.editor.tiempo)
             return
@@ -391,32 +488,88 @@ class LineaTiempo(QtWidgets.QWidget):
                 self.editor.menu_pista(p, self.mapToGlobal(QtCore.QPointF(pos).toPoint()))
             return
         cosa = self.bloque_en(pos)
+        sumar = bool(mods & (Qt.ControlModifier | Qt.MetaModifier))
         if cosa is None:
-            self.elegir(None)
+            if e.button() == Qt.LeftButton and pos.x() >= CABECERA:
+                # caja de selección
+                self._arrastre = {"modo": "caja", "x0": pos.x(), "y0": pos.y(),
+                                  "base": set(self.seleccionados) if sumar else set()}
+            if not sumar:
+                self.elegir(None)
             return
         p, b, parte = cosa
-        self.elegir(b["id"])
+        if sumar:
+            self.elegir(b["id"], alternar=True)
+            return
+        if mods & Qt.ShiftModifier and b["tipo"] == "expresion":
+            self.elegir(b["id"])
+            self.editor.variante(b)
+            return
+        if b["id"] not in self.seleccionados:
+            self.elegir(b["id"])
+        else:
+            self.seleccion = b["id"]
         if e.button() == Qt.RightButton:
             self.editor.menu_bloque(b, self.mapToGlobal(QtCore.QPointF(pos).toPoint()))
             return
+        grupo = sorted(self.seleccionados) if len(self.seleccionados) > 1 else [b["id"]]
         self._arrastre = {"modo": parte, "id": b["id"], "x0": pos.x(), "inicio": b["inicio"], "fin": pistas.fin(b),
-                          "antes": pistas.a_texto(self.linea), "movido": False}
+                          "antes": pistas.a_texto(self.linea), "movido": False, "grupo": grupo}
 
     def mouseMoveEvent(self, e):
         pos = posicion_local(e)
         a = self._arrastre
         if a is None:
+            if pos.y() < REGLA and pos.x() >= CABECERA:
+                self.enseñar_cara(pos.x())
+                self.setCursor(Qt.SizeHorCursor if self.marcador_en(pos) else Qt.ArrowCursor)
+                return
+            self.cara.hide()
             cosa = self.bloque_en(pos)
             self.setCursor(Qt.SizeHorCursor if cosa and cosa[2] != "cuerpo" else
                            (Qt.OpenHandCursor if cosa else Qt.ArrowCursor))
             return
         if a["modo"] == "tiempo":
             self.editor.poner_tiempo(max(self.f_de(pos.x()), 0.0))
+            self.enseñar_cara(pos.x())
+            return
+        if a["modo"] == "caja":
+            self._caja = QtCore.QRectF(QtCore.QPointF(a["x0"], a["y0"]), QtCore.QPointF(pos))
+            dentro = set(a["base"])
+            caja = self._caja.normalized()
+            for pista_, y, alto in self.filas():
+                for b in pista_["bloques"]:
+                    if caja.intersects(self.rect_bloque(b, y, alto)):
+                        dentro.add(b["id"])
+            self.seleccionados = dentro
+            self.seleccion = max(dentro) if dentro else None
+            self.seleccion_cambiada.emit()
+            self.update()
             return
         df = (pos.x() - a["x0"]) / self.escala
         if not a["movido"] and abs(pos.x() - a["x0"]) < 3:
             return
         a["movido"] = True
+        if a["modo"] == "marcador":
+            pistas.mover_marcador(self.linea, a["id"], self.iman(a["t0"] + df))
+            self.update()
+            return
+        if len(a.get("grupo", ())) > 1:
+            # varios: se mueven o se estiran juntos, siempre desde como estaban al empezar
+            self.editor.linea = pistas.de_texto(a["antes"], self.linea["fps"])
+            grupo = a["grupo"]
+            bloques = [pistas.bloque(self.linea, i)[1] for i in grupo]
+            ini = min(b["inicio"] for b in bloques)
+            fin_ = max(pistas.fin(b) for b in bloques)
+            if a["modo"] == "cuerpo":
+                pistas.mover_varios(self.linea, grupo, round(df))
+            elif fin_ - ini > 0:
+                if a["modo"] == "fin":
+                    pistas.escalar(self.linea, grupo, ini, max(fin_ - ini + df, 1.0) / (fin_ - ini))
+                else:
+                    pistas.escalar(self.linea, grupo, fin_, max(fin_ - ini - df, 1.0) / (fin_ - ini))
+            self.editor.al_cambiar(guardar=False)
+            return
         if a["modo"] == "cuerpo":
             nuevo = self.iman(a["inicio"] + df, a["id"])
             fin_iman = self.iman(a["fin"] + df, a["id"])
@@ -432,6 +585,17 @@ class LineaTiempo(QtWidgets.QWidget):
 
     def mouseReleaseEvent(self, e):
         a, self._arrastre = self._arrastre, None
+        if a and a["modo"] == "caja":
+            self._caja = None
+            self.update()
+            return
+        if a and a["modo"] == "marcador":
+            if a["movido"]:
+                self.editor.apuntar_deshacer(a["antes"])
+                self.editor.al_cambiar()
+            else:
+                self.editor.poner_tiempo(a["t0"])
+            return
         if a and a.get("movido"):
             self.editor.apuntar_deshacer(a["antes"])
             self.editor.al_cambiar()
@@ -444,7 +608,11 @@ class LineaTiempo(QtWidgets.QWidget):
             self.editor.menu_bloque(b, self.mapToGlobal(QtCore.QPointF(posicion_local(e)).toPoint()))
 
     def mouseDoubleClickEvent(self, e):
-        cosa = self.bloque_en(posicion_local(e))
+        pos = posicion_local(e)
+        if pos.y() < REGLA and pos.x() >= CABECERA:
+            self.editor.anadir_marcador(self.iman(self.f_de(pos.x())))
+            return
+        cosa = self.bloque_en(pos)
         if cosa is not None and cosa[1]["tipo"] == "expresion":
             self.editor.poner_tiempo(cosa[1]["inicio"] + cosa[1]["duracion"] / 2.0)
 
@@ -455,7 +623,14 @@ class LineaTiempo(QtWidgets.QWidget):
         if not d.x() and not d.y():
             d = e.pixelDelta()
         mods = e.modifiers()
-        if mods & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier):
+        sobre = self.bloque_en(posicion_local(e)) if mods & Qt.AltModifier and \
+            not mods & (Qt.ControlModifier | Qt.MetaModifier) else None
+        if sobre is not None and sobre[1]["tipo"] != "audio":
+            # Alt + rueda sobre un bloque: su intensidad (y la de los elegidos con él)
+            v = d.y() if abs(d.y()) >= abs(d.x()) else d.x()
+            if v:
+                self.editor.subir_intensidad(sobre[1], 0.05 if v > 0 else -0.05)
+        elif mods & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier):
             v = d.y() if abs(d.y()) >= abs(d.x()) else d.x()
             if v:
                 self.editor.zoom(1.0 + min(abs(v), 240) / 800.0 if v > 0 else 1.0 / (1.0 + min(abs(v), 240) / 800.0),
@@ -481,17 +656,44 @@ class LineaTiempo(QtWidgets.QWidget):
                 pass
         return super(LineaTiempo, self).event(e)
 
-    def elegir(self, bloque_id):
-        if bloque_id != self.seleccion:
+    def leaveEvent(self, e):
+        self.cara.hide()
+        super(LineaTiempo, self).leaveEvent(e)
+
+    def enseñar_cara(self, x):
+        """La cara en el fotograma bajo ``x``, en un recuadro sobre la regla."""
+        mapa = self.editor.cara_en(self.f_de(x))
+        if mapa is None:
+            self.cara.hide()
+            return
+        self.cara.setPixmap(mapa)
+        self.cara.resize(mapa.width() + 8, mapa.height() + 8)
+        izquierda = min(max(x - self.cara.width() / 2.0, CABECERA), self.width() - self.cara.width())
+        self.cara.move(int(izquierda), REGLA + 2)
+        self.cara.show()
+        self.cara.raise_()
+
+    def elegir(self, bloque_id, alternar=False):
+        """Elige un bloque (None: ninguno). Con ``alternar``, lo añade o lo quita de los elegidos."""
+        if alternar and bloque_id is not None:
+            if bloque_id in self.seleccionados:
+                self.seleccionados.discard(bloque_id)
+                self.seleccion = max(self.seleccionados) if self.seleccionados else None
+            else:
+                self.seleccionados.add(bloque_id)
+                self.seleccion = bloque_id
+        else:
+            self.seleccionados = {bloque_id} if bloque_id is not None else set()
             self.seleccion = bloque_id
-            self.seleccion_cambiada.emit()
+        self.seleccion_cambiada.emit()
         self.update()
 
     # --- soltar expresiones y sonido -------------------------------------------------------------------------
 
     def dragEnterEvent(self, e):
         m = e.mimeData()
-        if m.hasFormat(MIME_POSE) or any(self.editor.es_audio(u.toLocalFile()) for u in m.urls()):
+        if m.hasFormat(MIME_POSE) or m.hasFormat(MIME_SECUENCIA) or \
+                any(self.editor.es_audio(u.toLocalFile()) for u in m.urls()):
             e.acceptProposedAction()
 
     def dragMoveEvent(self, e):
@@ -504,7 +706,13 @@ class LineaTiempo(QtWidgets.QWidget):
         m = e.mimeData()
         if m.hasFormat(MIME_POSE):
             nombre = bytes(m.data(MIME_POSE)).decode("utf-8")
-            self.editor.soltar_pose(nombre, f, fila[0]["id"] if fila else None)
+            encima = self.bloque_en(pos)
+            if encima is not None and encima[1]["tipo"] == "expresion":
+                self.editor.reemplazar(encima[1], nombre)  # soltada encima de un bloque: lo reemplaza
+            else:
+                self.editor.soltar_pose(nombre, f, fila[0]["id"] if fila else None)
+        elif m.hasFormat(MIME_SECUENCIA):
+            self.editor.soltar_secuencia(bytes(m.data(MIME_SECUENCIA)).decode("utf-8"), f)
         else:
             for u in m.urls():
                 ruta = u.toLocalFile()
@@ -527,12 +735,13 @@ class ListaPoses(QtWidgets.QListWidget):
         self.setDragDropMode(QtWidgets.QAbstractItemView.DragOnly)
 
     def mimeTypes(self):
-        return [MIME_POSE]
+        return [MIME_POSE, MIME_SECUENCIA]
 
     def mimeData(self, items):
         datos = QtCore.QMimeData()
         if items:
-            datos.setData(MIME_POSE, QtCore.QByteArray(items[0].data(Qt.UserRole).encode("utf-8")))
+            tipo = MIME_SECUENCIA if items[0].data(ROL_TIPO) == "secuencia" else MIME_POSE
+            datos.setData(tipo, QtCore.QByteArray(items[0].data(Qt.UserRole).encode("utf-8")))
         return datos
 
 
@@ -545,7 +754,7 @@ class EditorPistas(QtWidgets.QWidget):
         self.linea = fondo.leer()
         self.tiempo = 1.0
         self._deshacer, self._rehacer = [], []
-        self._iconos, self._picos = {}, {}
+        self._iconos, self._picos, self._analisis = {}, {}, {}
         estilo.aplicar(self, "FaceRigPistas")
         self.setMinimumSize(560, 260)
 
@@ -560,7 +769,9 @@ class EditorPistas(QtWidgets.QWidget):
         capa_izq.setContentsMargins(0, 0, 0, 0)
         capa_izq.addWidget(estilo.etiqueta(t("pistas_biblioteca"), "tenue"))
         self.lista = ListaPoses()
-        self.lista.itemDoubleClicked.connect(lambda item: self.soltar_pose(item.data(Qt.UserRole), self.tiempo, None))
+        self.lista.itemDoubleClicked.connect(self._doble_clic_lista)
+        self.lista.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.lista.customContextMenuRequested.connect(self._menu_lista)
         capa_izq.addWidget(self.lista, 1)
         division.addWidget(izquierda)
         derecha = QtWidgets.QWidget()
@@ -598,6 +809,7 @@ class EditorPistas(QtWidgets.QWidget):
         self._atajos()
         self.refrescar_poses()
         self._leer_propiedades()
+        self._leer_opciones()
         self._aplicar()
 
     # --- piezas de la ventana --------------------------------------------------------------------------------
@@ -616,15 +828,45 @@ class EditorPistas(QtWidgets.QWidget):
             menu.addAction(texto, lambda z=zona: self.cambiar(lambda l: pistas.anadir_pista(l, "expresion", z)))
         menu.addSeparator()
         menu.addAction(t("pista_parpadeo"), lambda: self.cambiar(lambda l: pistas.anadir_pista(l, "parpadeo")))
+        menu.addAction(t("pista_vida"), lambda: self.cambiar(lambda l: pistas.anadir_pista(l, "vida")))
         menu.addAction(t("pista_audio"), lambda: self.cambiar(lambda l: pistas.anadir_pista(l, "audio")))
         anadir.setMenu(menu)
         fila.addWidget(anadir)
-        for texto, accion, ayuda in ((t("pistas_parpadeo_auto"), self.parpadeo_automatico, t("pistas_parpadeo_ayuda")),
-                                     (t("pistas_cortar"), self.cortar, t("pistas_cortar_ayuda")),
-                                     (t("pistas_duplicar"), self.duplicar, None),
-                                     (t("pistas_borrar"), self.borrar, None),
-                                     (t("pistas_rango"), lambda: self.fondo.poner_rango(self.linea),
-                                      t("pistas_rango_ayuda"))):
+        auto = QtWidgets.QToolButton()
+        auto.setText(t("pistas_automatico"))
+        auto.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        menu = QtWidgets.QMenu(auto)
+        menu.addAction(t("pistas_lipsync"), lambda: self.lipsync(pedir=True)).setToolTip(t("pistas_lipsync_ayuda"))
+        menu.addAction(t("pistas_acentos"), self.acentos)
+        menu.addSeparator()
+        menu.addAction(t("pistas_parpadeo_auto"), self.parpadeo_automatico).setToolTip(t("pistas_parpadeo_ayuda"))
+        menu.addAction(t("pistas_vida_auto"), self.vida_automatica)
+        menu.setToolTipsVisible(True)
+        auto.setMenu(menu)
+        fila.addWidget(auto)
+        opciones = QtWidgets.QToolButton()
+        opciones.setText(t("pistas_linea"))
+        opciones.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        menu = QtWidgets.QMenu(opciones)
+        menu.addAction(t("pistas_marcador"), lambda: self.anadir_marcador(self.tiempo))
+        menu.addSeparator()
+        self.accion_mirada = menu.addAction(t("pistas_mirada"))
+        self.accion_mirada.setCheckable(True)
+        self.accion_mirada.toggled.connect(lambda v: self.cambiar(
+            lambda l: l.__setitem__("mirada_adelanto", pistas.MIRADA_ADELANTO if v else 0.0)))
+        self.accion_variar = menu.addAction(t("pistas_variar"))
+        self.accion_variar.setCheckable(True)
+        self.accion_variar.toggled.connect(lambda v: self.cambiar(lambda l: l.__setitem__("variar", v)))
+        self.accion_lipsync = menu.addAction(t("pistas_lipsync_soltar"))
+        self.accion_lipsync.setCheckable(True)
+        self.accion_lipsync.toggled.connect(lambda v: self.cambiar(lambda l: l.__setitem__("lipsync_al_soltar", v)))
+        menu.addSeparator()
+        menu.addAction(t("pistas_exportar"), self._exportar)
+        menu.addAction(t("pistas_importar"), self._importar)
+        opciones.setMenu(menu)
+        fila.addWidget(opciones)
+        for texto, accion, ayuda in ((t("pistas_rango"), lambda: self.fondo.poner_rango(self.linea),
+                                      t("pistas_rango_ayuda")),):
             b = QtWidgets.QPushButton(texto)
             if ayuda:
                 b.setToolTip(ayuda)
@@ -696,7 +938,9 @@ class EditorPistas(QtWidgets.QWidget):
         for tecla, accion in (("Delete", self.borrar), ("Backspace", self.borrar), ("C", self.cortar),
                               ("Ctrl+D", self.duplicar), ("Ctrl+Z", self.deshacer), ("Ctrl+Shift+Z", self.rehacer),
                               ("+", lambda: self.zoom(1.25)), ("=", lambda: self.zoom(1.25)),
-                              ("-", lambda: self.zoom(0.8)), ("Space", self.fondo.reproducir)):
+                              ("-", lambda: self.zoom(0.8)), ("Space", self.fondo.reproducir),
+                              ("M", lambda: self.anadir_marcador(self.tiempo)),
+                              ("[", lambda: self.saltar_marcador(False)), ("]", lambda: self.saltar_marcador(True))):
             atajo = QtGui.QShortcut(QtGui.QKeySequence(tecla), self) if hasattr(QtGui, "QShortcut") else \
                 QtWidgets.QShortcut(QtGui.QKeySequence(tecla), self)
             atajo.setContext(Qt.WidgetWithChildrenShortcut)
@@ -709,8 +953,43 @@ class EditorPistas(QtWidgets.QWidget):
         for nombre in self.fondo.poses():
             item = QtWidgets.QListWidgetItem(QtGui.QIcon(self.icono(nombre) or QtGui.QPixmap()), self.texto_pose(nombre))
             item.setData(Qt.UserRole, nombre)
+            item.setData(ROL_TIPO, "pose")
             item.setTextAlignment(Qt.AlignCenter)
             self.lista.addItem(item)
+        for nombre in sorted(self._secuencias()):
+            item = QtWidgets.QListWidgetItem(QtGui.QIcon(self.icono(None) or QtGui.QPixmap()), "▶ " + nombre)
+            item.setData(Qt.UserRole, nombre)
+            item.setData(ROL_TIPO, "secuencia")
+            item.setTextAlignment(Qt.AlignCenter)
+            item.setForeground(QtGui.QBrush(QtGui.QColor(estilo.AVISO)))
+            item.setToolTip(t("pistas_secuencia_ayuda"))
+            self.lista.addItem(item)
+
+    def _secuencias(self):
+        try:
+            return self.fondo.secuencias()
+        except Exception:
+            return {}
+
+    def _doble_clic_lista(self, item):
+        if item.data(ROL_TIPO) == "secuencia":
+            self.soltar_secuencia(item.data(Qt.UserRole), self.tiempo)
+        else:
+            self.soltar_pose(item.data(Qt.UserRole), self.tiempo, None)
+
+    def _menu_lista(self, pos):
+        item = self.lista.itemAt(pos)
+        if item is None:
+            return
+        menu = QtWidgets.QMenu(self)
+        nombre = item.data(Qt.UserRole)
+        if item.data(ROL_TIPO) == "secuencia":
+            menu.addAction(t("pistas_borrar_secuencia"), lambda: (self.fondo.borrar_secuencia(nombre),
+                                                                  self.refrescar_poses()))
+        else:
+            menu.addAction(t("pistas_poner_cursor"), lambda: self.soltar_pose(nombre, self.tiempo, None))
+        menu.popup(self.lista.mapToGlobal(pos))
+        self._menu = menu
 
     def icono(self, nombre):
         if nombre not in self._iconos:
@@ -804,9 +1083,26 @@ class EditorPistas(QtWidgets.QWidget):
         píxel)."""
         self.vista.updateGeometry()
         self.vista.poner_desp(self.vista.desp_y)
+        self.vista.seleccionados = {i for i in self.vista.seleccionados if self._existe(i)}
         self._leer_propiedades()
+        self._leer_opciones()
         self._guardar = guardar or getattr(self, "_guardar", False)
         self._temporizador.start()
+
+    def _existe(self, bloque_id):
+        try:
+            pistas.bloque(self.linea, bloque_id)
+            return True
+        except KeyError:
+            return False
+
+    def _leer_opciones(self):
+        for accion, valor in ((self.accion_mirada, self.linea.get("mirada_adelanto", pistas.MIRADA_ADELANTO) > 0),
+                              (self.accion_variar, self.linea.get("variar", True)),
+                              (self.accion_lipsync, self.linea.get("lipsync_al_soltar", True))):
+            accion.blockSignals(True)
+            accion.setChecked(bool(valor))
+            accion.blockSignals(False)
 
     def _aplicar(self):
         try:
@@ -845,7 +1141,239 @@ class EditorPistas(QtWidgets.QWidget):
         dura = self.fondo.duracion_audio(ruta)
         b = self.cambiar(lambda l: pistas.anadir_audio(l, self._pista_de("audio")["id"], ruta, f, dura))
         self.vista.elegir(b["id"])
+        if self.linea.get("lipsync_al_soltar", True):
+            self.lipsync(b)
         return b
+
+    def reemplazar(self, b, nombre):
+        valores = self.fondo.pose(nombre)
+        self.cambiar(lambda l: pistas.reemplazar(l, b["id"], nombre, valores))
+        self.vista.elegir(b["id"])
+
+    def familia(self, nombre):
+        """Las expresiones de la familia de ``nombre`` (visemas, emociones de serie o «Mis poses»), en orden."""
+        todas = list(self.fondo.poses())
+        if nombre.startswith("vis_"):
+            return [n for n in todas if n.startswith("vis_")]
+        if nombre in poses.INCLUIDAS:
+            return [n for n in todas if n in poses.INCLUIDAS and not n.startswith("vis_")]
+        return [n for n in todas if n not in poses.INCLUIDAS]
+
+    def variante(self, b, paso=1):
+        """Cambia la expresión del bloque por la siguiente de su familia."""
+        familia = self.familia(b["pose"])
+        if len(familia) < 2:
+            return
+        i = familia.index(b["pose"]) if b["pose"] in familia else -1
+        siguiente = familia[(i + paso) % len(familia)]
+        self.reemplazar(b, siguiente)
+        self.aviso.setText(t("pistas_variante").format(self.texto_pose(siguiente)))
+
+    def subir_intensidad(self, b, delta):
+        ids = self._ids_para(b)
+
+        def hacer(l):
+            for i in ids:
+                x = pistas.bloque(l, i)[1]
+                if x["tipo"] != "audio":
+                    pistas.poner(l, i, intensidad=round(x.get("intensidad", 1.0) + delta, 2))
+        self.cambiar(hacer)
+        self.aviso.setText(t("pistas_intensidad_ahora").format(
+            100 * pistas.bloque(self.linea, b["id"])[1].get("intensidad", 1.0)))
+
+    def _ids_para(self, b):
+        """Los bloques a los que afecta una acción sobre ``b``: todos los elegidos si ``b`` es uno de ellos."""
+        if b is not None and b["id"] in self.vista.seleccionados and len(self.vista.seleccionados) > 1:
+            return sorted(self.vista.seleccionados)
+        return [b["id"]] if b is not None else []
+
+    # --- voz ---
+
+    def _audio(self, b=None):
+        if b is not None and b["tipo"] == "audio":
+            return b
+        elegido = self._elegido()
+        if elegido is not None and elegido["tipo"] == "audio":
+            return elegido
+        return next((x for p in self.linea["pistas"] if p["tipo"] == "audio" for x in p["bloques"]), None)
+
+    def analisis(self, ruta):
+        if ruta not in self._analisis:
+            from facerig import voz
+            muestras, sr = voz.leer(ruta)
+            self._analisis[ruta] = voz.analizar(muestras, sr, self.linea["fps"])
+        return self._analisis[ruta]
+
+    def lipsync(self, b=None, texto=None, pedir=False):
+        """Pone las bocas de la voz ``b`` (o la elegida, o la primera) en la pista de lip sync. Con ``pedir``,
+        pregunta antes el texto de la frase (mejor resultado; vacío: solo el sonido)."""
+        from facerig import voz
+        a = self._audio(b)
+        if a is None:
+            self.aviso.setText(t("pistas_sin_voz"))
+            return None
+        if pedir:
+            texto = self.pedir_texto(t("pistas_lipsync"), t("pistas_lipsync_texto"), a.get("texto", ""), largo=True)
+            if texto is None:
+                return None
+        try:
+            analisis = self.analisis(a["ruta"])
+            eventos = voz.visemas_texto(analisis, texto) if texto else voz.visemas_audio(analisis)
+        except Exception as error:
+            self.aviso.setText(t("pistas_voz_error").format(error))
+            return None
+        eventos = voz.desplazar(eventos, a["inicio"])
+
+        def hacer(l):
+            pistas.bloque(l, a["id"])[1]["texto"] = texto or ""
+            return pistas.poner_visemas(l, eventos, t("pistas_pista_lipsync"), a["inicio"], pistas.fin(a))
+        self.cambiar(hacer)
+        self.aviso.setText(t("pistas_lipsync_hecho").format(len(eventos)))
+        return eventos
+
+    def acentos(self, b=None):
+        from facerig import voz
+        a = self._audio(b)
+        if a is None:
+            self.aviso.setText(t("pistas_sin_voz"))
+            return None
+        try:
+            eventos = voz.desplazar(voz.acentos(self.analisis(a["ruta"])), a["inicio"])
+        except Exception as error:
+            self.aviso.setText(t("pistas_voz_error").format(error))
+            return None
+        self.cambiar(lambda l: pistas.poner_acentos(l, eventos, t("pistas_pista_acentos"), a["inicio"],
+                                                     pistas.fin(a)))
+        self.aviso.setText(t("pistas_acentos_hecho").format(len(eventos)))
+        return eventos
+
+    def vida_automatica(self):
+        r = pistas.rango(self.linea) or (1.0, 1.0 + 10 * self.linea["fps"])
+        self.cambiar(lambda l: pistas.vida_automatica(l, self._pista_de("vida")["id"], r[0], r[1]))
+
+    # --- marcadores ---
+
+    def anadir_marcador(self, f):
+        n = len(self.linea.get("marcadores", [])) + 1
+        self.cambiar(lambda l: pistas.anadir_marcador(l, f, t("pistas_marca").format(n)))
+        self.vista.update()
+
+    def saltar_marcador(self, adelante=True):
+        f = pistas.marcador_vecino(self.linea, self.tiempo, adelante)
+        if f is not None:
+            self.poner_tiempo(f)
+
+    def menu_marcador(self, m, donde):
+        menu = QtWidgets.QMenu(self)
+        menu.addAction(t("pistas_renombrar"), lambda: self._renombrar_marcador(m))
+        menu.addAction(t("pistas_quitar_marcador"), lambda: self.cambiar(
+            lambda l: pistas.quitar_marcador(l, m["id"])))
+        self._menu = menu
+        menu.popup(donde)
+
+    def _renombrar_marcador(self, m):
+        nombre = self.pedir_texto(t("pistas_renombrar"), t("pistas_nombre"), m["nombre"])
+        if nombre is not None:
+            self.cambiar(lambda l: pistas.renombrar_marcador(l, m["id"], nombre))
+
+    # --- biblioteca y secuencias ---
+
+    def pedir_texto(self, titulo, etiqueta, defecto="", largo=False):
+        """Pide un texto (None si se cancela). Las pruebas lo cambian por uno que no pregunta."""
+        if largo:
+            texto, ok = QtWidgets.QInputDialog.getMultiLineText(self, titulo, etiqueta, defecto)
+        else:
+            texto, ok = QtWidgets.QInputDialog.getText(self, titulo, etiqueta, text=defecto)
+        return texto if ok else None
+
+    def guardar_en_biblioteca(self, b):
+        from facerig.pistas import _valores
+        nombre = self.pedir_texto(t("pistas_guardar_pose"), t("pistas_nombre"), self.texto_pose(b["pose"]))
+        if not nombre:
+            return None
+        self.fondo.guardar_pose(nombre, _valores(b))
+        self.refrescar_poses()
+
+        def hacer(l):
+            x = pistas.bloque(l, b["id"])[1]
+            x["pose"], x["valores"], x["espejo"] = nombre, dict(_valores(x)), False
+            x.pop("_valores", None)
+            x.pop("retocada", None)
+        self.cambiar(hacer)
+        self.aviso.setText(t("pistas_pose_guardada").format(nombre))
+        return nombre
+
+    def guardar_secuencia(self):
+        ids = sorted(self.vista.seleccionados)
+        if not ids:
+            return None
+        nombre = self.pedir_texto(t("pistas_guardar_secuencia"), t("pistas_nombre"), "")
+        if not nombre:
+            return None
+        self.fondo.guardar_secuencia(nombre, pistas.copiar(self.linea, ids))
+        self.refrescar_poses()
+        self.aviso.setText(t("pistas_secuencia_guardada").format(nombre, len(ids)))
+        return nombre
+
+    def soltar_secuencia(self, nombre, f):
+        datos = self._secuencias().get(nombre)
+        if not datos:
+            return []
+        nuevos = self.cambiar(lambda l: pistas.pegar(l, datos, f))
+        self.vista.seleccionados = {b["id"] for b in nuevos}
+        self.vista.seleccion = nuevos[-1]["id"] if nuevos else None
+        self.vista.update()
+        return nuevos
+
+    # --- exportar e importar ---
+
+    def exportar_a(self, ruta):
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write(pistas.a_texto(self.linea))
+
+    def importar_de(self, ruta):
+        with open(ruta, encoding="utf-8") as f:
+            texto = f.read()
+        nueva = pistas.de_texto(texto, self.linea["fps"])
+        if not nueva.get("pistas"):
+            return False
+
+        def hacer(l):
+            l.clear()
+            l.update(nueva)
+            l["escala_mirada"] = self.linea.get("escala_mirada", nueva.get("escala_mirada", 1.0))
+        escala = self.linea.get("escala_mirada")
+        self.cambiar(hacer)
+        if escala is not None:
+            self.linea["escala_mirada"] = escala
+        self.vista.elegir(None)
+        return True
+
+    def _exportar(self):
+        ruta, _ = QtWidgets.QFileDialog.getSaveFileName(self, t("pistas_exportar"), "linea.facerig.json",
+                                                        "FaceRig (*.json)")
+        if ruta:
+            self.exportar_a(ruta)
+            self.aviso.setText(t("pistas_exportada").format(ruta))
+
+    def _importar(self):
+        ruta, _ = QtWidgets.QFileDialog.getOpenFileName(self, t("pistas_importar"), "", "FaceRig (*.json)")
+        if ruta:
+            ok = self.importar_de(ruta)
+            self.aviso.setText(t("pistas_importada").format(ruta) if ok else t("pistas_importar_mal"))
+
+    # --- la cara en directo ---
+
+    def cara_en(self, f):
+        try:
+            if hasattr(self.fondo, "canales_editor"):
+                _, defectos, limites = self.fondo.canales_editor()
+            else:
+                defectos, limites = {}, None
+            valores = pistas.evaluar(self.linea, f, miniaturas.CANALES_CARA, defectos, limites)
+            return miniaturas.cara(valores, 96, escala_mirada=self.linea.get("escala_mirada", 1.0))
+        except Exception:
+            return None
 
     def parpadeo_automatico(self):
         r = pistas.rango(self.linea) or (1.0, 1.0 + 10 * self.linea["fps"])
@@ -863,23 +1391,35 @@ class EditorPistas(QtWidgets.QWidget):
 
     def borrar(self):
         b = self._elegido()
-        if b is not None:
-            self.cambiar(lambda l: pistas.borrar(l, b["id"]))
+        ids = self._ids_para(b) if b is not None else sorted(self.vista.seleccionados)
+        if ids:
+            self.cambiar(lambda l: pistas.borrar(l, ids))
             self.vista.elegir(None)
 
     def cortar(self):
         """Corta en el cursor de tiempo el bloque elegido o, si no hay, los que pasan por él."""
         b = self._elegido()
-        ids = [b["id"]] if b is not None else [x["id"] for p in self.linea["pistas"] for x in p["bloques"]
-                                              if x["inicio"] < self.tiempo < pistas.fin(x)]
+        ids = self._ids_para(b) if b is not None else [x["id"] for p in self.linea["pistas"] for x in p["bloques"]
+                                                       if x["inicio"] < self.tiempo < pistas.fin(x)]
         if ids:
             self.cambiar(lambda l: [pistas.cortar(l, i, self.tiempo) for i in ids])
 
     def duplicar(self):
         b = self._elegido()
-        if b is not None:
-            nuevo = self.cambiar(lambda l: pistas.duplicar(l, b["id"]))
-            self.vista.elegir(nuevo["id"])
+        if b is None:
+            return
+        ids = self._ids_para(b)
+        if len(ids) > 1:
+            # varios: se copian juntos detrás del último
+            datos = pistas.copiar(self.linea, ids)
+            final = max(pistas.fin(pistas.bloque(self.linea, i)[1]) for i in ids)
+            nuevos = self.cambiar(lambda l: pistas.pegar(l, datos, final))
+            self.vista.seleccionados = {x["id"] for x in nuevos}
+            self.vista.seleccion = nuevos[-1]["id"]
+            self.vista.update()
+            return
+        nuevo = self.cambiar(lambda l: pistas.duplicar(l, b["id"]))
+        self.vista.elegir(nuevo["id"])
 
     def zoom(self, factor, x=None):
         """Acerca (factor > 1) o aleja la línea de tiempo dejando quieto el fotograma bajo ``x``."""
@@ -948,7 +1488,10 @@ class EditorPistas(QtWidgets.QWidget):
         menu.addAction(t("pistas_quitar_pista"), lambda: self.cambiar(lambda l: pistas.quitar_pista(l, p["id"])))
         if p["tipo"] == "parpadeo":
             menu.addAction(t("pistas_parpadeo_auto"), self.parpadeo_automatico)
-        menu.exec_(donde) if hasattr(menu, "exec_") else menu.exec(donde)
+        if p["tipo"] == "vida":
+            menu.addAction(t("pistas_vida_auto"), self.vida_automatica)
+        self._menu = menu
+        menu.popup(donde)
 
     def menu_bloque(self, b, donde):
         """Las opciones de un bloque (clic en él): intensidad, espejo, duración, entrada y salida, y cortar,
@@ -961,11 +1504,17 @@ class EditorPistas(QtWidgets.QWidget):
         rejilla.setContentsMargins(12, 8, 12, 8)
         rejilla.setHorizontalSpacing(8)
         bid = b["id"]
+        ids = self._ids_para(b)
+        if len(ids) > 1:
+            self.vista.seleccionados = set(ids)
+        self.vista.seleccion = bid
         nombre = self.texto_pose(b["pose"]) if b["tipo"] == "expresion" else (
-            t("pista_parpadeo") if b["tipo"] == "parpadeo" else os.path.basename(b["ruta"]))
+            t("pista_" + b["tipo"]) if b["tipo"] in ("parpadeo", "vida") else os.path.basename(b["ruta"]))
+        if len(ids) > 1:
+            nombre = t("pistas_varios").format(len(ids))
         rejilla.addWidget(estilo.etiqueta(nombre, "grande"), 0, 0, 1, 3)
         fila = 1
-        if b["tipo"] in ("expresion", "parpadeo"):
+        if b["tipo"] in ("expresion", "parpadeo", "vida"):
             deslizador = QtWidgets.QSlider(Qt.Horizontal)
             deslizador.setRange(int(100 * pistas.INTENSIDAD[0]), int(100 * pistas.INTENSIDAD[1]))
             deslizador.setValue(int(round(100 * b.get("intensidad", 1.0))))
@@ -978,10 +1527,13 @@ class EditorPistas(QtWidgets.QWidget):
                 if deslizador.isSliderDown():
                     if antes["texto"] is None:
                         antes["texto"] = pistas.a_texto(self.linea)
-                    pistas.poner(self.linea, bid, intensidad=v / 100.0)
+                    for i in ids:
+                        if pistas.bloque(self.linea, i)[1]["tipo"] != "audio":
+                            pistas.poner(self.linea, i, intensidad=v / 100.0)
                     self.al_cambiar(guardar=False)
                 else:
-                    self.cambiar(lambda l: pistas.poner(l, bid, intensidad=v / 100.0))
+                    self.cambiar(lambda l: [pistas.poner(l, i, intensidad=v / 100.0) for i in ids
+                                            if pistas.bloque(l, i)[1]["tipo"] != "audio"])
 
             def soltar():
                 if antes["texto"] is not None:
@@ -999,13 +1551,13 @@ class EditorPistas(QtWidgets.QWidget):
         duracion.setDecimals(0)
         duracion.setSuffix(" f")
         duracion.setValue(b["duracion"])
-        duracion.setEnabled(b["tipo"] != "audio")
+        duracion.setEnabled(b["tipo"] != "audio" and len(ids) == 1)
         duracion.editingFinished.connect(lambda: self.cambiar(
             lambda l: pistas.estirar(l, bid, "fin", pistas.bloque(l, bid)[1]["inicio"] + duracion.value())))
         rejilla.addWidget(QtWidgets.QLabel(t("pistas_duracion")), fila, 0)
         rejilla.addWidget(duracion, fila, 1)
         fila += 1
-        if b["tipo"] == "expresion":
+        if b["tipo"] == "expresion" and len(ids) == 1:
             for texto, clave in ((t("pistas_entrada"), "entrada"), (t("pistas_salida"), "salida")):
                 caja_n = QtWidgets.QDoubleSpinBox()
                 caja_n.setRange(0.0, 9999.0)
@@ -1026,11 +1578,20 @@ class EditorPistas(QtWidgets.QWidget):
         menu.addAction(accion)
         menu.addSeparator()
         menu.addAction(t("pistas_ir"), lambda: self.poner_tiempo(b["inicio"]))
-        menu.addAction(t("pistas_cortar"), self.cortar)
+        menu.addAction(t("pistas_cortar"), self.cortar).setToolTip(t("pistas_cortar_ayuda"))
         menu.addAction(t("pistas_duplicar"), self.duplicar)
+        menu.setToolTipsVisible(True)
         if b["tipo"] == "expresion" and b.get("retocada"):
             menu.addAction(t("pistas_restaurar"), lambda: self.cambiar(
                 lambda l: pistas.restaurar_pose(l, bid, self.fondo.pose(b["pose"]))))
+        if b["tipo"] == "expresion" and len(ids) == 1:
+            menu.addAction(t("pistas_siguiente_variante"), lambda: self.variante(b))
+            menu.addAction(t("pistas_guardar_pose"), lambda: self.guardar_en_biblioteca(b))
+        if b["tipo"] == "audio":
+            menu.addAction(t("pistas_lipsync"), lambda: self.lipsync(b, pedir=True))
+            menu.addAction(t("pistas_acentos"), lambda: self.acentos(b))
+        if len(ids) > 1:
+            menu.addAction(t("pistas_guardar_secuencia"), self.guardar_secuencia)
         menu.addSeparator()
         menu.addAction(t("pistas_borrar"), self.borrar)
         self._menu = menu
@@ -1041,7 +1602,7 @@ class EditorPistas(QtWidgets.QWidget):
 
     def _leer_propiedades(self):
         b = self._elegido()
-        hay = b is not None and b["tipo"] in ("expresion", "parpadeo")
+        hay = b is not None and b["tipo"] in ("expresion", "parpadeo", "vida")
         for w in (self.deslizador, self.espejo, self.entrada, self.salida):
             w.blockSignals(True)
         self.deslizador.setEnabled(hay)
@@ -1052,7 +1613,9 @@ class EditorPistas(QtWidgets.QWidget):
             self.etiqueta_bloque.setText(t("pistas_nada_elegido"))
         else:
             nombre = self.texto_pose(b["pose"]) if b["tipo"] == "expresion" else (
-                t("pista_parpadeo") if b["tipo"] == "parpadeo" else os.path.basename(b["ruta"]))
+                t("pista_" + b["tipo"]) if b["tipo"] in ("parpadeo", "vida") else os.path.basename(b["ruta"]))
+            if len(self.vista.seleccionados) > 1:
+                nombre = t("pistas_varios").format(len(self.vista.seleccionados))
             self.etiqueta_bloque.setText(t("pistas_bloque").format(nombre, b["inicio"], pistas.fin(b)))
         if hay:
             self.deslizador.setValue(int(round(100 * b.get("intensidad", 1.0))))

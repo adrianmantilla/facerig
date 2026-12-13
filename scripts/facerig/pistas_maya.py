@@ -52,6 +52,17 @@ def guardar(linea):
     cmds.setAttr(nodo + "." + ATRIBUTO, pistas.a_texto(linea), type="string")
 
 
+def escala_mirada():
+    """Para la vida: cuánto mover la mirada. Unas 3,5 veces lo que separa los dos controles de los ojos (la mirada
+    está unas 2,5 cabezas por delante: así las sacadas son de unos pocos grados)."""
+    try:
+        a = cmds.xform("L_mirada_CTRL", query=True, worldSpace=True, translation=True)
+        b = cmds.xform("R_mirada_CTRL", query=True, worldSpace=True, translation=True)
+    except (RuntimeError, ValueError):
+        return 1.0
+    return 3.5 * math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b))) or 1.0
+
+
 # --- canales del rig -----------------------------------------------------------------------------------------
 
 def canales():

@@ -16,17 +16,31 @@ mismos canales, el que empieza después toma el relevo: durante el solape la car
 (transición automática). En los canales que solo mueve uno de los dos, cada uno sigue a lo suyo.
 
 Lo que no mueve ningún bloque se queda en su reposo.
+
+Una pista de expresión tiene un ``modo``:
+
+* «normal»: una pose fija toda su zona (lo que no nombra va al reposo);
+* «propios»: sus poses solo mueven los canales que nombran (el lip sync: las bocas no borran la emoción);
+* «suma»: sus poses se suman encima de todo lo demás (los acentos de la voz).
+
+Una pista con ``solapes`` deja que sus bloques se pisen (el lip sync, para que una boca pase a la siguiente).
+
+Una pista de vida lleva bloques de «vida»: pequeños movimientos de cejas, cabeza y mirada (sacadas) que se suman
+para que la cara nunca esté quieta del todo. Además la mirada se adelanta unos fotogramas a las expresiones
+(``mirada_adelanto``) y una expresión repetida sale un poco distinta cada vez (``variar``).
 """
 
 import copy
 import json
 import math
 import random
+import zlib
 
 from facerig import poses
 
 VERSION = 1
-TIPOS = ("expresion", "parpadeo", "audio")
+TIPOS = ("expresion", "parpadeo", "audio", "vida")
+MODOS = ("normal", "propios", "suma")
 # zonas de las pistas de expresión (None: toda la cara)
 ZONAS = (None, "boca", "ojos", "cejas", "mejillas", "mandibula")
 DURACION_MINIMA = 2.0        # fotogramas
@@ -39,6 +53,17 @@ PARPADEO_CANALES = ("L_parpado_CTRL.parpadeo", "R_parpado_CTRL.parpadeo")
 # parpadeo automático: cada cuánto (en segundos, al azar entre estos dos) y alguno doble de vez en cuando
 PARPADEO_CADA = (2.0, 5.0)
 PARPADEO_DOBLE = 0.15
+# la mirada se adelanta a las expresiones (fotogramas) y una expresión repetida varía (en tanto por uno)
+MIRADA_ADELANTO = 3.0
+VARIACION = 0.12
+# vida: amplitudes a intensidad 1 (las de la mirada, en veces la escala de la mirada de la línea)
+VIDA_RUIDO = {"L_ceja_CTRL.translateY": 0.06, "R_ceja_CTRL.translateY": 0.06, "C_cabeza_CTRL.rotateX": 1.2,
+              "C_cabeza_CTRL.rotateY": 1.5, "C_cabeza_CTRL.rotateZ": 0.8}
+VIDA_MIRADA = ("C_mirada_CTRL.translateX", "C_mirada_CTRL.translateY")
+VIDA_SACADA = (0.05, 0.03)      # amplitud de las sacadas en X e Y
+VIDA_SACADA_CADA = (0.6, 2.5)   # segundos entre sacadas
+# acento de la voz: cejas arriba y un leve cabeceo, sumado
+ACENTO = {"L_ceja_CTRL.translateY": 0.45, "R_ceja_CTRL.translateY": 0.45, "C_cabeza_CTRL.rotateX": 3.0}
 
 
 # --- la línea de tiempo --------------------------------------------------------------------------------------
@@ -58,14 +83,17 @@ def _id(linea):
     return n
 
 
-def anadir_pista(linea, tipo="expresion", zona=None, nombre=None):
+def anadir_pista(linea, tipo="expresion", zona=None, nombre=None, modo="normal", solapes=False):
     """Añade una pista y la devuelve. Las de expresión van antes que las de parpadeo y audio."""
     if tipo not in TIPOS:
         raise ValueError("tipo de pista: " + str(tipo))
     if zona not in ZONAS:
         raise ValueError("zona de pista: " + str(zona))
+    if modo not in MODOS:
+        raise ValueError("modo de pista: " + str(modo))
     pista = {"id": _id(linea), "tipo": tipo, "zona": zona if tipo == "expresion" else None,
-             "nombre": nombre or "", "silencio": False, "solo": False, "bloques": []}
+             "nombre": nombre or "", "silencio": False, "solo": False, "bloques": [],
+             "modo": modo if tipo == "expresion" else "normal", "solapes": bool(solapes)}
     pistas = linea["pistas"]
     if tipo == "expresion":
         sitio = next((i for i, p in enumerate(pistas) if p["tipo"] != "expresion"), len(pistas))
@@ -106,6 +134,8 @@ def _ordenar(p):
 def hueco_libre(p, inicio, duracion, ignorar=None):
     """El inicio más cercano a ``inicio`` en el que cabe un bloque de ``duracion`` en la pista sin solaparse con otro
     (``ignorar``: el id de un bloque que no cuenta, el que se mueve). Si no cabe en ningún hueco, al final."""
+    if p.get("solapes"):
+        return inicio
     otros = sorted((b for b in p["bloques"] if b["id"] != ignorar), key=lambda b: b["inicio"])
     huecos = []
     previo = -math.inf
@@ -144,6 +174,20 @@ def anadir_parpadeo(linea, pista_id, inicio, duracion=None, intensidad=1.0):
         raise ValueError("los parpadeos van en una pista de parpadeo")
     duracion = max(float(duracion if duracion is not None else PARPADEO_DURA * linea["fps"]), DURACION_MINIMA)
     b = {"id": _id(linea), "tipo": "parpadeo", "inicio": 0.0, "duracion": duracion,
+         "intensidad": _intensidad(intensidad)}
+    b["inicio"] = hueco_libre(p, float(inicio), duracion)
+    p["bloques"].append(b)
+    _ordenar(p)
+    return b
+
+
+def anadir_vida(linea, pista_id, inicio, duracion, intensidad=1.0):
+    p = pista(linea, pista_id)
+    if p["tipo"] != "vida":
+        raise ValueError("la vida va en una pista de vida")
+    duracion = max(float(duracion), DURACION_MINIMA)
+    b = {"id": _id(linea), "tipo": "vida", "inicio": 0.0, "duracion": duracion,
+         "entrada": min(linea["fps"] * 0.5, duracion / 2.0), "salida": min(linea["fps"] * 0.5, duracion / 2.0),
          "intensidad": _intensidad(intensidad)}
     b["inicio"] = hueco_libre(p, float(inicio), duracion)
     p["bloques"].append(b)
@@ -221,11 +265,128 @@ def poner(linea, bloque_id, **cambios):
             b[k] = bool(v)
         elif k in ("entrada", "salida"):
             b[k] = float(v)
+        elif k == "nombre":
+            b[k] = str(v)
         else:
             raise KeyError(k)
-    if b["tipo"] == "expresion":
+    if b["tipo"] in ("expresion", "vida"):
         _ajustar_suaves(b)
     return b
+
+
+def reemplazar(linea, bloque_id, nombre, valores):
+    """Cambia la expresión de un bloque por otra, conservando su sitio, duración, intensidad y transiciones."""
+    _, b = bloque(linea, bloque_id)
+    if b["tipo"] != "expresion":
+        raise ValueError("solo se cambia la expresión de un bloque de expresión")
+    b["pose"], b["valores"] = nombre, dict(valores)
+    b.pop("_valores", None)
+    b.pop("retocada", None)
+    return b
+
+
+def mover_varios(linea, ids, df):
+    """Mueve varios bloques ``df`` fotogramas, cada uno en su pista (sin pasar de 0 el primero)."""
+    bloques = [bloque(linea, i)[1] for i in ids]
+    if not bloques:
+        return []
+    df = max(float(df), -min(b["inicio"] for b in bloques))
+    for b in sorted(bloques, key=lambda b: b["inicio"], reverse=df > 0):
+        mover(linea, b["id"], b["inicio"] + df)
+    return bloques
+
+
+def escalar(linea, ids, origen, factor):
+    """Estira o comprime en el tiempo varios bloques respecto a ``origen`` (sus inicios y duraciones por ``factor``;
+    el audio solo se mueve)."""
+    factor = max(float(factor), 0.05)
+    for i in ids:
+        p, b = bloque(linea, i)
+        b["inicio"] = max(origen + (b["inicio"] - origen) * factor, 0.0)
+        if b["tipo"] != "audio":
+            viejo = b["duracion"]
+            b["duracion"] = max(viejo * factor, DURACION_MINIMA)
+            if b["tipo"] in ("expresion", "vida"):
+                k = b["duracion"] / viejo
+                b["entrada"], b["salida"] = b.get("entrada", 0.0) * k, b.get("salida", 0.0) * k
+                _ajustar_suaves(b)
+        _ordenar(p)
+
+
+# --- secuencias (varios bloques guardados para soltarlos juntos) ---------------------------------------------
+
+def copiar(linea, ids):
+    """Los bloques ``ids`` como secuencia: cada uno con el tipo, la zona y el modo de su pista y el inicio relativo
+    al primero."""
+    elegidos = [bloque(linea, i) for i in ids]
+    if not elegidos:
+        return {"bloques": []}
+    cero = min(b["inicio"] for _, b in elegidos)
+    salida = []
+    for p, b in sorted(elegidos, key=lambda pb: pb[1]["inicio"]):
+        c = {k: copy.deepcopy(v) for k, v in b.items() if not k.startswith("_") and k != "id"}
+        c["inicio"] = b["inicio"] - cero
+        salida.append({"pista": {"tipo": p["tipo"], "zona": p["zona"], "modo": p.get("modo", "normal"),
+                                 "solapes": bool(p.get("solapes")), "nombre": p.get("nombre", "")},
+                       "bloque": c})
+    return {"bloques": salida}
+
+
+def pegar(linea, secuencia, t):
+    """Pone una secuencia en ``t``: cada bloque en una pista como la suya (se crea si no hay). Devuelve los
+    bloques nuevos."""
+    nuevos = []
+    for item in secuencia.get("bloques", []):
+        q, c = item["pista"], item["bloque"]
+        destino = next((p for p in linea["pistas"] if p["tipo"] == q["tipo"] and p["zona"] == q["zona"]
+                        and p.get("modo", "normal") == q.get("modo", "normal")), None)
+        if destino is None:
+            destino = anadir_pista(linea, q["tipo"], q["zona"], q.get("nombre") or None, q.get("modo", "normal"),
+                                   q.get("solapes", False))
+        b = copy.deepcopy(c)
+        b["id"] = _id(linea)
+        b["inicio"] = hueco_libre(destino, float(t) + c["inicio"], b["duracion"])
+        destino["bloques"].append(b)
+        _ordenar(destino)
+        nuevos.append(b)
+    return nuevos
+
+
+# --- marcadores ----------------------------------------------------------------------------------------------
+
+def anadir_marcador(linea, t, nombre=""):
+    m = {"id": _id(linea), "t": float(t), "nombre": nombre or ""}
+    linea.setdefault("marcadores", []).append(m)
+    linea["marcadores"].sort(key=lambda x: x["t"])
+    return m
+
+
+def marcador(linea, marcador_id):
+    for m in linea.get("marcadores", []):
+        if m["id"] == marcador_id:
+            return m
+    raise KeyError(marcador_id)
+
+
+def mover_marcador(linea, marcador_id, t):
+    marcador(linea, marcador_id)["t"] = max(float(t), 0.0)
+    linea["marcadores"].sort(key=lambda x: x["t"])
+
+
+def renombrar_marcador(linea, marcador_id, nombre):
+    marcador(linea, marcador_id)["nombre"] = nombre or ""
+
+
+def quitar_marcador(linea, marcador_id):
+    linea["marcadores"] = [m for m in linea.get("marcadores", []) if m["id"] != marcador_id]
+
+
+def marcador_vecino(linea, t, adelante=True):
+    """El fotograma del marcador siguiente (o anterior) a ``t``; None si no hay."""
+    ts = [m["t"] for m in linea.get("marcadores", [])]
+    if adelante:
+        return min((x for x in ts if x > t + 1e-6), default=None)
+    return max((x for x in ts if x < t - 1e-6), default=None)
 
 
 def cortar(linea, bloque_id, t):
@@ -239,7 +400,7 @@ def cortar(linea, bloque_id, t):
     segundo["id"] = _id(linea)
     segundo["inicio"], segundo["duracion"] = t, fin(b) - t
     b["duracion"] = t - b["inicio"]
-    if b["tipo"] == "expresion":
+    if b["tipo"] in ("expresion", "vida"):
         segundo["entrada"] = 0.0
         b["salida"] = 0.0
         _ajustar_suaves(b)
@@ -300,6 +461,51 @@ def parpadeos_automaticos(linea, pista_id, inicio, final, semilla=1, cada=PARPAD
     return nuevos
 
 
+def vida_automatica(linea, pista_id, inicio, final, intensidad=1.0):
+    """Un bloque de vida de ``inicio`` a ``final`` (quita los que había en ese tramo)."""
+    p = pista(linea, pista_id)
+    p["bloques"] = [b for b in p["bloques"] if fin(b) <= inicio or b["inicio"] >= final]
+    return anadir_vida(linea, pista_id, inicio, final - inicio, intensidad)
+
+
+def _pista_con_nombre(linea, nombre, **kw):
+    p = next((p for p in linea["pistas"] if p["nombre"] == nombre and p["tipo"] == "expresion"), None)
+    return p or anadir_pista(linea, "expresion", None, nombre, **kw)
+
+
+def poner_visemas(linea, eventos, nombre="Lip sync", inicio=None, final=None):
+    """Pone en la pista ``nombre`` (modo «propios», con solapes; se crea si no hay) una boca por evento:
+    ``{"t": fotograma del pico, "vis": "A"|"E"|"O"|"U"|"M"|"F", "intensidad": ..., "antes": ..., "despues": ...}``
+    (fotogramas que tarda en llegar y en irse). Quita las bocas que había entre ``inicio`` y ``final``. Devuelve
+    la pista."""
+    p = _pista_con_nombre(linea, nombre, modo="propios", solapes=True)
+    if inicio is not None and final is not None:
+        p["bloques"] = [b for b in p["bloques"] if fin(b) <= inicio or b["inicio"] >= final]
+    for e in eventos:
+        antes, despues = max(float(e.get("antes", 2.0)), 1.0), max(float(e.get("despues", 2.0)), 1.0)
+        nombre_pose = "vis_" + e["vis"]
+        b = anadir_expresion(linea, p["id"], nombre_pose, poses.INCLUIDAS[nombre_pose], e["t"] - antes,
+                             max(antes + despues, DURACION_MINIMA), e.get("intensidad", 1.0))
+        b["entrada"], b["salida"] = antes, despues
+        _ajustar_suaves(b)
+    return p
+
+
+def poner_acentos(linea, eventos, nombre="Acentos", inicio=None, final=None):
+    """Pone en la pista ``nombre`` (modo «suma») un acento (cejas arriba y un leve cabeceo) por evento
+    ``{"t": fotograma, "intensidad": ...}``. Devuelve la pista."""
+    p = _pista_con_nombre(linea, nombre, modo="suma", solapes=True)
+    if inicio is not None and final is not None:
+        p["bloques"] = [b for b in p["bloques"] if fin(b) <= inicio or b["inicio"] >= final]
+    fps = linea["fps"]
+    for e in eventos:
+        b = anadir_expresion(linea, p["id"], "acento", ACENTO, e["t"] - 0.12 * fps, 0.55 * fps,
+                             e.get("intensidad", 1.0))
+        b["entrada"], b["salida"] = 0.12 * fps, 0.35 * fps
+        _ajustar_suaves(b)
+    return p
+
+
 # --- qué vale cada canal -------------------------------------------------------------------------------------
 
 def _suave(x):
@@ -342,11 +548,14 @@ def _zona_de(clave):
 
 def _mueve(p, b, clave):
     """¿El bloque ``b`` de la pista ``p`` mueve ese canal? Una pose fija toda su zona (lo que no nombra va al reposo),
-    menos la cabeza, la mirada y la lengua, que solo se mueven si la pose las nombra."""
+    menos la cabeza, la mirada y la lengua, que solo se mueven si la pose las nombra. En las pistas «propios» y
+    «suma», solo lo que nombra."""
     if p["zona"] is not None and _zona_de(clave) != p["zona"]:
         return False
     if clave in _valores(b):
         return True
+    if p.get("modo", "normal") != "normal":
+        return False
     return not poses.libre(clave.split(".")[0])
 
 
@@ -371,14 +580,104 @@ def preparar(linea):
     for p in linea["pistas"]:
         for b in p["bloques"]:
             b.pop("_valores", None)
-    expresiones, parpadeos = [], []
+    expresiones, sumas, parpadeos, vidas = [], [], [], []
     for p in _activas(linea):
         if p["tipo"] == "expresion":
-            expresiones.extend((p, b) for b in p["bloques"])
+            (sumas if p.get("modo") == "suma" else expresiones).extend((p, b) for b in p["bloques"])
         elif p["tipo"] == "parpadeo":
             parpadeos.extend(p["bloques"])
+        elif p["tipo"] == "vida":
+            vidas.extend(p["bloques"])
     expresiones.sort(key=lambda pb: (pb[1]["inicio"], pb[1]["id"]))
-    return {"expresiones": expresiones, "parpadeos": parpadeos}
+    # una expresión repetida sale un poco distinta (no las bocas del lip sync ni las retocadas)
+    if linea.get("variar", True):
+        # (un trozo pegado al anterior de la misma pose, como los de cortar, sigue con su misma variación)
+        vistas = {}
+        for p, b in expresiones:
+            if p.get("modo", "normal") != "normal" or b.get("retocada"):
+                continue
+            previo = vistas.get(b["pose"])
+            if previo is None:
+                semilla = None
+            elif abs(b["inicio"] - previo[0]) <= 1e-6:
+                semilla = previo[1]
+            else:
+                semilla = b["id"]
+            vistas[b["pose"]] = (fin(b), semilla)
+            if semilla is not None:
+                b["_valores"] = _variar(_valores(b), semilla)
+    # cambios de expresión (para que la mirada se adelante y la vida haga una sacada)
+    cambios = sorted(b["inicio"] for p, b in expresiones if p.get("modo", "normal") == "normal")
+    for b in vidas:
+        b["_sacadas"] = _sacadas(b, linea, cambios)
+    return {"expresiones": expresiones, "sumas": sumas, "parpadeos": parpadeos, "vidas": vidas,
+            "adelanto": float(linea.get("mirada_adelanto", MIRADA_ADELANTO)),
+            "escala_mirada": float(linea.get("escala_mirada", 1.0))}
+
+
+def _azar(*cosas):
+    return random.Random(zlib.crc32("|".join(str(c) for c in cosas).encode("utf-8")))
+
+
+def _variar(valores, semilla):
+    """Los valores con una pequeña variación (distinta en cada lado, así que también algo de asimetría)."""
+    azar = _azar("variar", semilla)
+    salida = {}
+    for clave, v in sorted(valores.items()):
+        salida[clave] = v * (1.0 + azar.uniform(-VARIACION, VARIACION)) if isinstance(v, (int, float)) else v
+    return salida
+
+
+def _sacadas(b, linea, cambios):
+    """``[(fotograma, x, y)]``: a dónde mira la vida y desde cuándo (al azar cada poco, y justo antes de cada
+    cambio de expresión)."""
+    fps = linea["fps"]
+    azar = _azar("sacadas", b["id"])
+    adelanto = float(linea.get("mirada_adelanto", MIRADA_ADELANTO))
+    tiempos = []
+    t = b["inicio"] + azar.uniform(0.2, 1.0) * fps
+    while t < fin(b):
+        tiempos.append(t)
+        t += azar.uniform(*VIDA_SACADA_CADA) * fps
+    tiempos.extend(c - adelanto for c in cambios if b["inicio"] < c - adelanto < fin(b))
+    tiempos.sort()
+    salida = [(b["inicio"], 0.0, 0.0)]
+    for t in tiempos:
+        salida.append((t, azar.uniform(-1.0, 1.0) * VIDA_SACADA[0], azar.uniform(-1.0, 1.0) * VIDA_SACADA[1]))
+    return salida
+
+
+def _ruido(clave, semilla, t, fps):
+    """Ruido suave de -1 a 1 (suma de tres senos de periodos largos)."""
+    azar = _azar("ruido", clave, semilla)
+    v = 0.0
+    for peso in (0.55, 0.3, 0.15):
+        periodo = azar.uniform(1.5, 6.0) * fps
+        v += peso * math.sin(2.0 * math.pi * t / periodo + azar.uniform(0.0, 2.0 * math.pi))
+    return v
+
+
+def vida(b, clave, t, fps, escala_mirada=1.0):
+    """Lo que la vida del bloque ``b`` suma a un canal en ``t``."""
+    peso = envolvente(b, t) * b.get("intensidad", 1.0)
+    if peso <= 0.0:
+        return 0.0
+    if clave in VIDA_RUIDO:
+        return peso * VIDA_RUIDO[clave] * _ruido(clave, b["id"], t, fps)
+    if clave in VIDA_MIRADA:
+        eje = VIDA_MIRADA.index(clave)
+        sacadas = b.get("_sacadas") or [(b["inicio"], 0.0, 0.0)]
+        paso = 2.0  # fotogramas que tarda en saltar
+        valor = 0.0
+        previo = 0.0
+        for tt, x, y in sacadas:
+            if t < tt:
+                break
+            objetivo = (x, y)[eje]
+            valor = previo + (objetivo - previo) * _suave((t - tt) / paso)
+            previo = objetivo
+        return peso * valor * escala_mirada
+    return 0.0
 
 
 def evaluar(linea, t, canales, defectos, limites=None, preparada=None):
@@ -386,10 +685,17 @@ def evaluar(linea, t, canales, defectos, limites=None, preparada=None):
     reposo). ``limites``: ``{canal: (mínimo, máximo)}`` para no pasarse con la intensidad."""
     prep = preparada or preparar(linea)
     activas = [(p, b) for p, b in prep["expresiones"] if b["inicio"] <= t <= fin(b)]
+    adelanto = prep.get("adelanto", 0.0)
+    if adelanto:
+        t_mirada = t + adelanto
+        activas_mirada = [(p, b) for p, b in prep["expresiones"] if b["inicio"] <= t_mirada <= fin(b)]
     salida = {}
     for clave in canales:
         reposo = defectos.get(clave, 0.0)
-        mueven = [(p, b) for p, b in activas if _mueve(p, b, clave)]
+        tt, act = t, activas
+        if adelanto and "mirada" in clave:  # la mirada va por delante de la expresión
+            tt, act = t_mirada, activas_mirada
+        mueven = [(p, b) for p, b in act if _mueve(p, b, clave)]
         valor = reposo
         if mueven:
             pesos = []
@@ -401,7 +707,7 @@ def evaluar(linea, t, canales, defectos, limites=None, preparada=None):
                         solape = min(fin(o), fin(b)) - b["inicio"]
                         if fin(o) < fin(b):
                             entrada = max(entrada or 0.0, solape, b.get("entrada", 0.0))
-                pesos.append(envolvente(b, t, entrada))
+                pesos.append(envolvente(b, tt, entrada))
             # cada uno cede lo que toman los que empiezan después que él
             for i in range(len(mueven)):
                 w = pesos[i]
@@ -410,6 +716,12 @@ def evaluar(linea, t, canales, defectos, limites=None, preparada=None):
                 b = mueven[i][1]
                 objetivo = _valores(b).get(clave, reposo)
                 valor += w * b.get("intensidad", 1.0) * (objetivo - reposo)
+        for p, b in prep.get("sumas", ()):
+            if b["inicio"] <= tt <= fin(b) and _mueve(p, b, clave):
+                valor += envolvente(b, tt) * b.get("intensidad", 1.0) * (_valores(b)[clave] - reposo)
+        for b in prep.get("vidas", ()):
+            if b["inicio"] <= t <= fin(b):
+                valor += vida(b, clave, t, linea["fps"], prep.get("escala_mirada", 1.0))
         if clave in PARPADEO_CANALES and prep["parpadeos"]:
             cierre = max((parpadeo(b, t) for b in prep["parpadeos"]), default=0.0)
             valor = max(valor, reposo + cierre * (1.0 - reposo))
@@ -442,6 +754,13 @@ def retocar(linea, bloque_id, t, deseados, defectos, umbral=0.05):
     p, b = bloque(linea, bloque_id)
     if b["tipo"] != "expresion":
         return []
+    # lo que se ve (con su variación, si es una repetida) pasa a ser la pose del bloque
+    preparar(linea)
+    vistos = _valores(b)
+    b["valores"] = poses.espejar(vistos) if b.get("espejo") else dict(vistos)
+    b.pop("_valores", None)
+    era = b.get("retocada")
+    b["retocada"] = True
     cambiados = []
     for clave, quiero in deseados.items():
         if not _mueve(p, b, clave):
@@ -456,8 +775,8 @@ def retocar(linea, bloque_id, t, deseados, defectos, umbral=0.05):
             continue
         _poner_valor(b, clave, objetivo + (quiero - ahora) / pendiente)
         cambiados.append(clave)
-    if cambiados:
-        b["retocada"] = True
+    if not cambiados and not era:
+        b.pop("retocada", None)
     return cambiados
 
 
@@ -511,7 +830,8 @@ def a_texto(linea):
     limpia = copy.deepcopy(linea)
     for p in limpia["pistas"]:
         for b in p["bloques"]:
-            b.pop("_valores", None)
+            for k in [k for k in b if k.startswith("_")]:
+                del b[k]
     return json.dumps(limpia, ensure_ascii=False, sort_keys=True)
 
 
@@ -532,6 +852,11 @@ def de_texto(texto, fps=24.0):
         p.setdefault("nombre", "")
         p.setdefault("zona", None)
         p.setdefault("bloques", [])
+        p.setdefault("modo", "normal")
+        p.setdefault("solapes", False)
         mayor = max(mayor, p.get("id", 0), *(b.get("id", 0) for b in p["bloques"]))
+    linea.setdefault("marcadores", [])
+    for m in linea["marcadores"]:
+        mayor = max(mayor, m.get("id", 0))
     linea["siguiente"] = max(linea.get("siguiente", 1), mayor + 1)
     return linea

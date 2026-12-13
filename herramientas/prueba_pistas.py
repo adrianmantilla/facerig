@@ -108,6 +108,28 @@ def main():
               "y la vista previa lo mantiene: {:.4f}".format(cmds.getAttr("L_ceja_CTRL.translateY")))
     comprobar(fondo.retoques(linea, bloque_id, 12) == {}, "después ya no hay nada pendiente")
 
+    # vida, lip sync y acentos sobre el rig de verdad
+    from facerig import voz
+    escala = pistas_maya.escala_mirada()
+    comprobar(escala > 0.1, "escala de la mirada: {:.3f}".format(escala))
+    linea["escala_mirada"] = escala
+    vida = pistas.anadir_pista(linea, "vida")["id"]
+    pistas.vida_automatica(linea, vida, 0, 96)
+    ruta_voz = wav_de_prueba(1.0)
+    an = voz.analizar(*voz.leer(ruta_voz), 24)
+    pistas.poner_visemas(linea, [{"t": 30, "vis": "A", "intensidad": 1.0, "antes": 3, "despues": 3},
+                                 {"t": 36, "vis": "O", "intensidad": 1.0, "antes": 3, "despues": 3}])
+    pistas.poner_acentos(linea, voz.acentos(an) or [{"t": 40, "intensidad": 1.0}])
+    puestos = pistas_maya.vista_previa(linea)
+    comprobar("C_boca_CTRL.vis_A" in puestos and "C_cabeza_CTRL.rotateX" in puestos
+              and "C_mirada_CTRL.translateX" in puestos, "vida, bocas y acentos llegan al visor")
+    cmds.currentTime(30)
+    comprobar(cmds.getAttr("C_boca_CTRL.vis_A") > 0.9, "la A abre en su pico: {:.2f}".format(
+        cmds.getAttr("C_boca_CTRL.vis_A")))
+    for p in [p for p in linea["pistas"] if p["tipo"] == "vida" or p["nombre"] in ("Lip sync", "Acentos")]:
+        pistas.quitar_pista(linea, p["id"])
+    pistas_maya.vista_previa(linea)
+
     # crear la animación en una capa
     pistas_maya.vista_previa(linea)
     capa = pistas_maya.crear_animacion(linea)
