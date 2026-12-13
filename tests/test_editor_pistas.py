@@ -442,15 +442,6 @@ class Comodidades(unittest.TestCase):
         self.e.deshacer()
         self.assertEqual(self.e.linea["pistas"][0]["bloques"], [])
 
-    def test_cara_en_directo(self):
-        self.e.soltar_pose("sorpresa", 0, None)
-        mapa = self.e.cara_en(12)
-        self.assertFalse(mapa.isNull())
-        raton(self.v, [("m", QtCore.QPointF(self.v.x_de(12), 10))])
-        self.assertTrue(self.v.cara.isVisible())
-        raton(self.v, [("m", QtCore.QPointF(self.v.x_de(12), 200))])
-        self.assertFalse(self.v.cara.isVisible())
-
     def test_voz_lipsync_acentos_y_vida(self):
         from test_pistas_extra import voz_sintetica
         ruta = os.path.join(tempfile.mkdtemp(), "voz.wav")

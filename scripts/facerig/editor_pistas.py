@@ -9,7 +9,7 @@ a la que se arrastran expresiones de la biblioteca y archivos de sonido.
   estiran en el tiempo y se cambian juntos). Mayús + clic cambia la expresión por la siguiente de su familia y
   Alt + rueda sobre un bloque cambia su intensidad. Soltar una expresión encima de un bloque la reemplaza.
 * La voz se analiza al soltarla: lip sync (con el texto de la frase, mejor) y acentos.
-* Pista de vida, marcadores en la regla (doble clic), la cara en directo al pasar por la regla, secuencias
+* Pista de vida, marcadores en la regla (doble clic), secuencias
   guardadas, y exportar e importar la línea.
 * Atajos: Supr borra, C corta en el cursor de tiempo, Ctrl+D duplica, Ctrl+Z / Ctrl+Mayús+Z deshacen y rehacen,
   + y - acercan y alejan, M pone un marcador, [ y ] saltan entre marcadores, espacio reproduce.
@@ -198,10 +198,6 @@ class LineaTiempo(QtWidgets.QWidget):
         self.seleccionados = set()  # todos los elegidos
         self._arrastre = None
         self._caja = None          # la caja de selección mientras se arrastra
-        self.cara = QtWidgets.QLabel(self)  # la cara en directo al pasar por la regla
-        self.cara.setStyleSheet("background: rgba(20,21,23,220); border: 1px solid #44464b; border-radius: 6px;")
-        self.cara.setAlignment(Qt.AlignCenter)
-        self.cara.hide()
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -521,17 +517,14 @@ class LineaTiempo(QtWidgets.QWidget):
         a = self._arrastre
         if a is None:
             if pos.y() < REGLA and pos.x() >= CABECERA:
-                self.enseñar_cara(pos.x())
                 self.setCursor(Qt.SizeHorCursor if self.marcador_en(pos) else Qt.ArrowCursor)
                 return
-            self.cara.hide()
             cosa = self.bloque_en(pos)
             self.setCursor(Qt.SizeHorCursor if cosa and cosa[2] != "cuerpo" else
                            (Qt.OpenHandCursor if cosa else Qt.ArrowCursor))
             return
         if a["modo"] == "tiempo":
             self.editor.poner_tiempo(max(self.f_de(pos.x()), 0.0))
-            self.enseñar_cara(pos.x())
             return
         if a["modo"] == "caja":
             self._caja = QtCore.QRectF(QtCore.QPointF(a["x0"], a["y0"]), QtCore.QPointF(pos))
@@ -655,23 +648,6 @@ class LineaTiempo(QtWidgets.QWidget):
             except AttributeError:
                 pass
         return super(LineaTiempo, self).event(e)
-
-    def leaveEvent(self, e):
-        self.cara.hide()
-        super(LineaTiempo, self).leaveEvent(e)
-
-    def enseñar_cara(self, x):
-        """La cara en el fotograma bajo ``x``, en un recuadro sobre la regla."""
-        mapa = self.editor.cara_en(self.f_de(x))
-        if mapa is None:
-            self.cara.hide()
-            return
-        self.cara.setPixmap(mapa)
-        self.cara.resize(mapa.width() + 8, mapa.height() + 8)
-        izquierda = min(max(x - self.cara.width() / 2.0, CABECERA), self.width() - self.cara.width())
-        self.cara.move(int(izquierda), REGLA + 2)
-        self.cara.show()
-        self.cara.raise_()
 
     def elegir(self, bloque_id, alternar=False):
         """Elige un bloque (None: ninguno). Con ``alternar``, lo añade o lo quita de los elegidos."""
@@ -1365,19 +1341,6 @@ class EditorPistas(QtWidgets.QWidget):
         if ruta:
             ok = self.importar_de(ruta)
             self.aviso.setText(t("pistas_importada").format(ruta) if ok else t("pistas_importar_mal"))
-
-    # --- la cara en directo ---
-
-    def cara_en(self, f):
-        try:
-            if hasattr(self.fondo, "canales_editor"):
-                _, defectos, limites = self.fondo.canales_editor()
-            else:
-                defectos, limites = {}, None
-            valores = pistas.evaluar(self.linea, f, miniaturas.CANALES_CARA, defectos, limites)
-            return miniaturas.cara(valores, 96, escala_mirada=self.linea.get("escala_mirada", 1.0))
-        except Exception:
-            return None
 
     def parpadeo_automatico(self):
         r = pistas.rango(self.linea) or (1.0, 1.0 + 10 * self.linea["fps"])
