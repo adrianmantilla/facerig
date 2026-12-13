@@ -508,7 +508,10 @@ class Comodidades(unittest.TestCase):
         self.assertFalse(self.e.borrar_todo())  # cancelado: no toca nada
         self.assertEqual(len(self.e.linea["pistas"][0]["bloques"]), 1)
         self.e.confirmar = lambda *a: preguntas.append(a) or True
+        self.fondo.creadas.append("FaceRig_animacion")
+        self.fondo.tocadas.add("FaceRig_animacion")  # con claves a mano: también se va
         self.assertTrue(self.e.borrar_todo())
+        self.assertEqual(self.fondo.creadas, [])
         self.assertEqual(len(preguntas), 2)
         self.assertEqual(sum(len(p["bloques"]) for p in self.e.linea["pistas"]), 0)
         self.assertEqual([p["tipo"] for p in self.e.linea["pistas"]], ["expresion", "parpadeo", "audio"])

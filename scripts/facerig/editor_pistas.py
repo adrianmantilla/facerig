@@ -1434,7 +1434,8 @@ class EditorPistas(QtWidgets.QWidget):
     def borrar_todo(self):
         """Vacía la línea (bloques, pistas añadidas y marcadores) tras preguntar. Se puede deshacer."""
         bloques = sum(len(p["bloques"]) for p in self.linea["pistas"])
-        if not bloques and not self.linea.get("marcadores") and len(self.linea["pistas"]) <= 3:
+        if not bloques and not self.linea.get("marcadores") and len(self.linea["pistas"]) <= 3 \
+                and not self.fondo.capas():
             return False
         if not self.confirmar(t("pistas_borrar_todo"), t("pistas_borrar_todo_pregunta").format(bloques)):
             return False
@@ -1448,6 +1449,11 @@ class EditorPistas(QtWidgets.QWidget):
             l.update(nueva)
             l.update(opciones)
         self.cambiar(hacer)
+        # y fuera de la línea: las capas de «Crear animación» (aunque tengan claves a mano) y la vista previa
+        self._temporizador.stop()
+        for capa in self.fondo.capas():
+            self.fondo.quitar_capa(capa)
+        self._aplicar()
         self.vista.elegir(None)
         self.aviso.setText(t("pistas_borrado_todo"))
         return True
