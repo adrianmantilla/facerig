@@ -59,6 +59,35 @@ def protegido(metodo):
     return envoltura
 
 
+class AvisoUnaLinea(QtWidgets.QLabel):
+    """El aviso de abajo: siempre en una sola línea. Si el texto no cabe se corta con «…» y entero se ve al pasar
+    el ratón por encima (``text()`` sigue dando el texto entero)."""
+
+    def __init__(self, texto=""):
+        super(AvisoUnaLinea, self).__init__()
+        self._entero = ""
+        self.setWordWrap(False)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+        self.setText(texto)
+
+    def text(self):
+        return self._entero
+
+    def setText(self, texto):
+        self._entero = texto or ""
+        self._cortar()
+
+    def resizeEvent(self, evento):
+        super(AvisoUnaLinea, self).resizeEvent(evento)
+        self._cortar()
+
+    def _cortar(self):
+        ancho = max(self.width() - 4, 40)
+        visible = self.fontMetrics().elidedText(self._entero, QtCore.Qt.ElideRight, ancho)
+        QtWidgets.QLabel.setText(self, visible)
+        self.setToolTip(self._entero if visible != self._entero else "")
+
+
 class FondoMaya(object):
     """Lo que el editor necesita de Maya y de FaceRig."""
 
@@ -866,8 +895,18 @@ class EditorPistas(QtWidgets.QWidget):
         division.setStretchFactor(1, 4)
         division.setSizes([190, 700])
         capa.addWidget(division, 1)
-        self.aviso = estilo.etiqueta(t("pistas_ayuda"), "tenue", ajuste=True)
-        capa.addWidget(self.aviso)
+        fila_aviso = QtWidgets.QHBoxLayout()
+        fila_aviso.setContentsMargins(0, 0, 0, 0)
+        self.aviso = AvisoUnaLinea(t("pistas_ayuda_corta"))
+        estilo.rol(self.aviso, "tenue")
+        fila_aviso.addWidget(self.aviso, 1)
+        ayuda = QtWidgets.QToolButton()
+        ayuda.setText("?")
+        ayuda.setAutoRaise(True)
+        ayuda.setToolTip(t("pistas_ayuda"))
+        ayuda.clicked.connect(lambda: QtWidgets.QToolTip.showText(QtGui.QCursor.pos(), t("pistas_ayuda"), ayuda))
+        fila_aviso.addWidget(ayuda)
+        capa.addLayout(fila_aviso)
         self._errores = []   # los últimos fallos, para el diagnóstico
         self.banda_error = QtWidgets.QFrame()
         self.banda_error.setStyleSheet("QFrame { background: #5a1f1f; border: 1px solid #c0504d; border-radius: 4px; }"
@@ -969,7 +1008,7 @@ class EditorPistas(QtWidgets.QWidget):
         fila.addSpacing(8)
         self.retocar = QtWidgets.QCheckBox(t("pistas_retocar"))
         self.retocar.setToolTip(t("pistas_retocar_ayuda"))
-        self.retocar.toggled.connect(lambda v: self._decir(t("pistas_retocar_ayuda") if v else t("pistas_ayuda")))
+        self.retocar.toggled.connect(lambda v: self._decir(t("pistas_retocar_ayuda") if v else t("pistas_ayuda_corta")))
         fila.addWidget(self.retocar)
         fila.addStretch(1)
         self.boton_borrar_todo = QtWidgets.QPushButton(t("pistas_borrar_todo"))

@@ -100,7 +100,20 @@ class Sabotaje(unittest.TestCase):
         e.vista.elegir(e.linea["pistas"][0]["bloques"][0]["id"])
         esperar()
         self.assertFalse(e.banda_error.isHidden())
-        self.assertIn("cierra y vuelve a abrir", e.texto_error.text())
+        self.assertIn("cierra y abre", e.texto_error.text())
+        e.cerrar()
+        destruir(e)
+
+    def test_aviso_en_una_linea(self):
+        e = _editor()
+        e.resize(600, 400)
+        APP.processEvents()
+        largo = "palabra " * 80
+        e._decir(largo)
+        self.assertEqual(e.aviso.text(), largo)
+        self.assertLess(len(QtWidgets.QLabel.text(e.aviso)), len(largo))
+        self.assertEqual(e.aviso.toolTip(), largo)
+        self.assertLessEqual(e.aviso.sizeHint().height(), e.aviso.fontMetrics().height() + 8)
         e.cerrar()
         destruir(e)
 

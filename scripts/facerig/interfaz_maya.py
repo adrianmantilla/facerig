@@ -187,14 +187,32 @@ def restaurar_pistas(padre=None):
 def pistas(sitio=None):
     """Abre el editor de pistas del modo Animar (un panel de Maya, como el de expresiones): abajo, a lo ancho,
     si no se dice otro sitio."""
+    from facerig import espacio_maya
     if cmds.workspaceControl(CONTROL_PISTAS, exists=True) and _contiene(CONTROL_PISTAS, editor_pistas()):
         cmds.workspaceControl(CONTROL_PISTAS, edit=True, restore=True, visible=True)
+        if not _estado.get("pistas_encima"):
+            # una vez por sesión: si un espacio guardado lo dejó debajo de la línea de tiempo de Maya, se sube
+            _estado["pistas_encima"] = True
+            _encima_de_la_linea()
         return editor_pistas()
     if sitio is None:
-        sitio = {"dockToMainWindow": ("bottom", False)}
+        # encima de la línea de tiempo de Maya (si se ve); si no, abajo a lo ancho
+        sitio = espacio_maya.sitio([(espacio_maya.LINEA_TIEMPO, "top")], "bottom")
+    _estado["pistas_encima"] = True
     _crear(CONTROL_PISTAS, restaurar_pistas, lambda: _contiene(CONTROL_PISTAS, editor_pistas()),
            t("panel_pistas"), 1100, 300, 160, "restaurar_pistas", "al_cerrar_pistas", sitio)
     return editor_pistas()
+
+
+def _encima_de_la_linea():
+    from facerig import espacio_maya
+    linea = espacio_maya.LINEA_TIEMPO
+    try:
+        if cmds.workspaceControl(linea, exists=True) and cmds.workspaceControl(linea, query=True, visible=True) \
+                and not cmds.workspaceControl(CONTROL_PISTAS, query=True, floating=True):
+            cmds.workspaceControl(CONTROL_PISTAS, edit=True, dockToControl=(linea, "top"))
+    except (RuntimeError, TypeError) as error:
+        print("FaceRig (pistas): no se pudo poner encima de la línea de tiempo ({})".format(error))
 
 
 def al_cerrar_pistas():
