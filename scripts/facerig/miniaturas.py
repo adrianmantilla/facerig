@@ -111,3 +111,4 @@ def pixmap(nombre, lado=40, color="#dcdcdc"):
             p.drawEllipse(QtCore.QPointF(trazo[1], trazo[2]), trazo[3], trazo[4])
     p.end()
     return mapa
+

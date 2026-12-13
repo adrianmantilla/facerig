@@ -28,7 +28,7 @@ COLORES = {"L": (0.12, 0.45, 0.92), "R": (0.9, 0.2, 0.17), "C": (0.88, 0.6, 0.0)
 GROSOR = {"principal": 2.5, "detalle": 1.5}
 
 # Controles de detalle: más finos y se ocultan con el atributo «detalle» del control de la cabeza
-DETALLE = ("ceja_int", "ceja_med", "ceja_ext", "labio_sup", "labio_inf", "nariz", "boca", "aleta", "menton",
+DETALLE = ("ceja_int", "ceja_med", "ceja_ext", "labio_sup", "labio_inf", "nariz", "punta_nariz", "boca", "aleta", "menton",
            "cuello")
 
 # Capa de retoque: controles pequeños que mueven un joint cada uno, encima de las formas.
@@ -292,6 +292,9 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
                   canales={TY: (-1.0, 1.0), TZ: MEJILLA_TZ})
         nuevo("C_nariz_CTRL", "C", "mejillas", "triangulo", _desplazado(pos["C_nariz"], (0, -0.05, 0.12), D),
               (0.09 * D, 0.075 * D), canales={TY: (0.0, 1.0), TX: (-1.0, 1.0)})
+        # la punta de la nariz (con el tabique): arriba, abajo y de lado
+        nuevo("C_punta_nariz_CTRL", "C", "mejillas", "circulo", _desplazado(pos["C_nariz"], (0, 0.03, 0.08), D),
+              (0.05 * D, 0.05 * D), canales={TX: (-1.0, 1.0), TY: (-1.0, 1.0)})
         por_lados("aleta", "mejillas", "circulo", "aleta", (0.04, 0.0, 0.08), (0.06 * D, 0.06 * D),
                   canales={TX: (-1.0, 1.0)})
 
@@ -418,6 +421,7 @@ def conductores(formas_presentes):
         tabla[f("mejilla_arriba")] = [(c("mejilla"), TY, 1.0), (c("comisura"), TY, 0.5)]
         tabla[f("hinchar")] = [(c("mejilla"), TZ, 1.0)]
         tabla[f("arrugar_nariz")] = [("C_nariz_CTRL", TY, 1.0), ("C_nariz_CTRL", TX, 0.5 * s)]
+        tabla[f("nariz_punta_lado")] = [("C_punta_nariz_CTRL", TX, s)]
         # inclinar la ceja (rotateZ): girar hacia fuera sube la punta de fuera y baja la de dentro
         inclinar = {"int": -s / GIRO_CEJA, "med": 0.0, "ext": s / GIRO_CEJA}
         for zona in ("int", "med", "ext"):
@@ -464,6 +468,8 @@ def conductores(formas_presentes):
     tabla["boca_abajo"] = [("C_boca_entera_CTRL", TY, -1.0)]
     tabla["menton_arriba"] = [("C_menton_CTRL", TY, 1.0)]
     tabla["menton_abajo"] = [("C_menton_CTRL", TY, -1.0)]
+    tabla["nariz_punta_arriba"] = [("C_punta_nariz_CTRL", TY, 1.0)]
+    tabla["nariz_punta_abajo"] = [("C_punta_nariz_CTRL", TY, -1.0)]
     return {k: v for k, v in tabla.items() if k in formas_presentes}
 
 

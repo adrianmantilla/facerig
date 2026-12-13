@@ -71,6 +71,16 @@ SONRISA_RADIOS = (0.45, 0.35, 0.45)
 SONRISA_RADIO_ABIERTA = 0.35
 SONRISA_ATRAS = 0.05
 
+# Nariz y frente (en D). La punta y el tabique (la columela, que cae por debajo de la punta hasta el labio) se mueven
+# con PUNTA_RADIOS alrededor de la guía de la nariz; TABIQUE baja el centro para que mueva sobre todo el tabique. Las
+# aletas, con NARIZ_RADIOS. La frente sube y baja con cada tramo de la ceja menos que ella, hasta FRENTE por encima
+# (la caída llega al nacimiento del pelo); la máscara del párpado de la ceja también la frena junto al ojo
+PUNTA_RADIOS = (0.16, 0.14, 0.22)
+TABIQUE = (0.0, -0.06, -0.02)
+NARIZ_RADIOS = (0.14, 0.12, 0.14)
+FRENTE_RADIOS = (0.24, 0.40, 0.35)
+FRENTE = (0.0, 0.35, -0.02)
+
 FORMAS = (
     # boca (por lado)
     # sonrisa: la comisura sale (su mitad de la boca se ensancha por igual: ver _encoger), sube (SONRISA_SUBE) y va
@@ -79,7 +89,9 @@ FORMAS = (
         C("C:boca", (0.45, 0.35, 0.45), encoger=-0.10),
         C("comisura", (0.45, 0.35, 0.45), (0.0, 0.0, -SONRISA_ATRAS)),
         C("comisura", SONRISA_RADIOS, (0.0, SONRISA_SUBE, 0.0)),
-        C("mejilla", (0.40, 0.30, 0.40), (0.0, 0.05, 0.03)))),
+        C("mejilla", (0.40, 0.30, 0.40), (0.0, 0.05, 0.03)),
+        # la aleta de la nariz sube y se abre algo con la comisura (la nariz no se queda quieta al sonreír)
+        C("aleta", NARIZ_RADIOS, (0.010, 0.016, -0.004)))),
     Forma("tristeza", True, "boca", "boca", (
         C("comisura", (0.40, 0.35, 0.40), (0.02, -0.15, 0.0)),)),
     Forma("estirar", True, "boca", "boca", (
@@ -100,33 +112,42 @@ FORMAS = (
         C("mejilla", (0.55, 0.50, 0.55), (0.20, 0.0, 0.09), desplazar=(0.08, -0.35, 0.0), fuera_boca=0.45),)),
     Forma("arrugar_nariz", True, "nariz", "mejillas", (
         C("aleta", (0.22, 0.20, 0.22), (0.0, 0.07, 0.01)),
-        C("ceja_int", (0.25, 0.20, 0.25), (0.0, -0.04, 0.0)))),
+        C("ceja_int", (0.25, 0.20, 0.25), (0.0, -0.04, 0.0)),
+        # la punta sube con las aletas (con los dos lados, 0,024 D)
+        C("C:nariz", PUNTA_RADIOS, (0.0, 0.012, 0.0)))),
     # cejas
     # subir y bajar cada tramo (el control de la ceja entera sube los tres a la vez: juntos suben toda la ceja lo
     # mismo, ``_tramo_ceja``)
     Forma("ceja_int_subir", True, "cejas", "cejas", (
-        C("ceja_int", (0.28, 0.25, 0.30), (0.0, 0.10, 0.0), mascara="tramo"),)),
+        C("ceja_int", (0.28, 0.25, 0.30), (0.0, 0.10, 0.0), mascara="tramo"),
+        C("ceja_int", FRENTE_RADIOS, (0.0, 0.03, 0.0), desplazar=FRENTE))),
     Forma("ceja_med_subir", True, "cejas", "cejas", (
-        C("ceja_med", (0.30, 0.25, 0.30), (0.0, 0.10, 0.0), mascara="tramo"),)),
+        C("ceja_med", (0.30, 0.25, 0.30), (0.0, 0.10, 0.0), mascara="tramo"),
+        C("ceja_med", FRENTE_RADIOS, (0.0, 0.03, 0.0), desplazar=FRENTE))),
     Forma("ceja_ext_subir", True, "cejas", "cejas", (
-        C("ceja_ext", (0.28, 0.25, 0.30), (0.0, 0.09, 0.0), mascara="tramo"),)),
+        C("ceja_ext", (0.28, 0.25, 0.30), (0.0, 0.09, 0.0), mascara="tramo"),
+        C("ceja_ext", FRENTE_RADIOS, (0.0, 0.025, 0.0), desplazar=FRENTE))),
     Forma("ceja_bajar", True, "cejas", "cejas", (C("ceja_med", (0.60, 0.25, 0.40), (0.0, -0.08, 0.01)),)),
     # bajar cada tramo por separado (enfado: la punta de dentro baja y la de fuera no). La de dentro cae en alto con
     # 0,30 D (no 0,25): en la rabia baja junto con ceja_juntar, la ceja de arrugar_nariz y la de ojo_apretar, y con
     # la caída más corta la piel de entre las cejas se encogía de golpe y se doblaba (O2: 6 caras dadas la vuelta en
     # el entrecejo; con 0,30, ninguna, y la guía baja lo mismo)
     Forma("ceja_int_bajar", True, "cejas", "cejas", (
-        C("ceja_int", (0.28, 0.30, 0.30), (-0.015, -0.08, 0.01), mascara="tramo"),)),
+        C("ceja_int", (0.28, 0.30, 0.30), (-0.015, -0.08, 0.01), mascara="tramo"),
+        C("ceja_int", FRENTE_RADIOS, (0.0, -0.015, 0.0), desplazar=FRENTE))),
     Forma("ceja_med_bajar", True, "cejas", "cejas", (
-        C("ceja_med", (0.30, 0.25, 0.30), (0.0, -0.08, 0.01), mascara="tramo"),)),
+        C("ceja_med", (0.30, 0.25, 0.30), (0.0, -0.08, 0.01), mascara="tramo"),
+        C("ceja_med", FRENTE_RADIOS, (0.0, -0.015, 0.0), desplazar=FRENTE))),
     Forma("ceja_ext_bajar", True, "cejas", "cejas", (
-        C("ceja_ext", (0.28, 0.25, 0.30), (0.0, -0.07, 0.0), mascara="tramo"),)),
+        C("ceja_ext", (0.28, 0.25, 0.30), (0.0, -0.07, 0.0), mascara="tramo"),
+        C("ceja_ext", FRENTE_RADIOS, (0.0, -0.012, 0.0), desplazar=FRENTE))),
     Forma("ceja_juntar", True, "cejas", "cejas", (C("ceja_int", (0.35, 0.25, 0.30), (-0.07, -0.02, 0.01)),)),
     # boca (centro)
     # fruncir: las comisuras entran encogiendo la boca hacia su eje (si entraran cada una con su elipse, en las
     # bocas estrechas los puntos del centro pasarían al otro lado y el labio se doblaría)
     Forma("fruncir_O", False, "boca", "boca", (
         C("C:boca", (0.40, 0.35, 0.40), encoger=0.12),
+        C("C:nariz", PUNTA_RADIOS, (0.0, -0.010, 0.0), desplazar=TABIQUE),
         C("comisura", (0.40, 0.35, 0.40), (0.0, 0.0, 0.04)),
         C(LS, (0.50, 0.18, 0.30), (0.0, 0.0, 0.06), mascara="sup"),
         C(LI, (0.50, 0.18, 0.30), (0.0, 0.0, 0.06), mascara="inf"))),
@@ -135,11 +156,16 @@ FORMAS = (
     # se reparte más lejos (en X y en alto), así no se estira junto a las comisuras ni se pliega el filtrum
     Forma("fruncir_U", False, "boca", "boca", (
         C("C:boca", (0.75, 0.45, 0.45), encoger=0.13, arco=0.6),
+        C("C:nariz", PUNTA_RADIOS, (0.0, -0.010, 0.0), desplazar=TABIQUE),
         C("comisura", (0.45, 0.35, 0.45), (0.0, 0.0, 0.05)),
         C(LS, (0.50, 0.20, 0.30), (0.0, 0.0, 0.12), mascara="sup"),
         C(LI, (0.50, 0.20, 0.30), (0.0, 0.0, 0.12), mascara="inf"))),
-    Forma("labio_sup_arriba", False, "boca", "boca", (C(LS, (0.55, 0.20, 0.35), (0.0, 0.09, 0.02), mascara="sup"),)),
-    Forma("labio_sup_abajo", False, "boca", "boca", (C(LS, (0.55, 0.20, 0.35), (0.0, -0.05, 0.0), mascara="sup"),)),
+    Forma("labio_sup_arriba", False, "boca", "boca", (
+        C(LS, (0.55, 0.20, 0.35), (0.0, 0.09, 0.02), mascara="sup"),
+        C("C:nariz", PUNTA_RADIOS, (0.0, 0.015, 0.0), desplazar=TABIQUE))),
+    Forma("labio_sup_abajo", False, "boca", "boca", (
+        C(LS, (0.55, 0.20, 0.35), (0.0, -0.05, 0.0), mascara="sup"),
+        C("C:nariz", PUNTA_RADIOS, (0.0, -0.012, 0.0), desplazar=TABIQUE))),
     Forma("labio_inf_arriba", False, "boca", "boca", (C(LI, (0.55, 0.20, 0.35), (0.0, 0.05, 0.0), mascara="inf"),)),
     Forma("labio_inf_abajo", False, "boca", "boca", (C(LI, (0.55, 0.20, 0.35), (0.0, -0.09, 0.02), mascara="inf"),)),
     # visemas básicos
@@ -162,6 +188,8 @@ FORMAS = (
     # correctivos
     Forma("boca_abierta_corr", False, "boca", "mandibula", (
         C("comisura", (0.35, 0.35, 0.35), (-0.04, 0.0, 0.0)),
+        # la punta de la nariz y el tabique bajan algo con la boca (los tira el labio de arriba)
+        C("C:nariz", PUNTA_RADIOS, (0.0, -0.014, 0.0), desplazar=TABIQUE),
         # garganta: al bajar el mentón, el rincón entre la papada y el cuello baja también
         # (si no, queda un pellizco en ángulo cerrado)
         C("C:menton", (0.56, 0.40, 0.56), (0.0, -0.10, 0.0), desplazar=(0.0, -0.03, -0.65),
@@ -195,7 +223,8 @@ FORMAS = (
     Forma("mandibula_atras_cerrada_corr", False, "boca", "mandibula", ()),
     # labios por tramos (izquierda y derecha; el del centro mueve el labio entero)
     Forma("labio_sup_tramo_arriba", True, "boca", "boca", (
-        C("X:labio_sup", (0.22, 0.20, 0.30), (0.0, 0.075, 0.015), mascara="sup"),)),
+        C("X:labio_sup", (0.22, 0.20, 0.30), (0.0, 0.075, 0.015), mascara="sup"),
+        C("aleta", NARIZ_RADIOS, (0.0, 0.018, 0.0)))),
     Forma("labio_sup_tramo_abajo", True, "boca", "boca", (
         C("X:labio_sup", (0.22, 0.20, 0.30), (0.0, -0.045, 0.0), mascara="sup"),)),
     Forma("labio_inf_tramo_arriba", True, "boca", "boca", (
@@ -220,6 +249,12 @@ FORMAS = (
     # aletas de la nariz
     Forma("aleta_abrir", True, "nariz", "mejillas", (C("aleta", (0.17, 0.15, 0.17), (0.035, 0.01, 0.0), normal=0.01),)),
     Forma("aleta_cerrar", True, "nariz", "mejillas", (C("aleta", (0.17, 0.15, 0.17), (-0.03, 0.0, 0.0)),)),
+    # punta de la nariz (con el tabique, que cae con ella): arriba, abajo y de lado
+    Forma("nariz_punta_arriba", False, "nariz", "mejillas", (
+        C("C:nariz", PUNTA_RADIOS, (0.0, 0.045, -0.005)),
+        C("aleta", NARIZ_RADIOS, (0.0, 0.012, 0.0)))),
+    Forma("nariz_punta_abajo", False, "nariz", "mejillas", (C("C:nariz", PUNTA_RADIOS, (0.0, -0.040, 0.0)),)),
+    Forma("nariz_punta_lado", True, "nariz", "mejillas", (C("C:nariz", PUNTA_RADIOS, (0.040, 0.0, 0.0)),)),
     # mentón (puchero: la barbilla sube y se arruga, y empuja el labio de abajo, que se aprieta contra el de
     # arriba y sale hacia delante; su borde no sube, que en reposo los labios ya se tocan y lo cruzaría)
     Forma("menton_arriba", False, "mandibula", "mandibula", (

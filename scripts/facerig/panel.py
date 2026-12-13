@@ -15,6 +15,8 @@ from facerig.qt import QtCore, QtGui, QtWidgets, sigue_vivo
 Qt = QtCore.Qt
 OBJETO = "FaceRigPanel"
 PASOS = ("preparar", "guias", "construir", "formas", "ajustar", "probar")
+# las caras del panel, en el orden de su QStackedWidget (y de los botones de modo)
+VISTAS = ("sencillo", "avanzado", "animar")
 PIEZAS = ("cabeza", "ojo_L", "ojo_R", "dientes_sup", "dientes_inf", "lengua")
 # las plantillas que se eligen en el panel; «auto» (Automático): la que sugiere la cabeza al colocar las guías
 OPCIONES_PLANTILLA = ("auto", "realista", "cartoon")
@@ -244,12 +246,16 @@ class PanelFaceRig(QtWidgets.QWidget):
       todas las herramientas a la vista.
     """
 
-    def __init__(self, controlador, padre_dialogos=None, parent=None, abrir_grande=None):
+    def __init__(self, controlador, padre_dialogos=None, parent=None, abrir_grande=None, abrir_pistas=None,
+                 cerrar_pistas=None):
         super(PanelFaceRig, self).__init__(parent)
         self.c = controlador
         self.padre_dialogos = padre_dialogos or self
         # En Maya, el panel de expresiones grande va en su propio panel acoplable: lo abre esta función.
         self.abrir_grande = abrir_grande
+        # y el editor de pistas del modo Animar, en otro: lo abren y lo cierran estas
+        self.abrir_pistas = abrir_pistas
+        self.cerrar_pistas = cerrar_pistas
         self.grande = None
         self._ocupado = False
         self.fallo = False
@@ -265,6 +271,7 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.vistas = QtWidgets.QStackedWidget()
         self.vistas.addWidget(self._vista_normal())
         self.vistas.addWidget(self._vista_avanzada())
+        self.vistas.addWidget(self._vista_animar())
         capa.addWidget(self.vistas, 1)
 
         pie = QtWidgets.QFrame()
@@ -280,15 +287,17 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.check_clave.setChecked(False)
         self.selector_modo.cambiado.connect(self.poner_modo)
         self.selector_modo.poner(self._modo())
-        self.vistas.setCurrentIndex(1 if self._modo() == "avanzado" else 0)
+        self.vistas.setCurrentIndex(VISTAS.index(self._modo()))
         self.ir_a(self._paso_inicial(), guardar=False)
+        if self._modo() == "animar":
+            self._entrar_animar(abrir=False)
         if self.vistas.currentIndex() == 0:
             self.refrescar()
 
     # --- utilidades ---------------------------------------------------------------------------------
 
     def _modo(self):
-        return "avanzado" if self.c.ajustes["modo"] == "avanzado" else "sencillo"
+        return self.c.ajustes["modo"] if self.c.ajustes["modo"] in VISTAS else "sencillo"
 
     def _cabecera(self):
         marco = QtWidgets.QFrame()
@@ -315,7 +324,8 @@ class PanelFaceRig(QtWidgets.QWidget):
         ayuda.clicked.connect(self.abrir_guia)
         fila.addWidget(ayuda)
         capa.addLayout(fila)
-        self.selector_modo = estilo.Segmento((("sencillo", t("modo_sencillo")), ("avanzado", t("modo_avanzado"))))
+        self.selector_modo = estilo.Segmento((("sencillo", t("modo_sencillo")), ("avanzado", t("modo_avanzado")),
+                                              ("animar", t("modo_animar"))))
         self.selector_modo.setToolTip(t("modo_ayuda"))
         self.selector_modo.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
         for b in self.selector_modo.botones.values():
@@ -406,14 +416,21 @@ class PanelFaceRig(QtWidgets.QWidget):
     # --- modo y espacio de trabajo -------------------------------------------------------------------
 
     def poner_modo(self, modo):
-        """Normal (sencillo) o Avanzado. Dentro de un espacio de FaceRig, cambia también de espacio."""
-        modo = "avanzado" if modo == "avanzado" else "sencillo"
+        """Normal (sencillo), Avanzado o Animar. Dentro de un espacio de FaceRig, cambia también de espacio. Animar
+        pone en el panel lo de Probar y abre el editor de pistas; al salir de él, se cierra el editor y se quita lo
+        que se veía de la línea de tiempo (lo que no se ha creado como animación)."""
+        modo = modo if modo in VISTAS else "sencillo"
+        antes = self._modo()
         self.c.ajustes["modo"] = modo
         self.selector_modo.poner(modo)
-        self.vistas.setCurrentIndex(1 if modo == "avanzado" else 0)
+        if antes == "animar" and modo != "animar":
+            self._salir_animar()
+        self.vistas.setCurrentIndex(VISTAS.index(modo))
         if self.hacer(self.c.modo_activo):
             self.hacer(self.c.entrar_modo, modo)
-        if modo == "avanzado":
+        if modo == "animar":
+            self._entrar_animar(abrir=antes != "animar")
+        elif modo == "avanzado":
             self.ir_a(self.c.paso() if self.c.paso() is not None else 0, guardar=False)
         else:
             self.refrescar()
@@ -440,6 +457,9 @@ class PanelFaceRig(QtWidgets.QWidget):
         self._poner_boton_espacio()
         if self.vistas.currentIndex() == 0:
             self._refrescar_normal()
+            return
+        if self.vistas.currentIndex() == VISTAS.index("animar"):
+            self._refrescar_probar()
             return
         n = self.paginas.currentIndex()
         (self._refrescar_preparar, self._refrescar_guias, self._refrescar_construir, self._refrescar_formas,
@@ -876,6 +896,47 @@ class PanelFaceRig(QtWidgets.QWidget):
             lista.addItem(item)
             if nombre == actual:
                 lista.setCurrentItem(item)
+
+    # --- Animar: Probar en el panel y el editor de pistas aparte -----------------------------------------------
+
+    def _vista_animar(self):
+        vista = QtWidgets.QWidget()
+        capa = QtWidgets.QVBoxLayout(vista)
+        capa.setContentsMargins(8, 4, 8, 0)
+        capa.setSpacing(6)
+        capa.addWidget(estilo.etiqueta(t("animar_ayuda"), "tenue", ajuste=True))
+        capa.addWidget(_boton(t("abrir_pistas"), self._abrir_pistas, "primario", t("abrir_pistas_ayuda")))
+        self.hueco_animar = QtWidgets.QVBoxLayout()
+        self.hueco_animar.setContentsMargins(0, 0, 0, 0)
+        capa.addLayout(self.hueco_animar, 1)
+        return vista
+
+    def _pagina_de_probar(self):
+        return self.paginas.widget(PASOS.index("probar"))
+
+    def _entrar_animar(self, abrir=True):
+        """Pasa la página de Probar (todos sus ajustes) a la vista de Animar y abre el editor de pistas."""
+        pagina = self._pagina_de_probar()
+        if pagina is not None and pagina.parent() is not None and self.hueco_animar.indexOf(pagina) < 0:
+            self.paginas.removeWidget(pagina)
+            self.hueco_animar.addWidget(pagina)
+            pagina.show()
+        self._refrescar_probar()
+        if abrir:
+            self._abrir_pistas()
+
+    def _salir_animar(self):
+        """Devuelve la página de Probar a su pestaña y cierra el editor de pistas."""
+        pagina = self.hueco_animar.itemAt(0).widget() if self.hueco_animar.count() else None
+        if pagina is not None:
+            self.hueco_animar.removeWidget(pagina)
+            self.paginas.insertWidget(PASOS.index("probar"), pagina)
+        if self.cerrar_pistas is not None:
+            self.hacer(self.cerrar_pistas)
+
+    def _abrir_pistas(self):
+        if self.abrir_pistas is not None:
+            self.hacer(self.abrir_pistas)
 
     # --- Avanzado: seis pasos en pestañas --------------------------------------------------------------
 
