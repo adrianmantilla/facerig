@@ -520,6 +520,21 @@ class Comodidades(unittest.TestCase):
         self.assertEqual(len(self.e.linea["pistas"][0]["bloques"]), 1)
         self.assertEqual(len(self.e.linea["marcadores"]), 1)
 
+    def test_cambio_de_escena(self):
+        self.e.soltar_pose("alegria", 10, None)
+        self.e.anadir_marcador(30)
+        otra = pistas.nueva(24)
+        pistas.anadir_expresion(otra, otra["pistas"][0]["id"], "enfado", {"L_ceja_CTRL.translateY": -0.5}, 40, 20)
+        self.fondo.leer = lambda: pistas.de_texto(pistas.a_texto(otra))
+        guardada = self.fondo.guardada
+        self.e.cambio_de_escena()
+        self.assertEqual([b["pose"] for b in self.e.linea["pistas"][0]["bloques"]], ["enfado"])
+        self.assertFalse(self.e.linea.get("marcadores"))
+        esperar()
+        self.assertEqual(self.fondo.guardada, guardada)  # no guarda la línea vieja en la escena nueva
+        self.e.deshacer()  # el deshacer era de la otra escena
+        self.assertEqual([b["pose"] for b in self.e.linea["pistas"][0]["bloques"]], ["enfado"])
+
     def test_opciones_de_la_linea(self):
         self.e.accion_mirada.setChecked(False)
         self.assertEqual(self.e.linea["mirada_adelanto"], 0.0)

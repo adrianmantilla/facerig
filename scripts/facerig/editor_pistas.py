@@ -103,9 +103,42 @@ class FondoMaya(object):
         self.pm.guardar(linea)
 
     def _datos(self):
+        # los canales del rig se guardan, pero se vuelven a leer si ya no están (otra escena, el rig rehecho)
+        if self._canales is not None:
+            from maya import cmds
+            lista = self._canales[0]
+            if not lista or not cmds.objExists(lista[0]) or not cmds.objExists(lista[-1]):
+                self._canales = None
         if self._canales is None:
             self._canales = self.pm.canales()
         return self._canales
+
+    def olvidar(self):
+        """Olvida lo que sabía de la escena (al abrir otra)."""
+        self._canales = None
+        self._ajenos = None
+
+    def vigilar_escena(self, al_cambiar):
+        """Llama a ``al_cambiar`` cada vez que se abre una escena o se empieza una nueva. Devuelve con qué dejar de
+        vigilar."""
+        import maya.api.OpenMaya as om
+
+        def aviso(*_):
+            try:
+                al_cambiar()
+            except Exception as error:  # noqa: BLE001 - desde un aviso de Maya: que se vea, sin romper nada
+                print("FaceRig (pistas): " + str(error))
+        ids = [om.MSceneMessage.addCallback(m, aviso) for m in (om.MSceneMessage.kAfterOpen,
+                                                                   om.MSceneMessage.kAfterNew)]
+
+        def dejar():
+            for i in ids:
+                try:
+                    om.MMessage.removeCallback(i)
+                except RuntimeError:
+                    pass
+            del ids[:]
+        return dejar
 
     def defectos(self):
         return self._datos()[1]
@@ -793,6 +826,12 @@ class EditorPistas(QtWidgets.QWidget):
         self.refrescar_poses()
         self._leer_propiedades()
         self._leer_opciones()
+        self._dejar_de_vigilar = None
+        if hasattr(fondo, "vigilar_escena"):
+            try:
+                self._dejar_de_vigilar = fondo.vigilar_escena(self.cambio_de_escena)
+            except Exception:  # sin Maya (pruebas)
+                self._dejar_de_vigilar = None
         self._aplicar()
 
     # --- piezas de la ventana --------------------------------------------------------------------------------
@@ -1680,8 +1719,33 @@ class EditorPistas(QtWidgets.QWidget):
         self._antes_deslizar = None
         self.al_cambiar()
 
+    def cambio_de_escena(self):
+        """Se ha abierto otra escena (o una nueva): la línea, los canales del rig y el deshacer eran de la anterior.
+        Se lee la línea de la escena nueva y se pone su vista previa (sin guardar nada encima)."""
+        if self._temporizador.isActive():
+            self._temporizador.stop()  # lo pendiente era de la escena anterior: no se aplica a esta
+        if hasattr(self.fondo, "olvidar"):
+            self.fondo.olvidar()
+        self.linea = self.fondo.leer()
+        self._deshacer, self._rehacer = [], []
+        self._picos, self._analisis = {}, {}
+        self._capa_suelta = None
+        self.vista.seleccionados, self.vista.seleccion = set(), None
+        self.refrescar_poses()
+        self.al_cambiar(guardar=False)
+        self._temporizador.stop()
+        self._guardar = False
+        self._aplicar()
+        self.aviso.setText(t("pistas_escena_nueva"))
+
     def cerrar(self):
         """Para los relojes y quita la vista previa (al salir del modo Animar)."""
+        if getattr(self, "_dejar_de_vigilar", None):
+            try:
+                self._dejar_de_vigilar()
+            except Exception:
+                pass
+            self._dejar_de_vigilar = None
         self._reloj.stop()
         if self._temporizador.isActive():
             self._temporizador.stop()

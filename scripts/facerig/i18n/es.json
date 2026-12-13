@@ -735,5 +735,6 @@
  "pistas_actualizar_ayuda": "La capa de animación tiene claves tocadas a mano (o es de antes) y ya no sigue a la línea. Esto la rehace con lo que hay ahora en las pistas: los cambios a mano se pierden.",
  "pistas_crear_sigue": "La capa de animación ya sigue a la línea sola. Esto la rehace ahora mismo.",
  "pistas_actualizada": "Capa {} rehecha con la línea.",
- "pistas_capa_suelta": "La capa {} tiene claves tocadas a mano (o es de antes): los cambios en las pistas no le llegan para no pisarlas. Pulsa «Actualizar animación» para rehacerla con la línea, o «Quitar animación» para volver a la vista previa."
+ "pistas_capa_suelta": "La capa {} tiene claves tocadas a mano (o es de antes): los cambios en las pistas no le llegan para no pisarlas. Pulsa «Actualizar animación» para rehacerla con la línea, o «Quitar animación» para volver a la vista previa.",
+ "pistas_escena_nueva": "Escena nueva: la línea de tiempo es la que tenía guardada esta escena."
 }

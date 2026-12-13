@@ -177,9 +177,29 @@ def main():
     comprobar(not pistas_maya.poner_audio(linea) and not cmds.ls(pistas_maya.PREFIJO_AUDIO + "*"),
               "al borrar el sonido se quita su nodo")
 
+    prueba_cambio_de_escena(sys.argv[1])
+
     print("RESULTADO: " + ("OK" if not fallos else "FALLOS: " + "; ".join(fallos)))
     maya.standalone.uninitialize()
     os._exit(0 if not fallos else 1)
+
+
+def prueba_cambio_de_escena(ruta):
+    """El editor se entera de que se abre otra escena, y los canales del rig guardados se vuelven a leer."""
+    from facerig.editor_pistas import FondoMaya
+    fondo = FondoMaya(None)
+    fondo._datos()
+    avisos = []
+    dejar = fondo.vigilar_escena(lambda: avisos.append(1))
+    cmds.file(new=True, force=True)
+    comprobar(fondo._datos()[0] == [], "en una escena sin rig no quedan canales del rig de antes")
+    cmds.file(ruta, open=True, force=True)
+    comprobar(len(avisos) >= 2, "avisa al empezar una escena nueva y al abrir otra ({})".format(len(avisos)))
+    comprobar("L_ceja_CTRL.translateY" in fondo._datos()[0], "y vuelve a leer los canales")
+    dejar()
+    n = len(avisos)
+    cmds.file(new=True, force=True)
+    comprobar(len(avisos) == n, "al cerrar el editor deja de vigilar")
 
 
 if __name__ == "__main__":
