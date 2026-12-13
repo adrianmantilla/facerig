@@ -743,5 +743,10 @@ class Biblioteca(unittest.TestCase):
         self.assertEqual(len(self.visibles()), 4)
 
     def test_rejilla_compacta(self):
-        self.assertLessEqual(self.e.lista.gridSize().width(), 64)
         self.assertLessEqual(self.e.lista.iconSize().width(), 32)
+        self.e.lista.resize(236, 300)
+        APP.processEvents()
+        columnas = self.e.lista.viewport().width() // self.e.lista.gridSize().width()
+        self.assertGreaterEqual(columnas, 3)
+        tops = {self.e.lista.visualItemRect(self.e.lista.item(i)).top() for i in range(3)}
+        self.assertEqual(len(tops), 1)   # las tres primeras en la misma fila
