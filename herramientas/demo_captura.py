@@ -1,7 +1,7 @@
 """Aplica una captura (el JSON del analizador) a la cabeza de una escena con rig y dibuja cada fotograma, para verla
 al lado del vídeo original. Herramienta de desarrollo.
 
-    mayapy -u herramientas/demo_captura.py escena.mb captura.json carpeta [--reposo 5] [--suavizado 1] [--tam 480]
+    mayapy -u herramientas/demo_captura.py escena.mb captura.json carpeta [--reposo N|auto] [--suavizado 1] [--tam 480]
 
 Escribe ``carpeta/f0000.png...``. Quita la vista previa de las pistas de la escena (no guarda nada).
 """
@@ -28,7 +28,9 @@ def main(argv):
     c.restablecer()
     datos = captura.leer(ruta)
     canales = [k for k in animacion_maya.todos_los_canales()]
-    curvas = captura.curvas(datos, 24.0, reposo_fotograma=opcion("--reposo", 5), suavizado=opcion("--suavizado", 1),
+    reposo = argv[argv.index("--reposo") + 1] if "--reposo" in argv else "auto"
+    curvas = captura.curvas(datos, 24.0, reposo_fotograma=None if reposo == "auto" else int(reposo),
+                            suavizado=opcion("--suavizado", 1),
                             defectos=animacion_maya.defectos(canales))
     curvas = {k: v for k, v in curvas.items() if k in set(canales)}
     os.makedirs(carpeta, exist_ok=True)

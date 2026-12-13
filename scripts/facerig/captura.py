@@ -116,6 +116,22 @@ def leer(ruta):
         return json.load(f)
 
 
+def reposo_auto(datos, percentil=0.1):
+    """Un reposo sacado del propio vídeo, sin elegir fotograma: cada forma en su valor bajo habitual (el percentil
+    10: lo que la cara tiene siempre, como un ceño de serie) y la cabeza en su giro mediano. Sirve cuando no hay un
+    momento con la cara neutra (alguien que habla todo el rato)."""
+    caras = [f for f in datos["fotogramas"] if f]
+    if not caras:
+        return None
+    formas = {}
+    for nombre in caras[0]["formas"]:
+        valores = sorted(f["formas"].get(nombre, 0.0) for f in caras)
+        formas[nombre] = valores[int(percentil * (len(valores) - 1))]
+    giros = [f["cabeza"] for f in caras if f.get("cabeza")]
+    cabeza = [sorted(g[i] for g in giros)[len(giros) // 2] for i in range(3)] if giros else None
+    return {"formas": formas, "cabeza": cabeza}
+
+
 def reposo_en(datos, fotograma):
     """El reposo de la persona: el fotograma ``fotograma`` del vídeo (o el más cercano con cara)."""
     fs = datos["fotogramas"]
@@ -195,9 +211,10 @@ def suavizar(serie, radio):
 
 def curvas(datos, fps_escena, reposo_fotograma=0, espejo=False, intensidad=1.0, zonas=None, suavizado=1,
            defectos=None):
-    """``{canal: [valor por fotograma de la escena]}`` de toda la captura (desde su fotograma 0), con el reposo,
-    el espejo, las intensidades y el suavizado dados. ``defectos``: el reposo de cada canal en el rig (se suma)."""
-    reposo = reposo_en(datos, reposo_fotograma)
+    """``{canal: [valor por fotograma de la escena]}`` de toda la captura (desde su fotograma 0), con el reposo
+    (un fotograma del vídeo, o ``None`` para sacarlo solo: ``reposo_auto``), el espejo, las intensidades y el
+    suavizado dados. ``defectos``: el reposo de cada canal en el rig (se suma)."""
+    reposo = reposo_auto(datos) if reposo_fotograma is None else reposo_en(datos, reposo_fotograma)
     por_video = [traducir(f, reposo, espejo, intensidad, zonas) for f in datos["fotogramas"]]
     canales = sorted({c for f in por_video if f for c in f})
     fps_video = float(datos.get("fps") or fps_escena)
