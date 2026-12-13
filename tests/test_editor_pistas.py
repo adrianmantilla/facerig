@@ -746,6 +746,7 @@ class Biblioteca(unittest.TestCase):
         self.assertLessEqual(self.e.lista.iconSize().width(), 32)
         self.e.lista.resize(236, 300)
         APP.processEvents()
+        self.e.lista.doItemsLayout()
         columnas = self.e.lista.viewport().width() // self.e.lista.gridSize().width()
         self.assertGreaterEqual(columnas, 3)
         tops = {self.e.lista.visualItemRect(self.e.lista.item(i)).top() for i in range(3)}

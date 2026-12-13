@@ -926,7 +926,10 @@ class ListaPoses(QtWidgets.QListWidget):
     CELDA = 66   # ancho mínimo de cada expresión: caben tantas columnas como den de sí
 
     def resizeEvent(self, evento):
-        ancho = self.viewport().width() - 8   # un margen: si no, QListView pasa la última a otra fila
+        # QListView guarda sitio para la barra de desplazamiento aunque no se vea: si no se resta, la última
+        # columna pasa a otra fila
+        barra = self.style().pixelMetric(QtWidgets.QStyle.PM_ScrollBarExtent)
+        ancho = self.viewport().width() - barra - 4
         columnas = max(ancho // self.CELDA, 1)
         celda = QtCore.QSize(ancho // columnas, self.gridSize().height())
         if celda != self.gridSize():
