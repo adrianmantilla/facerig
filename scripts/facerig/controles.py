@@ -6,13 +6,14 @@ el tamaño de la cabeza. Los controles del lado derecho no se escalan en negativ
 fuera» es +X en el izquierdo y -X en el derecho.
 
 ``CONDUCTORES`` dice qué canales de qué controles mueven cada blendshape. El peso de cada
-forma es la suma de sus conductores, recortada a 0..1.
+forma sale de la suma de sus conductores (``peso_forma``): recortada a 0..1 si tiene uno; si
+tiene varios, pasa de 1 sin esquina hasta 1 + ``SATURACION``.
 """
 
 from facerig import nombres
 
 TX, TY, TZ = "translateX", "translateY", "translateZ"
-RZ = "rotateZ"
+RX, RY, RZ = "rotateX", "rotateY", "rotateZ"
 
 ZONAS = ("cabeza", "mandibula", "ojos", "cejas", "boca", "mejillas", "lengua", "orejas")
 
@@ -27,7 +28,7 @@ COLORES = {"L": (0.12, 0.45, 0.92), "R": (0.9, 0.2, 0.17), "C": (0.88, 0.6, 0.0)
 GROSOR = {"principal": 2.5, "detalle": 1.5}
 
 # Controles de detalle: más finos y se ocultan con el atributo «detalle» del control de la cabeza
-DETALLE = ("ceja_int", "ceja_med", "ceja_ext", "labio_sup", "labio_inf", "nariz", "boca", "aleta", "menton",
+DETALLE = ("ceja_int", "ceja_med", "ceja_ext", "labio_sup", "labio_inf", "nariz", "punta_nariz", "boca", "aleta", "menton",
            "cuello")
 
 # Capa de retoque: controles pequeños que mueven un joint cada uno, encima de las formas.
@@ -45,10 +46,44 @@ RADIO_RETOQUE = {"labio_sup": 0.16, "labio_inf": 0.16, "comisura": 0.16, "ceja_i
 GIRO_BOCA = 30.0              # grados de rotateZ del control de toda la boca para girarla del todo
 GIRO_CEJA = 30.0              # grados de rotateZ del control de la ceja para inclinarla del todo
 
+# Canales con forma hacia un solo lado (rangos del control izquierdo; el derecho, en X, al revés: rango_del_lado).
+# Hacia el otro no hay forma (la ceja hacia fuera, la comisura hacia dentro, la mejilla chupada): con el rango
+# entero, la mitad del recorrido no movía nada (ni 0,01 D) y el animador arrastraba el control sin ver nada.
+CEJA_TX = (-1.0, 0.0)         # solo juntar (hacia dentro): ceja_juntar
+COMISURA_TX = (0.0, 1.0)      # solo hacia fuera: estirar
+MEJILLA_TZ = (0.0, 1.0)       # solo hinchar
+
 ANGULO_MANDIBULA = 25.0       # grados con el control a -1
+CIERRE_MANDIBULA = 0.2        # lo que el control de la mandíbula sube por encima del reposo (cerrar más, apretar)
 AVANCE_APERTURA = 0.3         # en D: al abrir, la mandíbula también se adelanta (el cóndilo resbala)
 ANGULO_LATERAL = 10.0
 ADELANTE_MANDIBULA = 0.12     # en D
+
+# Lengua: cadena de cuatro controles (de la raíz hacia la punta) orientados a lo largo de la lengua: rotateX sube
+# (negativo) y baja la punta, rotateY la lleva de lado y rotateZ la gira sobre sí misma. Topes de los controles, en
+# grados: con los cuatro en el tope, la punta sigue dentro de la boca (hacia arriba, hasta detrás de los dientes de
+# arriba: abierta a medias, arriba y de lado, con 12 se metía 0,03-0,05 D en ellos; hacia abajo, poco: la lengua ya
+# descansa en el suelo de la boca, pero con menos de 5 el control de la punta movía menos de 0,01 D). Hacia abajo y de
+# lado, cada control solo tiene lo que le toca de ellos (ver giro_lengua)
+GIRO_LENGUA = {RX: (-10.0, 5.0), RY: (-10.0, 10.0), RZ: (-12.0, 12.0)}
+# De la raíz a la punta, lo que cada control tiene del tope hacia abajo (rotateX positivo) y de lado. Lo de atrás no
+# baja ni va de lado; lo de delante se dobla. Bajando y llevando de lado toda la lengua desde la raíz, su parte de atrás
+# se metía en la carne: hacia abajo, en el suelo de la boca (con la boca abierta, 0,04-0,07 D); de lado, por los lados
+# de la lengua, en el saco (con la boca abierta, 0,02-0,05 D; así, 0,007-0,019 D, y la punta va de lado 0,12-0,16 D)
+LENGUA_ABAJO = (0.0, 0.0, 1.0, 1.0)
+LENGUA_LADO = (0.0, 0.4, 1.0, 1.0)
+# Dónde van los joints con control, de la raíz (0) a la punta (1): uno en cada cuarto, y en la punta uno más sin
+# control (al que apunta el último). Con el cuarto en la punta misma, su control la giraba sobre sí misma y casi no
+# movía nada (de 0,010 a 0,026 D en su tope); así dobla el último cuarto de la lengua
+LENGUA_TRAMOS = (0.0, 0.25, 0.5, 0.75)
+# Al abrir la boca, lo que gira la parte de atrás de la lengua de lo que gira la mandíbula, y alrededor de dónde (de
+# la raíz, 0, a la punta, 1; es uno de LENGUA_TRAMOS): girando toda, su parte de atrás subía hacia el paladar y la
+# lengua llenaba la boca vista de frente; alrededor de la punta, la de atrás bajaba al suelo de la boca y se metía en
+# él (O4). Lo de delante de ese punto sigue a la mandíbula del todo: la punta se queda detrás de los dientes de abajo,
+# como en reposo (si girara a medias con la de atrás, abierta del todo quedaba 0,02 D por delante del filo de los
+# incisivos de abajo y 0,04 D por encima: parecía que iba a lamer)
+LENGUA_SIGUE = 0.5
+LENGUA_GIRA_EN = 0.5
 
 
 # Labios pegajosos: atributos del control de la boca (cuánto se pegan y a qué apertura se despega el centro)
@@ -126,6 +161,24 @@ def _desplazado(p, d, D):
     return (p[0] + d[0] * D, p[1] + d[1] * D, p[2] + d[2] * D)
 
 
+def giro_lengua(i):
+    """Canales y topes del control ``i`` de la lengua (0, el de la raíz): los de GIRO_LENGUA, hacia abajo y de lado
+    solo lo que le toca (LENGUA_ABAJO, LENGUA_LADO). El que no va de lado no tiene ese canal."""
+    k = min(i, len(LENGUA_LADO) - 1)
+    canales = {RX: (GIRO_LENGUA[RX][0], GIRO_LENGUA[RX][1] * LENGUA_ABAJO[k]), RZ: GIRO_LENGUA[RZ]}
+    if LENGUA_LADO[k] > 0.0:
+        canales[RY] = (GIRO_LENGUA[RY][0] * LENGUA_LADO[k], GIRO_LENGUA[RY][1] * LENGUA_LADO[k])
+    return canales
+
+
+def rango_del_lado(rango, lado, canal):
+    """Rango de ``canal`` en el control del ``lado`` a partir del del izquierdo: en X, el derecho va al revés
+    (los controles de la derecha no se escalan en negativo: ver ``poses.en_espejo``)."""
+    if canal == TX and nombres.SIGNO.get(lado, 1.0) < 0.0:
+        return (-rango[1], -rango[0])
+    return rango
+
+
 def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
     """Lista de controles para un rig. Cada uno es un diccionario con:
 
@@ -150,11 +203,13 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
         d["flechas"] = flechas(d)
         salida.append(d)
 
-    def por_lados(base, zona, tipo, guia, desplazar, tamano, **kw):
+    def por_lados(base, zona, tipo, guia, desplazar, tamano, canales=None, **kw):
+        """Los dos controles de ``base``; ``canales``, los del izquierdo (en el derecho, X al revés)."""
         for lado in nombres.LADOS:
             p = pos[nombres.con_lado(lado, guia)]
             d = (desplazar[0] * nombres.SIGNO[lado], desplazar[1], desplazar[2])
-            nuevo(nombres.control(lado, base), lado, zona, tipo, _desplazado(p, d, D), tamano, **kw)
+            propios = {canal: rango_del_lado(r, lado, canal) for canal, r in (canales or {}).items()}
+            nuevo(nombres.control(lado, base), lado, zona, tipo, _desplazado(p, d, D), tamano, canales=propios, **kw)
 
     cuello = pos["C_cuello"]
     nuevo("C_cabeza_CTRL", "C", "cabeza", "circulo_y", cuello, (1.6 * D, 1.6 * D), sigue=None, unidad=1.0)
@@ -167,7 +222,7 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
     if "mandibula" in modulos:
         nuevo("C_mandibula_CTRL", "C", "mandibula", "arco_u", _desplazado(pos["C_menton"], (0, 0.03, 0.18), D),
               (0.7 * D, 0.25 * D), unidad=0.25 * D,
-              canales={TY: (-1.0, 0.2), TX: (-1.0, 1.0), TZ: (-1.0, 1.0)})
+              canales={TY: (-1.0, CIERRE_MANDIBULA), TX: (-1.0, 1.0), TZ: (-1.0, 1.0)})
         nuevo("C_menton_CTRL", "C", "mandibula", "pildora_v", _desplazado(pos["C_menton"], (0, -0.06, 0.1), D),
               (0.07 * D, 0.11 * D), sigue="mandibula", canales={TY: (-1.0, 1.0)})
         for lado in nombres.LADOS:
@@ -197,14 +252,14 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
     if "cejas" in modulos:
         # girarla (rotateZ) la inclina: la punta de fuera sube y la de dentro baja, o al revés
         por_lados("ceja", "cejas", "ceja", "ceja_med", (0.0, 0.16, 0.12), (0.55 * D, 0.14 * D),
-                  canales={TY: (-1.0, 1.0), TX: (-1.0, 1.0), RZ: (-GIRO_CEJA, GIRO_CEJA)})
+                  canales={TY: (-1.0, 1.0), TX: CEJA_TX, RZ: (-GIRO_CEJA, GIRO_CEJA)})
         for sub in ("ceja_int", "ceja_med", "ceja_ext"):
             por_lados(sub, "cejas", "pildora_v", sub, (0.0, 0.0, 0.08), (0.09 * D, 0.09 * D),
                       canales={TY: (-1.0, 1.0)})
 
     if "boca" in modulos:
         por_lados("comisura", "boca", "circulo", "comisura", (0.03, 0.0, 0.1), (0.11 * D, 0.11 * D), sigue="medio",
-                  canales={TX: (-1.0, 1.0), TY: (-1.0, 1.0), TZ: (-1.0, 1.0)})
+                  canales={TX: COMISURA_TX, TY: (-1.0, 1.0), TZ: (-1.0, 1.0)})
         nuevo("C_labio_sup_CTRL", "C", "boca", "labio_sup", _desplazado(pos["C_labio_sup"], (0, 0.04, 0.12), D),
               (0.22 * D, 0.06 * D), canales={TY: (-1.0, 1.0), TZ: (-1.0, 1.0)})
         nuevo("C_labio_inf_CTRL", "C", "boca", "arco_u", _desplazado(pos["C_labio_inf"], (0, -0.04, 0.12), D),
@@ -234,16 +289,20 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
 
     if "mejillas" in modulos:
         por_lados("mejilla", "mejillas", "circulo", "mejilla", (0.03, 0.0, 0.1), (0.14 * D, 0.14 * D),
-                  canales={TY: (-1.0, 1.0), TZ: (-0.2, 1.0)})
+                  canales={TY: (-1.0, 1.0), TZ: MEJILLA_TZ})
         nuevo("C_nariz_CTRL", "C", "mejillas", "triangulo", _desplazado(pos["C_nariz"], (0, -0.05, 0.12), D),
               (0.09 * D, 0.075 * D), canales={TY: (0.0, 1.0), TX: (-1.0, 1.0)})
+        # la punta de la nariz (con el tabique): arriba, abajo y de lado
+        nuevo("C_punta_nariz_CTRL", "C", "mejillas", "circulo", _desplazado(pos["C_nariz"], (0, 0.03, 0.08), D),
+              (0.05 * D, 0.05 * D), canales={TX: (-1.0, 1.0), TY: (-1.0, 1.0)})
         por_lados("aleta", "mejillas", "circulo", "aleta", (0.04, 0.0, 0.08), (0.06 * D, 0.06 * D),
                   canales={TX: (-1.0, 1.0)})
 
     if "lengua" in modulos:
         for i in range(n_lengua):
             nuevo("C_lengua{:02d}_CTRL".format(i + 1), "C", "lengua", "circulo_z", None,
-                  (0.35 * D * (1.0 - 0.15 * i), 0.2 * D * (1.0 - 0.15 * i)), sigue="lengua", unidad=1.0)
+                  (0.35 * D * (1.0 - 0.15 * i), 0.2 * D * (1.0 - 0.15 * i)), sigue="lengua", unidad=1.0,
+                  canales=giro_lengua(i))
 
     if "orejas" in modulos and "L_oreja" in pos:
         for lado in nombres.LADOS:
@@ -263,19 +322,106 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
     return salida
 
 
+# formas con varios conductores: con dos controles a la vez la forma sigue subiendo un poco (hasta 1 + esto), cada
+# vez menos, en lugar de pararse en seco al llegar a 1. Con 0,25 las cejas de O2 se doblaban (8 caras del revés con
+# las cejas arriba del todo); con 0,1, 2
+SATURACION = 0.1
+
+
+def peso_forma(suma, n=1):
+    """Peso de una forma cuyos ``n`` conductores suman ``suma``. Con uno, la suma recortada a 0..1. Con varios,
+    igual hasta 1 (un control solo a 1 da 1) y después sigue subiendo cada vez menos hasta 1 + SATURACION, con
+    la derivada continua: s - (s - 1)² / (4k) entre 1 y 1 + 2k, y 1 + k de ahí en adelante (k = SATURACION)."""
+    if suma <= 0.0:
+        return 0.0
+    if n < 2 or suma <= 1.0:
+        return min(suma, 1.0)
+    k = SATURACION
+    u = suma - 1.0
+    if u >= 2.0 * k:
+        return 1.0 + k
+    return 1.0 + u - u * u / (4.0 * k)
+
+
+# correctivos de la mandíbula que se aflojan al abrir la boca: lo que queda de su peso con la mandíbula abierta del
+# todo (de 1 con la boca cerrada hasta esto, en línea). «Atrás» solo deja el labio de abajo delante de los dientes
+# de arriba, y con la boca abierta ya no los toca (sin aflojarlo, abierta a 0,3 y atrás, CHICA_CARTOON y
+# CABEZA_3D_C empeoraban 0,4 de nota en la simulación); de lado, la comisura sigue a la mandíbula también con la
+# boca abierta, pero lo que adelanta el labio de abajo sobra en parte (del todo, abierta y de lado empeoraban 0,2;
+# sin nada, CHICO_CARTOON y CABEZA_A_TEXT, hasta 0,6) y lo que baja su borde para no pasar por encima del de
+# arriba, del todo: abiertos, los labios no se tocan (con la mitad, CABEZA_HUMANA_HOMBRE empeoraba 0,2)
+AFLOJAR_AL_ABRIR = {"mandibula_atras_corr": 0.0, "mandibula_lado_corr": 0.5, "mandibula_lado_labios_corr": 0.0}
+
+
+def aflojar_al_abrir(forma):
+    """Lo que queda del peso de la forma con la mandíbula abierta del todo (``AFLOJAR_AL_ABRIR``), o None si no se
+    afloja al abrir."""
+    base = forma[:-2] if forma[-2:] in ("_L", "_R") else forma
+    return AFLOJAR_AL_ABRIR.get(base)
+
+
+def factor_al_abrir(forma, ty):
+    """Lo que se multiplica el peso de la forma con la mandíbula en translateY = ``ty``: 1 con la boca cerrada (o
+    más que cerrada, o si la forma no se afloja) y, en línea, ``aflojar_al_abrir(forma)`` abierta del todo."""
+    f = aflojar_al_abrir(forma)
+    if f is None:
+        return 1.0
+    return 1.0 - (1.0 - f) * min(max(-ty, 0.0), 1.0)
+
+
+# correctivos que solo hacen falta con la mandíbula cerrada más allá del reposo (translateY > 0, apretar): su peso
+# va, además, de 0 en reposo (o abierta) a 1 cerrada del todo (CIERRE_MANDIBULA), en línea. «Atrás y cerrada» es lo
+# que le falta a «atrás» con el giro de cerrar, que inclina hacia arriba lo que adelanta el labio de abajo (va antes
+# del skin): sin ella, atrás y cerrada, el labio de abajo se subía 0,011-0,013 D al de arriba (CABEZA_HUMANA_HOMBRE
+# pasaba de 0,02 de nota sin los correctivos de la mandíbula a 0,58)
+SOLO_AL_CERRAR = ("mandibula_atras_cerrada_corr",)
+
+
+def factor_al_cerrar(forma, ty):
+    """Lo que se multiplica el peso de la forma con la mandíbula en translateY = ``ty``: las de ``SOLO_AL_CERRAR``,
+    de 0 en reposo (o abierta) a 1 cerrada del todo (``CIERRE_MANDIBULA``), en línea; las demás, 1."""
+    if forma not in SOLO_AL_CERRAR:
+        return 1.0
+    return min(max(ty / CIERRE_MANDIBULA, 0.0), 1.0)
+
+
+# correctivos que solo hacen algo con la boca abierta (de los dos lados): su peso va, además, de 0 con la boca cerrada
+# (o más que cerrada) a 1 abierta del todo, en línea. Con los labios juntos, la sonrisa sube el de abajo con el de
+# arriba; abierta, en el centro lo sube menos (formas.SONRISA_RADIO_ABIERTA): en la risa (abierta 0,45), el centro del
+# labio de abajo ya queda por debajo del filo de los dientes de abajo. Y abierta, la comisura ya no va hacia atrás
+SOLO_AL_ABRIR = ("sonrisa_abierta_corr",)
+
+
+def solo_al_abrir(forma):
+    """¿Es de las que solo hacen algo con la boca abierta (``SOLO_AL_ABRIR``)?"""
+    return (forma[:-2] if forma[-2:] in ("_L", "_R") else forma) in SOLO_AL_ABRIR
+
+
+def factor_solo_al_abrir(forma, ty):
+    """Lo que se multiplica el peso de la forma con la mandíbula en translateY = ``ty``: las de ``SOLO_AL_ABRIR``,
+    de 0 con la boca cerrada (o más que cerrada) a 1 abierta del todo, en línea; las demás, 1."""
+    if not solo_al_abrir(forma):
+        return 1.0
+    return min(max(-ty, 0.0), 1.0)
+
+
 def conductores(formas_presentes):
-    """``{forma: [(control, canal, factor)]}`` para las formas del rig."""
+    """``{forma: [(control, canal, factor)]}`` para las formas del rig (algunas, además, se aflojan al abrir la
+    boca: ``factor_al_abrir``; o solo hacen algo cerrada más allá del reposo: ``factor_al_cerrar``; o solo con la
+    boca abierta: ``factor_solo_al_abrir``)."""
     tabla = {}
     for lado in nombres.LADOS:
         s = nombres.SIGNO[lado]
         c = lambda base: nombres.control(lado, base)  # noqa: E731
         f = lambda base: nombres.forma(base, lado)    # noqa: E731
         tabla[f("sonrisa")] = [(c("comisura"), TY, 1.0)]
+        tabla[f("sonrisa_abierta_corr")] = [(c("comisura"), TY, 1.0)]
         tabla[f("tristeza")] = [(c("comisura"), TY, -1.0)]
         tabla[f("estirar")] = [(c("comisura"), TX, s)]
         tabla[f("mejilla_arriba")] = [(c("mejilla"), TY, 1.0), (c("comisura"), TY, 0.5)]
         tabla[f("hinchar")] = [(c("mejilla"), TZ, 1.0)]
         tabla[f("arrugar_nariz")] = [("C_nariz_CTRL", TY, 1.0), ("C_nariz_CTRL", TX, 0.5 * s)]
+        tabla[f("nariz_punta_lado")] = [("C_punta_nariz_CTRL", TX, s)]
         # inclinar la ceja (rotateZ): girar hacia fuera sube la punta de fuera y baja la de dentro
         inclinar = {"int": -s / GIRO_CEJA, "med": 0.0, "ext": s / GIRO_CEJA}
         for zona in ("int", "med", "ext"):
@@ -301,6 +447,8 @@ def conductores(formas_presentes):
         tabla[f("ojo_apretar")] = [(c("parpado"), "apretar", 1.0)]
         tabla[f("comisura_dentro")] = [(c("comisura"), TZ, -1.0)]
         tabla[f("comisura_fuera")] = [(c("comisura"), TZ, 1.0)]
+        tabla[f("mandibula_lado_corr")] = [("C_mandibula_CTRL", TX, s)]
+        tabla[f("mandibula_lado_labios_corr")] = [("C_mandibula_CTRL", TX, s)]
     for a in ATRIBUTOS_BOCA:
         tabla[a] = [("C_boca_CTRL", a, 1.0)]
     tabla["cerrar_labios"] = [("C_boca_CTRL", "cerrar_labios", 1.0)]
@@ -309,6 +457,9 @@ def conductores(formas_presentes):
     tabla["labio_inf_arriba"] = [("C_labio_inf_CTRL", TY, 1.0)]
     tabla["labio_inf_abajo"] = [("C_labio_inf_CTRL", TY, -1.0)]
     tabla["boca_abierta_corr"] = [("C_mandibula_CTRL", TY, -1.0)]
+    tabla["boca_cerrada_corr"] = [("C_mandibula_CTRL", TY, 1.0 / CIERRE_MANDIBULA)]
+    tabla["mandibula_atras_corr"] = [("C_mandibula_CTRL", TZ, -1.0)]
+    tabla["mandibula_atras_cerrada_corr"] = [("C_mandibula_CTRL", TZ, -1.0)]
     tabla["labio_sup_fuera"] = [("C_labio_sup_CTRL", TZ, 1.0)]
     tabla["labio_sup_dentro"] = [("C_labio_sup_CTRL", TZ, -1.0)]
     tabla["labio_inf_fuera"] = [("C_labio_inf_CTRL", TZ, 1.0)]
@@ -317,6 +468,8 @@ def conductores(formas_presentes):
     tabla["boca_abajo"] = [("C_boca_entera_CTRL", TY, -1.0)]
     tabla["menton_arriba"] = [("C_menton_CTRL", TY, 1.0)]
     tabla["menton_abajo"] = [("C_menton_CTRL", TY, -1.0)]
+    tabla["nariz_punta_arriba"] = [("C_punta_nariz_CTRL", TY, 1.0)]
+    tabla["nariz_punta_abajo"] = [("C_punta_nariz_CTRL", TY, -1.0)]
     return {k: v for k, v in tabla.items() if k in formas_presentes}
 
 

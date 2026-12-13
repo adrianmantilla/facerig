@@ -1,5 +1,7 @@
 """Controlador falso (sin Maya) con los mismos métodos que ``facerig.api.Controlador``."""
 
+import contextlib
+
 from facerig import comprobaciones, controles, formas, plantillas, poses
 from facerig.errores import ErrorFaceRig
 
@@ -23,6 +25,10 @@ class ControladorFalso(object):
         self._modo = False
         self._valores = {}
         self.seleccion = []
+        self._avisos_piezas = []  # los de «Reconocer piezas» (las pruebas los ponen)
+        self.ausentes = set()  # mallas de los datos que no están en la escena (datos viejos; las pruebas las ponen)
+        self.otra_version = False  # el rig lo hizo otra versión de FaceRig (las pruebas lo ponen)
+        self.bloques = []  # los bloques de deshacer abiertos, por nombre
 
     def _apuntar(self, *args):
         self.llamadas.append(args)
@@ -40,12 +46,27 @@ class ControladorFalso(object):
     def construido(self):
         return self._rig
 
+    @contextlib.contextmanager
+    def bloque_deshacer(self, nombre):
+        self.bloques.append(nombre)
+        yield
+
+    def al_abrir(self):
+        return False
+
+    def rig_de_otra_version(self):
+        return self._rig and self.otra_version
+
     def hay_guias(self):
         return self._guias
 
     # preparar
     def mallas(self):
         return dict(self._datos["mallas"])
+
+    def piezas_en_escena(self):
+        return [k for k in ("cabeza", "ojo_L", "ojo_R", "dientes_sup", "dientes_inf", "lengua")
+                if self._datos["mallas"].get(k) and self._datos["mallas"][k] not in self.ausentes]
 
     def asignar(self, clave, nombre=None):
         if nombre is None:
@@ -63,7 +84,12 @@ class ControladorFalso(object):
         self._datos["mallas"].update(piezas)
         return piezas
 
+    def avisos_piezas(self):
+        return list(self._avisos_piezas)
+
     def cambiar(self, **cambios):
+        if "boca" in cambios and self._rig:
+            raise ErrorFaceRig("error_ya_construido")
         self._datos.update(cambios)
         return self.datos()
 
@@ -109,6 +135,8 @@ class ControladorFalso(object):
         return 24
 
     def importar_guias(self, ruta):
+        if self._rig:
+            raise ErrorFaceRig("error_ya_construido")
         self._guias = True
         return 24
 
@@ -141,11 +169,12 @@ class ControladorFalso(object):
     def comprobacion(self):
         return list(getattr(self, "_comprobacion", []))
 
-    def volver_a_guias(self):
+    def volver_a_guias(self, formas_de_antes=False):
+        self._apuntar("volver_a_guias", formas_de_antes)
         self._rig = False
 
-    def reconstruir(self):
-        self._rig = False
+    def reconstruir(self, formas_de_antes=False):
+        self.volver_a_guias(formas_de_antes)
         return self.construir()
 
     def borrar_todo(self):
@@ -200,6 +229,7 @@ class ControladorFalso(object):
 
     def espejar_pesos(self, desde="L"):
         self._apuntar("espejo_pesos", desde)
+        return getattr(self, "espejo", {"vertices": 12, "sin_pareja": 0, "boca": [2.0, 2.0], "boca_peor": False})
 
     def restablecer_pesos(self):
         self._apuntar("pesos_iniciales")

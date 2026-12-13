@@ -41,8 +41,9 @@ def claves_usadas():
     usadas |= {"zona_" + f.zona for f in formas.FORMAS}
     usadas |= {"guia_" + g.base for g in plantillas.GUIAS}
     usadas |= {"forma_" + n for n in formas.lista(cerrar_labios=True)}
-    usadas |= {"estado_" + e for e in ("partida", "esculpida", "espejo", "importada", "edicion")}
+    usadas |= {"estado_" + e for e in ("partida", "esculpida", "espejo", "importada", "edicion", "anterior")}
     usadas |= {"pose_" + n for n in poses.INCLUIDAS}
+    usadas.add("pose_acento")  # la pose de los acentos del editor de pistas
     from facerig import picker
     from facerig.panel import ATRIBUTOS_BOCA, ATRIBUTOS_OJOS, ZONAS_PANEL
     usadas |= {x for h in picker.TIRADORES for x in (h.nombre, h.eje_x, h.eje_y, h.corto) if x}

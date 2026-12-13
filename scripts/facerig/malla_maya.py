@@ -5,7 +5,7 @@ import re
 import maya.api.OpenMaya as om
 from maya import cmds
 
-from facerig import comprobaciones, espejo, nombres, reparar
+from facerig import comprobaciones, espejo, labios, nombres, reparar
 from facerig.errores import ErrorFaceRig
 
 
@@ -18,9 +18,14 @@ def dag(nombre):
     return sel.getDagPath(0)
 
 
+# atributo de las copias de respaldo (``respaldo``): el UUID de la malla de la que son copia
+RESPALDO_DE = "facerig_respaldo_de"
+
+
 def forma_de(nombre):
-    """La malla (shape) de un transform o de la propia malla; None si no es una malla."""
-    if not nombre or not cmds.objExists(nombre):
+    """La malla (shape) de un transform o de la propia malla; None si no es una malla o si el nombre ya no es único
+    (otro nodo con el mismo nombre corto en otro grupo): mejor «no está» que un error de Maya."""
+    if not nombre or len(cmds.ls(nombre) or []) != 1:
         return None
     if cmds.nodeType(nombre) == "mesh":
         return nombre
@@ -89,6 +94,13 @@ def normales(nombre):
     return [(n.x, n.y, n.z) for n in fn.getVertexNormals(False, om.MSpace.kWorld)]
 
 
+def normales_base(nombre):
+    """Normales de la malla en reposo (la de ``forma_original``), en el mundo: las mismas que daba ``normales``
+    al construir, antes de las formas y el skin, aunque el rig esté en una pose."""
+    fn = om.MFnMesh(dag(forma_original(nombre)))
+    return [(n.x, n.y, n.z) for n in fn.getVertexNormals(False, om.MSpace.kWorld)]
+
+
 def caja(nombre):
     """Caja en el mundo de la malla que se ve: sin otras formas que cuelguen del mismo nodo (una forma
     intermedia que queda al congelar o al unir mallas puede ser mucho mayor que la pieza)."""
@@ -118,7 +130,7 @@ def contar_caras(nombre):
 def bucles_borde(nombre):
     """Bucles de aristas abiertas de la piel (sin lo que FaceRig añade por dentro), cada uno como
     lista ordenada de puntos del mundo. Dos bucles que se tocan en un vértice salen separados."""
-    m = leer(nombre, espacio=om.MSpace.kWorld, con_uv=False)
+    m = leer_mundo(nombre)
     return [[m.puntos[v] for v in c] for c in reparar.ciclos_borde(m, m.piel)]
 
 
@@ -177,6 +189,11 @@ def leer(nombre, espacio=om.MSpace.kObject, con_uv=True):
     return reparar.Malla([(p.x, p.y, p.z) for p in pts], caras, uvs, caras_uv, materiales, etiquetas)
 
 
+def leer_mundo(nombre):
+    """La malla con los puntos en el mundo y sin UV (para reconocer cosas, no para volver a escribirla)."""
+    return leer(nombre, espacio=om.MSpace.kWorld, con_uv=False)
+
+
 def _rangos(indices):
     """[3, 4, 5, 9] -> ["3:5", "9"] (para nombrar componentes sin una lista enorme)."""
     salida = []
@@ -214,18 +231,53 @@ def material_boca():
     return sg
 
 
+def es_respaldo(nombre):
+    """¿Es una copia de respaldo de FaceRig (de ahora, marcada, o de antes, dentro de ``nombres.ORIGINALES``)?"""
+    largos = cmds.ls(nombre, long=True) or []
+    if len(largos) != 1:
+        return False
+    t = transform_de(largos[0])
+    return cmds.attributeQuery(RESPALDO_DE, node=t, exists=True) or nombres.ORIGINALES in t.split("|")
+
+
+def buscar_respaldo(nombre):
+    """La copia de respaldo de una malla (ruta larga) o None. Se busca por el UUID que lleva marcado, así que se
+    encuentra aunque la malla cambie de nombre; en escenas de antes, la copia «<nombre>_original» dentro de
+    ``nombres.ORIGINALES`` (que se marca al encontrarla). Una malla del usuario que se llame «..._original» no lo es."""
+    t = cmds.ls(transform_de(nombre), long=True)[0]
+    uuid = (cmds.ls(t, uuid=True) or [""])[0]
+    for plug in sorted(cmds.ls("*." + RESPALDO_DE, recursive=True) or []):
+        nodo = plug.rsplit(".", 1)[0]
+        if cmds.getAttr(plug) == uuid:
+            return cmds.ls(nodo, long=True)[0]
+    viejo = "|{}|{}_original".format(nombres.ORIGINALES, t.split("|")[-1])
+    if len(cmds.ls(viejo) or []) == 1:
+        _marcar_respaldo(viejo, uuid)
+        return cmds.ls(viejo, long=True)[0]
+    return None
+
+
+def _marcar_respaldo(copia, uuid):
+    if not cmds.attributeQuery(RESPALDO_DE, node=copia, exists=True):
+        cmds.addAttr(copia, longName=RESPALDO_DE, dataType="string")
+    cmds.setAttr(copia + "." + RESPALDO_DE, uuid, type="string")
+
+
 def respaldo(nombre):
-    """Guarda una copia oculta de la malla en ``nombres.ORIGINALES`` (solo la primera vez)."""
-    t = transform_de(nombre)
-    corto = t.split("|")[-1]
-    copia = corto + "_original"
-    if cmds.objExists(copia):
+    """Guarda una copia oculta de la malla en ``nombres.ORIGINALES`` (solo la primera vez) y la devuelve (ruta
+    larga). La copia se llama «<nombre>_frRespaldo» y lleva el UUID de la malla (``RESPALDO_DE``)."""
+    t = cmds.ls(transform_de(nombre), long=True)[0]
+    copia = buscar_respaldo(t)
+    if copia:
         return copia
-    if not cmds.objExists(nombres.ORIGINALES):
+    grupo = "|" + nombres.ORIGINALES
+    if not cmds.objExists(grupo):
         cmds.group(empty=True, world=True, name=nombres.ORIGINALES)
-        cmds.setAttr(nombres.ORIGINALES + ".visibility", 0)
-    copia = cmds.duplicate(t, name=copia)[0]
-    cmds.parent(copia, nombres.ORIGINALES)
+        cmds.setAttr(grupo + ".visibility", 0)
+    corto = t.split("|")[-1].split(":")[-1]
+    copia = cmds.duplicate(t, name=corto + "_frRespaldo")[0]
+    copia = cmds.ls(cmds.parent(copia, grupo)[0], long=True)[0]
+    _marcar_respaldo(copia, (cmds.ls(t, uuid=True) or [""])[0])
     return copia
 
 
@@ -273,14 +325,20 @@ def escribir(nombre, m):
             cmds.sets(t, edit=True, forceElement=sg)
         else:
             cmds.sets(caras_componentes(t, caras), edit=True, forceElement=sg)
-    # caras de dentro
+    escribir_etiquetas(t, m)
+    suavizar_normales(t)
+
+
+def escribir_etiquetas(nombre, m):
+    """Los conjuntos de las caras de dentro (``nombres.INTERIOR``) según las etiquetas de ``m``, que tiene que ser
+    la misma malla (mismas caras). No toca la geometría."""
+    t = transform_de(nombre)
     for etiqueta, conjunto in nombres.INTERIOR.items():
         if cmds.objExists(conjunto):
             cmds.delete(conjunto)
         caras = [i for i, e in enumerate(m.etiquetas) if e == etiqueta]
         if caras:
             cmds.sets(caras_componentes(t, caras), name=conjunto)
-    suavizar_normales(t)
 
 
 def _nombre_valido(nombre):
@@ -374,6 +432,58 @@ def tiene_historial(nombre):
     return bool(entradas)
 
 
+# lo que dejan los deformadores al quitarlos entre la forma de partida y la que se ve, y por dónde les entra la malla
+_RESTOS_DEFORMAR = {"groupParts": "inputGeometry", "tweak": "input[0].inputGeometry"}
+
+
+def restos_de_deformar(nombre):
+    """Si a la malla solo la alimentan restos de deformadores ya quitados (un skin, un blendShape...): su forma de
+    partida (una malla intermedia sin entrada, la «Orig») y los nodos que quedan entre ella y la que se ve
+    (``groupParts``, ``tweak``), cada uno sin dar la malla a nada más. Devuelve esos nodos, la forma de partida la
+    última, o [] (sin historial, o con historial de verdad: de modelado, un deformador...)."""
+    forma = forma_de(nombre)
+    if not forma:
+        return []
+    salida, anterior, plug = [], cmds.ls(forma, long=True)[0], forma + ".inMesh"
+    while len(salida) < 64:
+        entradas = cmds.listConnections(plug, source=True, destination=False, shapes=True) or []
+        if not entradas:
+            return []
+        nodo = cmds.ls(entradas[0], long=True)[0]
+        tipo = cmds.nodeType(nodo)
+        sale = "outMesh" if tipo == "mesh" else "outputGeometry"
+        destinos = cmds.ls(cmds.listConnections(nodo + "." + sale, source=False, destination=True, shapes=True) or [],
+                           long=True)
+        if tipo == "mesh":
+            destinos += cmds.ls(cmds.listConnections(nodo + ".worldMesh", source=False, destination=True,
+                                                     shapes=True) or [], long=True)
+        if set(destinos) != {anterior}:  # da la malla a algo más: no es solo un resto
+            return []
+        salida.append(nodo)
+        if tipo == "mesh":
+            partida = cmds.getAttr(nodo + ".intermediateObject") and \
+                not cmds.listConnections(nodo + ".inMesh", source=True, destination=False)
+            return salida if partida else []
+        if tipo not in _RESTOS_DEFORMAR:
+            return []
+        anterior, plug = nodo, "{}.{}".format(nodo, _RESTOS_DEFORMAR[tipo])
+    return []
+
+
+def quitar_restos_de_deformar(nombre):
+    """Deja la malla como antes de deformarla: si solo le quedan restos de deformadores ya quitados
+    (``restos_de_deformar``), borra su historial (los puntos no cambian y los materiales por caras se quedan). Solo el
+    de su forma: borrar el del transform borraría también el de las mallas que cuelgan de él (su historial de
+    modelado o el skin de otro rig). Devuelve si lo ha hecho."""
+    if not restos_de_deformar(nombre):
+        return False
+    try:
+        cmds.delete(forma_de(nombre), constructionHistory=True)
+    except RuntimeError:  # de una referencia, por ejemplo: la forma de partida se queda, sin mover nada
+        return False
+    return True
+
+
 def congelada(nombre):
     t = transform_de(nombre)
     tr = cmds.getAttr(t + ".translate")[0]
@@ -461,17 +571,23 @@ def puntos_piel(m):
     return [m.puntos[v] for v in sorted(usados)]
 
 
-def datos(cabeza, ojos=None):
-    """Lo que necesita ``comprobaciones.revisar`` (y los rasgos para colocar guías)."""
+def datos(cabeza, ojos=None, y_dientes=None, ojos_sueltos=None):
+    """Lo que necesita ``comprobaciones.revisar`` (y los rasgos para colocar guías). ``y_dientes``: altura del hueco
+    entre los incisivos (``y_dientes``), si se sabe. ``ojos_sueltos``: sin ojos reconocidos, unos que podrían serlo
+    (con la cabeza girada no se reconocen), para saber hacia dónde mira y dónde está su plano de simetría.
+
+    Si la topología no es simétrica en X = 0, también el plano de simetría de la propia cabeza (``plano``,
+    ``reparar.plano_propio``): dice si está movida o girada. Si parece unida a un cuerpo (``cuerpo``) y, sin ojos,
+    cuántos bordes grandes quedan delante y detrás de su centro (``bordes_lados``)."""
     if not es_malla(cabeza):
         return {"es_malla": False}
     ojos = ojos or {}
     total, tris, ngons = contar_caras(cabeza)
     pts = puntos(cabeza)
-    _, simetria = espejo.mapa(pts)
+    simetria = espejo.simetria(pts)  # lo mismo que espejo.mapa, sin buscar las parejas que no son exactas
     c = caja(cabeza)
     m = leer(cabeza, espacio=om.MSpace.kWorld)
-    bordes, ciclos, indices = reparar.reconocer(m, ojos)
+    bordes, ciclos, indices = reparar.reconocer(m, ojos, y_dientes)
     bloqueadas, duras = estado_normales(cabeza)
     salida = {"es_malla": True, "caras": total, "tris": tris, "ngons": ngons, "historial": tiene_historial(cabeza),
               "congelada": congelada(cabeza), "pivote_origen": pivote_en_origen(cabeza), "caja": c,
@@ -480,7 +596,16 @@ def datos(cabeza, ojos=None):
               "no_manifold": len(reparar.no_manifold(m))
               + len(set(reparar.vertices_pajarita(m, m.piel)) | set(reparar.vertices_pellizco(m))
                     | set(reparar.vertices_solapa(m))),
-              "boca_interior": reparar.BOCA in m.etiquetas, "uv_no_manifold": reparar.uv_no_manifold(m)}
+              "boca_interior": reparar.BOCA in m.etiquetas, "uv_no_manifold": reparar.uv_no_manifold(m),
+              "y_dientes": y_dientes}
+    pareja = ojos if len(ojos) == 2 else (ojos_sueltos if ojos_sueltos and len(ojos_sueltos) == 2 else None)
+    if simetria < comprobaciones.SIMETRIA_MINIMA:
+        salida["plano"] = reparar.plano_propio(pts, pareja, caras=m.caras)
+    salida["cuerpo"] = reparar.parece_cuerpo(pts)
+    if not ojos:
+        if ojos_sueltos:
+            salida["ojos_sueltos"] = ojos_sueltos
+        salida["bordes_lados"] = _bordes_lados(m, ciclos, indices, c)
     if bordes.get("boca"):
         salida["comisura_hundida"] = comisura_hundida(cabeza, bordes["boca"])
     if ojos:
@@ -501,6 +626,25 @@ def datos(cabeza, ojos=None):
                 cuencas[lado] = (hueco, con)
         salida["cuencas"] = cuencas
     return salida
+
+
+def _bordes_lados(m, ciclos, indices, c):
+    """Cuántos bordes grandes (párpados, boca: de al menos ``comprobaciones.MIN_PUNTOS_BORDE`` puntos y una décima del
+    ancho de la cabeza) quedan delante y detrás del centro de su caja, sin contar el del cuello: ``(delante, detrás)``."""
+    (x0, _, z0), (x1, _, z1) = c
+    zc, ancho = (z0 + z1) / 2.0, x1 - x0
+    delante = detras = 0
+    for k, ciclo in enumerate(ciclos):
+        if k == indices.get("cuello") or len(ciclo) < comprobaciones.MIN_PUNTOS_BORDE:
+            continue
+        pts = [m.puntos[v] for v in ciclo]
+        if max(p[0] for p in pts) - min(p[0] for p in pts) < 0.1 * ancho:
+            continue
+        if sum(p[2] for p in pts) / len(pts) > zc:
+            delante += 1
+        else:
+            detras += 1
+    return delante, detras
 
 
 def caras_interiores(nombre):
@@ -546,6 +690,47 @@ def rayo_frontal(cabeza, x, y, z_min=None):
     return None
 
 
+def vista_frontal(cabeza, z_min=None):
+    """Función ``(x, y) -> z`` de lo primero de la piel que se ve desde delante en (x, y), sin lo de dentro (el
+    interior de la boca, las cuencas); None si no se ve piel (o queda por detrás de ``z_min``). Para muchos rayos
+    seguidos: lee la malla y sus conjuntos una sola vez."""
+    fn = om.MFnMesh(dag(forma_de(cabeza)))
+    z_alto = caja(cabeza)[1][2] + 10.0
+    dentro = caras_interiores(cabeza)
+    abajo = om.MFloatVector(0, 0, -1)
+
+    def z_en(x, y):
+        hits = fn.allIntersections(om.MFloatPoint(x, y, z_alto), abajo, om.MSpace.kWorld, 1e6, False,
+                                   sortHits=True)
+        if not hits:
+            return None
+        for p, cara in zip(hits[0], hits[2]):
+            if cara in dentro:
+                continue
+            return None if z_min is not None and p.z < z_min else p.z
+        return None
+    return z_en
+
+
+def y_dientes(mallas, ojos=None, reposo=False):
+    """Altura del hueco entre los incisivos de arriba y los de abajo (``labios.hueco_incisivos``), o None si
+    faltan los dientes o no cuadran con los ojos (la boca tiene que quedar entre 0,4 y 2,5 veces la separación
+    de los ojos por debajo de ellos). Con ``reposo``, la de los dientes sin deformar (``puntos_base``): con el
+    rig hecho, los de abajo van con la mandíbula y en una pose el hueco estaría en otro sitio."""
+    sup, inf = (mallas or {}).get("dientes_sup"), (mallas or {}).get("dientes_inf")
+    if not es_malla(sup) or not es_malla(inf) or transform_de(sup) == transform_de(inf):
+        return None
+    leer_ = (lambda m: puntos_base(m, om.MSpace.kWorld)) if reposo else puntos
+    y = labios.hueco_incisivos(leer_(sup), leer_(inf))
+    if y is None or not ojos:
+        return y
+    y_ojo = sum(c[1] for c, _ in ojos.values()) / len(ojos)
+    sep = abs(ojos["L"][0][0] - ojos["R"][0][0]) if len(ojos) == 2 else 2.0 * abs(list(ojos.values())[0][0][0])
+    if sep > 0.0 and not 0.4 * sep <= y_ojo - y <= 2.5 * sep:
+        return None
+    return y
+
+
 def comisura_hundida(cabeza, boca):
     """Cuánto queda la comisura (el extremo del borde de la boca) por detrás de la piel que se ve de frente en
     ese sitio, en anchos de boca. None si de frente no se ve piel ahí."""
@@ -563,7 +748,7 @@ def restos(asignadas, excluir_grupos=()):
     from facerig import deteccion
     asignadas = [transform_de(m) for m in asignadas if es_malla(m)]
     largos = {cmds.ls(m, long=True)[0] for m in asignadas}
-    copias = {m.split("|")[-1] + "_original" for m in asignadas}
+    copias = {m.split("|")[-1] + s for m in asignadas for s in ("_original", "_frRespaldo")}
     vertices = {cmds.polyEvaluate(m, vertex=True) for m in asignadas}
     palabras = [p for grupo in deteccion._NOMBRES.values() for p in grupo]
     salida = []
@@ -571,7 +756,8 @@ def restos(asignadas, excluir_grupos=()):
         t = cmds.listRelatives(forma, parent=True, fullPath=True)[0]
         grupos = t.split("|")[1:-1]
         # los grupos de FaceRig y los de copias de respaldo (originales_facerig_GRP, originales_GRP...)
-        if t in largos or any(g in excluir_grupos or "original" in g.lower() for g in grupos):
+        if t in largos or any(g in excluir_grupos or "original" in g.lower() for g in grupos) or \
+                cmds.attributeQuery(RESPALDO_DE, node=t, exists=True):
             continue
         corto = t.split("|")[-1]
         if corto in copias:  # la copia de respaldo que guarda FaceRig antes de arreglar una pieza

@@ -106,9 +106,10 @@ Dos opciones vienen marcadas:
 
 - **Controles sobre la piel**: los controles de la cara van pegados a la piel. Si una sonrisa sube la mejilla o la
   mandíbula baja el mentón, sus controles suben o bajan con ella, sin moverse dos veces.
-- **Labios pegajosos**: añade al control de la boca **pegajosos** (0 sueltos, 1 pegados) y **despegar** (a qué
-  apertura de la mandíbula se suelta el centro). Con la boca poco abierta los labios se quedan juntos, y al abrir más
-  se despegan de las comisuras hacia el centro. Viene a 0: súbelo cuando lo quieras ver.
+- **Labios pegajosos**: añade al control de la boca **pegajosos** (0 sueltos, 1 pegados) y **despegar** (hacia qué
+  apertura de la mandíbula se suelta el centro: a medias en ella, y con la boca abierta del todo, siempre suelto). Con
+  la boca poco abierta los labios se quedan juntos, y al abrir más se despegan poco a poco de las comisuras hacia el
+  centro. Viene a 0: súbelo cuando lo quieras ver.
 
 ### Cómo se leen los controles
 

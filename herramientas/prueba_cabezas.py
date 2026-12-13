@@ -1,16 +1,41 @@
 """Prueba FaceRig de punta a punta en varias cabezas y las compara (herramienta de desarrollo).
 
     /Applications/Autodesk/maya2027/Maya.app/Contents/bin/mayapy -u herramientas/prueba_cabezas.py \\
-        carpeta_salida cabeza1.mb [cabeza2.fbx ...]
+        carpeta_salida cabeza1.mb [cabeza2.fbx ...] [--plantilla forzada|sugerida|realista|cartoon]
 
 Para cada cabeza (no toca el archivo de entrada; un .fbx se importa en una escena nueva):
 
 1. Preparar: Revisar y todos los arreglos que se puedan (con guías ya puestas, solo los que no mueven la cara).
-2. Guías: las que ya tenga la escena; si no tiene, las automáticas. Si los labios estaban unidos y no se
-   encontró el pliegue, se separan por las guías (y, si las guías eran automáticas, se vuelven a colocar).
+2. Guías (``--plantilla``, ver abajo). Si los labios estaban unidos y no se encontró el pliegue, se separan por
+   las guías (y, si las guías eran automáticas, se vuelven a colocar igual).
 3. Construir sin la autocomprobación, medir; después autocomprobar y corregir, y medir otra vez.
 4. Medidas propias: labios juntos en reposo, sin cruzarse con la boca a medias, caras dadas la vuelta con la
    boca abierta.
+
+``--plantilla`` dice cómo se colocan las guías y con qué plantilla:
+
+* ``forzada`` (por defecto, lo de siempre): las guías que ya tenga la escena (con su plantilla y sus módulos); si
+  no tiene, las automáticas con la plantilla de la escena o «realista», elegida (``colocar_guias(plantilla)``: pone
+  o quita el módulo cartoon).
+* ``sugerida``: como el panel en modo Normal sin tocar el selector de estilo (``panel.preparar_normal``): las guías
+  se colocan otra vez (si la escena tenía, el usuario dice que sí a «colocar las guías otra vez») con
+  ``colocar_guias(None)``, así que se aplica la plantilla que sugiere la cabeza con su módulo, salvo que la escena
+  la tenga ya elegida (``plantilla_elegida``): entonces el panel pasa la del selector, que es la de la escena. Ojo:
+  una escena guardada por un FaceRig de antes de ``plantilla_elegida`` con «plantilla» cuenta como elegida
+  (``escena.leer``), aunque fuera la de por defecto. Si la sugerencia es dudosa, el panel pregunta: se responde la
+  sugerida (``panel._plantilla_dudosa``).
+* ``sugerida_limpia``: igual, pero como si la cabeza llegara sin nada elegido (se olvida ``plantilla_elegida`` de
+  la escena antes de colocar las guías): se aplica siempre la plantilla que sugiere la cabeza.
+* ``realista``, ``cartoon``: las guías se colocan otra vez con esa plantilla, elegida.
+
+En ``informe.json`` queda, por cabeza, ``plantilla_modo``, ``al_abrir`` (``plantilla``, ``plantilla_elegida`` y
+``modulos`` de la escena al abrirla), ``guias`` (suyas o automáticas), ``guias_previas`` (las que tenía la escena:
+suyas o ninguna), ``sugerencia`` (``{plantilla, r_D, abertura_D, dudosa}``: lo que sugiere la cabeza, sus números
+y si es dudosa), ``respuesta`` (lo que se respondió a una sugerencia dudosa), ``plantilla``, ``plantilla_elegida``
+y ``modulos`` (con los que se colocaron las guías) y ``modulos_rig`` (los del rig hecho).
+
+Con la variable de entorno ``FACERIG_CLON``, FaceRig (``scripts`` y ``plug-ins``) sale de ese clon y las
+herramientas, de este (para probar el código de un clon con las herramientas de otro).
 
 Guarda en la carpeta de salida ``<nombre>_preparada.mb`` (antes de construir), ``<nombre>_facerig.mb``,
 ``<nombre>.json`` (lo de ``exportar_cara``, para verlo fuera de Maya) e ``informe.json`` con las medidas de todas,
@@ -29,9 +54,13 @@ try:
 except AttributeError:
     pass
 
-RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HERRAMIENTAS = os.path.dirname(os.path.abspath(__file__))
+# FaceRig: el de FACERIG_CLON si se da (las herramientas siguen siendo las de aquí)
+RAIZ = os.path.abspath(os.environ.get("FACERIG_CLON") or os.path.dirname(HERRAMIENTAS))
 sys.path.insert(0, os.path.join(RAIZ, "scripts"))
-sys.path.insert(0, os.path.join(RAIZ, "herramientas"))
+sys.path.insert(0, HERRAMIENTAS)
+
+MODOS = ("forzada", "sugerida", "sugerida_limpia", "realista", "cartoon")
 
 
 def _abrir(cmds, ruta):
@@ -118,7 +147,32 @@ def _resumen(medidas):
             "parpados": {k: round(v, 1) for k, v in medidas.get("parpados", {}).items()}}
 
 
-def probar(cmds, ruta, salida):
+def colocar(c, modo, info):
+    """Coloca las guías automáticas según ``modo`` (ver el principio) y apunta en ``info`` la sugerencia, la
+    plantilla que queda y sus módulos."""
+    datos = c.datos()
+    if modo == "forzada":
+        c.colocar_guias(datos.get("plantilla") or "realista")
+    elif modo in ("sugerida", "sugerida_limpia"):  # como el panel en Normal: la del selector solo si está elegida
+        if modo == "sugerida_limpia" and datos.get("plantilla_elegida"):
+            c.cambiar(plantilla_elegida=False)
+            datos = c.datos()
+        c.colocar_guias(datos.get("plantilla") if datos.get("plantilla_elegida") else None)
+        d = c.datos()
+        s = d.get("sugerencia")
+        if s and s.get("dudosa") and not d.get("plantilla_elegida"):  # el panel pregunta: se responde la sugerida
+            c.colocar_guias(s["plantilla"])
+            info["respuesta"] = s["plantilla"]
+    else:
+        c.colocar_guias(modo)
+    d = c.datos()
+    info["sugerencia"] = d.get("sugerencia")
+    info["plantilla"] = d.get("plantilla")
+    info["plantilla_elegida"] = d.get("plantilla_elegida")
+    info["modulos"] = list(d.get("modulos") or [])
+
+
+def probar(cmds, ruta, salida, modo="forzada"):
     from facerig import (api, autocomprobar, comprobaciones, escena, guias_maya, malla_maya, plantillas,
                          rig_maya)
     from facerig.ajustes import Ajustes
@@ -127,9 +181,12 @@ def probar(cmds, ruta, salida):
     import exportar_cara
 
     nombre = os.path.splitext(os.path.basename(ruta))[0].replace(" ", "_")
-    info = {"escena": ruta, "nombre": nombre}
+    info = {"escena": ruta, "nombre": nombre, "plantilla_modo": modo}
     _abrir(cmds, ruta)
     c = api.Controlador(Ajustes(os.path.join(tempfile.mkdtemp(), "prefs")))
+    d = c.datos()
+    info["al_abrir"] = {"plantilla": d.get("plantilla"), "plantilla_elegida": d.get("plantilla_elegida"),
+                        "modulos": list(d.get("modulos") or [])}
     if c.construido():
         c.volver_a_guias()
         info["rig_previo"] = True
@@ -139,6 +196,9 @@ def probar(cmds, ruta, salida):
     cabeza = piezas["cabeza"]
     info["vertices_antes"] = cmds.polyEvaluate(cabeza, vertex=True)
     suyas = guias_maya.existen()
+    info["guias_previas"] = "suyas" if suyas else "ninguna"
+    if modo != "forzada":  # se colocan otra vez (después de Preparar, como en el panel)
+        suyas = False
     info["guias"] = "suyas" if suyas else "automaticas"
 
     # 1 · Preparar
@@ -161,8 +221,12 @@ def probar(cmds, ruta, salida):
     print("  arreglos:", hechos, "saltados:", saltados)
 
     # 2 · Guías
-    if not guias_maya.existen():
-        c.colocar_guias(c.datos().get("plantilla") or "realista")
+    if not suyas:
+        colocar(c, modo, info)
+    else:
+        d = c.datos()
+        info.update({"sugerencia": d.get("sugerencia"), "plantilla": d.get("plantilla"),
+                     "plantilla_elegida": d.get("plantilla_elegida"), "modulos": list(d.get("modulos") or [])})
     if sin_labios:
         c.arreglar("labios")
         hechos.append("labios (por las guías)")
@@ -171,7 +235,9 @@ def probar(cmds, ruta, salida):
             hechos.append("boca")
         if not suyas:  # con los labios ya separados, las guías de la boca salen mejor
             guias_maya.borrar()
-            c.colocar_guias(c.datos().get("plantilla") or "realista")
+            colocar(c, modo, info)
+    print("  plantilla:", info.get("plantilla"), "| sugerencia:", info.get("sugerencia"), "| respuesta:",
+          info.get("respuesta"), "| módulos:", info.get("modulos"))
     cabeza = c.mallas()["cabeza"]
     info["arreglos"], info["saltados"] = hechos, saltados
     info["vertices"] = cmds.polyEvaluate(cabeza, vertex=True)
@@ -239,6 +305,7 @@ def probar(cmds, ruta, salida):
     cmds.file(save=True, type="mayaBinary")
     exportar_cara.exportar(base + ".json", c)
     info["guardada"] = base + "_facerig.mb"
+    info["modulos_rig"] = list(c.datos().get("modulos") or [])
     return info
 
 
@@ -251,7 +318,8 @@ def tabla(informes):
             continue
         for momento in ("antes", "despues"):
             m = i[momento]
-            filas.append(("{} {}".format(i["nombre"][:24], momento), str(m["baja_sup"]), str(m["sigue_inf"]),
+            etiqueta = i["nombre"][:24] + (" ({})".format(i.get("plantilla")) if momento == "antes" else "")
+            filas.append(("{} {}".format(etiqueta, momento), str(m["baja_sup"]), str(m["sigue_inf"]),
                           " ".join("{}={}".format(k, v) for k, v in sorted(m["parpados"].items())),
                           str(i["labios_separados_reposo"]) if momento == "despues" else "",
                           str(i["labios_cruzados_medio"]) if momento == "despues" else "",
@@ -262,23 +330,40 @@ def tabla(informes):
     return "\n".join("  ".join(f[k].ljust(anchos[k]) for k in range(len(f))) for f in filas)
 
 
+def argumentos(args):
+    """``(salida, rutas, modo)`` de la línea de órdenes (None si no vale)."""
+    args = list(args)
+    modo = "forzada"
+    if "--plantilla" in args:
+        k = args.index("--plantilla")
+        if k + 1 >= len(args) or args[k + 1] not in MODOS:
+            return None
+        modo = args[k + 1]
+        del args[k:k + 2]
+    if len(args) < 2:
+        return None
+    return os.path.abspath(args[0]), [os.path.abspath(r) for r in args[1:]], modo
+
+
 def main():
-    if len(sys.argv) < 3:
+    leidos = argumentos(sys.argv[1:])
+    if leidos is None:
         print(__doc__)
         os._exit(2)
-    salida = os.path.abspath(sys.argv[1])
-    rutas = [os.path.abspath(r) for r in sys.argv[2:]]
+    salida, rutas, modo = leidos
     os.makedirs(salida, exist_ok=True)
     import maya.standalone
     maya.standalone.initialize(name="python")
     from maya import cmds
-    print("Maya", cmds.about(version=True), "-", cmds.about(operatingSystem=True))
+    import facerig
+    print("Maya", cmds.about(version=True), "-", cmds.about(operatingSystem=True), "- FaceRig de",
+          os.path.dirname(os.path.dirname(os.path.abspath(facerig.__file__))), "- plantilla", modo)
     cmds.loadPlugin(os.path.join(RAIZ, "plug-ins", "facerig_plugin.py"))
     informes = []
     for ruta in rutas:
         print("\n==", ruta)
         try:
-            informes.append(probar(cmds, ruta, salida))
+            informes.append(probar(cmds, ruta, salida, modo))
         except Exception as error:  # noqa: BLE001 - que una cabeza no pare las demás
             traceback.print_exc()
             informes.append({"escena": ruta, "nombre": os.path.basename(ruta), "error": repr(error)})
