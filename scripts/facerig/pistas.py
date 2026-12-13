@@ -57,10 +57,11 @@ PARPADEO_DOBLE = 0.15
 MIRADA_ADELANTO = 3.0
 VARIACION = 0.12
 # vida: amplitudes a intensidad 1 (las de la mirada, en veces la escala de la mirada de la línea)
-VIDA_RUIDO = {"L_ceja_CTRL.translateY": 0.06, "R_ceja_CTRL.translateY": 0.06, "C_cabeza_CTRL.rotateX": 1.2,
-              "C_cabeza_CTRL.rotateY": 1.5, "C_cabeza_CTRL.rotateZ": 0.8}
+# (al 100 % se tiene que ver sin buscarlo: con la mitad, en el abuelo no se apreciaba ni al 200 %)
+VIDA_RUIDO = {"L_ceja_CTRL.translateY": 0.15, "R_ceja_CTRL.translateY": 0.15, "C_cabeza_CTRL.rotateX": 3.0,
+              "C_cabeza_CTRL.rotateY": 4.0, "C_cabeza_CTRL.rotateZ": 2.0}
 VIDA_MIRADA = ("C_mirada_CTRL.translateX", "C_mirada_CTRL.translateY")
-VIDA_SACADA = (0.05, 0.03)      # amplitud de las sacadas en X e Y
+VIDA_SACADA = (0.12, 0.07)      # amplitud de las sacadas en X e Y (por la escala de la mirada: unos 7°)
 VIDA_SACADA_CADA = (0.6, 2.5)   # segundos entre sacadas
 # acento de la voz: cejas arriba y un leve cabeceo, sumado
 ACENTO = {"L_ceja_CTRL.translateY": 0.45, "R_ceja_CTRL.translateY": 0.45, "C_cabeza_CTRL.rotateX": 3.0}

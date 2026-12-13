@@ -57,7 +57,8 @@ class Modos(unittest.TestCase):
         pistas.vida_automatica(self.l, vida, 0, 240)
         valores = [ev(self.l, t, "C_cabeza_CTRL.rotateX") for t in range(20, 220, 7)]
         self.assertTrue(any(abs(v) > 0.05 for v in valores))
-        self.assertTrue(all(abs(v) <= 1.3 for v in valores))
+        self.assertTrue(any(abs(v) > 1.0 for v in valores))  # se tiene que ver
+        self.assertTrue(all(abs(v) <= pistas.VIDA_RUIDO["C_cabeza_CTRL.rotateX"] + 1e-9 for v in valores))
         self.assertEqual(ev(self.l, 300, "C_cabeza_CTRL.rotateX"), 0.0)
         mirada = {ev(self.l, t, "C_mirada_CTRL.translateX") for t in range(20, 220, 5)}
         self.assertGreater(len(mirada), 3)  # sacadas
