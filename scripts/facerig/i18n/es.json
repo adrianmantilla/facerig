@@ -652,7 +652,7 @@
  "pista_parpadeo": "Parpadeo",
  "pista_audio": "Voz",
  "pistas_anadir": "Añadir pista",
- "pistas_biblioteca": "Expresiones: arrástralas a una pista",
+ "pistas_biblioteca": "Expresiones: arrástralas o doble clic",
  "pistas_ayuda": "Un clic en un bloque abre sus opciones; arrástralo para moverlo y por los bordes para estirarlo. Cmd + clic o una caja eligen varios. Mayús + clic cambia a la siguiente expresión de su familia y Alt + rueda su intensidad. Suelta una expresión encima de un bloque para reemplazarla. La rueda baja por las pistas; Cmd + rueda o pellizcar hace zoom. Doble clic en la regla pone un marcador. Suelta aquí un WAV o AIFF para la voz (hace el lip sync solo). Cmd+C y Cmd+V copian y pegan bloques (también entre escenas). L reproduce en bucle la selección o el tramo entre marcadores. Al arrastrar, los bloques se pegan al cursor, a los marcadores y a los bordes de otros bloques.",
  "pistas_parpadeo_auto": "Parpadeos automáticos",
  "pistas_parpadeo_ayuda": "Llena la pista de parpadeo con parpadeos naturales (cada 2 a 5 segundos, alguno doble) en el tramo que ocupan los bloques.",
@@ -753,5 +753,11 @@
  "pistas_pegar": "Pegar en el cursor",
  "pistas_copiados": "{} bloques copiados. Cmd+V los pega en el cursor (también en otra escena).",
  "pistas_pegados": "{} bloques pegados.",
- "pistas_nada_que_pegar": "No hay bloques copiados: elige bloques y pulsa Cmd+C."
+ "pistas_nada_que_pegar": "No hay bloques copiados: elige bloques y pulsa Cmd+C.",
+ "pistas_buscar": "Buscar expresión…",
+ "pistas_grupo_todas": "Todas",
+ "pistas_grupo_emociones": "Emociones",
+ "pistas_grupo_boca": "Boca",
+ "pistas_grupo_propias": "Mis poses",
+ "pistas_grupo_secuencias": "Secuencias"
 }

@@ -31,6 +31,12 @@ Qt = QtCore.Qt
 MIME_POSE = "application/x-facerig-pose"
 MIME_SECUENCIA = "application/x-facerig-secuencia"
 ROL_TIPO = Qt.UserRole + 1   # en la biblioteca: «pose» o «secuencia»
+ROL_GRUPO = Qt.UserRole + 2  # en la biblioteca: la pestaña («emociones», «boca», «propias», «secuencias»)
+
+
+def _sin_tildes(texto):
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", texto.lower()) if unicodedata.category(c) != "Mn")
 CABECERA = 128         # ancho de la columna con el nombre de cada pista
 REGLA = 24             # alto de la regla de fotogramas
 ALTO_PISTA = {"expresion": 46, "parpadeo": 30, "audio": 52, "vida": 30}
@@ -106,6 +112,9 @@ class FondoMaya(object):
 
     def texto_pose(self, nombre):
         return nombre if self.c.es_propia(nombre) else t("pose_" + nombre)
+
+    def es_propia(self, nombre):
+        return self.c.es_propia(nombre)
 
     def fps(self):
         return self.pm.fps()
@@ -833,6 +842,68 @@ class LineaTiempo(QtWidgets.QWidget):
         e.acceptProposedAction()
 
 
+class Pestanas(QtWidgets.QWidget):
+    """Unas pestañas pequeñas (botones de una sola elección) que pasan a una segunda fila si no caben."""
+    currentChanged = QtCore.Signal(int)
+
+    def __init__(self, textos, parent=None):
+        super(Pestanas, self).__init__(parent)
+        self._botones = []
+        self._grupo = QtWidgets.QButtonGroup(self)
+        self._grupo.setExclusive(True)
+        for i, texto in enumerate(textos):
+            b = QtWidgets.QToolButton(self)
+            b.setText(texto)
+            b.setCheckable(True)
+            b.setAutoRaise(True)
+            b.setProperty("rol", "pestana")
+            b.setStyleSheet("QToolButton { padding: 2px 7px; }")
+            self._grupo.addButton(b, i)
+            self._botones.append(b)
+        self._botones[0].setChecked(True)
+        self._grupo.idClicked.connect(self.currentChanged.emit)
+
+    def currentIndex(self):
+        return max(self._grupo.checkedId(), 0)
+
+    def setCurrentIndex(self, i):
+        self._botones[i].setChecked(True)
+        self.currentChanged.emit(i)
+
+    def count(self):
+        return len(self._botones)
+
+    def _colocar(self, ancho):
+        x = y = 0
+        alto = 0
+        for b in self._botones:
+            h = b.sizeHint()
+            if x and x + h.width() > ancho:
+                x, y = 0, y + alto + 2
+            b.setGeometry(x, y, h.width(), h.height())
+            x += h.width() + 2
+            alto = max(alto, h.height())
+        return y + alto
+
+    def resizeEvent(self, evento):
+        super(Pestanas, self).resizeEvent(evento)
+        alto = self._colocar(self.width())
+        if alto != self.height():
+            self.setFixedHeight(alto)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, ancho):
+        return self._colocar(ancho)
+
+    def sizeHint(self):
+        return QtCore.QSize(120, self._botones[0].sizeHint().height())
+
+    def minimumSizeHint(self):
+        return QtCore.QSize(60, self._botones[0].sizeHint().height())
+
+
 class ListaPoses(QtWidgets.QListWidget):
     """La biblioteca de expresiones, de la que se arrastran a las pistas."""
 
@@ -841,10 +912,26 @@ class ListaPoses(QtWidgets.QListWidget):
         self.setViewMode(QtWidgets.QListView.IconMode)
         self.setResizeMode(QtWidgets.QListView.Adjust)
         self.setMovement(QtWidgets.QListView.Static)
-        self.setIconSize(QtCore.QSize(40, 40))
-        self.setGridSize(QtCore.QSize(84, 70))
+        # compacta: iconos pequeños y nombres en letra pequeña; las columnas que quepan en el ancho
+        self.setIconSize(QtCore.QSize(30, 30))
+        self.setGridSize(QtCore.QSize(self.CELDA, 54))
+        self.setTextElideMode(Qt.ElideRight)
+        self.setSpacing(0)
+        fuente = self.font()
+        fuente.setPointSizeF(max(fuente.pointSizeF() - 2.0, 8.0))
+        self.setFont(fuente)
         self.setDragEnabled(True)
         self.setDragDropMode(QtWidgets.QAbstractItemView.DragOnly)
+
+    CELDA = 66   # ancho mínimo de cada expresión: caben tantas columnas como den de sí
+
+    def resizeEvent(self, evento):
+        ancho = self.viewport().width() - 8   # un margen: si no, QListView pasa la última a otra fila
+        columnas = max(ancho // self.CELDA, 1)
+        celda = QtCore.QSize(ancho // columnas, self.gridSize().height())
+        if celda != self.gridSize():
+            self.setGridSize(celda)
+        super(ListaPoses, self).resizeEvent(evento)
 
     def mimeTypes(self):
         return [MIME_POSE, MIME_SECUENCIA]
@@ -880,6 +967,15 @@ class EditorPistas(QtWidgets.QWidget):
         capa_izq = QtWidgets.QVBoxLayout(izquierda)
         capa_izq.setContentsMargins(0, 0, 0, 0)
         capa_izq.addWidget(estilo.etiqueta(t("pistas_biblioteca"), "tenue"))
+        self.buscador = QtWidgets.QLineEdit()
+        self.buscador.setPlaceholderText(t("pistas_buscar"))
+        self.buscador.setClearButtonEnabled(True)
+        self.buscador.textChanged.connect(lambda _t: self.filtrar_poses())
+        capa_izq.addWidget(self.buscador)
+        self.grupos = Pestanas((t("pistas_grupo_todas"), t("pistas_grupo_emociones"), t("pistas_grupo_boca"),
+                                t("pistas_grupo_propias"), t("pistas_grupo_secuencias")))   # en el orden de GRUPOS
+        self.grupos.currentChanged.connect(lambda _i: self.filtrar_poses())
+        capa_izq.addWidget(self.grupos)
         self.lista = ListaPoses()
         self.lista.itemDoubleClicked.connect(self._doble_clic_lista)
         self.lista.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -905,7 +1001,8 @@ class EditorPistas(QtWidgets.QWidget):
         capa_der.addWidget(self._propiedades())
         division.addWidget(derecha)
         division.setStretchFactor(1, 4)
-        division.setSizes([190, 700])
+        division.setSizes([250, 700])
+        izquierda.setMinimumWidth(236)   # tres columnas de expresiones
         capa.addWidget(division, 1)
         fila_aviso = QtWidgets.QHBoxLayout()
         fila_aviso.setContentsMargins(0, 0, 0, 0)
@@ -1099,16 +1196,46 @@ class EditorPistas(QtWidgets.QWidget):
             item = QtWidgets.QListWidgetItem(QtGui.QIcon(self.icono(nombre) or QtGui.QPixmap()), self.texto_pose(nombre))
             item.setData(Qt.UserRole, nombre)
             item.setData(ROL_TIPO, "pose")
+            item.setData(ROL_GRUPO, self.grupo_de(nombre))
+            item.setToolTip(self.texto_pose(nombre))
             item.setTextAlignment(Qt.AlignCenter)
             self.lista.addItem(item)
         for nombre in sorted(self._secuencias()):
             item = QtWidgets.QListWidgetItem(QtGui.QIcon(self.icono(None) or QtGui.QPixmap()), "▶ " + nombre)
             item.setData(Qt.UserRole, nombre)
             item.setData(ROL_TIPO, "secuencia")
+            item.setData(ROL_GRUPO, "secuencias")
             item.setTextAlignment(Qt.AlignCenter)
             item.setForeground(QtGui.QBrush(QtGui.QColor(estilo.AVISO)))
             item.setToolTip(t("pistas_secuencia_ayuda"))
             self.lista.addItem(item)
+        self.filtrar_poses()
+
+    GRUPOS = ("todas", "emociones", "boca", "propias", "secuencias")
+
+    def grupo_de(self, nombre):
+        """El grupo de la lista de una expresión: «boca» (visemas), «propias» (Mis poses) o «emociones»."""
+        if nombre in poses.VISEMAS:
+            return "boca"
+        try:
+            if self.fondo.es_propia(nombre):
+                return "propias"
+        except Exception:  # noqa: BLE001 - un fondo sin biblioteca propia
+            pass
+        return "emociones"
+
+    def filtrar_poses(self):
+        """Enseña solo las de la pestaña elegida que encajan con lo escrito en el buscador (sin mirar tildes)."""
+        try:
+            grupo = self.GRUPOS[max(self.grupos.currentIndex(), 0)]
+            texto = _sin_tildes(self.buscador.text().strip())
+        except RuntimeError:  # la pestaña o el buscador borrados por Maya: se ve todo
+            grupo, texto = "todas", ""
+        for i in range(self.lista.count()):
+            item = self.lista.item(i)
+            visible = (grupo == "todas" or item.data(ROL_GRUPO) == grupo) and (
+                not texto or texto in _sin_tildes(item.text()) or texto in _sin_tildes(item.data(Qt.UserRole) or ""))
+            item.setHidden(not visible)
 
     def _secuencias(self):
         try:

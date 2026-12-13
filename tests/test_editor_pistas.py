@@ -698,3 +698,50 @@ class Mejoras(unittest.TestCase):
         for caja_n in caja.findChildren(QtWidgets.QDoubleSpinBox):
             self.assertGreaterEqual(caja_n.sizeHint().height(), caja_n.fontMetrics().height() + 4)
         menu.close()
+
+
+class Biblioteca(unittest.TestCase):
+    """La lista de expresiones: rejilla compacta, pestañas y buscador."""
+
+    def setUp(self):
+        from facerig.editor_pistas import EditorPistas
+        self.fondo = FondoFalso()
+        self.fondo.poses = lambda: ["alegria", "enfado", "vis_A", "mi_cara"]
+        self.fondo.es_propia = lambda n: n == "mi_cara"
+        self.fondo.texto_pose = lambda n: {"alegria": "Alegría"}.get(n, n)
+        self.e = EditorPistas(self.fondo)
+        self.e.resize(1100, 400)
+        self.e.show()
+        APP.processEvents()
+
+    def tearDown(self):
+        self.e.cerrar()
+        self.e.deleteLater()
+        APP.processEvents()
+
+    def visibles(self):
+        return [self.e.lista.item(i).data(QtCore.Qt.UserRole) for i in range(self.e.lista.count())
+                if not self.e.lista.item(i).isHidden()]
+
+    def test_pestanas(self):
+        self.assertEqual(self.visibles(), ["alegria", "enfado", "vis_A", "mi_cara"])
+        self.e.grupos.setCurrentIndex(self.e.GRUPOS.index("boca"))
+        self.assertEqual(self.visibles(), ["vis_A"])
+        self.e.grupos.setCurrentIndex(self.e.GRUPOS.index("propias"))
+        self.assertEqual(self.visibles(), ["mi_cara"])
+        self.e.grupos.setCurrentIndex(self.e.GRUPOS.index("emociones"))
+        self.assertEqual(self.visibles(), ["alegria", "enfado"])
+
+    def test_buscador_sin_tildes_y_se_mantiene_al_refrescar(self):
+        self.e.buscador.setText("ALEG")
+        self.assertEqual(self.visibles(), ["alegria"])
+        self.e.buscador.setText("alegría")
+        self.assertEqual(self.visibles(), ["alegria"])
+        self.e.refrescar_poses()
+        self.assertEqual(self.visibles(), ["alegria"])
+        self.e.buscador.clear()
+        self.assertEqual(len(self.visibles()), 4)
+
+    def test_rejilla_compacta(self):
+        self.assertLessEqual(self.e.lista.gridSize().width(), 64)
+        self.assertLessEqual(self.e.lista.iconSize().width(), 32)
