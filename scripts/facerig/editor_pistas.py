@@ -23,7 +23,7 @@ import os
 
 from facerig import estilo, miniaturas, pistas, poses
 from facerig.i18n import t
-from facerig.qt import QtCore, QtGui, QtWidgets, posicion_local
+from facerig.qt import QtCore, QtGui, QtWidgets, posicion_local, sigue_vivo
 
 Qt = QtCore.Qt
 MIME_POSE = "application/x-facerig-pose"
@@ -872,23 +872,12 @@ class EditorPistas(QtWidgets.QWidget):
         opciones = QtWidgets.QToolButton()
         opciones.setText(t("pistas_linea"))
         opciones.setPopupMode(QtWidgets.QToolButton.InstantPopup)
-        menu = QtWidgets.QMenu(opciones)
-        menu.addAction(t("pistas_marcador"), lambda: self.anadir_marcador(self.tiempo))
-        menu.addSeparator()
-        self.accion_mirada = menu.addAction(t("pistas_mirada"))
-        self.accion_mirada.setCheckable(True)
-        self.accion_mirada.toggled.connect(lambda v: self.cambiar(
-            lambda l: l.__setitem__("mirada_adelanto", pistas.MIRADA_ADELANTO if v else 0.0)))
-        self.accion_variar = menu.addAction(t("pistas_variar"))
-        self.accion_variar.setCheckable(True)
-        self.accion_variar.toggled.connect(lambda v: self.cambiar(lambda l: l.__setitem__("variar", v)))
-        self.accion_lipsync = menu.addAction(t("pistas_lipsync_soltar"))
-        self.accion_lipsync.setCheckable(True)
-        self.accion_lipsync.toggled.connect(lambda v: self.cambiar(lambda l: l.__setitem__("lipsync_al_soltar", v)))
-        menu.addSeparator()
-        menu.addAction(t("pistas_exportar"), self._exportar)
-        menu.addAction(t("pistas_importar"), self._importar)
-        opciones.setMenu(menu)
+        # el menú se rehace cada vez que se abre, con las opciones de la línea de ese momento (guardar sus
+        # acciones daba «already deleted» en Maya al cambiar de espacio de trabajo)
+        self.menu_linea = QtWidgets.QMenu(opciones)
+        self.menu_linea.aboutToShow.connect(self._llenar_menu_linea)
+        self._llenar_menu_linea()
+        opciones.setMenu(self.menu_linea)
         fila.addWidget(opciones)
         for texto, accion, ayuda in ((t("pistas_rango"), lambda: self.fondo.poner_rango(self.linea),
                                       t("pistas_rango_ayuda")),):
@@ -1051,7 +1040,11 @@ class EditorPistas(QtWidgets.QWidget):
             self.tiempo = ahora
             self.vista.update()
             return
-        if self.retocar.isChecked():
+        try:
+            retocar = self.retocar.isChecked()
+        except RuntimeError:  # la casilla borrada por dentro (Maya)
+            return
+        if retocar:
             self._mirar_retoques()
 
     def _mirar_retoques(self):
@@ -1113,10 +1106,13 @@ class EditorPistas(QtWidgets.QWidget):
         self.vista.updateGeometry()
         self.vista.poner_desp(self.vista.desp_y)
         self.vista.seleccionados = {i for i in self.vista.seleccionados if self._existe(i)}
-        self._leer_propiedades()
-        self._leer_opciones()
         self._guardar = guardar or getattr(self, "_guardar", False)
-        self._temporizador.start()
+        self._temporizador.start()  # antes que nada: que un fallo de la ventana no deje la cara sin animar
+        try:
+            self._leer_propiedades()
+            self._leer_opciones()
+        except RuntimeError as error:  # un trozo de la ventana borrado por dentro (Maya)
+            print("FaceRig (pistas): " + str(error))
 
     def _existe(self, bloque_id):
         try:
@@ -1125,13 +1121,43 @@ class EditorPistas(QtWidgets.QWidget):
         except KeyError:
             return False
 
+    OPCIONES = ("mirada", "variar", "lipsync")
+
+    def opcion(self, nombre):
+        """Las opciones de la línea del menú «Línea»: «mirada» (se adelanta), «variar» y «lipsync» (al soltar)."""
+        if nombre == "mirada":
+            return self.linea.get("mirada_adelanto", pistas.MIRADA_ADELANTO) > 0
+        if nombre == "variar":
+            return bool(self.linea.get("variar", True))
+        return bool(self.linea.get("lipsync_al_soltar", True))
+
+    def poner_opcion(self, nombre, valor):
+        if nombre == "mirada":
+            self.cambiar(lambda l: l.__setitem__("mirada_adelanto", pistas.MIRADA_ADELANTO if valor else 0.0))
+        elif nombre == "variar":
+            self.cambiar(lambda l: l.__setitem__("variar", bool(valor)))
+        else:
+            self.cambiar(lambda l: l.__setitem__("lipsync_al_soltar", bool(valor)))
+
+    def _llenar_menu_linea(self):
+        menu = self.menu_linea
+        if not sigue_vivo(menu):
+            return
+        menu.clear()
+        menu.addAction(t("pistas_marcador"), lambda: self.anadir_marcador(self.tiempo))
+        menu.addSeparator()
+        for nombre, texto in (("mirada", t("pistas_mirada")), ("variar", t("pistas_variar")),
+                              ("lipsync", t("pistas_lipsync_soltar"))):
+            accion = menu.addAction(texto)
+            accion.setCheckable(True)
+            accion.setChecked(self.opcion(nombre))
+            accion.toggled.connect(lambda v, n=nombre: self.poner_opcion(n, v))
+        menu.addSeparator()
+        menu.addAction(t("pistas_exportar"), self._exportar)
+        menu.addAction(t("pistas_importar"), self._importar)
+
     def _leer_opciones(self):
-        for accion, valor in ((self.accion_mirada, self.linea.get("mirada_adelanto", pistas.MIRADA_ADELANTO) > 0),
-                              (self.accion_variar, self.linea.get("variar", True)),
-                              (self.accion_lipsync, self.linea.get("lipsync_al_soltar", True))):
-            accion.blockSignals(True)
-            accion.setChecked(bool(valor))
-            accion.blockSignals(False)
+        pass  # el menú «Línea» lee las opciones al abrirse
 
     def _aplicar(self):
         """Lleva la línea a Maya: a la capa de animación si hay una (y nadie ha tocado sus claves a mano), o a la
@@ -1153,8 +1179,15 @@ class EditorPistas(QtWidgets.QWidget):
                 self.fondo.guardar(self.linea)
             self._guardar = False
         except Exception as error:  # que un fallo de Maya no rompa el editor
-            self.aviso.setText(str(error))
-        self._leer_capa()
+            print("FaceRig (pistas): " + str(error))
+            try:
+                self.aviso.setText(str(error))
+            except RuntimeError:
+                pass
+        try:
+            self._leer_capa()
+        except RuntimeError:
+            pass
 
     def _leer_capa(self):
         capas = self.fondo.capas()

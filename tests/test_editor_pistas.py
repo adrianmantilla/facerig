@@ -491,7 +491,7 @@ class Comodidades(unittest.TestCase):
         self.assertTrue(any(p["tipo"] == "vida" and p["bloques"] for p in self.e.linea["pistas"]))
         self.v.repaint()
         # sin lip sync al soltar
-        self.e.accion_lipsync.setChecked(False)
+        self.e.poner_opcion("lipsync", False)
         self.assertFalse(self.e.linea["lipsync_al_soltar"])
         n = len(lip["bloques"])
         self.e.soltar_audio(ruta, 200)
@@ -502,7 +502,7 @@ class Comodidades(unittest.TestCase):
         self.e.soltar_pose("alegria", 10, None)
         self.e.anadir_marcador(30)
         self.e.cambiar(lambda l: pistas.anadir_pista(l, "vida"))
-        self.e.accion_variar.setChecked(False)
+        self.e.poner_opcion("variar", False)
         preguntas = []
         self.e.confirmar = lambda *a: preguntas.append(a) or False
         self.assertFalse(self.e.borrar_todo())  # cancelado: no toca nada
@@ -538,13 +538,26 @@ class Comodidades(unittest.TestCase):
         self.e.deshacer()  # el deshacer era de la otra escena
         self.assertEqual([b["pose"] for b in self.e.linea["pistas"][0]["bloques"]], ["enfado"])
 
+    def test_menu_linea_borrado_no_rompe(self):
+        # en Maya, al cambiar de espacio de trabajo, Qt borraba por dentro las acciones del menú «Línea»
+        from facerig.qt import destruir
+        destruir(self.e.menu_linea)
+        b = self.e.soltar_pose("alegria", 10, None)
+        self.assertIsNotNone(b)
+        previas = self.fondo.previas
+        esperar()
+        self.assertGreater(self.fondo.previas, previas)  # la cara se anima igual
+
     def test_opciones_de_la_linea(self):
-        self.e.accion_mirada.setChecked(False)
+        self.e.poner_opcion("mirada", False)
         self.assertEqual(self.e.linea["mirada_adelanto"], 0.0)
-        self.e.accion_variar.setChecked(False)
+        self.e.poner_opcion("variar", False)
         self.assertFalse(self.e.linea["variar"])
         self.e.deshacer()
-        self.assertTrue(self.e.accion_variar.isChecked())
+        self.assertTrue(self.e.opcion("variar"))
+        self.e._llenar_menu_linea()
+        marcadas = [a.isChecked() for a in self.e.menu_linea.actions() if a.isCheckable()]
+        self.assertEqual(marcadas, [False, True, True])
 
 
 class ModoAnimar(unittest.TestCase):
