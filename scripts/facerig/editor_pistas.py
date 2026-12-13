@@ -888,6 +888,10 @@ class EditorPistas(QtWidgets.QWidget):
         self.retocar.toggled.connect(lambda v: self.aviso.setText(t("pistas_retocar_ayuda") if v else t("pistas_ayuda")))
         fila.addWidget(self.retocar)
         fila.addStretch(1)
+        self.boton_borrar_todo = QtWidgets.QPushButton(t("pistas_borrar_todo"))
+        self.boton_borrar_todo.setToolTip(t("pistas_borrar_todo_ayuda"))
+        self.boton_borrar_todo.clicked.connect(self.borrar_todo)
+        fila.addWidget(self.boton_borrar_todo)
         self.boton_quitar = QtWidgets.QPushButton(t("pistas_quitar_capa"))
         self.boton_quitar.setToolTip(t("pistas_quitar_capa_ayuda"))
         self.boton_quitar.clicked.connect(self.quitar_capa)
@@ -1388,6 +1392,35 @@ class EditorPistas(QtWidgets.QWidget):
         except KeyError:
             self.vista.seleccion = None
             return None
+
+    def confirmar(self, titulo, texto):
+        """Pregunta sí o no. Las pruebas lo cambian por uno que no pregunta."""
+        caja = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, titulo, texto,
+                                     QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel, self)
+        caja.setDefaultButton(QtWidgets.QMessageBox.Cancel)
+        caja.button(QtWidgets.QMessageBox.Yes).setText(t("pistas_borrar_todo_si"))
+        return caja.exec() == QtWidgets.QMessageBox.Yes
+
+    def borrar_todo(self):
+        """Vacía la línea (bloques, pistas añadidas y marcadores) tras preguntar. Se puede deshacer."""
+        bloques = sum(len(p["bloques"]) for p in self.linea["pistas"])
+        if not bloques and not self.linea.get("marcadores") and len(self.linea["pistas"]) <= 3:
+            return False
+        if not self.confirmar(t("pistas_borrar_todo"), t("pistas_borrar_todo_pregunta").format(bloques)):
+            return False
+        opciones = {k: self.linea[k] for k in ("escala_mirada", "mirada_adelanto", "variar", "lipsync_al_soltar")
+                    if k in self.linea}
+
+        def hacer(l):
+            nueva = pistas.nueva(l["fps"])
+            nueva["siguiente"] = max(l.get("siguiente", 1), nueva["siguiente"])
+            l.clear()
+            l.update(nueva)
+            l.update(opciones)
+        self.cambiar(hacer)
+        self.vista.elegir(None)
+        self.aviso.setText(t("pistas_borrado_todo"))
+        return True
 
     def borrar(self):
         b = self._elegido()

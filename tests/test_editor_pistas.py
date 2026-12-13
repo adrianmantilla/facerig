@@ -477,6 +477,28 @@ class Comodidades(unittest.TestCase):
         lip = next(p for p in self.e.linea["pistas"] if p["nombre"] == "Lip sync")
         self.assertEqual(len(lip["bloques"]), n)
 
+    def test_borrar_todo(self):
+        self.e.soltar_pose("alegria", 10, None)
+        self.e.anadir_marcador(30)
+        self.e.cambiar(lambda l: pistas.anadir_pista(l, "vida"))
+        self.e.accion_variar.setChecked(False)
+        preguntas = []
+        self.e.confirmar = lambda *a: preguntas.append(a) or False
+        self.assertFalse(self.e.borrar_todo())  # cancelado: no toca nada
+        self.assertEqual(len(self.e.linea["pistas"][0]["bloques"]), 1)
+        self.e.confirmar = lambda *a: preguntas.append(a) or True
+        self.assertTrue(self.e.borrar_todo())
+        self.assertEqual(len(preguntas), 2)
+        self.assertEqual(sum(len(p["bloques"]) for p in self.e.linea["pistas"]), 0)
+        self.assertEqual([p["tipo"] for p in self.e.linea["pistas"]], ["expresion", "parpadeo", "audio"])
+        self.assertFalse(self.e.linea.get("marcadores"))
+        self.assertFalse(self.e.linea["variar"])  # las opciones se quedan
+        self.assertFalse(self.e.borrar_todo())  # ya vacía: ni pregunta
+        self.assertEqual(len(preguntas), 2)
+        self.e.deshacer()
+        self.assertEqual(len(self.e.linea["pistas"][0]["bloques"]), 1)
+        self.assertEqual(len(self.e.linea["marcadores"]), 1)
+
     def test_opciones_de_la_linea(self):
         self.e.accion_mirada.setChecked(False)
         self.assertEqual(self.e.linea["mirada_adelanto"], 0.0)

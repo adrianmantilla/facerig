@@ -725,5 +725,10 @@
  "pistas_guardar_secuencia": "Guardar como secuencia…",
  "pistas_secuencia_guardada": "Secuencia «{}» guardada ({} bloques).",
  "pistas_siguiente_variante": "Siguiente de su familia (Mayús + clic)",
- "pistas_varios": "{} bloques"
+ "pistas_varios": "{} bloques",
+ "pistas_borrar_todo": "Borrar todo",
+ "pistas_borrar_todo_ayuda": "Vacía la línea: todos los bloques, las pistas añadidas y los marcadores. Pregunta antes y se puede deshacer (Ctrl+Z).",
+ "pistas_borrar_todo_pregunta": "¿Borrar los {} bloques, las pistas añadidas y los marcadores de la línea?\n\nPuedes deshacerlo con Ctrl+Z.",
+ "pistas_borrar_todo_si": "Borrar todo",
+ "pistas_borrado_todo": "Línea vaciada. Ctrl+Z la recupera."
 }
