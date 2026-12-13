@@ -139,8 +139,31 @@ def main():
     esperado = pistas.evaluar(linea, 12, lista, defectos, limites)
     peor = max(abs(cmds.getAttr(k) - esperado[k]) for k in ("L_ceja_CTRL.translateY", "C_nariz_CTRL.translateY"))
     comprobar(peor < 2e-3, "la capa da lo mismo que la vista previa (dif. {:.2g})".format(peor))
-    pistas_maya.quitar_capa(capa)
-    comprobar(not cmds.objExists(capa), "la capa se quita entera")
+    # la capa sigue a la línea: mover y borrar bloques la rehace
+    comprobar(pistas_maya.capa_al_dia(capa), "la capa recién creada está al día")
+    cmds.animLayer(capa, edit=True, weight=0.7)
+    for p_ in linea["pistas"]:
+        for b_ in list(p_["bloques"]):
+            pistas.mover(linea, b_["id"], b_["inicio"] + 30)
+    import time
+    antes = time.time()
+    comprobar(pistas_maya.actualizar_animacion(linea, capa) == capa, "se rehace con el mismo nombre ({:.2f} s)".format(
+        time.time() - antes))
+    comprobar(abs(cmds.animLayer(capa, query=True, weight=True) - 0.7) < 1e-6, "y guarda su peso")
+    cmds.animLayer(capa, edit=True, weight=1.0)
+    cmds.currentTime(42)
+    esperado = pistas.evaluar(linea, 42, lista, defectos, limites)
+    peor = max(abs(cmds.getAttr(k) - esperado[k]) for k in ("L_ceja_CTRL.translateY", "C_nariz_CTRL.translateY"))
+    comprobar(peor < 2e-3, "la capa rehecha da lo movido (dif. {:.2g})".format(peor))
+    curva = cmds.animLayer(capa, query=True, animCurves=True)[0]
+    cmds.keyframe(curva, edit=True, index=(0, 0), valueChange=0.3)
+    comprobar(not pistas_maya.capa_al_dia(capa), "una clave tocada a mano se nota")
+    comprobar(pistas_maya.actualizar_animacion(linea, capa) is False, "y no se pisa sin forzar")
+    comprobar(pistas_maya.actualizar_animacion(linea, capa, forzar=True) == capa, "forzando, sí")
+    vacia = pistas.nueva(linea["fps"])
+    comprobar(pistas_maya.actualizar_animacion(vacia, capa) is None and not cmds.objExists(capa),
+              "con la línea vacía, la capa se va")
+    comprobar(abs(cmds.getAttr("L_ceja_CTRL.translateY")) < 1e-6, "y los canales vuelven al reposo")
 
     # sonido
     ruta = sys.argv[2] if len(sys.argv) > 2 else wav_de_prueba()

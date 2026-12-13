@@ -19,6 +19,7 @@ ATRIBUTO = "pistas"              # en el nodo facerig_datos: la línea de tiempo
 MARCA = "facerig_previa"         # en las curvas de la vista previa
 ORIGINAL = "facerig_original"    # en ellas: la curva del usuario que había en el canal (para devolvérsela)
 CAPA = "FaceRig_animacion"
+HUELLA = "facerig_huella"         # en la capa: cómo dejó FaceRig sus claves (si no cuadra, se han tocado a mano)
 PREFIJO_AUDIO = "facerig_audio_"
 AUDIO = (".wav", ".aif", ".aiff")
 
@@ -243,8 +244,9 @@ def hay_vista_previa():
 
 def crear_animacion(linea, nombre=CAPA, tolerancia=1e-3):
     """Pasa la línea de tiempo a claves en una capa de animación nueva (``nombre``, o ``nombre1``... si ya hay una) y
-    quita la vista previa. Las claves son las justas para dibujar la misma curva (``pistas.simplificar``). Devuelve
-    la capa, o None si la línea no mueve nada."""
+    quita la vista previa. Las claves son las justas para dibujar la misma curva (``pistas.simplificar``). La capa
+    queda marcada con su huella para que ``actualizar_animacion`` la siga con la línea. Devuelve la capa, o None si
+    la línea no mueve nada."""
     lista, defectos, limites = canales()
     curvas = pistas.muestrear(linea, lista, defectos, limites)
     quitar_vista_previa()
@@ -253,9 +255,59 @@ def crear_animacion(linea, nombre=CAPA, tolerancia=1e-3):
     capa = cmds.animLayer(_libre(nombre))
     cmds.animLayer(capa, edit=True, attribute=sorted(curvas))
     for plug, puntos in curvas.items():
-        for t, v in pistas.simplificar(puntos, tolerancia):
-            cmds.setKeyframe(plug, time=t, value=v, animLayer=capa)
+        claves = pistas.simplificar(puntos, tolerancia)
+        t0, v0 = claves[0]
+        cmds.setKeyframe(plug, time=t0, value=v0, animLayer=capa)
+        curva = (cmds.animLayer(capa, query=True, findCurveForPlug=plug) or [None])[0]
+        if curva and len(claves) > 1:
+            _claves_rapidas(curva, claves[1:])
+        else:
+            for t, v in claves[1:]:
+                cmds.setKeyframe(plug, time=t, value=v, animLayer=capa)
+    _poner_huella(capa)
     return capa
+
+
+def _huella(capa):
+    """Resumen de las claves de la capa (para saber si alguien las ha tocado desde que FaceRig las puso)."""
+    import zlib
+    partes = []
+    for curva in sorted(cmds.animLayer(capa, query=True, animCurves=True) or []):
+        tiempos = cmds.keyframe(curva, query=True, timeChange=True) or []
+        valores = cmds.keyframe(curva, query=True, valueChange=True) or []
+        partes.append(curva + ":" + ",".join("{:.3f}/{:.4f}".format(t, v) for t, v in zip(tiempos, valores)))
+    return str(zlib.crc32("|".join(partes).encode("utf-8")))
+
+
+def _poner_huella(capa):
+    if not cmds.attributeQuery(HUELLA, node=capa, exists=True):
+        cmds.addAttr(capa, longName=HUELLA, dataType="string")
+    cmds.setAttr(capa + "." + HUELLA, _huella(capa), type="string")
+
+
+def capa_al_dia(capa):
+    """True si las claves de la capa son las que puso FaceRig (nadie las ha tocado a mano): se puede rehacer sin
+    perder nada. Las capas de antes, sin huella, no lo están."""
+    if not cmds.objExists(capa) or not cmds.attributeQuery(HUELLA, node=capa, exists=True):
+        return False
+    return cmds.getAttr(capa + "." + HUELLA) == _huella(capa)
+
+
+def actualizar_animacion(linea, capa, forzar=False):
+    """Rehace la capa ``capa`` con lo que hace ahora la línea, con su mismo nombre, peso y silencio. Sin ``forzar``,
+    solo si nadie ha tocado sus claves a mano (``capa_al_dia``). Devuelve la capa, None si la línea ya no mueve nada
+    (la capa se quita) o False si no se ha tocado porque tiene cambios a mano."""
+    if not cmds.objExists(capa):
+        return crear_animacion(linea, capa)
+    if not forzar and not capa_al_dia(capa):
+        return False
+    peso = cmds.animLayer(capa, query=True, weight=True)
+    mudo = cmds.animLayer(capa, query=True, mute=True)
+    quitar_capa(capa)
+    nueva = crear_animacion(linea, capa)
+    if nueva:
+        cmds.animLayer(nueva, edit=True, weight=peso, mute=mudo)
+    return nueva
 
 
 def _libre(nombre):
@@ -273,8 +325,18 @@ def capas():
 
 
 def quitar_capa(capa):
-    if cmds.objExists(capa):
-        cmds.delete(capa)
+    """Quita la capa. Maya deja en cada canal el valor que tenía en ese fotograma: los que no lleva nada más
+    vuelven a su reposo (si no, la capa siguiente se sumaría encima)."""
+    if not cmds.objExists(capa):
+        return
+    plugs = cmds.animLayer(capa, query=True, attribute=True) or []
+    cmds.delete(capa)
+    for plug in plugs:
+        if cmds.objExists(plug) and _entrada(plug) is None:
+            try:
+                cmds.setAttr(plug, animacion_maya.defecto(plug))
+            except (RuntimeError, ValueError, TypeError):
+                pass
 
 
 def poner_rango(linea):

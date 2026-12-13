@@ -667,7 +667,7 @@
  "pistas_crear": "Crear animación",
  "pistas_crear_ayuda": "Pasa lo que ves a claves en una capa de animación nueva (FaceRig_animacion), que se puede quitar entera. La vista previa se quita.",
  "pistas_vacia": "La línea de tiempo está vacía: arrastra alguna expresión antes de crear la animación.",
- "pistas_creada": "Animación creada en la capa {}.",
+ "pistas_creada": "Animación creada en la capa {}. A partir de ahora sigue a la línea: cada cambio en las pistas actualiza sus claves.",
  "pistas_capa_quitada": "Capa {} quitada.",
  "pistas_quitar_pista": "Quitar la pista",
  "pistas_espejo": "Espejo",
@@ -730,5 +730,10 @@
  "pistas_borrar_todo_ayuda": "Vacía la línea: todos los bloques, las pistas añadidas y los marcadores. Pregunta antes y se puede deshacer (Ctrl+Z).",
  "pistas_borrar_todo_pregunta": "¿Borrar los {} bloques, las pistas añadidas y los marcadores de la línea?\n\nPuedes deshacerlo con Ctrl+Z.",
  "pistas_borrar_todo_si": "Borrar todo",
- "pistas_borrado_todo": "Línea vaciada. Ctrl+Z la recupera."
+ "pistas_borrado_todo": "Línea vaciada. Ctrl+Z la recupera.",
+ "pistas_actualizar": "Actualizar animación",
+ "pistas_actualizar_ayuda": "La capa de animación tiene claves tocadas a mano (o es de antes) y ya no sigue a la línea. Esto la rehace con lo que hay ahora en las pistas: los cambios a mano se pierden.",
+ "pistas_crear_sigue": "La capa de animación ya sigue a la línea sola. Esto la rehace ahora mismo.",
+ "pistas_actualizada": "Capa {} rehecha con la línea.",
+ "pistas_capa_suelta": "La capa {} tiene claves tocadas a mano (o es de antes): los cambios en las pistas no le llegan para no pisarlas. Pulsa «Actualizar animación» para rehacerla con la línea, o «Quitar animación» para volver a la vista previa."
 }

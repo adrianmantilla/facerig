@@ -25,6 +25,7 @@ class FondoFalso(object):
         self.quitada = False
         self.movidos = {}
         self.guardadas = {}
+        self.tocadas, self.actualizadas = set(), []
         self.secuencias_ = {}
 
     def guardar_pose(self, nombre, valores):
@@ -73,6 +74,16 @@ class FondoFalso(object):
 
     def capas(self):
         return list(self.creadas)
+
+    def capa_al_dia(self, capa):
+        return capa not in self.tocadas
+
+    def actualizar_animacion(self, linea, capa, forzar=False):
+        if not forzar and capa in self.tocadas:
+            return False
+        self.tocadas.discard(capa)
+        self.actualizadas.append(pistas.a_texto(linea))
+        return capa
 
     def quitar_capa(self, capa):
         self.creadas.remove(capa)
@@ -196,6 +207,25 @@ class Editor(unittest.TestCase):
         self.assertTrue(self.e.linea["pistas"][1]["bloques"])
         self.e.vista.repaint()  # dibuja todos los tipos de bloque sin fallar
         self.assertEqual(self.e.crear_animacion(), "FaceRig_animacion")
+        # la capa sigue a la línea: un cambio la rehace (y ya no hay vista previa)
+        previas = self.fondo.previas
+        self.e.soltar_pose("enfado", 60, None)
+        esperar()
+        self.assertIn('"enfado"', self.fondo.actualizadas[-1])
+        self.assertEqual(self.fondo.previas, previas)
+        self.assertEqual(self.e.boton_crear.text(), "Crear animación")
+        # con claves tocadas a mano no se pisa: avisa y el botón pasa a «Actualizar animación»
+        self.fondo.tocadas.add("FaceRig_animacion")
+        n = len(self.fondo.actualizadas)
+        self.e.soltar_pose("miedo", 90, None)
+        esperar()
+        self.assertEqual(len(self.fondo.actualizadas), n)
+        self.assertEqual(self.e.boton_crear.text(), "Actualizar animación")
+        self.assertIn("a mano", self.e.aviso.text())
+        self.e.crear_animacion()  # fuerza
+        self.assertIn('"miedo"', self.fondo.actualizadas[-1])
+        self.assertEqual(self.fondo.creadas, ["FaceRig_animacion"])
+        self.assertEqual(self.e.boton_crear.text(), "Crear animación")
         self.e.quitar_capa()
         self.assertEqual(self.fondo.creadas, [])
 

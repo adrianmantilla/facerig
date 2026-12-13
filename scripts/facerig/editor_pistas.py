@@ -145,6 +145,13 @@ class FondoMaya(object):
     def capas(self):
         return self.pm.capas()
 
+    def capa_al_dia(self, capa):
+        return self.pm.capa_al_dia(capa)
+
+    def actualizar_animacion(self, linea, capa, forzar=False):
+        self._canales = None
+        return self.pm.actualizar_animacion(linea, capa, forzar)
+
     def quitar_capa(self, capa):
         self.pm.quitar_capa(capa)
 
@@ -872,7 +879,7 @@ class EditorPistas(QtWidgets.QWidget):
         self.boton_quitar.setToolTip(t("pistas_quitar_capa_ayuda"))
         self.boton_quitar.clicked.connect(self.quitar_capa)
         fila.addWidget(self.boton_quitar)
-        crear = QtWidgets.QPushButton(t("pistas_crear"))
+        crear = self.boton_crear = QtWidgets.QPushButton(t("pistas_crear"))
         estilo.rol(crear, "primario")
         crear.setToolTip(t("pistas_crear_ayuda"))
         crear.clicked.connect(self.crear_animacion)
@@ -1085,14 +1092,35 @@ class EditorPistas(QtWidgets.QWidget):
             accion.blockSignals(False)
 
     def _aplicar(self):
+        """Lleva la línea a Maya: a la capa de animación si hay una (y nadie ha tocado sus claves a mano), o a la
+        vista previa si no. Y la guarda en la escena."""
         try:
-            self.fondo.vista_previa(self.linea)
+            capas = self.fondo.capas()
+            if capas:
+                capa = capas[-1]
+                if self.fondo.capa_al_dia(capa):
+                    self.fondo.actualizar_animacion(self.linea, capa)
+                    self._capa_suelta = None
+                elif getattr(self, "_capa_suelta", None) != capa:
+                    self._capa_suelta = capa
+                    self.aviso.setText(t("pistas_capa_suelta").format(capa))
+            else:
+                self._capa_suelta = None
+                self.fondo.vista_previa(self.linea)
             if getattr(self, "_guardar", True):
                 self.fondo.guardar(self.linea)
             self._guardar = False
         except Exception as error:  # que un fallo de Maya no rompa el editor
             self.aviso.setText(str(error))
-        self.boton_quitar.setEnabled(bool(self.fondo.capas()))
+        self._leer_capa()
+
+    def _leer_capa(self):
+        capas = self.fondo.capas()
+        self.boton_quitar.setEnabled(bool(capas))
+        suelta = bool(capas) and not self.fondo.capa_al_dia(capas[-1])
+        self.boton_crear.setText(t("pistas_actualizar") if suelta else t("pistas_crear"))
+        self.boton_crear.setToolTip(t("pistas_actualizar_ayuda") if suelta else
+                                    (t("pistas_crear_sigue") if capas else t("pistas_crear_ayuda")))
 
     # --- acciones --------------------------------------------------------------------------------------------
 
@@ -1467,9 +1495,16 @@ class EditorPistas(QtWidgets.QWidget):
         if pistas.rango(self.linea) is None:
             self.aviso.setText(t("pistas_vacia"))
             return None
-        capa = self.fondo.crear_animacion(self.linea)
-        self.aviso.setText(t("pistas_creada").format(capa))
-        self.boton_quitar.setEnabled(True)
+        capas = self.fondo.capas()
+        if capas:
+            # ya hay capa: se rehace con la línea (aunque tenga claves tocadas a mano: lo ha pedido)
+            capa = self.fondo.actualizar_animacion(self.linea, capas[-1], forzar=True)
+            self._capa_suelta = None
+            self.aviso.setText(t("pistas_actualizada").format(capa))
+        else:
+            capa = self.fondo.crear_animacion(self.linea)
+            self.aviso.setText(t("pistas_creada").format(capa))
+        self._leer_capa()
         return capa
 
     def quitar_capa(self):
