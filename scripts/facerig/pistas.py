@@ -33,13 +33,14 @@ para que la cara nunca esté quieta del todo. Además la mirada se adelanta unos
 import copy
 import json
 import math
+import os
 import random
 import zlib
 
 from facerig import poses
 
 VERSION = 1
-TIPOS = ("expresion", "parpadeo", "audio", "vida")
+TIPOS = ("expresion", "parpadeo", "audio", "vida", "captura")
 MODOS = ("normal", "propios", "suma")
 # zonas de las pistas de expresión (None: toda la cara)
 ZONAS = (None, "boca", "ojos", "cejas", "mejillas", "mandibula")
@@ -239,6 +240,62 @@ def anadir_audio(linea, pista_id, ruta, inicio, duracion):
     return b
 
 
+def anadir_captura(linea, pista_id, datos, inicio, duracion, video=""):
+    """Un bloque de captura de vídeo: ``datos`` es el JSON del analizador (``captura_analizar.py``); su animación se
+    suma a la de las expresiones. ``duracion`` en fotogramas de la escena."""
+    p = pista(linea, pista_id)
+    if p["tipo"] != "captura":
+        raise ValueError("la captura va en una pista de captura")
+    duracion = max(float(duracion), DURACION_MINIMA)
+    b = {"id": _id(linea), "tipo": "captura", "datos": datos, "video": video, "inicio": 0.0, "duracion": duracion,
+         "desfase": 0.0, "intensidad": 1.0, "zonas": {}, "suavizado": 1, "espejo": False, "reposo": None,
+         "entrada": min(ENTRADA, duracion / 2.0), "salida": min(ENTRADA, duracion / 2.0)}
+    b["inicio"] = hueco_libre(p, float(inicio), duracion)
+    p["bloques"].append(b)
+    _ordenar(p)
+    return b
+
+
+_CAPTURAS = {}   # (datos, fecha, fps, opciones) → curvas: el JSON se lee y se traduce una vez
+
+
+def curvas_captura(b, fps):
+    """``{canal: [desplazamiento por fotograma de la captura]}`` del bloque, con sus opciones; ``{}`` si su archivo
+    de datos no se puede leer."""
+    from facerig import captura
+    ruta = b.get("datos") or ""
+    try:
+        fecha = os.path.getmtime(ruta)
+    except OSError:
+        return {}
+    zonas = tuple(sorted((b.get("zonas") or {}).items()))
+    clave = (ruta, fecha, float(fps), zonas, int(b.get("suavizado", 1)), bool(b.get("espejo")), b.get("reposo"))
+    if clave not in _CAPTURAS:
+        try:
+            datos = captura.leer(ruta)
+        except (OSError, ValueError):
+            return {}
+        _CAPTURAS.clear() if len(_CAPTURAS) > 16 else None
+        _CAPTURAS[clave] = captura.curvas(datos, fps, reposo_fotograma=b.get("reposo"), espejo=bool(b.get("espejo")),
+                                          zonas=dict(zonas), suavizado=int(b.get("suavizado", 1)))
+    return _CAPTURAS[clave]
+
+
+def largo_captura(b, fps):
+    """Fotogramas (de la escena) que tiene la captura del bloque; 0 si no se puede leer."""
+    c = curvas_captura(b, fps)
+    return len(next(iter(c.values()))) if c else 0
+
+
+def _valor_captura(serie, k):
+    if not serie:
+        return 0.0
+    k = min(max(k, 0.0), len(serie) - 1.0)
+    i = int(math.floor(k))
+    j = min(i + 1, len(serie) - 1)
+    return serie[i] + (serie[j] - serie[i]) * (k - i)
+
+
 def _intensidad(v):
     return min(max(float(v), INTENSIDAD[0]), INTENSIDAD[1])
 
@@ -271,6 +328,8 @@ def estirar(linea, bloque_id, borde, t):
     if borde == "inicio":
         final = fin(b)
         t = min(max(float(t), antes), final - DURACION_MINIMA)
+        if b["tipo"] == "captura":  # recorta por delante: lo capturado se queda en su sitio
+            b["desfase"] = b.get("desfase", 0.0) + (t - b["inicio"])
         b["inicio"], b["duracion"] = t, final - t
     else:
         t = max(min(float(t), despues), b["inicio"] + DURACION_MINIMA)
@@ -288,7 +347,8 @@ def _ajustar_suaves(b):
 
 
 def poner(linea, bloque_id, **cambios):
-    """Cambia la intensidad, el espejo, la entrada o la salida de un bloque."""
+    """Cambia la intensidad, el espejo, la entrada o la salida de un bloque (y en una captura: el desfase, el
+    suavizado, el reposo y las intensidades por zona)."""
     _, b = bloque(linea, bloque_id)
     for k, v in cambios.items():
         if k == "intensidad":
@@ -299,6 +359,14 @@ def poner(linea, bloque_id, **cambios):
             b[k] = float(v)
         elif k == "nombre":
             b[k] = str(v)
+        elif k == "desfase":
+            b[k] = float(v)
+        elif k == "suavizado":
+            b[k] = max(int(v), 0)
+        elif k == "reposo":
+            b[k] = None if v is None else int(v)
+        elif k == "zonas":   # {zona: intensidad}: se mezcla con las que tenía
+            b[k] = dict(b.get("zonas") or {}, **{z: min(max(float(x), 0.0), 3.0) for z, x in dict(v).items()})
         else:
             raise KeyError(k)
     if b["tipo"] in ("expresion", "vida"):
@@ -632,8 +700,12 @@ def preparar(linea):
     for p in linea["pistas"]:
         for b in p["bloques"]:
             b.pop("_valores", None)
-    expresiones, sumas, parpadeos, vidas = [], [], [], []
+    expresiones, sumas, parpadeos, vidas, capturas = [], [], [], [], []
     for p in _activas(linea):
+        if p["tipo"] == "captura":
+            for b in p["bloques"]:
+                b["_curvas"] = curvas_captura(b, linea["fps"])
+                capturas.append(b)
         if p["tipo"] == "expresion":
             (sumas if p.get("modo") == "suma" else expresiones).extend((p, b) for b in p["bloques"])
         elif p["tipo"] == "parpadeo":
@@ -674,7 +746,7 @@ def preparar(linea):
     cambios = sorted(b["inicio"] for p, b in expresiones if p.get("modo", "normal") == "normal")
     for b in vidas:
         b["_sacadas"] = _sacadas(b, linea, cambios)
-    return {"expresiones": expresiones, "sumas": sumas, "parpadeos": parpadeos, "vidas": vidas,
+    return {"expresiones": expresiones, "sumas": sumas, "parpadeos": parpadeos, "vidas": vidas, "capturas": capturas,
             "adelanto": float(linea.get("mirada_adelanto", MIRADA_ADELANTO)),
             "escala_mirada": float(linea.get("escala_mirada", 1.0))}
 
@@ -798,6 +870,10 @@ def evaluar(linea, t, canales, defectos, limites=None, preparada=None):
         for b in prep.get("vidas", ()):
             if b["inicio"] <= t <= fin(b):
                 valor += vida(b, clave, t, linea["fps"], prep.get("escala_mirada", 1.0))
+        for b in prep.get("capturas", ()):
+            if b["inicio"] <= t <= fin(b) and clave in b["_curvas"]:
+                w = envolvente(b, t) * b.get("intensidad", 1.0)
+                valor += w * _valor_captura(b["_curvas"][clave], t - b["inicio"] + b.get("desfase", 0.0))
         if clave in PARPADEO_CANALES and prep["parpadeos"]:
             cierre = max((parpadeo(b, t) for b in prep["parpadeos"]), default=0.0)
             valor = max(valor, reposo + cierre * (1.0 - reposo))

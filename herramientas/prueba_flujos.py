@@ -212,6 +212,32 @@ def probar_cabeza(e, ruta, carpeta, ultima):
         comprobar((cmds.playbackOptions(query=True, minTime=True), cmds.playbackOptions(query=True, maxTime=True))
                   == antes, "quitar el bucle deja el rango como estaba")
 
+    def captura():
+        import json
+        e.cambiar(lambda l: pistas.borrar(l, [b["id"] for p in l["pistas"] for b in p["bloques"]]))
+        datos = {"version": 1, "video": "falso.mov", "fps": 30, "ancho": 10, "alto": 10,
+                 "fotogramas": [{"formas": {"jawOpen": 0.0 if i < 15 else 0.9, "mouthSmileLeft": 0.0 if i < 15
+                                            else 0.8}, "cabeza": [0.0, 15.0 if 30 <= i < 45 else 0.0, 0.0]}
+                                for i in range(60)]}
+        ruta_json = os.path.join(carpeta, "captura_falsa.json")
+        with open(ruta_json, "w") as f:
+            json.dump(datos, f)
+        b = e.poner_captura(ruta_json, 400, "falso.mov")
+        esperar()
+        comprobar(b["duracion"] > 40, "la captura pone su bloque ({:.0f} f)".format(b["duracion"]))
+        comprobar(distancia(puntos(402), en_reposo) < 1e-3, "al principio de la captura, la cara en reposo")
+        d = distancia(puntos(430), en_reposo)
+        comprobar(d > MUEVE, "y luego la captura mueve la malla ({:.3f})".format(d))
+        comprobar(abs(cmds.getAttr("C_cabeza_CTRL.rotateY", time=430)) > 5, "y gira la cabeza")
+        e.cambiar(lambda l: pistas.poner(l, b["id"], zonas={"cabeza": 0.0}))
+        esperar()
+        comprobar(abs(cmds.getAttr("C_cabeza_CTRL.rotateY", time=430)) < 1e-3, "la intensidad de la zona cabeza a 0")
+        capa = e.crear_animacion()
+        esperar()
+        comprobar(capa is not None and distancia(puntos(430), en_reposo) > MUEVE, "Crear animación con la captura")
+        e.quitar_capa()
+        esperar()
+
     def cache():
         try:
             cmds.evaluationManager(mode="parallel")
@@ -240,6 +266,7 @@ def probar_cabeza(e, ruta, carpeta, ultima):
     un_paso("crear animación", crear_animacion)
     un_paso("Cached Playback", cache)
     un_paso("mejoras", mejoras)
+    un_paso("captura de vídeo", captura)
     if ultima:  # el sabotaje rompe la ventana: al final, para no ensuciar las otras cabezas
         un_paso("sabotaje", sabotaje)
 

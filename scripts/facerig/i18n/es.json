@@ -759,5 +759,21 @@
  "pistas_grupo_emociones": "Emociones",
  "pistas_grupo_boca": "Boca",
  "pistas_grupo_propias": "Mis poses",
- "pistas_grupo_secuencias": "Secuencias"
+ "pistas_grupo_secuencias": "Secuencias",
+ "pista_captura": "Captura",
+ "pistas_captura_video": "Captura de vídeo",
+ "pistas_captura_falta": "falta el análisis",
+ "pistas_captura_instalar": "Instalar captura de vídeo",
+ "pistas_captura_instalar_pregunta": "La captura de vídeo necesita MediaPipe (de Google) en un Python aparte, fuera de Maya. Se descargan {} y se guardan en:\n{}\n\nSolo hace falta una vez. ¿Instalar ahora?",
+ "pistas_captura_no_instalada": "No se pudo instalar la captura de vídeo: {}",
+ "pistas_captura_analizando": "Analizando el vídeo…",
+ "pistas_captura_error": "No se pudo analizar el vídeo: {}",
+ "pistas_captura_hecha": "Captura puesta: cara encontrada en {} de {} fotogramas.",
+ "pistas_captura_cancelar": "Cancelar",
+ "pistas_captura_cabeza": "Cabeza",
+ "pistas_captura_mirada": "Mirada",
+ "pistas_captura_suavizado": "Suavizado",
+ "pistas_captura_reposo_aqui": "Cara neutra: este fotograma",
+ "pistas_captura_reposo_auto": "Automática",
+ "pistas_captura_reposo_ayuda": "Usa el fotograma del cursor como cara en reposo (lo que se resta a todo). «Automática» la saca del propio vídeo."
 }

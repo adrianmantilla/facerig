@@ -291,3 +291,41 @@ class Hueco(unittest.TestCase):
         self.assertEqual(pistas.duracion_que_cabe(p, 30, 24), 24)    # menos que AJUSTE_MINIMO: no recorta
         self.assertEqual(pistas.duracion_que_cabe(p, 10, 24), 24)    # encima de un bloque
         self.assertEqual(pistas.duracion_que_cabe(p, 80, 24), 24)
+
+
+class CapturaEnPistas(unittest.TestCase):
+    """El bloque de captura en el motor: se suma, con su envolvente, desfase al recortar e intensidad por zonas."""
+
+    def setUp(self):
+        import json
+        import tempfile
+        datos = {"fps": 24, "fotogramas": [{"formas": {"jawOpen": 0.0}, "cabeza": [0, 0, 0]}] * 24 +
+                 [{"formas": {"jawOpen": 1.0}, "cabeza": [0, 0, 0]}] * 24}
+        self.ruta = os.path.join(tempfile.mkdtemp(), "c.json")
+        with open(self.ruta, "w") as f:
+            json.dump(datos, f)
+        self.l = pistas.nueva(24)
+        self.p = pistas.anadir_pista(self.l, "captura")
+        self.c = "C_mandibula_CTRL.translateY"
+
+    def valor(self, f):
+        return pistas.evaluar(self.l, f, [self.c], {self.c: 0.0})[self.c]
+
+    def test_suma_recorta_y_zonas(self):
+        b = pistas.anadir_captura(self.l, self.p["id"], self.ruta, 10, 48)
+        self.assertEqual(self.valor(5), 0.0)
+        self.assertAlmostEqual(self.valor(40), -1.0)
+        pistas.poner(self.l, b["id"], zonas={"mandibula": 0.5})
+        self.assertAlmostEqual(self.valor(45), -0.5)
+        pistas.estirar(self.l, b["id"], "inicio", 20)      # recortar por delante no mueve lo capturado
+        self.assertEqual(b["desfase"], 10.0)
+        self.assertAlmostEqual(self.valor(45), -0.5)
+        texto = pistas.a_texto(self.l)
+        self.assertNotIn("_curvas", texto)
+        otra = pistas.de_texto(texto)
+        self.assertEqual(pistas.bloque(otra, b["id"])[1]["desfase"], 10.0)
+
+    def test_solo_en_su_pista(self):
+        e = pistas.anadir_pista(self.l, "expresion")
+        with self.assertRaises(ValueError):
+            pistas.anadir_captura(self.l, e["id"], self.ruta, 0, 10)

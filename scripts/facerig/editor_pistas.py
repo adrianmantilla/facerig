@@ -21,7 +21,7 @@ import json
 import math
 import os
 
-from facerig import estilo, miniaturas, pistas, poses
+from facerig import captura_proceso, estilo, miniaturas, pistas, poses
 from facerig.i18n import t
 from facerig.qt import QtCore, QtGui, QtWidgets, posicion_local, sigue_vivo
 import functools
@@ -39,11 +39,11 @@ def _sin_tildes(texto):
     return "".join(c for c in unicodedata.normalize("NFD", texto.lower()) if unicodedata.category(c) != "Mn")
 CABECERA = 128         # ancho de la columna con el nombre de cada pista
 REGLA = 24             # alto de la regla de fotogramas
-ALTO_PISTA = {"expresion": 46, "parpadeo": 30, "audio": 52, "vida": 30}
+ALTO_PISTA = {"expresion": 46, "parpadeo": 30, "audio": 52, "vida": 30, "captura": 40}
 BORDE = 6              # píxeles en los que se agarra el borde de un bloque para estirarlo
 IMAN = 6               # píxeles a los que un borde se pega a otro, al cursor o a un fotograma entero
 COLORES = {None: "#c8683c", "boca": "#d0794f", "ojos": "#4f8fd0", "cejas": "#8f6fd0", "mejillas": "#4fb08f",
-           "mandibula": "#b0904f", "parpadeo": "#5a9fd8", "audio": "#6f8f6f", "vida": "#7fae5a",
+           "mandibula": "#b0904f", "parpadeo": "#5a9fd8", "audio": "#6f8f6f", "vida": "#7fae5a", "captura": "#c05a8a",
            "propios": "#d6a13c", "suma": "#a77fd0"}
 
 
@@ -302,6 +302,11 @@ class FondoMaya(object):
     def poner_bucle(self, a, z):
         return self.pm.poner_bucle(a, z)
 
+    def carpeta_escena(self):
+        from maya import cmds
+        escena = cmds.file(query=True, sceneName=True)
+        return os.path.dirname(escena) if escena else None
+
     def quitar_bucle(self, antes):
         self.pm.quitar_bucle(antes)
 
@@ -312,11 +317,21 @@ class FondoMaya(object):
         return self.pm.ruta_video()
 
 
+def _nombre_bloque(b):
+    if b["tipo"] in ("parpadeo", "vida"):
+        return t("pista_" + b["tipo"])
+    if b["tipo"] == "captura":
+        return os.path.basename(b.get("video") or b.get("datos") or "")
+    return os.path.basename(b.get("ruta", ""))
+
+
 def _texto_pista(p):
     if p["nombre"]:
         return p["nombre"]
     if p["tipo"] == "vida":
         return t("pista_vida")
+    if p["tipo"] == "captura":
+        return t("pista_captura")
     if p["tipo"] == "expresion":
         return t("pista_cara") if p["zona"] is None else t("zona_" + p["zona"])
     return t("pista_" + p["tipo"])
@@ -579,6 +594,14 @@ class LineaTiempo(QtWidgets.QWidget):
             if b.get("intensidad", 1.0) != 1.0:
                 texto += " · {:.0f} %".format(100 * b["intensidad"])
             p.drawText(r.adjusted(6, 0, -4, 0), Qt.AlignVCenter | Qt.AlignLeft, texto)
+        elif b["tipo"] == "captura":
+            p.setPen(QtGui.QColor(estilo.TEXTO))
+            texto = "● " + _nombre_bloque(b)
+            if not os.path.isfile(b.get("datos") or ""):
+                texto += " · " + t("pistas_captura_falta")
+            elif b.get("intensidad", 1.0) != 1.0:
+                texto += " · {:.0f} %".format(100 * b["intensidad"])
+            p.drawText(r.adjusted(6, 0, -4, 0), Qt.AlignVCenter | Qt.AlignLeft, texto)
         elif b["tipo"] == "audio":
             picos = self.editor.picos(b["ruta"])
             if picos:
@@ -813,7 +836,8 @@ class LineaTiempo(QtWidgets.QWidget):
     def dragEnterEvent(self, e):
         m = e.mimeData()
         if m.hasFormat(MIME_POSE) or m.hasFormat(MIME_SECUENCIA) or \
-                any(self.editor.es_audio(u.toLocalFile()) for u in m.urls()):
+                any(self.editor.es_audio(u.toLocalFile()) or captura_proceso.es_video(u.toLocalFile())
+                    for u in m.urls()):
             e.acceptProposedAction()
 
     def dragMoveEvent(self, e):
@@ -839,6 +863,8 @@ class LineaTiempo(QtWidgets.QWidget):
                 ruta = u.toLocalFile()
                 if self.editor.es_audio(ruta):
                     self.editor.soltar_audio(ruta, f)
+                elif captura_proceso.es_video(ruta):
+                    self.editor.soltar_video(ruta, f)
         e.acceptProposedAction()
 
 
@@ -1077,6 +1103,8 @@ class EditorPistas(QtWidgets.QWidget):
         menu.addAction(t("pista_parpadeo"), lambda: self.cambiar(lambda l: pistas.anadir_pista(l, "parpadeo")))
         menu.addAction(t("pista_vida"), lambda: self.cambiar(lambda l: pistas.anadir_pista(l, "vida")))
         menu.addAction(t("pista_audio"), lambda: self.cambiar(lambda l: pistas.anadir_pista(l, "audio")))
+        menu.addSeparator()
+        menu.addAction(t("pistas_captura_video") + "…", lambda: self._seguro(self._elegir_video))
         anadir.setMenu(menu)
         fila.addWidget(anadir)
         auto = QtWidgets.QToolButton()
@@ -1551,6 +1579,81 @@ class EditorPistas(QtWidgets.QWidget):
         self.vista.elegir(b["id"])
         return b
 
+    # --- captura de vídeo ------------------------------------------------------------------------------------
+
+    def _elegir_video(self):
+        ruta, _ = QtWidgets.QFileDialog.getOpenFileName(self, t("pistas_captura_video"), "",
+                                                        "Vídeo (*.mov *.mp4 *.m4v *.avi *.mkv *.webm)")
+        if ruta:
+            return self.soltar_video(ruta, self.tiempo)
+        return None
+
+    def _con_progreso(self, titulo, trabajo):
+        """Hace ``trabajo(avisar)`` con una ventana de progreso que se puede cancelar."""
+        dialogo = QtWidgets.QProgressDialog(titulo, t("pistas_captura_cancelar"), 0, 0, self)
+        dialogo.setWindowTitle("FaceRig")
+        dialogo.setWindowModality(Qt.WindowModal)
+        dialogo.setMinimumDuration(0)
+        dialogo.show()
+
+        def avisar(texto, hecho, total):
+            dialogo.setLabelText(texto + ("  {} / {}".format(hecho, total) if total > 3 else ""))
+            dialogo.setMaximum(max(total, 0))
+            dialogo.setValue(min(hecho, total))
+            QtWidgets.QApplication.processEvents()
+            return not dialogo.wasCanceled()
+        try:
+            return trabajo(avisar)
+        finally:
+            dialogo.close()
+
+    def instalar_captura(self):
+        """Instala la captura de vídeo tras preguntar (lo que descarga y dónde). Devuelve True si queda lista."""
+        if captura_proceso.instalado():
+            return True
+        if not self.confirmar(t("pistas_captura_instalar"), t("pistas_captura_instalar_pregunta").format(
+                captura_proceso.TAMANO_INSTALACION, captura_proceso.carpeta()), si=t("pistas_captura_instalar")):
+            return False
+        hecho, motivo = self._con_progreso(t("pistas_captura_instalar"), captura_proceso.instalar)
+        if not hecho:
+            self.avisar_error(t("pistas_captura_no_instalada").format(motivo))
+        return hecho
+
+    @protegido
+    def soltar_video(self, ruta, f):
+        """Analiza el vídeo (instalando la captura la primera vez) y pone su bloque de Captura en ``f``."""
+        if not self.instalar_captura():
+            return None
+        carpeta = getattr(self.fondo, "carpeta_escena", lambda: None)()
+        salida = captura_proceso.salida_para(ruta, carpeta)
+        hecho, motivo = self._con_progreso(t("pistas_captura_analizando"),
+                                           lambda avisar: captura_proceso.analizar(ruta, salida, avisar))
+        if not hecho:
+            if motivo != "cancelado":
+                self.avisar_error(t("pistas_captura_error").format(motivo))
+            return None
+        b = self.poner_captura(salida, f, ruta)
+        sonido = captura_proceso.extraer_sonido(ruta, os.path.splitext(salida)[0] + ".wav")
+        if sonido and self.es_audio(sonido):
+            self.soltar_audio(sonido, b["inicio"])
+        return b
+
+    def poner_captura(self, datos, f, video=""):
+        """Pone un bloque de Captura con un análisis ya hecho (``datos``: su JSON)."""
+        from facerig import captura
+        leido = captura.leer(datos)
+        fps_video = float(leido.get("fps") or self.linea["fps"])
+        dura = max(len(leido["fotogramas"]) - 1, 1) * self.linea["fps"] / fps_video
+        caras = sum(1 for x in leido["fotogramas"] if x)
+
+        def hacer(l):
+            p = next((x for x in l["pistas"] if x["tipo"] == "captura"), None) or pistas.anadir_pista(l, "captura")
+            return pistas.anadir_captura(l, p["id"], datos, f, dura, video)
+        b = self.cambiar(hacer)
+        self.vista.elegir(b["id"])
+        self._decir(t("pistas_captura_hecha").format(caras, len(leido["fotogramas"])))
+        return b
+
     def soltar_audio(self, ruta, f):
         dura = self.fondo.duracion_audio(ruta)
         b = self.cambiar(lambda l: pistas.anadir_audio(l, self._pista_de("audio")["id"], ruta, f, dura))
@@ -1799,12 +1902,12 @@ class EditorPistas(QtWidgets.QWidget):
             self.vista.seleccion = None
             return None
 
-    def confirmar(self, titulo, texto):
+    def confirmar(self, titulo, texto, si=None):
         """Pregunta sí o no. Las pruebas lo cambian por uno que no pregunta."""
         caja = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, titulo, texto,
                                      QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.Cancel, self)
         caja.setDefaultButton(QtWidgets.QMessageBox.Cancel)
-        caja.button(QtWidgets.QMessageBox.Yes).setText(t("pistas_borrar_todo_si"))
+        caja.button(QtWidgets.QMessageBox.Yes).setText(si or t("pistas_borrar_todo_si"))
         return caja.exec() == QtWidgets.QMessageBox.Yes
 
     @protegido
@@ -2023,6 +2126,56 @@ class EditorPistas(QtWidgets.QWidget):
         self._menu = menu
         menu.popup(donde)
 
+    def _opciones_captura(self, b, rejilla, fila):
+        """Lo propio de un bloque de captura en su menú: intensidad por zonas, suavizado, espejo y reposo."""
+        from facerig import captura
+        bid = b["id"]
+        nombres = {"boca": t("zona_boca"), "mandibula": t("zona_mandibula"), "ojos": t("zona_ojos"),
+                   "cejas": t("zona_cejas"), "cabeza": t("pistas_captura_cabeza"),
+                   "mirada": t("pistas_captura_mirada")}
+        for zona in captura.ZONAS:
+            caja_z = QtWidgets.QSpinBox()
+            caja_z.setRange(0, 300)
+            caja_z.setSingleStep(10)
+            caja_z.setSuffix(" %")
+            caja_z.setValue(int(round(100 * (b.get("zonas") or {}).get(zona, 1.0))))
+            caja_z.editingFinished.connect(lambda c=caja_z, z=zona: self.cambiar(
+                lambda l: pistas.poner(l, bid, zonas={z: c.value() / 100.0})))
+            rejilla.addWidget(QtWidgets.QLabel(nombres[zona]), fila, 0)
+            rejilla.addWidget(caja_z, fila, 1)
+            fila += 1
+        suave = QtWidgets.QSpinBox()
+        suave.setRange(0, 6)
+        suave.setValue(int(b.get("suavizado", 1)))
+        suave.editingFinished.connect(lambda: self.cambiar(lambda l: pistas.poner(l, bid, suavizado=suave.value())))
+        rejilla.addWidget(QtWidgets.QLabel(t("pistas_captura_suavizado")), fila, 0)
+        rejilla.addWidget(suave, fila, 1)
+        fila += 1
+        espejo = QtWidgets.QCheckBox(t("pistas_espejo"))
+        espejo.setChecked(bool(b.get("espejo")))
+        espejo.toggled.connect(lambda v: self.cambiar(lambda l: pistas.poner(l, bid, espejo=v)))
+        rejilla.addWidget(espejo, fila, 0, 1, 3)
+        fila += 1
+        reposo = QtWidgets.QPushButton(t("pistas_captura_reposo_aqui"))
+        reposo.setToolTip(t("pistas_captura_reposo_ayuda"))
+        reposo.clicked.connect(lambda: self.cambiar(lambda l: pistas.poner(
+            l, bid, reposo=max(int(round((self.tiempo - b["inicio"] + b.get("desfase", 0.0))
+                                         * self._fps_video(b) / self.linea["fps"])), 0))))
+        auto = QtWidgets.QPushButton(t("pistas_captura_reposo_auto"))
+        auto.setEnabled(b.get("reposo") is not None)
+        auto.clicked.connect(lambda: self.cambiar(lambda l: pistas.poner(l, bid, reposo=None)))
+        rejilla.addWidget(reposo, fila, 0, 1, 2)
+        rejilla.addWidget(auto, fila, 2)
+        fila += 1
+        return fila
+
+    def _fps_video(self, b):
+        from facerig import captura
+        try:
+            return float(captura.leer(b["datos"]).get("fps") or self.linea["fps"])
+        except (OSError, ValueError):
+            return float(self.linea["fps"])
+
     def menu_bloque(self, b, donde):
         """Las opciones de un bloque (clic en él): intensidad, espejo, duración, entrada y salida, y cortar,
         duplicar, volver a la expresión de la biblioteca y borrar. No bloquea: se cierra al pulsar fuera."""
@@ -2039,7 +2192,7 @@ class EditorPistas(QtWidgets.QWidget):
             self.vista.seleccionados = set(ids)
         self.vista.seleccion = bid
         nombre = self.texto_pose(b["pose"]) if b["tipo"] == "expresion" else (
-            t("pista_" + b["tipo"]) if b["tipo"] in ("parpadeo", "vida") else os.path.basename(b["ruta"]))
+            _nombre_bloque(b))
         if len(ids) > 1:
             nombre = t("pistas_varios").format(len(ids))
         titulo = estilo.etiqueta(nombre, "grande")
@@ -2047,7 +2200,7 @@ class EditorPistas(QtWidgets.QWidget):
         rejilla.addWidget(titulo, 0, 0, 1, 3)
         rejilla.setVerticalSpacing(6)
         fila = 1
-        if b["tipo"] in ("expresion", "parpadeo", "vida"):
+        if b["tipo"] in ("expresion", "parpadeo", "vida", "captura"):
             deslizador = QtWidgets.QSlider(Qt.Horizontal)
             deslizador.setRange(int(100 * pistas.INTENSIDAD[0]), int(100 * pistas.INTENSIDAD[1]))
             deslizador.setValue(int(round(100 * b.get("intensidad", 1.0))))
@@ -2107,6 +2260,8 @@ class EditorPistas(QtWidgets.QWidget):
             espejo.toggled.connect(lambda v: self.cambiar(lambda l: pistas.poner(l, bid, espejo=v)))
             rejilla.addWidget(espejo, fila, 0, 1, 3)
             fila += 1
+        if b["tipo"] == "captura" and len(ids) == 1:
+            fila = self._opciones_captura(b, rejilla, fila)
         rejilla.setRowStretch(fila, 1)  # si Maya le da más alto, el hueco va abajo, no encima del título
         accion = QtWidgets.QWidgetAction(menu)
         accion.setDefaultWidget(caja)
@@ -2148,7 +2303,7 @@ class EditorPistas(QtWidgets.QWidget):
             self.etiqueta_bloque.setText(t("pistas_nada_elegido"))
         else:
             nombre = self.texto_pose(b["pose"]) if b["tipo"] == "expresion" else (
-                t("pista_" + b["tipo"]) if b["tipo"] in ("parpadeo", "vida") else os.path.basename(b["ruta"]))
+                _nombre_bloque(b))
             if len(self.vista.seleccionados) > 1:
                 nombre = t("pistas_varios").format(len(self.vista.seleccionados))
             self.etiqueta_bloque.setText(t("pistas_bloque").format(nombre, b["inicio"], pistas.fin(b)))

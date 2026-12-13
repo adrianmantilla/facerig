@@ -751,3 +751,72 @@ class Biblioteca(unittest.TestCase):
         self.assertGreaterEqual(columnas, 3)
         tops = {self.e.lista.visualItemRect(self.e.lista.item(i)).top() for i in range(3)}
         self.assertEqual(len(tops), 1)   # las tres primeras en la misma fila
+
+
+def _captura_falsa(carpeta, n=48, fps=24):
+    """Un JSON como el del analizador: boca cerrada la primera mitad y abierta la segunda."""
+    import json
+    datos = {"version": 1, "video": "falso.mov", "fps": fps, "ancho": 10, "alto": 10,
+             "fotogramas": [{"formas": {"jawOpen": 0.0 if i < n // 2 else 1.0}, "cabeza": [0.0, 0.0, 0.0]}
+                            for i in range(n)]}
+    ruta = os.path.join(carpeta, "captura.json")
+    with open(ruta, "w") as f:
+        json.dump(datos, f)
+    return ruta
+
+
+class Captura(unittest.TestCase):
+    """El bloque de captura de vídeo en el editor (sin MediaPipe: con un análisis ya hecho)."""
+
+    def setUp(self):
+        import tempfile
+        from facerig.editor_pistas import EditorPistas
+        self.carpeta = tempfile.mkdtemp()
+        self.e = EditorPistas(FondoFalso())
+        self.e.resize(1100, 400)
+        self.e.show()
+        APP.processEvents()
+
+    def tearDown(self):
+        self.e.cerrar()
+        self.e.deleteLater()
+        APP.processEvents()
+
+    def test_poner_captura_y_opciones(self):
+        b = self.e.poner_captura(_captura_falsa(self.carpeta), 10, "falso.mov")
+        p = pistas.bloque(self.e.linea, b["id"])[0]
+        self.assertEqual(p["tipo"], "captura")
+        self.assertEqual((b["inicio"], b["duracion"]), (10.0, 47.0))
+        c = "C_mandibula_CTRL.translateY"
+        abierta = pistas.evaluar(self.e.linea, 50, [c], {c: 0.0})[c]
+        self.assertLess(abierta, -0.5)
+        self.e.cambiar(lambda l: pistas.poner(l, b["id"], zonas={"mandibula": 0.5}))
+        self.assertAlmostEqual(pistas.evaluar(self.e.linea, 50, [c], {c: 0.0})[c], abierta / 2.0, places=3)
+        menu = self.e.menu_bloque(pistas.bloque(self.e.linea, b["id"])[1], QtCore.QPoint(10, 10))
+        textos = [w.text() for w in menu.findChildren(QtWidgets.QLabel)]
+        from facerig.i18n import t
+        self.assertIn(t("pistas_captura_suavizado"), textos)
+        self.assertIn(t("zona_boca"), textos)
+        menu.close()
+        self.e.deshacer()
+        self.assertAlmostEqual(pistas.evaluar(self.e.linea, 50, [c], {c: 0.0})[c], abierta, places=3)
+
+    def test_sin_analisis_no_rompe(self):
+        ruta = _captura_falsa(self.carpeta)
+        b = self.e.poner_captura(ruta, 0)
+        os.remove(ruta)
+        pistas._CAPTURAS.clear()
+        c = "C_mandibula_CTRL.translateY"
+        self.assertEqual(pistas.evaluar(self.e.linea, 40, [c], {c: 0.0})[c], 0.0)
+        self.e.vista.repaint()
+        self.assertTrue(pistas.bloque(self.e.linea, b["id"]))
+
+    def test_video_sin_instalar_pregunta(self):
+        from facerig import captura_proceso
+        antes = captura_proceso.instalado
+        captura_proceso.instalado = lambda: False
+        self.e.confirmar = lambda *a, **k: False
+        try:
+            self.assertIsNone(self.e.soltar_video("/no/existe.mov", 0))
+        finally:
+            captura_proceso.instalado = antes

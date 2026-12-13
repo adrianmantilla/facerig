@@ -56,3 +56,18 @@ class Curvas(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Proceso(unittest.TestCase):
+
+    def test_video_y_salida(self):
+        import os
+        import tempfile
+        from facerig import captura_proceso
+        carpeta = tempfile.mkdtemp()
+        video = os.path.join(carpeta, "Cara.MOV")
+        open(video, "w").close()
+        self.assertTrue(captura_proceso.es_video(video))
+        self.assertFalse(captura_proceso.es_video(os.path.join(carpeta, "voz.wav")))
+        self.assertEqual(captura_proceso.salida_para(video, carpeta),
+                         os.path.join(carpeta, "facerig_captura", "Cara.json"))
