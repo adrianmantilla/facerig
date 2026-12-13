@@ -1161,9 +1161,13 @@ class EditorPistas(QtWidgets.QWidget):
         print("FaceRig (pistas): " + texto)
         self._errores = (getattr(self, "_errores", []) + [texto])[-20:]
         ultima = [x for x in texto.strip().splitlines() if x.strip()][-1:] or [texto]
+        if "already deleted" in texto:  # Maya ha borrado por dentro un trozo de la ventana: la cara sigue animándose
+            mensaje = t("pistas_ventana_rota")
+        else:
+            mensaje = t("pistas_error").format(ultima[0][:200])
         try:
             if sigue_vivo(self.texto_error) and sigue_vivo(self.banda_error):
-                self.texto_error.setText(t("pistas_error").format(ultima[0][:200]))
+                self.texto_error.setText(mensaje)
                 self.banda_error.show()
         except (RuntimeError, AttributeError):
             pass
@@ -1313,6 +1317,12 @@ class EditorPistas(QtWidgets.QWidget):
             pass
 
     def _leer_capa(self):
+        try:
+            self._leer_capa_sin_proteger()
+        except RuntimeError:  # un botón borrado por dentro (Maya): no impide nada más
+            pass
+
+    def _leer_capa_sin_proteger(self):
         capas = self.fondo.capas()
         self.boton_quitar.setEnabled(bool(capas))
         suelta = bool(capas) and not self.fondo.capa_al_dia(capas[-1])
@@ -1410,6 +1420,7 @@ class EditorPistas(QtWidgets.QWidget):
             self._analisis[ruta] = voz.analizar(muestras, sr, self.linea["fps"])
         return self._analisis[ruta]
 
+    @protegido
     def lipsync(self, b=None, texto=None, pedir=False):
         """Pone las bocas de la voz ``b`` (o la elegida, o la primera) en la pista de lip sync. Con ``pedir``,
         pregunta antes el texto de la frase (mejor resultado; vacío: solo el sonido)."""
@@ -1437,6 +1448,7 @@ class EditorPistas(QtWidgets.QWidget):
         self._decir(t("pistas_lipsync_hecho").format(len(eventos)))
         return eventos
 
+    @protegido
     def acentos(self, b=None):
         from facerig import voz
         a = self._audio(b)
@@ -1453,6 +1465,7 @@ class EditorPistas(QtWidgets.QWidget):
         self._decir(t("pistas_acentos_hecho").format(len(eventos)))
         return eventos
 
+    @protegido
     def vida_automatica(self):
         r = pistas.rango(self.linea) or (1.0, 1.0 + 10 * self.linea["fps"])
         self.cambiar(lambda l: pistas.vida_automatica(l, self._pista_de("vida")["id"], r[0], r[1]))
@@ -1492,6 +1505,7 @@ class EditorPistas(QtWidgets.QWidget):
             texto, ok = QtWidgets.QInputDialog.getText(self, titulo, etiqueta, text=defecto)
         return texto if ok else None
 
+    @protegido
     def guardar_en_biblioteca(self, b):
         from facerig.pistas import _valores
         nombre = self.pedir_texto(t("pistas_guardar_pose"), t("pistas_nombre"), self.texto_pose(b["pose"]))
@@ -1509,6 +1523,7 @@ class EditorPistas(QtWidgets.QWidget):
         self._decir(t("pistas_pose_guardada").format(nombre))
         return nombre
 
+    @protegido
     def guardar_secuencia(self):
         ids = sorted(self.vista.seleccionados)
         if not ids:
@@ -1568,6 +1583,7 @@ class EditorPistas(QtWidgets.QWidget):
             ok = self.importar_de(ruta)
             self._decir(t("pistas_importada").format(ruta) if ok else t("pistas_importar_mal"))
 
+    @protegido
     def parpadeo_automatico(self):
         r = pistas.rango(self.linea) or (1.0, 1.0 + 10 * self.linea["fps"])
         semilla = len(self._deshacer) + 1
@@ -1593,6 +1609,7 @@ class EditorPistas(QtWidgets.QWidget):
         caja.button(QtWidgets.QMessageBox.Yes).setText(t("pistas_borrar_todo_si"))
         return caja.exec() == QtWidgets.QMessageBox.Yes
 
+    @protegido
     def borrar_todo(self):
         """Vacía la línea (bloques, pistas añadidas y marcadores) tras preguntar. Se puede deshacer."""
         bloques = sum(len(p["bloques"]) for p in self.linea["pistas"])
@@ -1675,8 +1692,8 @@ class EditorPistas(QtWidgets.QWidget):
 
     def sincronizar_barras(self):
         """Pone las barras de desplazamiento de acuerdo con lo que se ve."""
-        if not hasattr(self, "barra_v"):
-            return
+        if not hasattr(self, "barra_v") or not (sigue_vivo(self.barra_v) and sigue_vivo(self.barra_h)):
+            return  # aún no están, o Maya las ha borrado por dentro: las barras no son imprescindibles
         v = self.vista
         for barra in (self.barra_v, self.barra_h):
             barra.blockSignals(True)
@@ -1698,6 +1715,7 @@ class EditorPistas(QtWidgets.QWidget):
         if int(round(self.vista.origen)) != valor:
             self.vista.poner_origen(valor)
 
+    @protegido
     def crear_animacion(self):
         if pistas.rango(self.linea) is None:
             self._decir(t("pistas_vacia"))
@@ -1714,6 +1732,7 @@ class EditorPistas(QtWidgets.QWidget):
         self._leer_capa()
         return capa
 
+    @protegido
     def quitar_capa(self):
         capas = self.fondo.capas()
         if capas:

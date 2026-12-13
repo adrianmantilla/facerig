@@ -71,17 +71,38 @@ class Sabotaje(unittest.TestCase):
                 e._seguro(e.deshacer)
                 e._seguro(e.rehacer)
                 esperar()
+                bloques_antes, previas_antes = sum(len(p["bloques"]) for p in e.linea["pistas"]), e.fondo.previas
+                creadas = len(e.fondo.creadas)
+                e.crear_animacion()
+                if len(e.fondo.creadas) <= creadas:
+                    malos.append("{}: Crear animación no crea la capa".format(nombre))
+                e.quitar_capa()
+                e.borrar_todo()
+                if any(p["bloques"] for p in e.linea["pistas"]):
+                    malos.append("{}: Borrar todo no borra".format(nombre))
+                if [x for x in getattr(e, "_errores", []) if "already deleted" not in x]:
+                    malos.append("{}: fallo interno: {}".format(nombre, e._errores[-1].strip().splitlines()[-1]))
             except Exception as error:  # noqa: BLE001
                 malos.append("{}: se escapa {!r}".format(nombre, error))
             else:
-                bloques = sum(len(p["bloques"]) for p in e.linea["pistas"])
-                if bloques == 0 or e.fondo.previas <= previas:
+                if bloques_antes == 0 or previas_antes <= previas:
                     malos.append("{}: la cara no se anima (bloques {}, vistas previas {})".format(
-                        nombre, bloques, e.fondo.previas - previas))
+                        nombre, bloques_antes, previas_antes - previas))
             e.cerrar()
             destruir(e)
             APP.processEvents()
         self.assertEqual(malos, [])
+
+    def test_ventana_rota_se_dice(self):
+        e = _editor()
+        destruir(e.deslizador)
+        e.soltar_pose("alegria", 10, None)
+        e.vista.elegir(e.linea["pistas"][0]["bloques"][0]["id"])
+        esperar()
+        self.assertFalse(e.banda_error.isHidden())
+        self.assertIn("cierra y vuelve a abrir", e.texto_error.text())
+        e.cerrar()
+        destruir(e)
 
     def test_un_fallo_se_ve(self):
         e = _editor()

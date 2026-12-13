@@ -740,5 +740,6 @@
  "pistas_parpadeos_puestos": "Parpadeo automático: {} parpadeos puestos.",
  "pistas_diagnostico": "Diagnóstico",
  "pistas_diagnostico_copiado": "El diagnóstico está copiado al portapapeles: pégalo en el chat. Detalles abajo.",
- "pistas_error": "Algo ha fallado en el editor de pistas: {}  (pulsa Diagnóstico y pégalo)"
+ "pistas_error": "Algo ha fallado en el editor de pistas: {}  (pulsa Diagnóstico y pégalo)",
+ "pistas_ventana_rota": "Maya ha borrado por dentro una parte de esta ventana. La cara se sigue animando, pero cierra y vuelve a abrir el editor de pistas."
 }

@@ -98,7 +98,7 @@ def un_paso(nombre, funcion):
         comprobar(False, nombre + ": ha lanzado una excepción")
 
 
-def probar_cabeza(e, ruta, carpeta, primera):
+def probar_cabeza(e, ruta, carpeta, ultima):
     from facerig import pistas, pistas_maya
     print("\n== " + os.path.basename(ruta))
     cmds.file(ruta, open=True, force=True)
@@ -213,7 +213,7 @@ def probar_cabeza(e, ruta, carpeta, primera):
     un_paso("guardar y abrir", guardar_y_abrir)
     un_paso("crear animación", crear_animacion)
     un_paso("Cached Playback", cache)
-    if not primera:
+    if ultima:  # el sabotaje rompe la ventana: al final, para no ensuciar las otras cabezas
         un_paso("sabotaje", sabotaje)
 
 
@@ -235,7 +235,7 @@ def main():
     e = nuevo_editor()   # abierto ANTES de abrir las escenas, como en Maya
     for i, ruta in enumerate(copias):
         try:
-            probar_cabeza(e, ruta, carpeta, primera=(i == 0))
+            probar_cabeza(e, ruta, carpeta, ultima=(i == len(copias) - 1))
         except Exception:
             traceback.print_exc()
             comprobar(False, os.path.basename(ruta) + ": la prueba se ha roto")
