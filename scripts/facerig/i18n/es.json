@@ -736,5 +736,9 @@
  "pistas_crear_sigue": "La capa de animación ya sigue a la línea sola. Esto la rehace ahora mismo.",
  "pistas_actualizada": "Capa {} rehecha con la línea.",
  "pistas_capa_suelta": "La capa {} tiene claves tocadas a mano (o es de antes): los cambios en las pistas no le llegan para no pisarlas. Pulsa «Actualizar animación» para rehacerla con la línea, o «Quitar animación» para volver a la vista previa.",
- "pistas_escena_nueva": "Escena nueva: la línea de tiempo es la que tenía guardada esta escena."
+ "pistas_escena_nueva": "Escena nueva: la línea de tiempo es la que tenía guardada esta escena.",
+ "pistas_parpadeos_puestos": "Parpadeo automático: {} parpadeos puestos.",
+ "pistas_diagnostico": "Diagnóstico",
+ "pistas_diagnostico_copiado": "El diagnóstico está copiado al portapapeles: pégalo en el chat. Detalles abajo.",
+ "pistas_error": "Algo ha fallado en el editor de pistas: {}  (pulsa Diagnóstico y pégalo)"
 }

@@ -459,6 +459,11 @@ def parpadeos_automaticos(linea, pista_id, inicio, final, semilla=1, cada=PARPAD
                 if hueco_libre(p, t2, dura) == t2:
                     nuevos.append(anadir_parpadeo(linea, pista_id, t2, dura))
         t += azar.uniform(*cada) * fps
+    if not nuevos and final - inicio >= dura:
+        # una línea corta (menos que el primer intervalo): al menos un parpadeo, en medio
+        t = inicio + (final - inicio - dura) / 2.0
+        if hueco_libre(p, t, dura) == t:
+            nuevos.append(anadir_parpadeo(linea, pista_id, t, dura))
     return nuevos
 
 

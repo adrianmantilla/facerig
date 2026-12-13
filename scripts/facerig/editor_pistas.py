@@ -24,6 +24,8 @@ import os
 from facerig import estilo, miniaturas, pistas, poses
 from facerig.i18n import t
 from facerig.qt import QtCore, QtGui, QtWidgets, posicion_local, sigue_vivo
+import functools
+import traceback
 
 Qt = QtCore.Qt
 MIME_POSE = "application/x-facerig-pose"
@@ -37,6 +39,24 @@ IMAN = 6               # píxeles a los que un borde se pega a otro, al cursor o
 COLORES = {None: "#c8683c", "boca": "#d0794f", "ojos": "#4f8fd0", "cejas": "#8f6fd0", "mejillas": "#4fb08f",
            "mandibula": "#b0904f", "parpadeo": "#5a9fd8", "audio": "#6f8f6f", "vida": "#7fae5a",
            "propios": "#d6a13c", "suma": "#a77fd0"}
+
+
+def protegido(metodo):
+    """Para lo que llama Qt (ratón, soltar, atajos, menús): un fallo no sale callado al Script Editor ni deja la
+    cara sin animar; se enseña en el editor (aviso rojo) y se apunta para el diagnóstico."""
+    @functools.wraps(metodo)
+    def envoltura(self, *args, **kwargs):
+        try:
+            return metodo(self, *args, **kwargs)
+        except Exception:  # noqa: BLE001 - se enseña, no se esconde
+            editor = getattr(self, "editor", self)
+            texto = traceback.format_exc()
+            if hasattr(editor, "avisar_error"):
+                editor.avisar_error(texto)
+            else:
+                print(texto)
+            return None
+    return envoltura
 
 
 class FondoMaya(object):
@@ -112,6 +132,32 @@ class FondoMaya(object):
         if self._canales is None:
             self._canales = self.pm.canales()
         return self._canales
+
+    def diagnostico(self, linea):
+        from maya import cmds
+        import facerig
+        lineas = ["FaceRig: " + os.path.dirname(os.path.abspath(facerig.__file__))]
+        try:
+            cabeza = os.path.join(os.path.dirname(os.path.abspath(facerig.__file__)), "..", "..", ".git", "HEAD")
+            with open(cabeza) as f:
+                lineas.append("rama: " + f.read().strip())
+        except OSError:
+            pass
+        lineas.append("escena: " + (cmds.file(query=True, sceneName=True) or "(sin guardar)"))
+        lineas.append("curvas de la vista previa: {} · capas: {}".format(len(self.pm.curvas_previa()),
+                                                                         cmds.ls(type="animLayer")))
+        lista = self._datos()[0]
+        lineas.append("canales del rig: {}".format(len(lista)))
+        for plug in ("C_mandibula_CTRL.translateY", "L_comisura_CTRL.translateY"):
+            if cmds.objExists(plug):
+                lineas.append("{}: {:.4f} · entrada: {}".format(plug, cmds.getAttr(plug), cmds.listConnections(
+                    plug, source=True, destination=False)))
+        try:
+            lineas.append("cached playback: {} · evaluación: {}".format(
+                cmds.evaluator(query=True, name="cache", enable=True), cmds.evaluationManager(query=True, mode=True)))
+        except RuntimeError:
+            pass
+        return lineas
 
     def olvidar(self):
         """Olvida lo que sabía de la escena (al abrir otra)."""
@@ -499,6 +545,7 @@ class LineaTiempo(QtWidgets.QWidget):
 
     # --- ratón -----------------------------------------------------------------------------------------------
 
+    @protegido
     def mousePressEvent(self, e):
         pos = posicion_local(e)
         self.setFocus()
@@ -555,6 +602,7 @@ class LineaTiempo(QtWidgets.QWidget):
         self._arrastre = {"modo": parte, "id": b["id"], "x0": pos.x(), "inicio": b["inicio"], "fin": pistas.fin(b),
                           "antes": pistas.a_texto(self.linea), "movido": False, "grupo": grupo}
 
+    @protegido
     def mouseMoveEvent(self, e):
         pos = posicion_local(e)
         a = self._arrastre
@@ -619,6 +667,7 @@ class LineaTiempo(QtWidgets.QWidget):
             pistas.estirar(self.linea, a["id"], a["modo"], self.iman(base + df, a["id"]))
         self.editor.al_cambiar(guardar=False)
 
+    @protegido
     def mouseReleaseEvent(self, e):
         a, self._arrastre = self._arrastre, None
         if a and a["modo"] == "caja":
@@ -643,6 +692,7 @@ class LineaTiempo(QtWidgets.QWidget):
                 return
             self.editor.menu_bloque(b, self.mapToGlobal(QtCore.QPointF(posicion_local(e)).toPoint()))
 
+    @protegido
     def mouseDoubleClickEvent(self, e):
         pos = posicion_local(e)
         if pos.y() < REGLA and pos.x() >= CABECERA:
@@ -652,6 +702,7 @@ class LineaTiempo(QtWidgets.QWidget):
         if cosa is not None and cosa[1]["tipo"] == "expresion":
             self.editor.poner_tiempo(cosa[1]["inicio"] + cosa[1]["duracion"] / 2.0)
 
+    @protegido
     def wheelEvent(self, e):
         """Rueda: arriba y abajo entre pistas; a los lados (o con Mayús), por el tiempo; con Cmd/Ctrl o Alt, zoom
         (en el Mac, Alt vuelve horizontal la rueda: se mira el eje que traiga)."""
@@ -718,6 +769,7 @@ class LineaTiempo(QtWidgets.QWidget):
     def dragMoveEvent(self, e):
         e.acceptProposedAction()
 
+    @protegido
     def dropEvent(self, e):
         pos = posicion_local(e)
         f = max(self.iman(self.f_de(pos.x())), 0.0)
@@ -816,6 +868,24 @@ class EditorPistas(QtWidgets.QWidget):
         capa.addWidget(division, 1)
         self.aviso = estilo.etiqueta(t("pistas_ayuda"), "tenue", ajuste=True)
         capa.addWidget(self.aviso)
+        self._errores = []   # los últimos fallos, para el diagnóstico
+        self.banda_error = QtWidgets.QFrame()
+        self.banda_error.setStyleSheet("QFrame { background: #5a1f1f; border: 1px solid #c0504d; border-radius: 4px; }"
+                                       " QLabel { color: #ffd9d6; border: none; }")
+        fila_error = QtWidgets.QHBoxLayout(self.banda_error)
+        fila_error.setContentsMargins(8, 3, 4, 3)
+        self.texto_error = QtWidgets.QLabel()
+        self.texto_error.setWordWrap(True)
+        fila_error.addWidget(self.texto_error, 1)
+        diag = QtWidgets.QPushButton(t("pistas_diagnostico"))
+        diag.clicked.connect(self.mostrar_diagnostico)
+        fila_error.addWidget(diag)
+        cerrar = QtWidgets.QToolButton()
+        cerrar.setText("×")
+        cerrar.clicked.connect(self.banda_error.hide)
+        fila_error.addWidget(cerrar)
+        self.banda_error.hide()
+        capa.addWidget(self.banda_error)
 
         self._temporizador = QtCore.QTimer(self)
         self._temporizador.setSingleShot(True)
@@ -899,7 +969,7 @@ class EditorPistas(QtWidgets.QWidget):
         fila.addSpacing(8)
         self.retocar = QtWidgets.QCheckBox(t("pistas_retocar"))
         self.retocar.setToolTip(t("pistas_retocar_ayuda"))
-        self.retocar.toggled.connect(lambda v: self.aviso.setText(t("pistas_retocar_ayuda") if v else t("pistas_ayuda")))
+        self.retocar.toggled.connect(lambda v: self._decir(t("pistas_retocar_ayuda") if v else t("pistas_ayuda")))
         fila.addWidget(self.retocar)
         fila.addStretch(1)
         self.boton_borrar_todo = QtWidgets.QPushButton(t("pistas_borrar_todo"))
@@ -962,7 +1032,11 @@ class EditorPistas(QtWidgets.QWidget):
             atajo = QtGui.QShortcut(QtGui.QKeySequence(tecla), self) if hasattr(QtGui, "QShortcut") else \
                 QtWidgets.QShortcut(QtGui.QKeySequence(tecla), self)
             atajo.setContext(Qt.WidgetWithChildrenShortcut)
-            atajo.activated.connect(accion)
+            atajo.activated.connect(lambda a=accion: self._seguro(a))
+
+    @protegido
+    def _seguro(self, accion):
+        return accion()
 
     # --- lo que viene del fondo ------------------------------------------------------------------------------
 
@@ -1065,7 +1139,7 @@ class EditorPistas(QtWidgets.QWidget):
             t_, defectos = self.tiempo, self.fondo.defectos()
             hechos = self.cambiar(lambda l: pistas.retocar(l, b["id"], t_, deseados, defectos))
             if hechos:
-                self.aviso.setText(t("pistas_retocada").format(self.texto_pose(b["pose"]), len(hechos)))
+                self._decir(t("pistas_retocada").format(self.texto_pose(b["pose"]), len(hechos)))
 
     def poner_tiempo(self, f):
         self.tiempo = float(round(f))
@@ -1073,6 +1147,57 @@ class EditorPistas(QtWidgets.QWidget):
         self.vista.update()
 
     # --- cambios y deshacer ----------------------------------------------------------------------------------
+
+    def _decir(self, texto):
+        """El aviso de abajo (si la etiqueta sigue viva: Maya a veces borra trozos de la ventana)."""
+        try:
+            if sigue_vivo(self.aviso):
+                self.aviso.setText(texto)
+        except RuntimeError:
+            pass
+
+    def avisar_error(self, texto):
+        """Un fallo: al Script Editor, a la lista del diagnóstico y a la banda roja del editor."""
+        print("FaceRig (pistas): " + texto)
+        self._errores = (getattr(self, "_errores", []) + [texto])[-20:]
+        ultima = [x for x in texto.strip().splitlines() if x.strip()][-1:] or [texto]
+        try:
+            if sigue_vivo(self.texto_error) and sigue_vivo(self.banda_error):
+                self.texto_error.setText(t("pistas_error").format(ultima[0][:200]))
+                self.banda_error.show()
+        except (RuntimeError, AttributeError):
+            pass
+
+    def diagnostico(self):
+        """Un informe de texto para pegar: el estado del editor, de la escena y los últimos fallos."""
+        lineas = ["FaceRig · diagnóstico del editor de pistas"]
+        try:
+            lineas.append("bloques: {} · pistas: {} · tiempo: {}".format(
+                sum(len(p["bloques"]) for p in self.linea["pistas"]), len(self.linea["pistas"]), self.tiempo))
+        except Exception as error:  # noqa: BLE001
+            lineas.append("línea: " + repr(error))
+        if hasattr(self.fondo, "diagnostico"):
+            try:
+                lineas.extend(self.fondo.diagnostico(self.linea))
+            except Exception as error:  # noqa: BLE001
+                lineas.append("escena: " + repr(error))
+        lineas.append("fallos: {}".format(len(getattr(self, "_errores", []))))
+        for x in getattr(self, "_errores", [])[-3:]:
+            lineas.append("---")
+            lineas.append(x.strip())
+        return "\n".join(lineas)
+
+    @protegido
+    def mostrar_diagnostico(self):
+        texto = self.diagnostico()
+        QtWidgets.QApplication.clipboard().setText(texto)
+        caja = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Information, t("pistas_diagnostico"),
+                                     t("pistas_diagnostico_copiado"), QtWidgets.QMessageBox.Ok, self)
+        caja.setDetailedText(texto)
+        caja.setModal(False)
+        caja.show()
+        self._caja_diagnostico = caja
+        return texto
 
     def cambiar(self, funcion):
         """Hace un cambio en la línea que se puede deshacer y lo aplica (vista previa y guardar)."""
@@ -1103,16 +1228,16 @@ class EditorPistas(QtWidgets.QWidget):
     def al_cambiar(self, guardar=True):
         """Redibuja y, enseguida, rehace la vista previa (sin esperar a soltar el ratón, pero sin hacerlo en cada
         píxel)."""
-        self.vista.updateGeometry()
-        self.vista.poner_desp(self.vista.desp_y)
-        self.vista.seleccionados = {i for i in self.vista.seleccionados if self._existe(i)}
         self._guardar = guardar or getattr(self, "_guardar", False)
         self._temporizador.start()  # antes que nada: que un fallo de la ventana no deje la cara sin animar
         try:
+            self.vista.seleccionados = {i for i in self.vista.seleccionados if self._existe(i)}
+            self.vista.updateGeometry()
+            self.vista.poner_desp(self.vista.desp_y)
             self._leer_propiedades()
             self._leer_opciones()
-        except RuntimeError as error:  # un trozo de la ventana borrado por dentro (Maya)
-            print("FaceRig (pistas): " + str(error))
+        except Exception:  # noqa: BLE001 - un trozo de la ventana borrado por dentro (Maya), u otro fallo
+            self.avisar_error(traceback.format_exc())
 
     def _existe(self, bloque_id):
         try:
@@ -1155,6 +1280,8 @@ class EditorPistas(QtWidgets.QWidget):
         menu.addSeparator()
         menu.addAction(t("pistas_exportar"), self._exportar)
         menu.addAction(t("pistas_importar"), self._importar)
+        menu.addSeparator()
+        menu.addAction(t("pistas_diagnostico") + "…", self.mostrar_diagnostico)
 
     def _leer_opciones(self):
         pass  # el menú «Línea» lee las opciones al abrirse
@@ -1171,19 +1298,15 @@ class EditorPistas(QtWidgets.QWidget):
                     self._capa_suelta = None
                 elif getattr(self, "_capa_suelta", None) != capa:
                     self._capa_suelta = capa
-                    self.aviso.setText(t("pistas_capa_suelta").format(capa))
+                    self._decir(t("pistas_capa_suelta").format(capa))
             else:
                 self._capa_suelta = None
                 self.fondo.vista_previa(self.linea)
             if getattr(self, "_guardar", True):
                 self.fondo.guardar(self.linea)
             self._guardar = False
-        except Exception as error:  # que un fallo de Maya no rompa el editor
-            print("FaceRig (pistas): " + str(error))
-            try:
-                self.aviso.setText(str(error))
-            except RuntimeError:
-                pass
+        except Exception:  # noqa: BLE001 - que un fallo de Maya no rompa el editor, pero que se vea
+            self.avisar_error(traceback.format_exc())
         try:
             self._leer_capa()
         except RuntimeError:
@@ -1250,7 +1373,7 @@ class EditorPistas(QtWidgets.QWidget):
         i = familia.index(b["pose"]) if b["pose"] in familia else -1
         siguiente = familia[(i + paso) % len(familia)]
         self.reemplazar(b, siguiente)
-        self.aviso.setText(t("pistas_variante").format(self.texto_pose(siguiente)))
+        self._decir(t("pistas_variante").format(self.texto_pose(siguiente)))
 
     def subir_intensidad(self, b, delta):
         ids = self._ids_para(b)
@@ -1261,7 +1384,7 @@ class EditorPistas(QtWidgets.QWidget):
                 if x["tipo"] != "audio":
                     pistas.poner(l, i, intensidad=round(x.get("intensidad", 1.0) + delta, 2))
         self.cambiar(hacer)
-        self.aviso.setText(t("pistas_intensidad_ahora").format(
+        self._decir(t("pistas_intensidad_ahora").format(
             100 * pistas.bloque(self.linea, b["id"])[1].get("intensidad", 1.0)))
 
     def _ids_para(self, b):
@@ -1293,7 +1416,7 @@ class EditorPistas(QtWidgets.QWidget):
         from facerig import voz
         a = self._audio(b)
         if a is None:
-            self.aviso.setText(t("pistas_sin_voz"))
+            self._decir(t("pistas_sin_voz"))
             return None
         if pedir:
             texto = self.pedir_texto(t("pistas_lipsync"), t("pistas_lipsync_texto"), a.get("texto", ""), largo=True)
@@ -1303,7 +1426,7 @@ class EditorPistas(QtWidgets.QWidget):
             analisis = self.analisis(a["ruta"])
             eventos = voz.visemas_texto(analisis, texto) if texto else voz.visemas_audio(analisis)
         except Exception as error:
-            self.aviso.setText(t("pistas_voz_error").format(error))
+            self._decir(t("pistas_voz_error").format(error))
             return None
         eventos = voz.desplazar(eventos, a["inicio"])
 
@@ -1311,23 +1434,23 @@ class EditorPistas(QtWidgets.QWidget):
             pistas.bloque(l, a["id"])[1]["texto"] = texto or ""
             return pistas.poner_visemas(l, eventos, t("pistas_pista_lipsync"), a["inicio"], pistas.fin(a))
         self.cambiar(hacer)
-        self.aviso.setText(t("pistas_lipsync_hecho").format(len(eventos)))
+        self._decir(t("pistas_lipsync_hecho").format(len(eventos)))
         return eventos
 
     def acentos(self, b=None):
         from facerig import voz
         a = self._audio(b)
         if a is None:
-            self.aviso.setText(t("pistas_sin_voz"))
+            self._decir(t("pistas_sin_voz"))
             return None
         try:
             eventos = voz.desplazar(voz.acentos(self.analisis(a["ruta"])), a["inicio"])
         except Exception as error:
-            self.aviso.setText(t("pistas_voz_error").format(error))
+            self._decir(t("pistas_voz_error").format(error))
             return None
         self.cambiar(lambda l: pistas.poner_acentos(l, eventos, t("pistas_pista_acentos"), a["inicio"],
                                                      pistas.fin(a)))
-        self.aviso.setText(t("pistas_acentos_hecho").format(len(eventos)))
+        self._decir(t("pistas_acentos_hecho").format(len(eventos)))
         return eventos
 
     def vida_automatica(self):
@@ -1383,7 +1506,7 @@ class EditorPistas(QtWidgets.QWidget):
             x.pop("_valores", None)
             x.pop("retocada", None)
         self.cambiar(hacer)
-        self.aviso.setText(t("pistas_pose_guardada").format(nombre))
+        self._decir(t("pistas_pose_guardada").format(nombre))
         return nombre
 
     def guardar_secuencia(self):
@@ -1395,7 +1518,7 @@ class EditorPistas(QtWidgets.QWidget):
             return None
         self.fondo.guardar_secuencia(nombre, pistas.copiar(self.linea, ids))
         self.refrescar_poses()
-        self.aviso.setText(t("pistas_secuencia_guardada").format(nombre, len(ids)))
+        self._decir(t("pistas_secuencia_guardada").format(nombre, len(ids)))
         return nombre
 
     def soltar_secuencia(self, nombre, f):
@@ -1437,18 +1560,21 @@ class EditorPistas(QtWidgets.QWidget):
                                                         "FaceRig (*.json)")
         if ruta:
             self.exportar_a(ruta)
-            self.aviso.setText(t("pistas_exportada").format(ruta))
+            self._decir(t("pistas_exportada").format(ruta))
 
     def _importar(self):
         ruta, _ = QtWidgets.QFileDialog.getOpenFileName(self, t("pistas_importar"), "", "FaceRig (*.json)")
         if ruta:
             ok = self.importar_de(ruta)
-            self.aviso.setText(t("pistas_importada").format(ruta) if ok else t("pistas_importar_mal"))
+            self._decir(t("pistas_importada").format(ruta) if ok else t("pistas_importar_mal"))
 
     def parpadeo_automatico(self):
         r = pistas.rango(self.linea) or (1.0, 1.0 + 10 * self.linea["fps"])
         semilla = len(self._deshacer) + 1
-        self.cambiar(lambda l: pistas.parpadeos_automaticos(l, self._pista_de("parpadeo")["id"], r[0], r[1], semilla))
+        nuevos = self.cambiar(lambda l: pistas.parpadeos_automaticos(l, self._pista_de("parpadeo")["id"], r[0], r[1],
+                                                                      semilla))
+        self._decir(t("pistas_parpadeos_puestos").format(len(nuevos or [])))
+        return nuevos
 
     def _elegido(self):
         if self.vista.seleccion is None:
@@ -1491,7 +1617,7 @@ class EditorPistas(QtWidgets.QWidget):
             self.fondo.quitar_capa(capa)
         self._aplicar()
         self.vista.elegir(None)
-        self.aviso.setText(t("pistas_borrado_todo"))
+        self._decir(t("pistas_borrado_todo"))
         return True
 
     def borrar(self):
@@ -1574,17 +1700,17 @@ class EditorPistas(QtWidgets.QWidget):
 
     def crear_animacion(self):
         if pistas.rango(self.linea) is None:
-            self.aviso.setText(t("pistas_vacia"))
+            self._decir(t("pistas_vacia"))
             return None
         capas = self.fondo.capas()
         if capas:
             # ya hay capa: se rehace con la línea (aunque tenga claves tocadas a mano: lo ha pedido)
             capa = self.fondo.actualizar_animacion(self.linea, capas[-1], forzar=True)
             self._capa_suelta = None
-            self.aviso.setText(t("pistas_actualizada").format(capa))
+            self._decir(t("pistas_actualizada").format(capa))
         else:
             capa = self.fondo.crear_animacion(self.linea)
-            self.aviso.setText(t("pistas_creada").format(capa))
+            self._decir(t("pistas_creada").format(capa))
         self._leer_capa()
         return capa
 
@@ -1592,7 +1718,7 @@ class EditorPistas(QtWidgets.QWidget):
         capas = self.fondo.capas()
         if capas:
             self.fondo.quitar_capa(capas[-1])
-            self.aviso.setText(t("pistas_capa_quitada").format(capas[-1]))
+            self._decir(t("pistas_capa_quitada").format(capas[-1]))
         self._aplicar()
 
     def menu_pista(self, p, donde):
@@ -1778,7 +1904,7 @@ class EditorPistas(QtWidgets.QWidget):
         self._temporizador.stop()
         self._guardar = False
         self._aplicar()
-        self.aviso.setText(t("pistas_escena_nueva"))
+        self._decir(t("pistas_escena_nueva"))
 
     def cerrar(self):
         """Para los relojes y quita la vista previa (al salir del modo Animar)."""

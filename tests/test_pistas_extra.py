@@ -75,6 +75,16 @@ class Modos(unittest.TestCase):
         self.assertEqual(ev(l, 18, "C_mirada_CTRL.translateX"), 0.0)
 
 
+class Parpadeos(unittest.TestCase):
+
+    def test_linea_corta_lleva_al_menos_uno(self):
+        l = pistas.nueva(24)
+        nuevos = pistas.parpadeos_automaticos(l, l["pistas"][1]["id"], 10, 34)
+        self.assertEqual(len(nuevos), 1)
+        self.assertTrue(10 <= nuevos[0]["inicio"] and pistas.fin(nuevos[0]) <= 34)
+        self.assertEqual(pistas.parpadeos_automaticos(l, l["pistas"][1]["id"], 10, 12), [])
+
+
 class Variar(unittest.TestCase):
 
     def test_repetida_sale_distinta(self):
