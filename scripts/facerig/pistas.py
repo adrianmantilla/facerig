@@ -154,6 +154,37 @@ def hueco_libre(p, inicio, duracion, ignorar=None):
     return mejor if mejor is not None else previo
 
 
+AJUSTE_MINIMO = 6.0   # fotogramas: un hueco más corto no recorta el bloque (se va al hueco libre más cercano)
+ENLACE = 6.0          # fotogramas: dos expresiones seguidas a menos de esto se funden sin volver a reposo
+
+
+def hueco_en(p, t):
+    """``(a, z)``: el hueco libre de la pista en el que cae el fotograma ``t`` (``None`` si cae encima de un bloque).
+    ``z`` puede ser infinito."""
+    if p.get("solapes"):
+        return (t, math.inf)
+    a = -math.inf
+    for b in sorted(p["bloques"], key=lambda x: x["inicio"]):
+        if b["inicio"] <= t < fin(b):
+            return None
+        if b["inicio"] > t:
+            return (a, b["inicio"])
+        a = max(a, fin(b))
+    return (a, math.inf)
+
+
+def duracion_que_cabe(p, t, duracion):
+    """La duración de un bloque soltado en ``t``: la suya, o la del hueco donde cae si es más corto (y no tanto como
+    AJUSTE_MINIMO). Así no salta lejos ni pisa al de al lado."""
+    hueco = hueco_en(p, t)
+    if hueco is None:
+        return duracion
+    libre = hueco[1] - t
+    if libre >= duracion or libre < AJUSTE_MINIMO:
+        return duracion
+    return float(math.floor(libre))
+
+
 def anadir_expresion(linea, pista_id, nombre, valores, inicio, duracion=None, intensidad=1.0, espejo=False):
     """Pone la pose ``nombre`` (``valores``: ``{"control.canal": valor}``) en la pista. Devuelve el bloque."""
     p = pista(linea, pista_id)
@@ -535,6 +566,21 @@ def envolvente(b, t, entrada=None):
     return w
 
 
+def _fin_enlazado(b):
+    c = b.get("_sigue")
+    return max(fin(b), c["inicio"] + max(c.get("entrada", 0.0), 1.0)) if c is not None else fin(b)
+
+
+def _envolvente_enlazada(b, c, t, entrada=None):
+    """Como ``envolvente``, pero sin salida: aguanta (también en el hueco) hasta que ``c``, la siguiente, ha
+    entrado; ``c``, que va después, ya le quita el peso al entrar."""
+    a = b["inicio"]
+    if t < a or t > _fin_enlazado(b):
+        return 0.0
+    e = b.get("entrada", 0.0) if entrada is None else entrada
+    return _suave((t - a) / e) if e > 1e-9 else 1.0
+
+
 def parpadeo(b, t):
     """Cuánto cierra un bloque de parpadeo en ``t``: sube deprisa hasta cerrado y vuelve más despacio."""
     a, z = b["inicio"], fin(b)
@@ -612,6 +658,18 @@ def preparar(linea):
             vistas[b["pose"]] = (fin(b), semilla)
             if semilla is not None:
                 b["_valores"] = _variar(_valores(b), semilla)
+    # expresiones seguidas en la misma pista: la de antes aguanta hasta que la siguiente ha entrado (sin reposo)
+    for b in (b for p in linea["pistas"] for b in p["bloques"]):
+        b.pop("_sigue", None)
+    if linea.get("fundir", True):
+        por_pista = {}
+        for p, b in expresiones:
+            if p.get("modo", "normal") == "normal":
+                por_pista.setdefault(p["id"], []).append(b)
+        for lista in por_pista.values():
+            for b, c in zip(lista, lista[1:]):
+                if 0.0 <= c["inicio"] - fin(b) <= ENLACE:
+                    b["_sigue"] = c
     # cambios de expresión (para que la mirada se adelante y la vida haga una sacada)
     cambios = sorted(b["inicio"] for p, b in expresiones if p.get("modo", "normal") == "normal")
     for b in vidas:
@@ -690,18 +748,26 @@ def evaluar(linea, t, canales, defectos, limites=None, preparada=None):
     """``{canal: valor}`` en el fotograma ``t`` para los ``canales`` (``"control.canal"``) de ``defectos`` (su
     reposo). ``limites``: ``{canal: (mínimo, máximo)}`` para no pasarse con la intensidad."""
     prep = preparada or preparar(linea)
-    activas = [(p, b) for p, b in prep["expresiones"] if b["inicio"] <= t <= fin(b)]
+    activas = [(p, b) for p, b in prep["expresiones"] if b["inicio"] <= t <= _fin_enlazado(b)]
     adelanto = prep.get("adelanto", 0.0)
     if adelanto:
         t_mirada = t + adelanto
-        activas_mirada = [(p, b) for p, b in prep["expresiones"] if b["inicio"] <= t_mirada <= fin(b)]
+        activas_mirada = [(p, b) for p, b in prep["expresiones"] if b["inicio"] <= t_mirada <= _fin_enlazado(b)]
     salida = {}
     for clave in canales:
         reposo = defectos.get(clave, 0.0)
         tt, act = t, activas
         if adelanto and "mirada" in clave:  # la mirada va por delante de la expresión
             tt, act = t_mirada, activas_mirada
-        mueven = [(p, b) for p, b in act if _mueve(p, b, clave)]
+        mueven = []
+        for p, b in act:
+            if not _mueve(p, b, clave):
+                continue
+            c = b.get("_sigue")
+            enlazado = c is not None and _mueve(p, c, clave)
+            if tt > fin(b) and not enlazado:
+                continue   # pasado su final, solo sigue si la siguiente toma este canal
+            mueven.append((p, b))
         valor = reposo
         if mueven:
             pesos = []
@@ -713,7 +779,11 @@ def evaluar(linea, t, canales, defectos, limites=None, preparada=None):
                         solape = min(fin(o), fin(b)) - b["inicio"]
                         if fin(o) < fin(b):
                             entrada = max(entrada or 0.0, solape, b.get("entrada", 0.0))
-                pesos.append(envolvente(b, tt, entrada))
+                c = b.get("_sigue")
+                if c is not None and _mueve(mueven[i][0], c, clave):
+                    pesos.append(_envolvente_enlazada(b, c, tt, entrada))
+                else:
+                    pesos.append(envolvente(b, tt, entrada))
             # cada uno cede lo que toman los que empiezan después que él
             for i in range(len(mueven)):
                 w = pesos[i]

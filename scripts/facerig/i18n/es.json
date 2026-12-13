@@ -653,7 +653,7 @@
  "pista_audio": "Voz",
  "pistas_anadir": "Añadir pista",
  "pistas_biblioteca": "Expresiones: arrástralas a una pista",
- "pistas_ayuda": "Un clic en un bloque abre sus opciones; arrástralo para moverlo y por los bordes para estirarlo. Cmd + clic o una caja eligen varios. Mayús + clic cambia a la siguiente expresión de su familia y Alt + rueda su intensidad. Suelta una expresión encima de un bloque para reemplazarla. La rueda baja por las pistas; Cmd + rueda o pellizcar hace zoom. Doble clic en la regla pone un marcador. Suelta aquí un WAV o AIFF para la voz (hace el lip sync solo).",
+ "pistas_ayuda": "Un clic en un bloque abre sus opciones; arrástralo para moverlo y por los bordes para estirarlo. Cmd + clic o una caja eligen varios. Mayús + clic cambia a la siguiente expresión de su familia y Alt + rueda su intensidad. Suelta una expresión encima de un bloque para reemplazarla. La rueda baja por las pistas; Cmd + rueda o pellizcar hace zoom. Doble clic en la regla pone un marcador. Suelta aquí un WAV o AIFF para la voz (hace el lip sync solo). Cmd+C y Cmd+V copian y pegan bloques (también entre escenas). L reproduce en bucle la selección o el tramo entre marcadores. Al arrastrar, los bloques se pegan al cursor, a los marcadores y a los bordes de otros bloques.",
  "pistas_parpadeo_auto": "Parpadeos automáticos",
  "pistas_parpadeo_ayuda": "Llena la pista de parpadeo con parpadeos naturales (cada 2 a 5 segundos, alguno doble) en el tramo que ocupan los bloques.",
  "pistas_cortar": "Cortar",
@@ -742,5 +742,16 @@
  "pistas_diagnostico_copiado": "El diagnóstico está copiado al portapapeles: pégalo en el chat. Detalles abajo.",
  "pistas_error": "Algo ha fallado en el editor de pistas: {}  (pulsa Diagnóstico y pégalo)",
  "pistas_ventana_rota": "Maya ha borrado una parte de esta ventana. La cara sigue animándose; cierra y abre el editor.",
- "pistas_ayuda_corta": "Clic: opciones · Arrastrar: mover · Bordes: estirar · Suelta expresiones o un WAV aquí · ? para todos los atajos"
+ "pistas_ayuda_corta": "Clic: opciones · Arrastrar: mover · Bordes: estirar · Suelta expresiones o un WAV aquí · ? para todos los atajos",
+ "pistas_fundir": "Fundir expresiones seguidas (sin volver a reposo)",
+ "pistas_bucle": "Bucle en la selección o entre marcadores",
+ "pistas_bucle_puesto": "Bucle de {:.0f} a {:.0f}. Pulsa L para quitarlo.",
+ "pistas_bucle_quitado": "Bucle quitado: el rango de reproducción vuelve a ser el de antes.",
+ "pistas_playblast": "Playblast con tiradores",
+ "pistas_playblast_hecho": "Playblast hecho: {}",
+ "pistas_copiar": "Copiar bloques",
+ "pistas_pegar": "Pegar en el cursor",
+ "pistas_copiados": "{} bloques copiados. Cmd+V los pega en el cursor (también en otra escena).",
+ "pistas_pegados": "{} bloques pegados.",
+ "pistas_nada_que_pegar": "No hay bloques copiados: elige bloques y pulsa Cmd+C."
 }

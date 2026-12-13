@@ -290,6 +290,18 @@ class FondoMaya(object):
     def picos(self, ruta):
         return self.pm.picos(ruta)
 
+    def poner_bucle(self, a, z):
+        return self.pm.poner_bucle(a, z)
+
+    def quitar_bucle(self, antes):
+        self.pm.quitar_bucle(antes)
+
+    def playblast(self, ruta, tramo):
+        return self.pm.playblast_tiradores(ruta, tramo)
+
+    def ruta_video(self):
+        return self.pm.ruta_video()
+
 
 def _texto_pista(p):
     if p["nombre"]:
@@ -405,9 +417,9 @@ class LineaTiempo(QtWidgets.QWidget):
         return None
 
     def iman(self, f, ignorar=None):
-        """El fotograma ``f`` pegado a un borde de otro bloque o al cursor si queda a menos de IMAN píxeles; si no,
-        al fotograma entero."""
-        cerca = [self.editor.tiempo]
+        """El fotograma ``f`` pegado a un borde de otro bloque, a un marcador o al cursor si queda a menos de IMAN
+        píxeles; si no, al fotograma entero."""
+        cerca = [self.editor.tiempo] + [m["t"] for m in self.linea.get("marcadores", [])]
         for p in self.linea["pistas"]:
             for b in p["bloques"]:
                 if b["id"] != ignorar:
@@ -908,6 +920,7 @@ class EditorPistas(QtWidgets.QWidget):
         fila_aviso.addWidget(ayuda)
         capa.addLayout(fila_aviso)
         self._errores = []   # los últimos fallos, para el diagnóstico
+        self._bucle = None   # el rango de Maya de antes del bucle (para dejarlo como estaba)
         self.banda_error = QtWidgets.QFrame()
         self.banda_error.setStyleSheet("QFrame { background: #5a1f1f; border: 1px solid #c0504d; border-radius: 4px; }"
                                        " QLabel { color: #ffd9d6; border: none; }")
@@ -1067,7 +1080,8 @@ class EditorPistas(QtWidgets.QWidget):
                               ("+", lambda: self.zoom(1.25)), ("=", lambda: self.zoom(1.25)),
                               ("-", lambda: self.zoom(0.8)), ("Space", self.fondo.reproducir),
                               ("M", lambda: self.anadir_marcador(self.tiempo)),
-                              ("[", lambda: self.saltar_marcador(False)), ("]", lambda: self.saltar_marcador(True))):
+                              ("[", lambda: self.saltar_marcador(False)), ("]", lambda: self.saltar_marcador(True)),
+                              ("Ctrl+C", self.copiar), ("Ctrl+V", self.pegar), ("L", self.bucle)):
             atajo = QtGui.QShortcut(QtGui.QKeySequence(tecla), self) if hasattr(QtGui, "QShortcut") else \
                 QtWidgets.QShortcut(QtGui.QKeySequence(tecla), self)
             atajo.setContext(Qt.WidgetWithChildrenShortcut)
@@ -1289,7 +1303,7 @@ class EditorPistas(QtWidgets.QWidget):
         except KeyError:
             return False
 
-    OPCIONES = ("mirada", "variar", "lipsync")
+    OPCIONES = ("mirada", "variar", "lipsync", "fundir")
 
     def opcion(self, nombre):
         """Las opciones de la línea del menú «Línea»: «mirada» (se adelanta), «variar» y «lipsync» (al soltar)."""
@@ -1297,6 +1311,8 @@ class EditorPistas(QtWidgets.QWidget):
             return self.linea.get("mirada_adelanto", pistas.MIRADA_ADELANTO) > 0
         if nombre == "variar":
             return bool(self.linea.get("variar", True))
+        if nombre == "fundir":
+            return bool(self.linea.get("fundir", True))
         return bool(self.linea.get("lipsync_al_soltar", True))
 
     def poner_opcion(self, nombre, valor):
@@ -1304,6 +1320,8 @@ class EditorPistas(QtWidgets.QWidget):
             self.cambiar(lambda l: l.__setitem__("mirada_adelanto", pistas.MIRADA_ADELANTO if valor else 0.0))
         elif nombre == "variar":
             self.cambiar(lambda l: l.__setitem__("variar", bool(valor)))
+        elif nombre == "fundir":
+            self.cambiar(lambda l: l.__setitem__("fundir", bool(valor)))
         else:
             self.cambiar(lambda l: l.__setitem__("lipsync_al_soltar", bool(valor)))
 
@@ -1315,11 +1333,20 @@ class EditorPistas(QtWidgets.QWidget):
         menu.addAction(t("pistas_marcador"), lambda: self.anadir_marcador(self.tiempo))
         menu.addSeparator()
         for nombre, texto in (("mirada", t("pistas_mirada")), ("variar", t("pistas_variar")),
-                              ("lipsync", t("pistas_lipsync_soltar"))):
+                              ("fundir", t("pistas_fundir")), ("lipsync", t("pistas_lipsync_soltar"))):
             accion = menu.addAction(texto)
             accion.setCheckable(True)
             accion.setChecked(self.opcion(nombre))
             accion.toggled.connect(lambda v, n=nombre: self.poner_opcion(n, v))
+        menu.addSeparator()
+        accion = menu.addAction(t("pistas_bucle") + "\tL")
+        accion.setCheckable(True)
+        accion.setChecked(getattr(self, "_bucle", None) is not None)
+        accion.toggled.connect(lambda _v: self.bucle())
+        menu.addAction(t("pistas_playblast") + "…", self.playblast)
+        menu.addSeparator()
+        menu.addAction(t("pistas_copiar") + "\tCtrl+C", self.copiar)
+        menu.addAction(t("pistas_pegar") + "\tCtrl+V", self.pegar)
         menu.addSeparator()
         menu.addAction(t("pistas_exportar"), self._exportar)
         menu.addAction(t("pistas_importar"), self._importar)
@@ -1387,7 +1414,9 @@ class EditorPistas(QtWidgets.QWidget):
 
         def hacer(l):
             pid = destino if destino is not None else self._pista_de("expresion")["id"]
-            return pistas.anadir_expresion(l, pid, nombre, valores, f, l["fps"])
+            # si cae en un hueco más corto que la expresión, se ajusta a él (no salta lejos ni pisa al siguiente)
+            dura = pistas.duracion_que_cabe(pistas.pista(l, pid), float(f), l["fps"])
+            return pistas.anadir_expresion(l, pid, nombre, valores, f, dura)
         b = self.cambiar(hacer)
         self.vista.elegir(b["id"])
         return b
@@ -1657,7 +1686,7 @@ class EditorPistas(QtWidgets.QWidget):
             return False
         if not self.confirmar(t("pistas_borrar_todo"), t("pistas_borrar_todo_pregunta").format(bloques)):
             return False
-        opciones = {k: self.linea[k] for k in ("escala_mirada", "mirada_adelanto", "variar", "lipsync_al_soltar")
+        opciones = {k: self.linea[k] for k in ("escala_mirada", "mirada_adelanto", "variar", "lipsync_al_soltar", "fundir")
                     if k in self.linea}
 
         def hacer(l):
@@ -1690,6 +1719,81 @@ class EditorPistas(QtWidgets.QWidget):
                                                        if x["inicio"] < self.tiempo < pistas.fin(x)]
         if ids:
             self.cambiar(lambda l: [pistas.cortar(l, i, self.tiempo) for i in ids])
+
+    PORTAPAPELES = "facerig-pistas:"
+
+    def copiar(self):
+        """Copia los bloques elegidos al portapapeles del sistema (se pueden pegar en otra escena)."""
+        b = self._elegido()
+        if b is None:
+            return None
+        datos = pistas.copiar(self.linea, self._ids_para(b))
+        texto = self.PORTAPAPELES + json.dumps(datos, ensure_ascii=False)
+        QtWidgets.QApplication.clipboard().setText(texto)
+        self._decir(t("pistas_copiados").format(len(datos["bloques"])))
+        return datos
+
+    @protegido
+    def pegar(self, f=None):
+        """Pega en el cursor de tiempo lo copiado con «Copiar» (de esta escena o de otra)."""
+        texto = QtWidgets.QApplication.clipboard().text() or ""
+        if not texto.startswith(self.PORTAPAPELES):
+            self._decir(t("pistas_nada_que_pegar"))
+            return []
+        datos = json.loads(texto[len(self.PORTAPAPELES):])
+        f = self.tiempo if f is None else f
+        nuevos = self.cambiar(lambda l: pistas.pegar(l, datos, f))
+        if nuevos:
+            self.vista.seleccionados = {x["id"] for x in nuevos}
+            self.vista.seleccion = nuevos[-1]["id"]
+            self.vista.update()
+        self._decir(t("pistas_pegados").format(len(nuevos)))
+        return nuevos
+
+    def _tramo_bucle(self):
+        """El tramo del bucle: el de los bloques elegidos, o entre los marcadores que rodean al cursor, o la línea."""
+        b = self._elegido()
+        if b is not None:
+            elegidos = [pistas.bloque(self.linea, i)[1] for i in self._ids_para(b)]
+            return min(x["inicio"] for x in elegidos), max(pistas.fin(x) for x in elegidos)
+        antes = pistas.marcador_vecino(self.linea, self.tiempo + 2e-6, False)
+        despues = pistas.marcador_vecino(self.linea, self.tiempo, True)
+        if antes is not None and despues is not None:
+            return antes, despues
+        return pistas.rango(self.linea)
+
+    @protegido
+    def bucle(self):
+        """Activa o quita el bucle de reproducción en el tramo elegido (y deja el rango de Maya como estaba)."""
+        if getattr(self, "_bucle", None) is not None:
+            self.fondo.quitar_bucle(self._bucle)
+            self._bucle = None
+            self._decir(t("pistas_bucle_quitado"))
+            return None
+        tramo = self._tramo_bucle()
+        if not tramo or tramo[1] - tramo[0] < 1:
+            self._decir(t("pistas_vacia"))
+            return None
+        self._bucle = self.fondo.poner_bucle(*tramo)
+        self._decir(t("pistas_bucle_puesto").format(*tramo))
+        return tramo
+
+    @protegido
+    def playblast(self, ruta=None):
+        """Un playblast con los tiradores (curvas) a la vista, del tramo de la línea."""
+        if ruta is None:
+            ruta = self.pedir_ruta_video()
+            if not ruta:
+                return None
+        hecho = self.fondo.playblast(ruta, pistas.rango(self.linea))
+        if hecho:
+            self._decir(t("pistas_playblast_hecho").format(hecho))
+        return hecho
+
+    def pedir_ruta_video(self):
+        ruta, _ = QtWidgets.QFileDialog.getSaveFileName(self, t("pistas_playblast"), self.fondo.ruta_video(),
+                                                        "Vídeo (*.mov *.avi *.mp4)")
+        return ruta
 
     def duplicar(self):
         b = self._elegido()
@@ -1808,7 +1912,10 @@ class EditorPistas(QtWidgets.QWidget):
             t("pista_" + b["tipo"]) if b["tipo"] in ("parpadeo", "vida") else os.path.basename(b["ruta"]))
         if len(ids) > 1:
             nombre = t("pistas_varios").format(len(ids))
-        rejilla.addWidget(estilo.etiqueta(nombre, "grande"), 0, 0, 1, 3)
+        titulo = estilo.etiqueta(nombre, "grande")
+        titulo.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        rejilla.addWidget(titulo, 0, 0, 1, 3)
+        rejilla.setVerticalSpacing(6)
         fila = 1
         if b["tipo"] in ("expresion", "parpadeo", "vida"):
             deslizador = QtWidgets.QSlider(Qt.Horizontal)
@@ -1869,6 +1976,8 @@ class EditorPistas(QtWidgets.QWidget):
             espejo.setChecked(bool(b.get("espejo")))
             espejo.toggled.connect(lambda v: self.cambiar(lambda l: pistas.poner(l, bid, espejo=v)))
             rejilla.addWidget(espejo, fila, 0, 1, 3)
+            fila += 1
+        rejilla.setRowStretch(fila, 1)  # si Maya le da más alto, el hueco va abajo, no encima del título
         accion = QtWidgets.QWidgetAction(menu)
         accion.setDefaultWidget(caja)
         menu.addAction(accion)
@@ -1973,6 +2082,12 @@ class EditorPistas(QtWidgets.QWidget):
                 pass
             self._dejar_de_vigilar = None
         self._reloj.stop()
+        if getattr(self, "_bucle", None) is not None:
+            try:
+                self.fondo.quitar_bucle(self._bucle)
+            except Exception:  # noqa: BLE001
+                pass
+            self._bucle = None
         if self._temporizador.isActive():
             self._temporizador.stop()
             self._aplicar()

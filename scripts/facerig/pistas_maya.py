@@ -364,6 +364,61 @@ def poner_rango(linea):
         cmds.playbackOptions(minTime=math.floor(r[0]), maxTime=math.ceil(r[1]))
 
 
+def poner_bucle(a, z):
+    """Reproduce en bucle de ``a`` a ``z``. Devuelve lo que había (para ``quitar_bucle``)."""
+    antes = {"min": cmds.playbackOptions(query=True, minTime=True), "max": cmds.playbackOptions(query=True, maxTime=True),
+             "loop": cmds.playbackOptions(query=True, loop=True)}
+    cmds.playbackOptions(minTime=math.floor(a), maxTime=math.ceil(z), loop="continuous")
+    if not (math.floor(a) <= cmds.currentTime(query=True) <= math.ceil(z)):
+        cmds.currentTime(math.floor(a))
+    return antes
+
+
+def quitar_bucle(antes):
+    if antes:
+        cmds.playbackOptions(minTime=antes["min"], maxTime=antes["max"], loop=antes["loop"])
+
+
+def ruta_video():
+    """Dónde proponer el playblast: la carpeta movies del proyecto, con el nombre de la escena."""
+    escena_ = cmds.file(query=True, sceneName=True, shortName=True) or "facerig"
+    carpeta = os.path.join(cmds.workspace(query=True, rootDirectory=True) or os.path.expanduser("~"), "movies")
+    return os.path.join(carpeta, os.path.splitext(escena_)[0] + "_tiradores.mov")
+
+
+def playblast_tiradores(ruta, tramo=None):
+    """Un playblast del visor activo con las curvas (los tiradores) a la vista, del ``tramo`` (o del rango de
+    reproducción). Deja el visor como estaba. Devuelve el archivo hecho."""
+    panel = cmds.getPanel(withFocus=True)
+    if not panel or cmds.getPanel(typeOf=panel) != "modelPanel":
+        visibles = [p for p in cmds.getPanel(visiblePanels=True) or [] if cmds.getPanel(typeOf=p) == "modelPanel"]
+        if not visibles:
+            raise RuntimeError("no hay ningún visor 3D a la vista")
+        panel = visibles[0]
+    antes = cmds.modelEditor(panel, query=True, nurbsCurves=True)
+    cmds.modelEditor(panel, edit=True, nurbsCurves=True)
+    if tramo is None:
+        tramo = (cmds.playbackOptions(query=True, minTime=True), cmds.playbackOptions(query=True, maxTime=True))
+    carpeta = os.path.dirname(ruta)
+    if carpeta and not os.path.isdir(carpeta):
+        os.makedirs(carpeta)
+    base, ext = os.path.splitext(ruta)
+    if cmds.about(macOS=True):
+        formato, compresion, salida = "avfoundation", "H.264", base + ".mov"
+    elif cmds.about(windows=True):
+        formato, compresion, salida = "avi", "none", base + ".avi"
+    else:
+        formato, compresion, salida = "qt", "H.264", base + ".mov"
+    try:
+        cmds.setFocus(panel)
+        hecho = cmds.playblast(filename=salida, format=formato, compression=compresion, quality=100, percent=100,
+                               startTime=math.floor(tramo[0]), endTime=math.ceil(tramo[1]), forceOverwrite=True,
+                               viewer=True, showOrnaments=False, offScreen=True, clearCache=True)
+    finally:
+        cmds.modelEditor(panel, edit=True, nurbsCurves=antes)
+    return hecho or salida
+
+
 # --- sonido --------------------------------------------------------------------------------------------------
 
 def es_audio(ruta):
@@ -386,7 +441,17 @@ def duracion_audio(ruta, fps_=None):
 
 
 def picos(ruta, n=400):
-    """La forma de onda (``n`` alturas de 0 a 1) de un WAV, para dibujarla. Vacía si no se puede leer."""
+    """La forma de onda (``n`` alturas de 0 a 1) de un WAV o un AIFF, para dibujarla. Vacía si no se puede leer."""
+    if ruta.lower().endswith((".aif", ".aiff", ".aifc")):
+        try:
+            from facerig import voz
+            muestras, _sr = voz.leer(ruta)
+        except Exception:  # noqa: BLE001
+            return []
+        if not len(muestras):
+            return []
+        paso = max(1, len(muestras) // n)
+        return [min(float(abs(muestras[i:i + paso]).max()), 1.0) for i in range(0, len(muestras), paso)][:n]
     try:
         with wave.open(ruta, "rb") as w:
             canales_, ancho, total = w.getnchannels(), w.getsampwidth(), w.getnframes()

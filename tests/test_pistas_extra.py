@@ -252,3 +252,42 @@ class Voz(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Fundir(unittest.TestCase):
+
+    def test_seguidas_no_vuelven_a_reposo(self):
+        l = pistas.nueva(24)
+        l["variar"], l["mirada_adelanto"] = False, 0
+        pid = l["pistas"][0]["id"]
+        c = "C_mandibula_CTRL.translateY"
+        pistas.anadir_expresion(l, pid, "A", {c: 1.0}, 0, 24)
+        pistas.anadir_expresion(l, pid, "B", {c: -1.0}, 26, 24)
+        valor = lambda f: pistas.evaluar(l, f, [c], {c: 0.0})[c]
+        self.assertAlmostEqual(valor(25), 1.0)          # en el hueco aguanta
+        self.assertAlmostEqual(valor(35), -1.0)
+        self.assertTrue(-1.0 < valor(28) < 1.0)
+        l["fundir"] = False
+        self.assertAlmostEqual(valor(25), 0.0)           # sin fundir, vuelve a reposo
+
+    def test_lejos_no_se_funden(self):
+        l = pistas.nueva(24)
+        l["variar"], l["mirada_adelanto"] = False, 0
+        pid = l["pistas"][0]["id"]
+        c = "C_mandibula_CTRL.translateY"
+        pistas.anadir_expresion(l, pid, "A", {c: 1.0}, 0, 24)
+        pistas.anadir_expresion(l, pid, "B", {c: -1.0}, 40, 24)
+        self.assertAlmostEqual(pistas.evaluar(l, 32, [c], {c: 0.0})[c], 0.0)
+
+
+class Hueco(unittest.TestCase):
+
+    def test_duracion_que_cabe(self):
+        l = pistas.nueva(24)
+        p = l["pistas"][0]
+        pistas.anadir_expresion(l, p["id"], "A", {}, 0, 24)
+        pistas.anadir_expresion(l, p["id"], "B", {}, 34, 24)
+        self.assertEqual(pistas.duracion_que_cabe(p, 24, 24), 10.0)
+        self.assertEqual(pistas.duracion_que_cabe(p, 30, 24), 24)    # menos que AJUSTE_MINIMO: no recorta
+        self.assertEqual(pistas.duracion_que_cabe(p, 10, 24), 24)    # encima de un bloque
+        self.assertEqual(pistas.duracion_que_cabe(p, 80, 24), 24)

@@ -28,6 +28,20 @@ class FondoFalso(object):
         self.tocadas, self.actualizadas = set(), []
         self.secuencias_ = {}
 
+    def poner_bucle(self, a, z):
+        self.bucle_ = (a, z)
+        return {"min": 0, "max": 100}
+
+    def quitar_bucle(self, antes):
+        self.bucle_ = None
+
+    def playblast(self, ruta, tramo):
+        self.playblast_ = (ruta, tramo)
+        return ruta
+
+    def ruta_video(self):
+        return "/tmp/x.mov"
+
     def guardar_pose(self, nombre, valores):
         self.guardadas[nombre] = dict(valores)
 
@@ -557,7 +571,7 @@ class Comodidades(unittest.TestCase):
         self.assertTrue(self.e.opcion("variar"))
         self.e._llenar_menu_linea()
         marcadas = [a.isChecked() for a in self.e.menu_linea.actions() if a.isCheckable()]
-        self.assertEqual(marcadas, [False, True, True])
+        self.assertEqual(marcadas, [False, True, True, True, False])   # mirada, variar, fundir, lipsync, bucle
 
 
 class ModoAnimar(unittest.TestCase):
@@ -600,3 +614,87 @@ class ModoAnimar(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Mejoras(unittest.TestCase):
+    """Cuadro de opciones, ajuste al hueco, imán, copiar y pegar, fundido, bucle, onda y playblast."""
+
+    def setUp(self):
+        from facerig.editor_pistas import EditorPistas
+        self.e = EditorPistas(FondoFalso())
+        self.e.resize(1100, 400)
+        self.e.show()
+        APP.processEvents()
+
+    def tearDown(self):
+        self.e.cerrar()
+        self.e.deleteLater()
+        APP.processEvents()
+
+    def test_soltar_en_hueco_corto_se_ajusta(self):
+        a = self.e.soltar_pose("alegria", 0, None)
+        b = self.e.soltar_pose("alegria", 34, None)
+        c = self.e.soltar_pose("enfado", 24, None)       # hueco de 10 entre a y b
+        self.assertEqual((c["inicio"], c["duracion"]), (24.0, 10.0))
+        self.assertEqual(b["inicio"], 34.0)
+        d = self.e.soltar_pose("enfado", 58, None)       # hueco grande: duración normal
+        self.assertEqual(d["duracion"], 24.0)
+
+    def test_iman_a_marcadores(self):
+        self.e.anadir_marcador(50)
+        self.e.vista.escala = 10.0
+        self.assertEqual(self.e.vista.iman(50.3), 50)
+
+    def test_copiar_y_pegar_por_el_portapapeles(self):
+        b = self.e.soltar_pose("alegria", 10, None)
+        self.e.vista.elegir(b["id"])
+        self.assertEqual(len(self.e.copiar()["bloques"]), 1)
+        from facerig.editor_pistas import EditorPistas
+        otro = EditorPistas(FondoFalso())   # «otra escena»
+        otro.tiempo = 100
+        nuevos = otro.pegar()
+        self.assertEqual([x["inicio"] for x in nuevos], [100.0])
+        self.assertEqual(nuevos[0]["pose"], "alegria")
+        QtWidgets.QApplication.clipboard().setText("otra cosa")
+        self.assertEqual(otro.pegar(), [])
+        otro.cerrar()
+        otro.deleteLater()
+
+    def test_fundir_es_opcion(self):
+        self.assertTrue(self.e.opcion("fundir"))
+        self.e.poner_opcion("fundir", False)
+        self.assertFalse(self.e.linea["fundir"])
+        self.e.borrar_todo()
+        self.assertFalse(self.e.opcion("fundir"))
+
+    def test_bucle(self):
+        b = self.e.soltar_pose("alegria", 10, None)
+        self.e.vista.elegir(b["id"])
+        self.assertEqual(self.e.bucle(), (10.0, 34.0))
+        self.assertEqual(self.e.fondo.bucle_, (10.0, 34.0))
+        self.e.bucle()
+        self.assertIsNone(self.e.fondo.bucle_)
+        self.e.vista.elegir(None)
+        self.e.anadir_marcador(5)
+        self.e.anadir_marcador(60)
+        self.e.tiempo = 20
+        self.assertEqual(self.e.bucle(), (5, 60))
+        self.e.cerrar()
+        self.assertIsNone(self.e.fondo.bucle_)
+
+    def test_playblast(self):
+        self.e.soltar_pose("alegria", 10, None)
+        self.assertEqual(self.e.playblast("/tmp/y.mov"), "/tmp/y.mov")
+        self.assertEqual(self.e.fondo.playblast_, ("/tmp/y.mov", (10.0, 34.0)))
+
+    def test_cuadro_de_opciones_sin_hueco_arriba(self):
+        b = self.e.soltar_pose("alegria", 10, None)
+        menu = self.e.menu_bloque(b, QtCore.QPoint(10, 10))
+        APP.processEvents()
+        caja = menu.actions()[0].defaultWidget()
+        titulo = caja.findChildren(QtWidgets.QLabel)[0]
+        self.assertLess(titulo.y(), 20)
+        self.assertGreaterEqual(caja.height(), caja.sizeHint().height())
+        for caja_n in caja.findChildren(QtWidgets.QDoubleSpinBox):
+            self.assertGreaterEqual(caja_n.sizeHint().height(), caja_n.fontMetrics().height() + 4)
+        menu.close()

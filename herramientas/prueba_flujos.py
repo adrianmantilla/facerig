@@ -10,6 +10,7 @@ Lo que no cubre (necesita un Maya con ventana): cambiar de espacio de trabajo, r
 verdad, arrastrar con el ratón real. Por eso hay también pruebas de sabotaje (tests/test_sabotaje.py).
 """
 
+import math
 import os
 import shutil
 import sys
@@ -186,6 +187,31 @@ def probar_cabeza(e, ruta, carpeta, ultima):
         comprobar(not pistas_maya.capas() and curvas() > 0, "Quitar animación vuelve a la vista previa")
         comprobar(distancia(puntos(130), en_reposo) > MUEVE, "y la cara se sigue moviendo")
 
+    def mejoras():
+        e.cambiar(lambda l: pistas.borrar(l, [b["id"] for p in l["pistas"] for b in p["bloques"]]))
+        a = e.soltar_pose("alegria", 200, None)
+        b = e.soltar_pose("enfado", 226, None)
+        esperar()
+        d = distancia(puntos(225), en_reposo)
+        comprobar(d > MUEVE, "dos expresiones seguidas: en el hueco no vuelve a reposo ({:.3f})".format(d))
+        c = e.soltar_pose("alegria", 224, None)
+        comprobar(c["inicio"] == 224 and pistas.fin(c) <= 226 + 1e-6 or c["inicio"] >= 250,
+                  "soltar en un hueco corto no pisa al de al lado")
+        e.vista.elegir(a["id"])
+        e.copiar()
+        e.tiempo = 300
+        nuevos = e.pegar()
+        esperar()
+        comprobar(len(nuevos) == 1 and distancia(puntos(310), en_reposo) > MUEVE, "copiar y pegar anima la cara")
+        e.vista.elegir(a["id"])
+        antes = (cmds.playbackOptions(query=True, minTime=True), cmds.playbackOptions(query=True, maxTime=True))
+        tramo = e.bucle()
+        comprobar(tramo is not None and cmds.playbackOptions(query=True, loop=True) == "continuous"
+                  and cmds.playbackOptions(query=True, minTime=True) == math.floor(tramo[0]), "bucle en la selección")
+        e.bucle()
+        comprobar((cmds.playbackOptions(query=True, minTime=True), cmds.playbackOptions(query=True, maxTime=True))
+                  == antes, "quitar el bucle deja el rango como estaba")
+
     def cache():
         try:
             cmds.evaluationManager(mode="parallel")
@@ -213,6 +239,7 @@ def probar_cabeza(e, ruta, carpeta, ultima):
     un_paso("guardar y abrir", guardar_y_abrir)
     un_paso("crear animación", crear_animacion)
     un_paso("Cached Playback", cache)
+    un_paso("mejoras", mejoras)
     if ultima:  # el sabotaje rompe la ventana: al final, para no ensuciar las otras cabezas
         un_paso("sabotaje", sabotaje)
 

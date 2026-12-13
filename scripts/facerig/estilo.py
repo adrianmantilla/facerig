@@ -47,7 +47,7 @@ COLORES = {"facerig": ACENTO}
 HOJA = """
 %(raiz)s { background: %(fondo)s; color: %(texto)s; }
 %(raiz)s QWidget { color: %(texto)s; }
-%(raiz)s QLabel { background: transparent; }
+%(raiz)s QLabel { background: transparent; color: %(texto)s; }
 %(raiz)s QLabel[rol="tenue"] { color: %(tenue)s; }
 %(raiz)s QLabel[rol="titulo"] { font-size: 13pt; font-weight: 700; color: #f4f4f5; }
 %(raiz)s QLabel[rol="grande"] { font-size: 15pt; font-weight: 700; color: #f4f4f5; }
@@ -105,6 +105,9 @@ HOJA = """
 %(raiz)s QComboBox::drop-down { border: none; width: 18px; }
 %(raiz)s QComboBox QAbstractItemView { background: #26272a; color: %(texto)s; border: 1px solid #0b0b0c;
     selection-background-color: %(acento)s; }
+%(raiz)s QDoubleSpinBox, %(raiz)s QSpinBox { padding: 2px 8px; min-height: 22px; min-width: 56px; }
+%(raiz)s QDoubleSpinBox QLineEdit, %(raiz)s QSpinBox QLineEdit { background: transparent; border: none; padding: 0px;
+    margin: 0px; min-height: 18px; color: %(texto)s; }
 %(raiz)s QDoubleSpinBox::up-button, %(raiz)s QDoubleSpinBox::down-button,
 %(raiz)s QSpinBox::up-button, %(raiz)s QSpinBox::down-button { width: 0px; border: none; }
 
@@ -138,6 +141,7 @@ HOJA = """
 %(raiz)s QScrollBar::handle:vertical:hover { background: #4a4b50; }
 %(raiz)s QScrollBar::add-line, %(raiz)s QScrollBar::sub-line { height: 0; width: 0; }
 %(raiz)s QScrollBar::add-page, %(raiz)s QScrollBar::sub-page { background: transparent; }
+QMenu%(raiz)s { padding: 4px 0px; }
 %(raiz)s QMenu { background: #26272a; color: %(texto)s; border: 1px solid #0b0b0c; }
 %(raiz)s QMenu::item:selected { background: %(acento)s; }
 %(raiz)s QToolTip { background: #26272a; color: %(texto)s; border: 1px solid #0b0b0c; }
