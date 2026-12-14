@@ -212,3 +212,20 @@ class Retocar(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Mezcla(unittest.TestCase):
+    def test_reparte_como_estaba(self):
+        linea = pistas.nueva(24)
+        p = pistas.anadir_pista(linea)
+        b = pistas.anadir_expresion(linea, p["id"], "alegria", {}, 0, 40)
+        pistas.poner(linea, b["id"], entrada=6, salida=2)
+        pistas.poner_mezcla(linea, b["id"], 0.5)
+        self.assertAlmostEqual(b["entrada"], 15.0)
+        self.assertAlmostEqual(b["salida"], 5.0)
+        self.assertAlmostEqual(pistas.mezcla(b), 0.5)
+        pistas.poner_mezcla(linea, b["id"], 0.0)
+        self.assertEqual((b["entrada"], b["salida"]), (0.0, 0.0))
+        pistas.poner_mezcla(linea, b["id"], 1.0)   # sin transición previa: a medias
+        self.assertAlmostEqual(b["entrada"], 20.0)
+        self.assertAlmostEqual(b["salida"], 20.0)

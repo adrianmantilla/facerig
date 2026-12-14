@@ -2134,6 +2134,18 @@ def _cerrar_labios_pegado(ctrl, apertura):
     cmds.connectAttr(suma + ".output1D", mdl + ".input2", force=True)
 
 
+NOMBRES_MULTIPLICADOR = {"reactividad": "Reactividad", "arrugas": "Arrugas"}
+
+
+def _multiplicador_cabeza(atributo, cabeza="C_cabeza_CTRL"):
+    """El atributo (``formas.MULTIPLICADORES``) en el control de la cabeza, de 0 a 2 y 1 de partida; se ve en el
+    Channel Box pero no se anima con la cara (no es «keyable»: las pistas y las poses no lo tocan)."""
+    if not cmds.attributeQuery(atributo, node=cabeza, exists=True):
+        cmds.addAttr(cabeza, longName=atributo, niceName=NOMBRES_MULTIPLICADOR.get(atributo, atributo),
+                     attributeType="double", minValue=0.0, maxValue=2.0, defaultValue=1.0)
+        cmds.setAttr(cabeza + "." + atributo, channelBox=True)
+
+
 def _conectar_forma(bs, forma_, conductores, suelta=None):
     """Peso de la forma = suma de sus conductores, como ``controles.peso_forma``: de 0 a 1 con un conductor;
     con varios, pasa de 1 sin esquina hasta 1 + SATURACION. Las que se aflojan al abrir la boca (los correctivos
@@ -2217,6 +2229,13 @@ def _conectar_forma(bs, forma_, conductores, suelta=None):
         cmds.connectAttr(peso, abierta + ".input1")
         cmds.connectAttr(cl_abre + ".outputR", abierta + ".input2")
         peso = abierta + ".output"
+    atributo = formas.multiplicador(forma_)
+    if atributo is not None:  # reacción y arrugas: × el atributo del control de la cabeza
+        _multiplicador_cabeza(atributo)
+        por = _nodo("multDoubleLinear", forma_ + "_" + atributo + "_mdl")
+        cmds.connectAttr(peso, por + ".input1")
+        cmds.connectAttr("C_cabeza_CTRL." + atributo, por + ".input2")
+        peso = por + ".output"
     if not suelta:
         cmds.connectAttr(peso, formas_maya.peso(forma_, bs))
         return

@@ -207,12 +207,13 @@ class FormasDeLosPesos(unittest.TestCase):
         mandibula = ["mandibula_atras_corr", "mandibula_atras_cerrada_corr", "mandibula_lado_corr_L",
                      "mandibula_lado_corr_R", "mandibula_lado_labios_corr_L", "mandibula_lado_labios_corr_R"]
         self.assertEqual(sorted(formas_maya.de_los_pesos(presentes)),
-                         sorted(["boca_abierta_corr", "boca_cerrada_corr", "pegar_labios_1", "pegar_labios_2",
-                                 "pegar_labios_3", "pegar_labios_4"] + mandibula))
+                         sorted(["boca_abierta_corr", "boca_abierta_reac", "boca_cerrada_corr", "pegar_labios_1",
+                                 "pegar_labios_2", "pegar_labios_3", "pegar_labios_4"] + mandibula))
         # lo esculpido, importado o en espejo se respeta
         estados = {"boca_cerrada_corr": "esculpida", "boca_abierta_corr": "importada"}
         self.assertEqual(sorted(formas_maya.de_los_pesos(presentes, estados)),
-                         sorted(["pegar_labios_{}".format(b) for b in (1, 2, 3, 4)] + mandibula))
+                         sorted(["boca_abierta_reac"] + ["pegar_labios_{}".format(b) for b in (1, 2, 3, 4)] +
+                                mandibula))
         for n in formas_maya.de_los_pesos(formas.lista(cerrar_labios=True)):
             # correctivos de la mandíbula: ``formas.generar`` no les aparta los dientes (los de atrás y de lado los
             # usan a su manera: ``formas_maya.rehacer_de_pesos`` les da los de construir)

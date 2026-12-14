@@ -238,6 +238,29 @@ def probar_cabeza(e, ruta, carpeta, ultima):
         e.quitar_capa()
         esperar()
 
+    def a_mano():
+        e.cambiar(lambda l: pistas.borrar(l, [b["id"] for p in l["pistas"] for b in p["bloques"]]))
+        e.soltar_pose("alegria", 500, None)
+        esperar()
+        canal = "L_comisura_CTRL.translateY"
+        cmds.currentTime(512)
+        e.tiempo = 512.0
+        antes = cmds.getAttr(canal)
+        cmds.setAttr(canal, antes - 0.5)   # como arrastrar el control en el visor
+        e._mirar_tiempo()
+        esperar()
+        cmds.currentTime(530)
+        cmds.currentTime(512)
+        comprobar(abs(cmds.getAttr(canal) - (antes - 0.5)) < 0.01,
+                  "mover un control a mano se queda al cambiar de fotograma ({:.2f} → {:.2f})".format(
+                      antes, cmds.getAttr(canal)))
+        comprobar(any(p["nombre"] == "A mano" and p["bloques"] for p in e.linea["pistas"]),
+                  "y queda en la pista «A mano»")
+        e.ver_controles.setChecked(False)
+        comprobar(not cmds.getAttr("facerig_controles_GRP.visibility"), "la casilla oculta los controles")
+        e.ver_controles.setChecked(True)
+        comprobar(cmds.getAttr("facerig_controles_GRP.visibility"), "y los vuelve a enseñar")
+
     def cache():
         try:
             cmds.evaluationManager(mode="parallel")
@@ -267,6 +290,7 @@ def probar_cabeza(e, ruta, carpeta, ultima):
     un_paso("Cached Playback", cache)
     un_paso("mejoras", mejoras)
     un_paso("captura de vídeo", captura)
+    un_paso("mover a mano", a_mano)
     if ultima:  # el sabotaje rompe la ventana: al final, para no ensuciar las otras cabezas
         un_paso("sabotaje", sabotaje)
 

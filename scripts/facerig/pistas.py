@@ -374,6 +374,22 @@ def poner(linea, bloque_id, **cambios):
     return b
 
 
+def mezcla(b):
+    """Cuánto del bloque es transición: (entrada + salida) / duración, de 0 a 1."""
+    return min(max((b.get("entrada", 0.0) + b.get("salida", 0.0)) / max(b["duracion"], 1e-6), 0.0), 1.0)
+
+
+def poner_mezcla(linea, bloque_id, cuanto):
+    """Pone la transición del bloque en ``cuanto`` (0 a 1) de su duración, repartida entre entrada y salida como
+    estaba (a medias si no tenía)."""
+    _, b = bloque(linea, bloque_id)
+    cuanto = min(max(float(cuanto), 0.0), 1.0)
+    e, s = b.get("entrada", 0.0), b.get("salida", 0.0)
+    r = e / (e + s) if e + s > 1e-6 else 0.5
+    total = cuanto * b["duracion"]
+    return poner(linea, bloque_id, entrada=round(total * r, 2), salida=round(total * (1.0 - r), 2))
+
+
 def reemplazar(linea, bloque_id, nombre, valores):
     """Cambia la expresión de un bloque por otra, conservando su sitio, duración, intensidad y transiciones."""
     _, b = bloque(linea, bloque_id)
@@ -576,6 +592,12 @@ def vida_automatica(linea, pista_id, inicio, final, intensidad=1.0):
 def _pista_con_nombre(linea, nombre, **kw):
     p = next((p for p in linea["pistas"] if p["nombre"] == nombre and p["tipo"] == "expresion"), None)
     return p or anadir_pista(linea, "expresion", None, nombre, **kw)
+
+
+def pista_a_mano(linea, nombre="A mano"):
+    """La pista (modo «suma»: solo mueve lo que nombra, encima de lo demás) donde va lo movido a mano en el visor; se
+    crea si no hay."""
+    return _pista_con_nombre(linea, nombre, modo="suma")
 
 
 def poner_visemas(linea, eventos, nombre="Lip sync", inicio=None, final=None):

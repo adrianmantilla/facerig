@@ -136,6 +136,42 @@ def _limpiar(capa):
             w.deleteLater()
 
 
+class CasillaControles(QtWidgets.QCheckBox):
+    """La casilla «Ver controles»: enseña u oculta las curvas de animación de la cara en el visor. Se pone al día
+    al enseñarse (otra casilla o el Outliner pueden haberlo cambiado)."""
+
+    def __init__(self, controlador, parent=None):
+        super(CasillaControles, self).__init__(t("ver_controles"), parent)
+        self.c = controlador
+        self.setToolTip(t("ver_controles_ayuda"))
+        self.toggled.connect(self._cambiar)
+        self.leer()
+
+    def leer(self):
+        try:
+            visible = self.c.controles_visibles()
+        except Exception:
+            visible = None
+        self.blockSignals(True)
+        self.setEnabled(visible is not None)
+        self.setChecked(visible is not False)
+        self.blockSignals(False)
+
+    def _cambiar(self, visible):
+        try:
+            self.c.controles_visibles(visible)
+        except Exception:
+            pass
+
+    def showEvent(self, evento):
+        self.leer()
+        super(CasillaControles, self).showEvent(evento)
+
+
+def casilla_controles(controlador):
+    return CasillaControles(controlador)
+
+
 class PanelGrande(QtWidgets.QWidget):
     """El panel de expresiones grande: barra con Simetría, Poner clave al soltar y Poner clave, y la cara
     debajo. Funciona solo (con su controlador) y, si el panel FaceRig está abierto, se enlaza con Probar."""
@@ -153,7 +189,9 @@ class PanelGrande(QtWidgets.QWidget):
         self.check_clave = QtWidgets.QCheckBox(t("clave_al_soltar"))
         self.check_clave.setToolTip(t("clave_al_soltar_ayuda"))
         self.boton_clave = _boton(t("poner_clave"), self.poner_clave, "primario", t("clave_grande_ayuda"))
+        self.check_controles = casilla_controles(controlador)
         capa.addWidget(_fila(self.boton_simetria, self.check_clave, 1))
+        capa.addWidget(self.check_controles)
         capa.addWidget(self.boton_clave)
         self.picker = picker.PanelExpresiones(controlador)
         capa.addWidget(self.picker, 1)
@@ -1582,6 +1620,8 @@ class PanelFaceRig(QtWidgets.QWidget):
         self.check_clave.toggled.connect(self._clave_al_soltar)
         s.addWidget(_rejilla(2, self.boton_simetria, _boton(t("panel_grande"), self.abrir_expresiones)))
         s.addWidget(self.check_clave)
+        self.check_controles = casilla_controles(self.c)
+        s.addWidget(self.check_controles)
         self.titulo_boca = estilo.etiqueta(t("atributos_boca"))
         s.addWidget(self.titulo_boca)
         self.filas_boca = {}

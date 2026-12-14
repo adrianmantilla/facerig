@@ -152,3 +152,17 @@ def quitar_animacion(zonas=None):
     if ctrls:
         cmds.cutKey(ctrls, clear=True)
     restablecer(zonas)
+
+
+def controles_visibles(visible=None):
+    """Enseña u oculta los controles de animación (las curvas NURBS de la cara) si se da ``visible``; devuelve si se
+    ven ahora (None sin rig)."""
+    grupo = nombres.GRUPO_CONTROLES
+    if not cmds.objExists(grupo):
+        return None
+    if visible is not None:
+        try:
+            cmds.setAttr(grupo + ".visibility", bool(visible))
+        except RuntimeError:
+            pass
+    return bool(cmds.getAttr(grupo + ".visibility"))

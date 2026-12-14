@@ -39,6 +39,7 @@ def _sin_tildes(texto):
     return "".join(c for c in unicodedata.normalize("NFD", texto.lower()) if unicodedata.category(c) != "Mn")
 CABECERA = 128         # ancho de la columna con el nombre de cada pista
 REGLA = 24             # alto de la regla de fotogramas
+POSE_A_MANO = "a_mano"  # el nombre de pose de los bloques de la pista «A mano»
 ALTO_PISTA = {"expresion": 46, "parpadeo": 30, "audio": 52, "vida": 30, "captura": 40}
 BORDE = 6              # píxeles en los que se agarra el borde de un bloque para estirarlo
 IMAN = 6               # píxeles a los que un borde se pega a otro, al cursor o a un fotograma entero
@@ -245,6 +246,30 @@ class FondoMaya(object):
             if abs(v - esperado[k]) > tolerancia:
                 cambios[k] = v
         return cambios
+
+    def movidos(self, linea, t_, tolerancia=2e-3):
+        """``{canal: valor}`` de los canales que lleva la vista previa y que se han movido a mano en el visor (con
+        los tiradores, el picker o el Channel Box): ya no dan lo que calcula la línea en ``t_``. Sin esto, al
+        cambiar de fotograma la vista previa los devolvía a su sitio y parecía que los controles no animaban."""
+        from maya import cmds
+        previos = self.pm.curvas_previa()
+        if not previos:
+            return {}
+        lista, defectos, limites = self._datos()
+        claves = [k for k in lista if k in previos]
+        esperado = pistas.evaluar(linea, t_, claves, defectos, limites)
+        cambios = {}
+        for k in claves:
+            try:
+                v = cmds.getAttr(k)
+            except (RuntimeError, ValueError):
+                continue
+            if abs(v - esperado[k]) > tolerancia:
+                cambios[k] = v
+        return cambios
+
+    def controles_visibles(self, visible=None):
+        return self.c.controles_visibles(visible)
 
     def vista_previa(self, linea):
         self.pm.vista_previa(linea, self._datos())
@@ -1151,6 +1176,9 @@ class EditorPistas(QtWidgets.QWidget):
         self.retocar.setToolTip(t("pistas_retocar_ayuda"))
         self.retocar.toggled.connect(lambda v: self._decir(t("pistas_retocar_ayuda") if v else t("pistas_ayuda_corta")))
         fila.addWidget(self.retocar)
+        from facerig.panel import CasillaControles
+        self.ver_controles = CasillaControles(self.fondo)
+        fila.addWidget(self.ver_controles)
         fila.addStretch(1)
         self.boton_borrar_todo = QtWidgets.QPushButton(t("pistas_borrar_todo"))
         self.boton_borrar_todo.setToolTip(t("pistas_borrar_todo_ayuda"))
@@ -1303,6 +1331,8 @@ class EditorPistas(QtWidgets.QWidget):
         return self._iconos[nombre]
 
     def texto_pose(self, nombre):
+        if nombre == POSE_A_MANO:
+            return t("pose_a_mano")
         try:
             return self.fondo.texto_pose(nombre)
         except Exception:
@@ -1329,8 +1359,42 @@ class EditorPistas(QtWidgets.QWidget):
             retocar = self.retocar.isChecked()
         except RuntimeError:  # la casilla borrada por dentro (Maya)
             return
-        if retocar:
-            self._mirar_retoques()
+        if retocar and self._mirar_retoques():
+            return
+        self._mirar_mano()
+
+    def _mirar_mano(self):
+        """Lo movido a mano en el visor (fuera de «Retocar» en un bloque) se guarda en la pista «A mano» (modo suma,
+        solo lo que se mueve), en un bloque en ese fotograma: así se queda al cambiar de fotograma, se ve en las
+        pistas y se puede mover, alargar o borrar como cualquier bloque."""
+        if self._temporizador.isActive() or self.vista._arrastre is not None or \
+                QtWidgets.QApplication.mouseButtons() != Qt.NoButton:
+            return False
+        movidos = getattr(self.fondo, "movidos", None)
+        if movidos is None:
+            return False
+        try:
+            deseados = movidos(self.linea, self.tiempo)
+        except Exception:
+            return False
+        if not deseados:
+            return False
+        t_, defectos, fps = self.tiempo, self.fondo.defectos(), self.linea["fps"]
+
+        def hacer(l):
+            p = pistas.pista_a_mano(l, t("pistas_a_mano"))
+            b = next((x for x in p["bloques"] if x["inicio"] <= t_ <= pistas.fin(x)), None)
+            if b is None:
+                b = pistas.anadir_expresion(l, p["id"], POSE_A_MANO, {}, t_ - fps / 4.0, fps / 2.0)
+            for k in deseados:
+                b["valores"].setdefault(k, defectos.get(k, 0.0))
+            b.pop("_valores", None)
+            pistas.retocar(l, b["id"], t_, deseados, defectos)
+            return b
+        b = self.cambiar(hacer)
+        self.vista.elegir(b["id"])
+        self._decir(t("pistas_a_mano_hecho").format(len(deseados), int(t_)))
+        return True
 
     def _mirar_retoques(self):
         """Con «Retocar con los tiradores»: si se ha movido algún control de la zona del bloque elegido (con el
@@ -1338,19 +1402,20 @@ class EditorPistas(QtWidgets.QWidget):
         que se suelte el ratón y a que la vista previa esté al día."""
         b = self._elegido()
         if b is None or b["tipo"] != "expresion" or not b["inicio"] <= self.tiempo <= pistas.fin(b):
-            return
+            return False
         if self._temporizador.isActive() or self.vista._arrastre is not None or \
                 QtWidgets.QApplication.mouseButtons() != Qt.NoButton:
-            return
+            return True
         try:
             deseados = self.fondo.retoques(self.linea, b["id"], self.tiempo)
         except Exception:
-            return
+            return True
         if deseados:
             t_, defectos = self.tiempo, self.fondo.defectos()
             hechos = self.cambiar(lambda l: pistas.retocar(l, b["id"], t_, deseados, defectos))
             if hechos:
                 self._decir(t("pistas_retocada").format(self.texto_pose(b["pose"]), len(hechos)))
+        return True
 
     def poner_tiempo(self, f):
         self.tiempo = float(round(f))
@@ -2176,6 +2241,49 @@ class EditorPistas(QtWidgets.QWidget):
         except (OSError, ValueError):
             return float(self.linea["fps"])
 
+    def _deslizador_mezcla(self, rejilla, fila, ids, cajas):
+        """«Mezcla»: cuánto del bloque es transición (entrada + salida, en % de su duración). Mantiene la proporción
+        entre entrada y salida; con 0 % la expresión entra y sale de golpe."""
+        b = pistas.bloque(self.linea, ids[0])[1]
+        deslizador = QtWidgets.QSlider(Qt.Horizontal)
+        deslizador.setRange(0, 100)
+        deslizador.setValue(int(round(pistas.mezcla(b) * 100)))
+        deslizador.setMinimumWidth(150)
+        deslizador.setToolTip(t("pistas_mezcla_ayuda"))
+        valor = QtWidgets.QLabel("{} %".format(deslizador.value()))
+        antes = {"texto": None}
+
+        def aplicar(l, v):
+            for i in ids:
+                pistas.poner_mezcla(l, i, v / 100.0)
+
+        def mover(v):
+            valor.setText("{} %".format(v))
+            if deslizador.isSliderDown():
+                if antes["texto"] is None:
+                    antes["texto"] = pistas.a_texto(self.linea)
+                aplicar(self.linea, v)
+                self.al_cambiar(guardar=False)
+            else:
+                self.cambiar(lambda l: aplicar(l, v))
+            x = pistas.bloque(self.linea, ids[0])[1]
+            for k, caja in cajas.items():
+                caja.blockSignals(True)
+                caja.setValue(x[k])
+                caja.blockSignals(False)
+
+        def soltar():
+            if antes["texto"] is not None:
+                self.apuntar_deshacer(antes["texto"])
+                antes["texto"] = None
+            self.al_cambiar()
+        deslizador.valueChanged.connect(mover)
+        deslizador.sliderReleased.connect(soltar)
+        rejilla.addWidget(QtWidgets.QLabel(t("pistas_mezcla")), fila, 0)
+        rejilla.addWidget(deslizador, fila, 1)
+        rejilla.addWidget(valor, fila, 2)
+        return fila + 1
+
     def menu_bloque(self, b, donde):
         """Las opciones de un bloque (clic en él): intensidad, espejo, duración, entrada y salida, y cortar,
         duplicar, volver a la expresión de la biblioteca y borrar. No bloquea: se cierra al pulsar fuera."""
@@ -2232,6 +2340,11 @@ class EditorPistas(QtWidgets.QWidget):
             rejilla.addWidget(deslizador, fila, 1)
             rejilla.addWidget(valor, fila, 2)
             fila += 1
+        cajas_mezcla = {}
+        if b["tipo"] in ("expresion", "vida"):
+            fila = self._deslizador_mezcla(rejilla, fila, [i for i in ids
+                                                          if pistas.bloque(self.linea, i)[1]["tipo"] == b["tipo"]],
+                                           cajas_mezcla)
         duracion = QtWidgets.QDoubleSpinBox()
         duracion.setRange(pistas.DURACION_MINIMA, 99999.0)
         duracion.setDecimals(0)
@@ -2250,6 +2363,7 @@ class EditorPistas(QtWidgets.QWidget):
                 caja_n.setDecimals(0)
                 caja_n.setSuffix(" f")
                 caja_n.setValue(b[clave])
+                cajas_mezcla[clave] = caja_n
                 caja_n.editingFinished.connect(lambda c=caja_n, k=clave: self.cambiar(
                     lambda l: pistas.poner(l, bid, **{k: c.value()})))
                 rejilla.addWidget(QtWidgets.QLabel(texto), fila, 0)

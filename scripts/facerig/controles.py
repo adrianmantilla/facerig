@@ -447,6 +447,19 @@ def conductores(formas_presentes):
         tabla[f("ojo_apretar")] = [(c("parpado"), "apretar", 1.0)]
         tabla[f("comisura_dentro")] = [(c("comisura"), TZ, -1.0)]
         tabla[f("comisura_fuera")] = [(c("comisura"), TZ, 1.0)]
+        # reacción y arrugas (formas.MULTIPLICADORES): con los mismos controles que su gesto
+        tabla[f("sonrisa_reac")] = [(c("comisura"), TY, 1.0)]
+        tabla[f("tristeza_reac")] = [(c("comisura"), TY, -1.0)]
+        tabla[f("estirar_reac")] = [(c("comisura"), TX, s)]
+        tabla[f("arrugar_nariz_reac")] = [("C_nariz_CTRL", TY, 1.0), ("C_nariz_CTRL", TX, 0.5 * s)]
+        tabla[f("ceja_subir_reac")] = [(c("ceja"), TY, 1.0), (c("ceja_int"), TY, 0.5), (c("ceja_med"), TY, 0.5)]
+        tabla[f("ceja_bajar_reac")] = [(c("ceja"), TY, -1.0), (c("ceja_int"), TY, -1.0), (c("ceja"), TX, -s)]
+        tabla[f("arrugas_frente")] = [(c("ceja"), TY, 1.0), (c("ceja_int"), TY, 0.7), (c("ceja_med"), TY, 0.7)]
+        tabla[f("arrugas_entrecejo")] = [(c("ceja"), TX, -s), (c("ceja_int"), TY, -1.0), (c("ceja"), TY, -0.5)]
+        tabla[f("patas_gallo")] = [(c("comisura"), TY, 0.7), (c("parpado"), "apretar", 1.0),
+                                   (c("parpado_inf"), TY, 0.5)]
+        tabla[f("arrugas_nariz")] = [("C_nariz_CTRL", TY, 1.0), ("C_nariz_CTRL", TX, 0.5 * s)]
+        tabla[f("surco_nasogeniano")] = [(c("comisura"), TY, 1.0), (c("mejilla"), TY, 0.6), ("C_nariz_CTRL", TY, 0.6)]
         tabla[f("mandibula_lado_corr")] = [("C_mandibula_CTRL", TX, s)]
         tabla[f("mandibula_lado_labios_corr")] = [("C_mandibula_CTRL", TX, s)]
     for a in ATRIBUTOS_BOCA:
@@ -457,6 +470,12 @@ def conductores(formas_presentes):
     tabla["labio_inf_arriba"] = [("C_labio_inf_CTRL", TY, 1.0)]
     tabla["labio_inf_abajo"] = [("C_labio_inf_CTRL", TY, -1.0)]
     tabla["boca_abierta_corr"] = [("C_mandibula_CTRL", TY, -1.0)]
+    tabla["boca_abierta_reac"] = [("C_mandibula_CTRL", TY, -1.0)]
+    tabla["fruncir_reac"] = [("C_boca_CTRL", "fruncir_O", 1.0), ("C_boca_CTRL", "fruncir_U", 1.0),
+                             ("C_boca_CTRL", "vis_O", 0.5)]
+    tabla["apretar_reac"] = [("C_boca_CTRL", "labios_apretar", 1.0), ("C_boca_CTRL", "vis_M", 0.5)]
+    tabla["arrugas_menton"] = [("C_menton_CTRL", TY, 1.0), ("C_boca_CTRL", "labios_apretar", 0.6),
+                               ("L_comisura_CTRL", TY, -0.4), ("R_comisura_CTRL", TY, -0.4)]
     tabla["boca_cerrada_corr"] = [("C_mandibula_CTRL", TY, 1.0 / CIERRE_MANDIBULA)]
     tabla["mandibula_atras_corr"] = [("C_mandibula_CTRL", TZ, -1.0)]
     tabla["mandibula_atras_cerrada_corr"] = [("C_mandibula_CTRL", TZ, -1.0)]
