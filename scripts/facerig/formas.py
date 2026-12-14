@@ -37,15 +37,21 @@ from facerig import controles, nombres, pesos, plantillas
 #   arco sube en su camino (``arco`` de eso); con 0, solo en X, la comisura se queda atrás, en un hoyo afilado
 # fuera_boca: la componente (lateral) solo mueve lo que queda por fuera de su comisura: nada entre las comisuras (ni la
 #   comisura misma) y del todo a ``fuera_boca`` D por fuera, poco a poco. Así lo que empuja el carrillo no mueve la boca
+# arrugas: (modo, onda, hondo): en vez de mover la zona, le hace arrugas por la normal. ``onda``, la distancia entre
+#   arrugas (en D; en el abanico, en grados), y ``hondo``, lo que entran (en D). Modos: «h», líneas horizontales (la
+#   frente, la nariz); «v», verticales (el entrecejo); «abanico», líneas que salen del centro (patas de gallo);
+#   «hoyuelos», la piel de naranja de la barbilla; «surco», el surco nasogeniano (de la aleta a la comisura: se hunde
+#   y la mejilla de su lado se abulta). En mallas con pocos vértices para su onda se apagan (``_finura``)
 Componente = namedtuple("Componente",
-                        "centro radios delta normal mascara desplazar fuera_mandibula encoger apretar arco fuera_boca")
+                        "centro radios delta normal mascara desplazar fuera_mandibula encoger apretar arco fuera_boca "
+                        "arrugas")
 Forma = namedtuple("Forma", "base lateral zona modulo componentes")
 
 
 def C(centro, radios, delta=(0.0, 0.0, 0.0), normal=0.0, mascara=None, desplazar=(0.0, 0.0, 0.0),
-      fuera_mandibula=False, encoger=0.0, apretar=False, arco=0.0, fuera_boca=0.0):
+      fuera_mandibula=False, encoger=0.0, apretar=False, arco=0.0, fuera_boca=0.0, arrugas=None):
     return Componente(centro, radios, delta, normal, mascara, desplazar, fuera_mandibula, encoger, apretar, arco,
-                      fuera_boca)
+                      fuera_boca, arrugas)
 
 
 # encoger: la boca se estrecha como mucho hasta el 40 % de su ancho (k ≤ 0,6)
@@ -284,7 +290,90 @@ FORMAS = (
         C(LI, (0.55, 0.15, 0.30), (0.0, 0.02, -0.025), mascara="inf", apretar=True),
         C("comisura", (0.30, 0.30, 0.30), (-0.01, 0.0, -0.01)),
         C("C:menton", (0.40, 0.30, 0.35), (0.0, 0.015, 0.01), desplazar=(0.0, 0.1, 0.0)))),
+
+    # --- reacción: lo que el gesto arrastra en el resto de la cara (la piel es una sola). Van aparte de su gesto,
+    # con los mismos controles, para poder bajarlas o subirlas todas con «reactividad» en el control de la cabeza
+    # (``MULTIPLICADORES``) y esculpirlas por separado
+    # sonrisa: la mejilla sube y sale, empuja el párpado de abajo (el ojo se cierra algo) y la esquina del ojo se
+    # arruga hacia dentro; la aleta sube y la barbilla se estira hacia ese lado
+    Forma("sonrisa_reac", True, "boca", "boca", (
+        C("mejilla", (0.55, 0.42, 0.50), (0.0, 0.05, 0.035)),
+        C("parpado_inf", (0.42, 0.24, 0.32), (0.0, 0.04, 0.01), desplazar=(0.0, -0.10, 0.0)),
+        C("ojo", (0.22, 0.24, 0.30), (-0.02, 0.008, 0.0), desplazar=(0.32, 0.0, 0.1)),
+        C("aleta", NARIZ_RADIOS, (0.008, 0.014, 0.0)),
+        # la barbilla y el cuello de ese lado se estiran hacia la comisura
+        C("C:menton", (0.45, 0.50, 0.45), (0.018, 0.012, 0.0), desplazar=(0.22, -0.12, -0.05)),
+        # y la sien y la piel de delante de la oreja se llevan algo hacia delante
+        C("mejilla", (0.35, 0.45, 0.35), (-0.01, 0.015, 0.012), desplazar=(0.45, 0.25, -0.35)))),
+    # tristeza: la barbilla sube y empuja el labio de abajo (que se abomba), se hace un pliegue bajo la comisura y la
+    # mejilla cae un poco
+    Forma("tristeza_reac", True, "boca", "boca", (
+        C("C:menton", (0.30, 0.25, 0.30), (0.0, 0.04, 0.022), desplazar=(0.08, 0.12, 0.0)),
+        C(LI, (0.35, 0.18, 0.30), (0.0, 0.018, 0.018), mascara="inf", apretar=True, desplazar=(0.10, 0.0, 0.0)),
+        C("comisura", (0.15, 0.18, 0.20), normal=-0.016, desplazar=(0.05, -0.13, 0.0)),
+        C("mejilla", (0.50, 0.40, 0.45), (0.0, -0.03, 0.0)))),
+    # estirar (miedo): la boca tira del cuello, que se tensa
+    Forma("estirar_reac", True, "boca", "boca", (
+        C("C:menton", (0.40, 0.45, 0.45), (0.015, -0.025, 0.0), desplazar=(0.25, -0.25, -0.1)),
+        C("mejilla", (0.45, 0.40, 0.45), (0.012, -0.02, -0.01), desplazar=(0.0, -0.2, 0.0)))),
+    # arrugar la nariz: sube el labio de arriba de ese lado, la mejilla y el párpado de abajo
+    Forma("arrugar_nariz_reac", True, "nariz", "mejillas", (
+        C("X:labio_sup", (0.25, 0.20, 0.30), (0.0, 0.03, 0.01), mascara="sup"),
+        C("mejilla", (0.45, 0.38, 0.45), (0.0, 0.05, 0.02)),
+        C("parpado_inf", (0.40, 0.22, 0.32), (0.0, 0.03, 0.008), desplazar=(0.0, -0.10, 0.0)))),
+    # cejas arriba: la frente entera se desliza hacia arriba hasta la coronilla
+    Forma("ceja_subir_reac", True, "cejas", "cejas", (
+        C("ceja_med", (0.45, 0.55, 0.45), (0.0, 0.02, 0.0), desplazar=(0.0, 0.65, -0.05)),)),
+    # cejas abajo y juntas: el puente de la nariz se encoge
+    Forma("ceja_bajar_reac", True, "cejas", "cejas", (
+        C("ceja_int", (0.16, 0.16, 0.20), (-0.006, -0.015, 0.006), desplazar=(-0.10, -0.12, 0.0)),)),
+    # boca abierta: las mejillas se vacían, el párpado de abajo baja un poco y las aletas bajan
+    Forma("boca_abierta_reac", False, "boca", "mandibula", (
+        C("mejilla", (0.38, 0.35, 0.40), normal=-0.025, desplazar=(0.06, -0.28, 0.0), fuera_boca=0.3),
+        C("parpado_inf", (0.40, 0.20, 0.30), (0.0, -0.014, 0.0), desplazar=(0.0, -0.15, 0.0)),
+        # el cuello se estira por delante
+        C("C:menton", (0.50, 0.45, 0.50), (0.0, -0.035, 0.0), desplazar=(0.0, -0.45, -0.25), fuera_mandibula=True),
+        C("aleta", NARIZ_RADIOS, (-0.004, -0.008, 0.0)))),
+    # fruncir: los labios se abultan (el volumen se conserva) y los carrillos se meten
+    Forma("fruncir_reac", False, "boca", "boca", (
+        C(LS, (0.45, 0.15, 0.30), normal=0.014, mascara="sup"),
+        C(LI, (0.45, 0.15, 0.30), normal=0.014, mascara="inf"),
+        C("mejilla", (0.32, 0.30, 0.35), normal=-0.014, desplazar=(0.08, -0.30, 0.0), fuera_boca=0.3))),
+    # labios apretados: la piel de alrededor de la boca se abulta
+    Forma("apretar_reac", False, "boca", "boca", (
+        C("C:boca", (0.55, 0.40, 0.40), normal=0.008, fuera_boca=0.05),
+        C(LS, (0.40, 0.20, 0.30), normal=0.006, mascara="sup", desplazar=(0.0, 0.10, 0.0)))),
+
+    # --- arrugas: salen donde la piel se encoge. Con «arrugas» en el control de la cabeza (``MULTIPLICADORES``)
+    Forma("arrugas_frente", True, "cejas", "cejas", (
+        C("ceja_med", (0.38, 0.22, 0.45), desplazar=(-0.08, 0.30, 0.0), arrugas=("h", 0.085, 0.007)),)),
+    Forma("arrugas_entrecejo", True, "cejas", "cejas", (
+        C("ceja_int", (0.12, 0.18, 0.25), desplazar=(-0.12, 0.0, 0.0), arrugas=("v", 0.06, 0.008)),)),
+    Forma("patas_gallo", True, "ojos", "ojos", (
+        C("ojo", (0.20, 0.20, 0.30), desplazar=(0.40, -0.02, 0.0), arrugas=("abanico", 22.0, 0.005)),)),
+    Forma("arrugas_nariz", True, "nariz", "mejillas", (
+        C("aleta", (0.10, 0.12, 0.22), desplazar=(-0.05, 0.32, 0.0), arrugas=("h", 0.05, 0.005)),)),
+    Forma("arrugas_menton", False, "mandibula", "mandibula", (
+        C("C:menton", (0.28, 0.20, 0.30), desplazar=(0.0, 0.12, 0.0), arrugas=("hoyuelos", 0.06, 0.006)),)),
+    Forma("surco_nasogeniano", True, "mejillas", "mejillas", (
+        C("mejilla", (0.32, 0.38, 0.40), desplazar=(-0.10, -0.25, 0.0), arrugas=("surco", 0.05, 0.012)),)),
 )
+
+# formas que se multiplican por un atributo del control de la cabeza (de 0 a 2; 1 de partida)
+MULTIPLICADORES = {"reactividad": ("sonrisa_reac", "tristeza_reac", "estirar_reac", "arrugar_nariz_reac",
+                                   "ceja_subir_reac", "ceja_bajar_reac", "boca_abierta_reac", "fruncir_reac",
+                                   "apretar_reac"),
+                   "arrugas": ("arrugas_frente", "arrugas_entrecejo", "patas_gallo", "arrugas_nariz",
+                               "arrugas_menton", "surco_nasogeniano")}
+
+
+def multiplicador(nombre):
+    """El atributo del control de la cabeza que multiplica la forma ``nombre`` (``sonrisa_reac_L``...), o None."""
+    base = nombre[:-2] if nombre[-2:] in ("_L", "_R") else nombre
+    for atributo, bases in MULTIPLICADORES.items():
+        if base in bases:
+            return atributo
+    return None
 
 ZONAS = ("boca", "cejas", "mejillas", "nariz", "ojos", "mandibula")
 
@@ -835,6 +924,9 @@ def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None, pare
             if i in partes:
                 partes[i] = [partes[i][0] * f, partes[i][1] * f]
         pesos_.append((i, w))
+    if comp.arrugas:
+        _arrugas(comp, lado, puntos, normales, pos, med, pesos_, salida, (cx, cy, cz))
+        return
     suaves = suaves_par = {}
     if empuje:
         hacia = _hacia_fuera(normales, pesos_)
@@ -860,6 +952,102 @@ def _componente(comp, lado, puntos, normales, pos, med, salida, zonas=None, pare
             d[0] += n[0] * empuje * w
             d[1] += n[1] * empuje * w
             d[2] += n[2] * empuje * w
+
+
+def _separacion(puntos, indices):
+    """Lo que hay de un vértice al más cercano, en la mediana, entre ``indices`` (cuánto detalle tiene la malla)."""
+    if len(indices) < 2:
+        return float("inf")
+    caja = [min(puntos[i][k] for i in indices) for k in range(3)] + [max(puntos[i][k] for i in indices)
+                                                                       for k in range(3)]
+    lado = max(max(caja[k + 3] - caja[k] for k in range(3)) / max(len(indices) ** (1.0 / 2.0), 1.0), 1e-9)
+    rejilla = {}
+    for i in indices:
+        q = puntos[i]
+        rejilla.setdefault(tuple(int(math.floor(q[k] / lado)) for k in range(3)), []).append(i)
+    cercanos = []
+    for i in indices[::max(len(indices) // 400, 1)]:  # basta una muestra
+        p = puntos[i]
+        c = tuple(int(math.floor(p[k] / lado)) for k in range(3))
+        mejor = float("inf")
+        for a in (c[0] - 1, c[0], c[0] + 1):
+            for b in (c[1] - 1, c[1], c[1] + 1):
+                for z in (c[2] - 1, c[2], c[2] + 1):
+                    for j in rejilla.get((a, b, z), ()):
+                        if j != i:
+                            q = puntos[j]
+                            mejor = min(mejor, (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2)
+        if mejor < float("inf"):
+            cercanos.append(math.sqrt(mejor))
+    cercanos.sort()
+    return cercanos[len(cercanos) // 2] if cercanos else float("inf")
+
+
+# arrugas: con menos de FINURA[0] vértices por onda no se hacen (saldrían dientes de sierra); del todo desde FINURA[1]
+FINURA = (2.5, 5.0)
+
+
+def _finura(onda, separacion):
+    return _suave(FINURA[0], FINURA[1], onda / max(separacion, 1e-9))
+
+
+def _arrugas(comp, lado, puntos, normales, pos, med, pesos_, salida, centro):
+    """Las arrugas de una componente (``Componente.arrugas``) sobre su zona ``pesos_`` [(i, w)]."""
+    if normales is None or not pesos_:
+        return
+    modo, onda, hondo = comp.arrugas
+    D = med["D"]
+    s = nombres.SIGNO[lado] or 1.0
+    cx, cy, cz = centro
+    hondo *= D
+    if modo == "abanico":
+        paso = 2.0 * math.pi * 360.0 / onda / (2.0 * math.pi)  # vueltas de la onda por radián
+        largo_onda = math.radians(onda) * 0.25 * D  # a un cuarto de D del centro, lo que hay entre arrugas
+    else:
+        paso = 1.0 / (onda * D)
+        largo_onda = onda * D
+    # en una malla con pocos vértices para la onda, en vez de arrugas, la piel encogida se abulta (sin dientes)
+    fino = _finura(largo_onda, _separacion(puntos, [i for i, _ in pesos_]))
+    if modo == "surco":
+        a = pos[nombres.con_lado(lado, "aleta")]
+        b = pos[nombres.con_lado(lado, "comisura")]
+        ancho = onda * D
+    hacia = _hacia_fuera(normales, pesos_)
+    suaves = _normales_suaves(puntos, normales, [i for i, _ in pesos_], RADIO_NORMALES * D, hacia)
+    for i, w in pesos_:
+        p = puntos[i]
+        if modo == "h":
+            v = math.sin(2.0 * math.pi * (p[1] - cy) * paso)
+        elif modo == "v":
+            v = math.sin(2.0 * math.pi * (p[0] - cx) * s * paso)
+        elif modo == "hoyuelos":
+            v = math.sin(2.0 * math.pi * (p[0] - cx) * paso) * math.sin(2.0 * math.pi * (p[1] - cy) * paso)
+        elif modo == "abanico":
+            v = math.sin(math.atan2(p[1] - cy, (p[0] - cx) * s) * paso)
+        else:  # surco: hundido sobre la línea de la aleta a la comisura (algo por fuera), abultado por fuera
+            ux, uy = b[0] - a[0], b[1] - a[1]
+            largo2 = ux * ux + uy * uy or 1e-12
+            t = min(max(((p[0] - a[0]) * ux + (p[1] - a[1]) * uy) / largo2, 0.0), 1.0)
+            qx, qy = a[0] + t * ux, a[1] + t * uy
+            d = math.hypot(p[0] - qx, p[1] - qy)
+            fuera = (p[0] - qx) * s >= 0.0
+            d = d if fuera else -d
+            d -= 0.3 * ancho
+            v = -math.exp(-(d / ancho) ** 2) + (0.6 * math.exp(-((d - 1.6 * ancho) / ancho) ** 2) if fuera else 0.0)
+            v = -v  # «hondo» positivo hunde: más abajo se multiplica por -hondo
+        if modo != "surco":
+            v = v * 0.7 if v > 0.0 else v  # crestas anchas y surcos marcados
+            v = fino * v - (1.0 - fino) * 0.5
+        n = suaves.get(i)
+        if not n:
+            continue
+        k = -hondo * v * w * ((0.4 + 0.6 * fino) if modo == "surco" else 1.0)
+        d_ = salida.get(i)
+        if d_ is None:
+            d_ = salida[i] = [0.0, 0.0, 0.0]
+        d_[0] += n[0] * k
+        d_[1] += n[1] * k
+        d_[2] += n[2] * k
 
 
 def _fuera_de_la_boca(banda, s, pos):

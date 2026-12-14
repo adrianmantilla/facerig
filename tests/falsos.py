@@ -30,6 +30,11 @@ class ControladorFalso(object):
         self.otra_version = False  # el rig lo hizo otra versión de FaceRig (las pruebas lo ponen)
         self.bloques = []  # los bloques de deshacer abiertos, por nombre
 
+    def controles_visibles(self, visible=None):
+        if visible is not None:
+            self.visibles = bool(visible)
+        return getattr(self, "visibles", True)
+
     def _apuntar(self, *args):
         self.llamadas.append(args)
 

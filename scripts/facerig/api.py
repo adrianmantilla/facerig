@@ -1433,6 +1433,10 @@ class Controlador(object):
     def poner_clave(self, zonas=None):
         return animacion_maya.poner_clave(zonas)
 
+    def controles_visibles(self, visible=None):
+        """Ver u ocultar los controles de animación del visor; devuelve si se ven (None sin rig)."""
+        return animacion_maya.controles_visibles(visible)
+
     def seleccionar(self, zonas=None, anadir=False):
         return animacion_maya.seleccionar(zonas, anadir)
 

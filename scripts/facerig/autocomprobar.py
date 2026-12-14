@@ -278,7 +278,8 @@ def formas_rendija(cerrado, mapa, pos):
 # pero esculpidas pueden
 FORMAS_CIERRE = ("entrecerrar", "ojo_apretar", "mejilla_arriba", "arrugar_nariz", "ceja_bajar", "ceja_juntar",
                  "ceja_int_bajar", "ceja_med_bajar", "ceja_ext_bajar", "ceja_int_subir", "ceja_med_subir",
-                 "ceja_ext_subir")
+                 "ceja_ext_subir", "sonrisa_reac", "arrugar_nariz_reac", "ceja_subir_reac", "ceja_bajar_reac",
+                 "arrugas_frente", "arrugas_entrecejo")
 
 
 def cierre_forma(reposo, indices, deltas, mapa, lado, centro, radio):
