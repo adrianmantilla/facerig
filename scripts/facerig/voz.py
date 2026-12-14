@@ -1,5 +1,6 @@
 """La voz para el editor de pistas: leer un WAV o AIFF, sacar de él la energía y el timbre de cada fotograma, y con
-eso el lip sync (qué boca va en cada sílaba) y los acentos (los golpes de voz). No depende de Maya; usa numpy.
+eso el lip sync (qué boca va en cada sílaba) y los acentos (los golpes de voz). No depende de Maya, y numpy
+solo lo hace más rápido: sin él (Maya 2025 y 2026 no lo traen) va en Python puro.
 
 Sin texto, cada sílaba es un pico de energía y su vocal se adivina por dónde está la energía en el espectro (la A
 abre mucho, en la E y la I sube el agudo, la O y la U se quedan en el grave). Con el texto de la frase (en español,
@@ -7,11 +8,21 @@ que se lee como se escribe), las vocales salen del texto y se reparten por la vo
 cierran los labios y la f los muerde.
 """
 
+import array
+import bisect
+import cmath
+import math
 import struct
+import sys
 import unicodedata
-import wave
 
-import numpy as np
+try:  # numpy lo hace más rápido, pero no hace falta (Maya 2025 y 2026 no lo traen)
+    import numpy as _numpy
+except ImportError:  # pragma: no cover - depende del Maya
+    _numpy = None
+
+# True: no usar numpy aunque esté (para las pruebas del camino sin numpy)
+SIN_NUMPY = False
 
 # energía (0-1) por debajo de la cual no se habla
 SILENCIO = 0.08
@@ -20,21 +31,105 @@ BANDAS = ((150, 350), (350, 600), (600, 1000), (1000, 1700), (1700, 3200), (3200
 VOCALES = {"a": "A", "e": "E", "i": "E", "o": "O", "u": "U"}
 LABIOS = {"m": "M", "b": "M", "p": "M", "v": "M", "f": "F"}
 FUERTES = "aeo"
+# sin numpy, el timbre se mira con el sonido rebajado a unos 16 kHz como poco (la banda más alta acaba en 7 kHz)
+FRECUENCIA_TIMBRE = 16000
+
+
+def _np():
+    return None if SIN_NUMPY else _numpy
+
+
+def con_numpy():
+    """True si la voz se analiza con numpy (más rápido)."""
+    return _np() is not None
 
 
 # --- leer el sonido ------------------------------------------------------------------------------------------
 
 def leer(ruta):
-    """``(muestras, frecuencia)``: el sonido en mono, de -1 a 1."""
+    """``(muestras, frecuencia)``: el sonido en mono, de -1 a 1 (una lista de números, o un array de numpy)."""
     if ruta.lower().endswith((".aif", ".aiff", ".aifc")):
         return _leer_aiff(ruta)
-    with wave.open(ruta, "rb") as w:
-        canales, ancho, sr, n = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
-        datos = w.readframes(n)
-    return _a_mono(datos, canales, ancho, "<"), sr
+    return _leer_wav(ruta)
+
+
+def _leer_wav(ruta):
+    """WAV leído a mano: el módulo ``wave`` del Python de Maya 2025 y 2026 (3.11) no abre los WAV «extensibles»
+    (los que sacan ffmpeg y muchos editores), ni los de coma flotante."""
+    with open(ruta, "rb") as f:
+        todo = f.read()
+    if todo[:4] not in (b"RIFF", b"RIFX") or todo[8:12] != b"WAVE":
+        raise ValueError("no es un WAV")
+    orden = "<" if todo[:4] == b"RIFF" else ">"
+    i, formato, canales, sr, bits, datos = 12, 1, 1, 44100, 16, b""
+    while i + 8 <= len(todo):
+        trozo, tam = todo[i:i + 4], struct.unpack(orden + "I", todo[i + 4:i + 8])[0]
+        cuerpo = todo[i + 8:i + 8 + tam]
+        if trozo == b"fmt ":
+            formato, canales, sr, _, _, bits = struct.unpack(orden + "HHIIHH", cuerpo[:16])
+            if formato == 0xFFFE and len(cuerpo) >= 26:  # extensible: el formato de verdad va en el subformato
+                formato = struct.unpack(orden + "H", cuerpo[24:26])[0]
+        elif trozo == b"data":
+            datos = cuerpo
+        i += 8 + tam + (tam & 1)
+    if formato == 3:  # coma flotante
+        return _a_mono_flotante(datos, canales, bits // 8, orden), sr
+    if formato != 1:
+        raise ValueError("WAV con formato {} (solo PCM o coma flotante)".format(formato))
+    return _a_mono(datos, canales, (bits + 7) // 8, orden), sr
+
+
+def _a_mono_flotante(datos, canales, ancho, orden):
+    np = _np()
+    tipo = {4: "f", 8: "d"}.get(ancho)
+    if tipo is None:
+        raise ValueError("muestras de {} bytes en coma flotante".format(ancho))
+    if np is not None:
+        x = np.frombuffer(datos[: len(datos) // ancho * ancho], dtype=orden + tipo).astype(np.float32)
+        if canales > 1:
+            x = x[: len(x) // canales * canales].reshape(-1, canales).mean(axis=1)
+        return x
+    a = array.array(tipo)
+    a.frombytes(datos[: len(datos) // ancho * ancho])
+    if (orden == "<") != (sys.byteorder == "little"):
+        a.byteswap()
+    x = list(a)
+    if canales > 1:
+        x = [sum(t) / canales for t in zip(*(x[j::canales] for j in range(canales)))]
+    return x
 
 
 def _a_mono(datos, canales, ancho, orden):
+    np = _np()
+    if np is not None:
+        return _a_mono_numpy(np, datos, canales, ancho, orden)
+    if ancho == 1:
+        x = [(v - 128.0) / 128.0 for v in bytearray(datos)]
+    elif ancho in (2, 4):
+        a = array.array("h" if ancho == 2 else "i")
+        if a.itemsize != ancho:
+            a = array.array("l" if ancho == 4 else "h")
+        a.frombytes(datos[: len(datos) // ancho * ancho])
+        if (orden == "<") != (sys.byteorder == "little"):
+            a.byteswap()
+        escala = 32768.0 if ancho == 2 else float(1 << 31)
+        x = [v / escala for v in a]
+    elif ancho == 3:
+        b = bytearray(datos)
+        x = []
+        for i in range(0, len(b) - 2, 3):
+            v = b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) if orden == "<" else b[i + 2] | (b[i + 1] << 8) | (b[i] << 16)
+            if v >= 1 << 23:
+                v -= 1 << 24
+            x.append(v / float(1 << 23))
+    else:
+        raise ValueError("muestras de {} bytes".format(ancho))
+    if canales > 1:
+        x = [sum(t) / canales for t in zip(*(x[j::canales] for j in range(canales)))]
+    return x
+
+
+def _a_mono_numpy(np, datos, canales, ancho, orden):
     if ancho == 1:
         x = (np.frombuffer(datos, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
     elif ancho == 2:
@@ -88,11 +183,95 @@ def _leer_aiff(ruta):
     return _a_mono(datos, canales, ancho, orden), sr
 
 
+# --- cuentas sin numpy ---------------------------------------------------------------------------------------
+
+def _percentil(valores, p):
+    """Como ``numpy.percentile`` (interpolación lineal)."""
+    v = sorted(float(x) for x in valores)
+    if not v:
+        return 0.0
+    pos = (len(v) - 1) * p / 100.0
+    a = int(math.floor(pos))
+    b = min(a + 1, len(v) - 1)
+    return v[a] + (v[b] - v[a]) * (pos - a)
+
+
+_FFT_CACHE = {}
+
+
+def _preparar_fft(n):
+    """Orden de bits invertido y giros de cada etapa para una FFT de ``n`` (se guardan: se repiten mucho)."""
+    if n not in _FFT_CACHE:
+        bits = n.bit_length() - 1
+        orden = [int(format(i, "0{}b".format(bits))[::-1], 2) if bits else 0 for i in range(n)]
+        etapas = []
+        largo = 2
+        while largo <= n:
+            mitad = largo // 2
+            etapas.append((largo, mitad, [cmath.exp(-2j * math.pi * k / largo) for k in range(mitad)]))
+            largo *= 2
+        _FFT_CACHE[n] = (orden, etapas)
+    return _FFT_CACHE[n]
+
+
+def _fft(x):
+    """FFT (radix 2) de una lista de longitud potencia de 2: lista de complejos."""
+    orden, etapas = _preparar_fft(len(x))
+    salida = [x[k] for k in orden]
+    for largo, mitad, giros in etapas:
+        for inicio in range(0, len(salida), largo):
+            for k in range(mitad):
+                a = salida[inicio + k]
+                b = salida[inicio + k + mitad] * giros[k]
+                salida[inicio + k] = a + b
+                salida[inicio + k + mitad] = a - b
+    return salida
+
+
+def _potencia_real(x):
+    """``|rfft(x)|²`` (los ``n/2 + 1`` primeros) de una lista real de longitud potencia de 2, con una FFT compleja
+    de la mitad de largo (pares como parte real, impares como imaginaria)."""
+    n = len(x)
+    if n < 4:
+        return [abs(z) ** 2 for z in _fft([complex(v) for v in x])[:n // 2 + 1]]
+    m = n // 2
+    z = _fft([complex(x[2 * k], x[2 * k + 1]) for k in range(m)])
+    clave = ("real", n)
+    if clave not in _FFT_CACHE:
+        _FFT_CACHE[clave] = [cmath.exp(-2j * math.pi * k / n) for k in range(m + 1)]
+    w = _FFT_CACHE[clave]
+    salida = []
+    for k in range(m + 1):
+        a = z[k % m]
+        b = z[(m - k) % m].conjugate()
+        par = (a + b) * 0.5
+        impar = (a - b) * -0.5j
+        salida.append(abs(par + w[k] * impar) ** 2)
+    return salida
+
+
+def _hann(n):
+    if n < 2:
+        return [1.0] * n
+    return [0.5 - 0.5 * math.cos(2.0 * math.pi * k / (n - 1)) for k in range(n)]
+
+
 # --- analizar ------------------------------------------------------------------------------------------------
 
 def analizar(muestras, sr, fps):
     """Por fotograma: ``energia`` (0-1, normalizada al percentil 95), ``bandas`` (fracción de la energía en cada
-    banda de ``BANDAS``) y ``cruces`` (cruces por cero por muestra, alto en las eses)."""
+    banda de ``BANDAS``) y ``cruces`` (cruces por cero por muestra, alto en las eses). Todo en listas."""
+    np = _np()
+    if np is not None:
+        rms, bandas, cruces, n = _analizar_numpy(np, muestras, sr, fps)
+    else:
+        rms, bandas, cruces, n = _analizar_python(list(muestras), sr, fps)
+    tope = _percentil(rms, 95) if any(r > 0 for r in rms) else 1.0
+    energia = [min(max(r / (tope or 1.0), 0.0), 1.5) for r in rms]
+    return {"energia": energia, "bandas": bandas, "cruces": cruces, "fps": float(fps), "n": n}
+
+
+def _analizar_numpy(np, muestras, sr, fps):
     x = np.asarray(muestras, dtype=np.float32)
     # para el timbre se realzan los agudos (como en el análisis de voz habitual): si no, el grave lo tapa todo
     realzada = np.append(x[:1], x[1:] - 0.97 * x[:-1])
@@ -119,22 +298,65 @@ def analizar(muestras, sr, fps):
         espectro = np.abs(np.fft.rfft(v * hann, tam)) ** 2
         total = float(sum(espectro[m].sum() for m in mascaras)) or 1.0
         bandas[i] = [espectro[m].sum() / total for m in mascaras]
-    tope = float(np.percentile(rms, 95)) if np.any(rms > 0) else 1.0
-    energia = np.clip(rms / (tope or 1.0), 0.0, 1.5)
-    return {"energia": energia, "bandas": bandas, "cruces": cruces, "fps": float(fps), "n": n}
+    return ([float(v) for v in rms], [[float(v) for v in fila] for fila in bandas], [float(v) for v in cruces], n)
+
+
+def _analizar_python(x, sr, fps):
+    """Lo mismo sin numpy. El timbre se mira con el sonido rebajado (media de cada ``paso`` muestras) para que la FFT
+    sea corta: las bandas acaban en 7 kHz, así que con 16 kHz basta."""
+    salto = sr / float(fps)
+    n = max(int(math.ceil(len(x) / salto)), 1)
+    ventana = max(int(2 * salto), 64)
+    paso = max(int(sr // FRECUENCIA_TIMBRE), 1)
+    sr_t = sr / float(paso)
+    realzada = [x[0]] + [x[k] - 0.97 * x[k - 1] for k in range(1, len(x))] if x else []
+    if paso > 1:
+        realzada = [sum(t) / paso for t in zip(*(realzada[j::paso] for j in range(paso)))]
+    ventana_t = max(ventana // paso, 16)
+    tam = 1 << int(math.ceil(math.log2(ventana_t)))
+    hann = _hann(ventana_t)
+    cajones = [[k for k in range(tam // 2 + 1) if a <= k * sr_t / tam < z] for a, z in BANDAS]
+    # sumas acumuladas: la energía y los cruces de cada ventana salen de restar dos números
+    cuadrados, suma = [0.0], 0.0
+    for v in x:
+        suma += v * v
+        cuadrados.append(suma)
+    signos = [v < 0 or (v == 0 and math.copysign(1.0, v) < 0) for v in x]
+    cambios, suma = [0, 0], 0
+    for a, b in zip(signos, signos[1:]):
+        suma += a != b
+        cambios.append(suma)  # cambios[k]: cambios de signo entre las muestras 0..k-1
+    rms, bandas, cruces = [0.0] * n, [[0.0] * len(BANDAS) for _ in range(n)], [0.0] * n
+    for i in range(n):
+        c = int(i * salto)
+        a, z = max(c - ventana // 2, 0), min(c + ventana // 2, len(x))
+        if z - a < 8:
+            continue
+        rms[i] = math.sqrt(max(cuadrados[z] - cuadrados[a], 0.0) / (z - a))
+        cruces[i] = (cambios[z] - cambios[a + 1]) / float(z - a - 1)
+        ct = int(c / paso)
+        r = realzada[max(ct - ventana_t // 2, 0):ct + ventana_t // 2]
+        v = [r[k] * hann[k] for k in range(len(r))] + [0.0] * (tam - len(r))
+        espectro = _potencia_real(v[:tam])
+        sumas = [sum(espectro[k] for k in caj) for caj in cajones]
+        total = sum(sumas) or 1.0
+        bandas[i] = [s / total for s in sumas]
+    return rms, bandas, cruces, n
 
 
 def _suavizar(v, k=3):
+    """Media móvil de ``k`` (impar) centrada, con ceros fuera (como ``numpy.convolve(..., "same")``)."""
+    v = list(v)
     if len(v) < k:
-        return v.copy()
-    nucleo = np.ones(k, dtype=np.float32) / k
-    return np.convolve(v, nucleo, mode="same")
+        return v
+    mitad = k // 2
+    return [sum(v[j] for j in range(i - mitad, i + mitad + 1) if 0 <= j < len(v)) / k for i in range(len(v))]
 
 
 def tramos(analisis, umbral=SILENCIO):
     """``[(inicio, final)]`` (fotogramas) en los que se habla."""
     e = _suavizar(analisis["energia"])
-    habla = e > umbral
+    habla = [v > umbral for v in e]
     salida, a = [], None
     for i, h in enumerate(habla):
         if h and a is None:
@@ -171,7 +393,7 @@ def silabas(analisis):
             if all(abs(i - j) >= separacion for j in elegidos):
                 elegidos.append(i)
         if not elegidos:
-            elegidos = [int(np.argmax(e[a:z])) + a]
+            elegidos = [max(range(a, z), key=e.__getitem__)]
         picos.extend(sorted(elegidos))
     return picos
 
@@ -223,7 +445,7 @@ def visemas_audio(analisis):
     for (i, _), (j, _) in zip(puntos, puntos[1:]):
         if j - i < 4:
             continue
-        k = int(np.argmin(e[i:j])) + i
+        k = min(range(i, j), key=e.__getitem__)
         if e[k] < 0.35 * min(e[i], e[j]) and e[k] < 0.25:
             cierres.append((k, "M"))
     return _encadenar(analisis, sorted(puntos + cierres))
@@ -278,12 +500,16 @@ def visemas_texto(analisis, texto):
     con_voz = [i for a, z in tramos(analisis) for i in range(a, z)]
     if not con_voz:
         con_voz = list(range(analisis["n"]))
-    pesos = np.array([max(e[i], 1e-3) for i in con_voz])
-    acumulado = np.cumsum(pesos) / pesos.sum()
+    pesos = [max(e[i], 1e-3) for i in con_voz]
+    total = sum(pesos)
+    acumulado, suma = [], 0.0
+    for p in pesos:
+        suma += p
+        acumulado.append(suma / total)
     picos = silabas(analisis)
     sitios = []
     for k in range(len(vocales)):
-        i = con_voz[int(np.searchsorted(acumulado, (k + 0.5) / len(vocales)))]
+        i = con_voz[min(bisect.bisect_left(acumulado, (k + 0.5) / len(vocales)), len(con_voz) - 1)]
         cerca = [p for p in picos if abs(p - i) <= max(2, int(0.08 * fps))]
         sitios.append(min(cerca, key=lambda p: abs(p - i)) if cerca else i)
     # ningún sitio repetido ni hacia atrás
@@ -317,8 +543,8 @@ def acentos(analisis, separacion=1.2, maximo_por_segundo=0.6):
     n = len(e)
     if n < 4:
         return []
-    voz = e[e > SILENCIO]
-    alto = float(np.percentile(voz, 75)) if len(voz) else 1.0
+    voz = [v for v in e if v > SILENCIO]
+    alto = _percentil(voz, 75) if voz else 1.0
     candidatos = []
     for i in range(3, n - 1):
         subida = e[i] - e[i - 3]

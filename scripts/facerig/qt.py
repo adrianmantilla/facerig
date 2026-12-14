@@ -15,7 +15,7 @@ except ImportError:  # pragma: no cover
     except ImportError:
         QtSvg = None
 
-__all__ = ["QtCore", "QtGui", "QtWidgets", "QtSvg", "shiboken", "posicion_global", "posicion_local", "sigue_vivo",
+__all__ = ["QtCore", "QtGui", "QtWidgets", "QtSvg", "shiboken", "posicion_global", "posicion_local", "posicion_exacta", "sigue_vivo",
            "destruir", "ventana_maya", "ejecutar"]
 
 
@@ -31,6 +31,14 @@ def posicion_local(evento):
     if hasattr(evento, "position"):
         return evento.position().toPoint()
     return evento.pos()  # pragma: no cover - PySide2
+
+
+def posicion_exacta(evento):
+    """Como ``posicion_local``, pero sin redondear a píxeles (QPointF): con el Qt de Maya 2025 y 2026 el redondeo
+    dejaba un tirador arrastrado hasta el borde de su caja en 0,98 en vez de 1."""
+    if hasattr(evento, "position"):
+        return evento.position()
+    return QtCore.QPointF(evento.pos())  # pragma: no cover - PySide2
 
 
 def sigue_vivo(objeto):

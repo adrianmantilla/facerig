@@ -433,6 +433,13 @@ def duracion_audio(ruta, fps_=None):
             return w.getnframes() / float(w.getframerate()) * fps_
     except (wave.Error, EOFError, OSError):
         pass
+    try:  # WAV «extensible» o de coma flotante, que el wave de Python 3.11 no abre
+        from facerig import voz
+        muestras, sr = voz.leer(ruta)
+        if sr:
+            return len(muestras) / float(sr) * fps_
+    except Exception:  # noqa: BLE001
+        pass
     nodo = cmds.sound(file=ruta, name="facerig_audio_medir")
     try:
         return float(cmds.sound(nodo, query=True, length=True))
@@ -441,35 +448,17 @@ def duracion_audio(ruta, fps_=None):
 
 
 def picos(ruta, n=400):
-    """La forma de onda (``n`` alturas de 0 a 1) de un WAV o un AIFF, para dibujarla. Vacía si no se puede leer."""
-    if ruta.lower().endswith((".aif", ".aiff", ".aifc")):
-        try:
-            from facerig import voz
-            muestras, _sr = voz.leer(ruta)
-        except Exception:  # noqa: BLE001
-            return []
-        if not len(muestras):
-            return []
-        paso = max(1, len(muestras) // n)
-        return [min(float(abs(muestras[i:i + paso]).max()), 1.0) for i in range(0, len(muestras), paso)][:n]
+    """La forma de onda (``n`` alturas de 0 a 1) de un WAV o un AIFF, para dibujarla. Vacía si no se puede leer.
+    (Con ``voz.leer``: el módulo ``wave`` del Python de Maya 2025 y 2026 no abre los WAV «extensibles».)"""
     try:
-        with wave.open(ruta, "rb") as w:
-            canales_, ancho, total = w.getnchannels(), w.getsampwidth(), w.getnframes()
-            datos = w.readframes(total)
-    except (wave.Error, EOFError, OSError):
+        from facerig import voz
+        muestras, _sr = voz.leer(ruta)
+    except Exception:  # noqa: BLE001
         return []
-    if ancho not in (1, 2, 4) or not total:
+    if not len(muestras):
         return []
-    import array
-    tipo = {1: "b", 2: "h", 4: "i"}[ancho]
-    muestras = array.array(tipo, datos if ancho != 1 else bytes((b - 128) & 0xFF for b in datos))
-    escala = float(2 ** (8 * ancho - 1))
     paso = max(1, len(muestras) // n)
-    salida = []
-    for i in range(0, len(muestras), paso):
-        trozo = muestras[i:i + paso:canales_] or muestras[i:i + 1]
-        salida.append(min(max(abs(x) for x in trozo) / escala, 1.0))
-    return salida[:n]
+    return [min(max(abs(float(v)) for v in muestras[i:i + paso]), 1.0) for i in range(0, len(muestras), paso)][:n]
 
 
 def poner_audio(linea):

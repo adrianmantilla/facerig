@@ -9,7 +9,10 @@ import tempfile
 import unittest
 import wave
 
-import numpy as np
+try:
+    import numpy
+except ImportError:  # Maya 2025 y 2026 no lo traen
+    numpy = None
 
 from facerig import pistas, poses, voz
 
@@ -172,31 +175,42 @@ class Editar(unittest.TestCase):
         self.assertEqual(len(self.l["marcadores"]), 1)
 
 
-def voz_sintetica(ruta, silabas=6, sr=16000, formato="wav"):
-    """Sílabas sintéticas: ráfagas de vocal (dos formantes) separadas por silencios cortos."""
-    partes = []
+def voz_sintetica(ruta, silabas=6, sr=16000, formato="wav", canales=1, extensible=False):
+    """Sílabas sintéticas: ráfagas de vocal (dos formantes) separadas por silencios cortos (sin numpy)."""
+    x = [0.0] * int(0.2 * sr)
     formantes = [(750, 1300), (450, 2000), (500, 900)]
     for i in range(silabas):
         f1, f2 = formantes[i % 3]
         n = int(0.18 * sr)
-        t = np.arange(n) / sr
-        env = np.sin(np.pi * np.arange(n) / n) ** 2
-        x = env * (np.sin(2 * np.pi * f1 * t) + 0.6 * np.sin(2 * np.pi * f2 * t) + 0.3 * np.sin(2 * np.pi * 130 * t))
-        partes.append(x)
-        partes.append(np.zeros(int(0.07 * sr)))
-    x = np.concatenate([np.zeros(int(0.2 * sr))] + partes + [np.zeros(int(0.3 * sr))])
-    x = (x / np.abs(x).max() * 20000).astype(np.int16)
-    if formato == "wav":
+        for k in range(n):
+            t = k / float(sr)
+            env = math.sin(math.pi * k / n) ** 2
+            x.append(env * (math.sin(2 * math.pi * f1 * t) + 0.6 * math.sin(2 * math.pi * f2 * t)
+                            + 0.3 * math.sin(2 * math.pi * 130 * t)))
+        x.extend([0.0] * int(0.07 * sr))
+    x.extend([0.0] * int(0.3 * sr))
+    tope = max(abs(v) for v in x)
+    enteros = [int(v / tope * 20000) for v in x]
+    intercalados = [v for v in enteros for _ in range(canales)]
+    if formato == "wav" and not extensible:
         with wave.open(ruta, "wb") as w:
-            w.setnchannels(1)
+            w.setnchannels(canales)
             w.setsampwidth(2)
             w.setframerate(sr)
-            w.writeframes(x.tobytes())
+            w.writeframes(struct.pack("<{}h".format(len(intercalados)), *intercalados))
+    elif formato == "wav":  # WAVE_FORMAT_EXTENSIBLE, como los de ffmpeg (el wave de Python 3.11 no los abre)
+        datos = struct.pack("<{}h".format(len(intercalados)), *intercalados)
+        guid_pcm = b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71"
+        fmt = struct.pack("<HHIIHH", 0xFFFE, canales, sr, sr * 2 * canales, 2 * canales, 16)
+        fmt += struct.pack("<HHI", 22, 16, 3 if canales == 2 else 4) + guid_pcm
+        cuerpo = b"WAVE" + b"fmt " + struct.pack("<I", len(fmt)) + fmt + b"data" + struct.pack("<I", len(datos)) + datos
+        with open(ruta, "wb") as f:
+            f.write(b"RIFF" + struct.pack("<I", len(cuerpo)) + cuerpo)
     else:  # AIFF a mano
-        datos = x.astype(">i2").tobytes()
+        datos = struct.pack(">{}h".format(len(enteros)), *enteros)
         exp = 16383 + 13  # 16000 = 1.953125 * 2^13
         mant = int(sr / 2.0 ** 13 * 2 ** 63)
-        comm = struct.pack(">hIh", 1, len(x), 16) + struct.pack(">HQ", exp, mant)
+        comm = struct.pack(">hIh", 1, len(enteros), 16) + struct.pack(">HQ", exp, mant)
         ssnd = struct.pack(">II", 0, 0) + datos
         cuerpo = b"AIFF" + b"COMM" + struct.pack(">I", len(comm)) + comm + b"SSND" + struct.pack(">I", len(ssnd)) + ssnd
         with open(ruta, "wb") as f:
@@ -218,7 +232,8 @@ class Voz(unittest.TestCase):
         a, sr = voz.leer(self.wav)
         b, sr2 = voz.leer(self.aiff)
         self.assertEqual((sr, sr2), (16000, 16000))
-        self.assertTrue(np.allclose(a, b, atol=1e-4))
+        self.assertEqual(len(a), len(b))
+        self.assertLess(max(abs(float(p) - float(q)) for p, q in zip(a, b)), 1e-4)
 
     def test_silabas_y_bocas(self):
         x, sr = voz.leer(self.wav)
@@ -248,6 +263,49 @@ class Voz(unittest.TestCase):
         self.assertTrue(ac)
         json.dumps(ac)
         self.assertEqual(voz.desplazar(ac, 10)[0]["t"], ac[0]["t"] + 10)
+
+    def test_wav_extensible_y_estereo(self):
+        """Los WAV «extensibles» (ffmpeg) y en estéreo se leen igual en Maya 2025, 2026 y 2027."""
+        ruta = os.path.join(self.carpeta, "extensible.wav")
+        voz_sintetica(ruta, canales=2, extensible=True)
+        a, sr = voz.leer(self.wav)
+        b, sr2 = voz.leer(ruta)
+        self.assertEqual((sr, len(a)), (sr2, len(b)))
+        self.assertLess(max(abs(float(p) - float(q)) for p, q in zip(a, b)), 1e-4)
+
+
+class VozSinNumpy(unittest.TestCase):
+    """En Maya 2025 y 2026 no hay numpy: la voz sale igual en Python puro."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.carpeta = tempfile.mkdtemp()
+        cls.wav = os.path.join(cls.carpeta, "voz.wav")
+        voz_sintetica(cls.wav)
+
+    def tearDown(self):
+        voz.SIN_NUMPY = False
+
+    def _todo(self, sin):
+        voz.SIN_NUMPY = sin
+        x, sr = voz.leer(self.wav)
+        an = voz.analizar(x, sr, 24)
+        return (an, [e["vis"] for e in voz.visemas_audio(an)], [e["vis"] for e in voz.visemas_texto(an, "ma pe mo")],
+                [a["t"] for a in voz.acentos(an, separacion=0.3)])
+
+    def test_funciona_sin_numpy(self):
+        an, audio, texto, acentos = self._todo(True)
+        self.assertFalse(voz.con_numpy())
+        self.assertEqual(len(voz.silabas(an)), 6)
+        self.assertEqual([v for v in audio if v in "AEOU"][:3], ["A", "E", "O"])
+        self.assertTrue(acentos)
+
+    @unittest.skipIf(numpy is None, "sin numpy no hay con qué comparar")
+    def test_igual_con_y_sin_numpy(self):
+        con, sin = self._todo(False), self._todo(True)
+        self.assertEqual(con[1:], sin[1:])
+        for clave in ("energia", "cruces"):
+            self.assertLess(max(abs(p - q) for p, q in zip(con[0][clave], sin[0][clave])), 1e-5)
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@ from facerig import nombres, poses
 from facerig.estilo import (ACENTO, ACENTO_CLARO, APAGADO, ELEVADA_ABAJO, ELEVADA_ARRIBA, FILO_CLARO,
                             FILO_OSCURO, FONDO, HUNDIDA, TENUE)
 from facerig.i18n import t
-from facerig.qt import QtCore, QtGui, QtWidgets, posicion_local
+from facerig.qt import QtCore, QtGui, QtWidgets, posicion_exacta, posicion_local
 
 Qt = QtCore.Qt
 
@@ -293,12 +293,12 @@ class PanelExpresiones(QtWidgets.QWidget):
         self.c.seleccionar_control(h.control, anadir)
         if evento.button() == Qt.LeftButton:
             self._arrastre = h
-            self._mover(h, posicion_local(evento))
+            self._mover(h, posicion_exacta(evento))
 
     def mouseMoveEvent(self, evento):
         pos = posicion_local(evento)
         if self._arrastre is not None:
-            self._mover(self._arrastre, pos)
+            self._mover(self._arrastre, posicion_exacta(evento))
             return
         h = self._tirador_en(pos)
         if h is not self._encima:
