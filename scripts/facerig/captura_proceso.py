@@ -15,6 +15,28 @@ MODELO_URL = ("https://storage.googleapis.com/mediapipe-models/face_landmarker/f
 VIDEO = (".mov", ".mp4", ".m4v", ".avi", ".mkv", ".webm")
 TAMANO_INSTALACION = "unos 330 MB"
 
+# Descarga del modelo con los certificados de ``certifi`` (que pip instala con MediaPipe): el Python de python.org en
+# Mac no usa los del sistema hasta que se ejecuta su «Install Certificates.command», y la descarga fallaba con
+# CERTIFICATE_VERIFY_FAILED.
+DESCARGAR = """
+import shutil, ssl, sys, urllib.request
+try:
+    import certifi
+    contexto = ssl.create_default_context(cafile=certifi.where())
+except ImportError:
+    contexto = ssl.create_default_context()
+with urllib.request.urlopen(sys.argv[1], context=contexto, timeout=120) as r, open(sys.argv[2], "wb") as f:
+    shutil.copyfileobj(r, f)
+"""
+
+
+def entorno():
+    """El entorno para el Python de la captura, sin lo que Maya pone para el suyo: el PYTHONPATH de Maya mete sus
+    paquetes (y sus certificados) en el otro Python, y la descarga del modelo fallaba con CERTIFICATE_VERIFY_FAILED."""
+    fuera = ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONNOUSERSITE", "SSL_CERT_FILE",
+             "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "__PYVENV_LAUNCHER__")
+    return {k: v for k, v in os.environ.items() if k not in fuera}
+
 
 def carpeta():
     if sys.platform == "darwin":
@@ -64,7 +86,7 @@ def _python_del_sistema():
     for r in rutas:
         try:
             v = subprocess.run([r, "-c", "import sys, venv; print(sys.version_info[0], sys.version_info[1])"],
-                               capture_output=True, text=True, timeout=30).stdout.split()
+                               capture_output=True, text=True, timeout=30, env=entorno()).stdout.split()
         except (OSError, subprocess.SubprocessError):
             continue
         if len(v) == 2 and v[0] == "3" and 9 <= int(v[1]) <= 13:
@@ -74,7 +96,8 @@ def _python_del_sistema():
 
 def _correr(orden, avisar, texto, hecho, total):
     """Lanza ``orden`` y va avisando; devuelve (código, últimas líneas). Si ``avisar`` devuelve False, la para."""
-    proceso = subprocess.Popen(orden, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    proceso = subprocess.Popen(orden, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+                               env=entorno())
     ultimas = []
     for linea in proceso.stdout:
         linea = linea.rstrip()
@@ -95,10 +118,8 @@ def instalar(avisar=lambda *a: True):
     pasos = [
         ("Creando el Python de la captura…", [base, "-m", "venv", os.path.join(carpeta(), "python")]),
         ("Descargando MediaPipe (" + TAMANO_INSTALACION + ")…", [python(), "-m", "pip", "install", "--upgrade",
-                                                                 "pip", "mediapipe"]),
-        ("Descargando el modelo de cara…", [python(), "-c",
-                                            "import urllib.request,sys; urllib.request.urlretrieve(sys.argv[1], "
-                                            "sys.argv[2])", MODELO_URL, modelo()]),
+                                                                 "pip", "mediapipe", "certifi"]),
+        ("Descargando el modelo de cara…", [python(), "-c", DESCARGAR, MODELO_URL, modelo()]),
     ]
     for i, (texto, orden) in enumerate(pasos):
         if avisar(texto, i, len(pasos)) is False:
@@ -125,7 +146,7 @@ def analizar(video, salida, avisar=lambda *a: True):
     if not instalado():
         return False, "la captura de vídeo no está instalada"
     proceso = subprocess.Popen([python(), analizador(), video, salida, "--modelo", modelo()],
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, env=entorno())
     error = ""
     for linea in proceso.stdout:
         linea = linea.strip()
