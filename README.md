@@ -48,9 +48,17 @@ reconstruir el rig se conservan junto con los pesos pintados.
 
 ## Instalar
 
+Funciona en Mac y en Windows, con Maya 2025, 2026 y 2027.
+
 1. Descarga o clona este repositorio y déjalo en una carpeta fija, por ejemplo `Documentos/maya/FACERIG`.
 2. Abre Maya y arrastra `instalar.py` desde el Finder o el Explorador hasta el visor.
 3. Aparece el menú **FaceRig**, que se carga solo cada vez que abres Maya.
+
+Basta con instalarlo en una versión: las demás versiones de Maya del ordenador cargan FaceRig solas la primera vez
+que las abres. El instalador también mira si cada versión tiene **numpy** (Maya 2027 lo trae; 2025 y 2026, no) y, si
+falta, lo instala para tu usuario, sin permisos de administrador. Para eso necesita internet; sin numpy todo funciona
+igual y solo el análisis de la voz va más lento. Al terminar enseña un informe por versión y ofrece instalar la captura
+de vídeo, que también puedes dejar para la primera vez que la uses.
 
 Para desinstalar, borra `facerig.mod` de la carpeta `modules` de tus preferencias de Maya. La ruta sale en el Script
 Editor al instalar.
@@ -269,6 +277,10 @@ Más detalle en la [guía de uso](GUIA_DE_USO.md).
 - **El párpado atraviesa el ojo**: baja la *altura del cierre* o retoca los pesos de los párpados.
 - **Un control no se queda donde lo dejo al animar con pistas**: el editor de pistas lo guarda en la pista «A mano».
   Si quieres cambiar el bloque, activa *Retocar con los tiradores*.
+- **En otra versión de Maya no aparece el menú FaceRig**: vuelve a arrastrar `instalar.py` en esa versión. El informe
+  final dice qué ha hecho en cada una.
+- **El informe dice «sin numpy»**: no hacía falta internet para instalar FaceRig, pero sí para numpy. Vuelve a arrastrar
+  `instalar.py` con conexión; mientras tanto, todo funciona.
 - **Quiero empezar de cero**: en Avanzado, paso 3, *Borrar FaceRig de la escena*. Las mallas quedan como estaban.
 
 En el editor de pistas, el botón **Diagnóstico** copia al portapapeles lo necesario para informar de un error.

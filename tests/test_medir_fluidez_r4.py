@@ -5,7 +5,10 @@ import os
 import sys
 import unittest
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:  # herramientas de medida: solo para desarrollar, con numpy (Maya 2027)
+    raise unittest.SkipTest("sin numpy")
 
 HERRAMIENTAS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "herramientas")
 sys.path.insert(0, HERRAMIENTAS)
