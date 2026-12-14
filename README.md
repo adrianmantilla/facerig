@@ -2,7 +2,7 @@
 
 **Rig facial para Autodesk Maya, de la malla a la animación en pasos guiados.**
 
-Maya 2026 y 2027 · macOS y Windows · Python y nodos nativos de Maya · Licencia MIT
+Maya 2025, 2026 y 2027 · macOS y Windows · Python y nodos nativos de Maya · Licencia MIT
 
 FaceRig convierte una cabeza modelada en una cara lista para animar: reconoce las piezas, coloca las guías, construye
 el rig y te da las herramientas para animarlo, desde un panel de expresiones hasta un editor de pistas con lip sync y
@@ -204,8 +204,9 @@ MediaPipe (52 formas de expresión, más el giro de la cabeza) y las traduce a l
 - **Cara neutra**: automática, o el fotograma que elijas.
 - **Espejo**.
 
-La primera vez, el botón *Instalar captura de vídeo* descarga un Python aparte con MediaPipe (unos 330 MB) en tu
-carpeta de FaceRig. Maya no se modifica.
+La primera vez, el botón *Instalar captura de vídeo* crea un Python aparte con MediaPipe (unos 330 MB) en tu
+carpeta de FaceRig, a partir del Python que trae el propio Maya: no hace falta tener Python instalado en el ordenador.
+Maya no se modifica.
 
 ## Capturas
 

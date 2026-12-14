@@ -69,20 +69,38 @@ def instalado():
     return os.path.isfile(python()) and os.path.isfile(modelo())
 
 
-def _python_del_sistema():
-    """Un Python 3.9-3.13 para crear el entorno: los habituales del sistema y, si no hay, el de Maya."""
-    candidatos = ["python3.12", "python3.11", "python3.13", "python3.10", "python3", "python"]
+def pythons_de_maya(ejecutable=None):
+    """Los Python que trae el propio Maya, para no depender de que el ordenador tenga uno instalado. En Mac el
+    ``mayapy`` es un lanzador que no sirve para crear entornos: vale el Python de dentro de Maya.app. En Windows y
+    Linux, ``mayapy`` es el intérprete."""
+    ejecutable = ejecutable or sys.executable
     rutas = []
+    carpeta_ = os.path.dirname(ejecutable)
+    contents = os.path.dirname(carpeta_)  # Mac: Maya.app/Contents/MacOS/Maya o Contents/bin/mayapy
+    marco = os.path.join(contents, "Frameworks", "Python.framework", "Versions", "Current", "bin")
+    rutas += [os.path.join(marco, "python3")]
+    rutas += [os.path.join(carpeta_, "mayapy.exe"), os.path.join(carpeta_, "mayapy"),
+              os.path.join(contents, "bin", "mayapy")]
+    return [r for r in rutas if os.path.isfile(r)]
+
+
+def _python_del_sistema():
+    """Un Python 3.9-3.13 para crear el entorno: el que trae Maya (siempre está) y, si ese no vale, los habituales
+    del sistema."""
+    rutas = []
+    if sys.platform == "darwin":
+        rutas += [r for r in pythons_de_maya() if not r.endswith("mayapy")]
+    else:
+        rutas += pythons_de_maya()
+    candidatos = ["python3.12", "python3.11", "python3.13", "python3.10", "python3", "python"]
     for c in candidatos:
         for carpeta_ in os.environ.get("PATH", "").split(os.pathsep) + ["/usr/local/bin", "/opt/homebrew/bin",
                                                                        "/Library/Frameworks/Python.framework/"
                                                                        "Versions/Current/bin"]:
             r = os.path.join(carpeta_, c)
-            if os.path.isfile(r) and r not in rutas:
+            # /usr/bin/python3 de Mac, sin las herramientas de Xcode, abre un aviso para instalarlas
+            if os.path.isfile(r) and r not in rutas and r != "/usr/bin/python3":
                 rutas.append(r)
-    mayapy = os.path.join(os.path.dirname(sys.executable), "mayapy")
-    if os.path.isfile(mayapy):
-        rutas.append(mayapy)
     for r in rutas:
         try:
             v = subprocess.run([r, "-c", "import sys, venv; print(sys.version_info[0], sys.version_info[1])"],
@@ -114,7 +132,7 @@ def instalar(avisar=lambda *a: True):
     os.makedirs(carpeta(), exist_ok=True)
     base = _python_del_sistema()
     if base is None:
-        return False, "no hay un Python 3.9-3.13 en este ordenador para crear el de la captura"
+        return False, "no se encontró el Python de Maya ni otro Python 3.9-3.13 para crear el de la captura"
     pasos = [
         ("Creando el Python de la captura…", [base, "-m", "venv", os.path.join(carpeta(), "python")]),
         ("Descargando MediaPipe (" + TAMANO_INSTALACION + ")…", [python(), "-m", "pip", "install", "--upgrade",
