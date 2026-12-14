@@ -15,6 +15,20 @@ MODELO_URL = ("https://storage.googleapis.com/mediapipe-models/face_landmarker/f
 VIDEO = (".mov", ".mp4", ".m4v", ".avi", ".mkv", ".webm")
 TAMANO_INSTALACION = "unos 330 MB"
 
+# Descarga del modelo con los certificados de ``certifi`` (que pip instala con MediaPipe): el Python de python.org en
+# Mac no usa los del sistema hasta que se ejecuta su «Install Certificates.command», y la descarga fallaba con
+# CERTIFICATE_VERIFY_FAILED.
+DESCARGAR = """
+import shutil, ssl, sys, urllib.request
+try:
+    import certifi
+    contexto = ssl.create_default_context(cafile=certifi.where())
+except ImportError:
+    contexto = ssl.create_default_context()
+with urllib.request.urlopen(sys.argv[1], context=contexto, timeout=120) as r, open(sys.argv[2], "wb") as f:
+    shutil.copyfileobj(r, f)
+"""
+
 
 def carpeta():
     if sys.platform == "darwin":
@@ -95,10 +109,8 @@ def instalar(avisar=lambda *a: True):
     pasos = [
         ("Creando el Python de la captura…", [base, "-m", "venv", os.path.join(carpeta(), "python")]),
         ("Descargando MediaPipe (" + TAMANO_INSTALACION + ")…", [python(), "-m", "pip", "install", "--upgrade",
-                                                                 "pip", "mediapipe"]),
-        ("Descargando el modelo de cara…", [python(), "-c",
-                                            "import urllib.request,sys; urllib.request.urlretrieve(sys.argv[1], "
-                                            "sys.argv[2])", MODELO_URL, modelo()]),
+                                                                 "pip", "mediapipe", "certifi"]),
+        ("Descargando el modelo de cara…", [python(), "-c", DESCARGAR, MODELO_URL, modelo()]),
     ]
     for i, (texto, orden) in enumerate(pasos):
         if avisar(texto, i, len(pasos)) is False:
