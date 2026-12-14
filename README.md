@@ -9,6 +9,8 @@ el rig y te da las herramientas para animarlo, desde un panel de expresiones has
 captura facial desde vídeo. El rig resultante solo usa nodos de Maya, así que la escena se abre aunque el plugin no
 esté instalado.
 
+<p align="center"><img src="docs/capturas/demo_senor.gif" alt="Cabeza de anciano animada con FaceRig" width="360"></p>
+
 > *English summary: FaceRig builds a hybrid facial rig in Maya (joints for jaw, eyes, eyelids and tongue; blendshapes
 > for mouth, brows, cheeks and nose) in six guided steps, from mesh to animation. It includes an expression panel, a
 > pose library, chain-reaction and wrinkle shapes, and a track-based timeline editor with lip sync, procedural "life",
