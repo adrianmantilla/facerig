@@ -60,8 +60,9 @@ falta, lo instala para tu usuario, sin permisos de administrador. Para eso neces
 igual y solo el análisis de la voz va más lento. Al terminar enseña un informe por versión y ofrece instalar la captura
 de vídeo, que también puedes dejar para la primera vez que la uses.
 
-Para desinstalar, borra `facerig.mod` de la carpeta `modules` de tus preferencias de Maya. La ruta sale en el Script
-Editor al instalar.
+Para desinstalar, arrastra `desinstalar.py` al visor de Maya. Quita FaceRig de todas las versiones de Maya del
+ordenador (módulo, carga automática, atajos, espacios de trabajo, ajustes y captura de vídeo) y pregunta si quitar
+también numpy y la carpeta del plugin. Las escenas no se tocan. Con Maya cerrado también vale `mayapy desinstalar.py`.
 
 > **Al actualizar FaceRig, reconstruye el rig de tus escenas.** Las funciones nuevas, como la reactividad, se crean al
 > construir, y un rig hecho con una versión anterior puede dar problemas en el visor. Con *Volver a guías* y
