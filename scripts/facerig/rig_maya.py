@@ -277,10 +277,13 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         estados = {}
         dientes = dientes_para_formas(mallas, cabeza, D)
         hechas = {}  # las formas tal como van al blendShape (los correctivos de combinación salen de ellas)
+        mascara_comb = None
         for nombre in lista:
             pareja = formas.combinacion(nombre)
             if pareja and all(x in hechas for x in pareja):
-                indices, deltas = formas.solapar(hechas[pareja[0]], hechas[pareja[1]])
+                if mascara_comb is None:
+                    mascara_comb = formas.mascara_combinacion(puntos, pos, med, en_zonas)
+                indices, deltas = formas.solapar(hechas[pareja[0]], hechas[pareja[1]], mascara=mascara_comb)
             else:
                 indices, deltas = formas.generar(nombre, puntos, pos, normales, med, dientes, en_zonas)
             if respaldo and nombre in respaldo.get("formas", {}):

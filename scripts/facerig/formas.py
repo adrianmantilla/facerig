@@ -413,9 +413,22 @@ def combinacion(nombre):
     return None
 
 
-def solapar(a, b, quitar=QUITAR_DOBLE):
+def mascara_combinacion(puntos, pos, med, zonas=None):
+    """``{vértice: m}``: lo que deja corregir a los correctivos de combinación la piel de junto a los ojos (0 en el
+    borde de los párpados): lo que cierra el ojo dos veces (apretar y la mejilla en el guiño) no se deshace, que el
+    ojo tiene que cerrar del todo."""
+    salida = {}
+    for lado in nombres.LADOS:
+        for v, m in _mascara_parpado(lado, puntos, pos, med, zonas).items():
+            salida[v] = min(salida.get(v, 1.0), m)
+    return salida
+
+
+def solapar(a, b, quitar=QUITAR_DOBLE, mascara=None):
     """El correctivo de dos formas ``(indices, deltas)``: en cada vértice que las dos mueven hacia el mismo lado, menos
-    ``quitar`` veces lo que la menor avanza en la dirección de su suma. ``(indices, deltas)``."""
+    ``quitar`` veces lo que la menor avanza en la dirección de su suma (por ``mascara[v]``, si está).
+    ``(indices, deltas)``."""
+    mascara = mascara or {}
     da = dict(zip(*a))
     salida = {}
     for i, db in zip(*b):
@@ -432,7 +445,8 @@ def solapar(a, b, quitar=QUITAR_DOBLE):
         doble = min(d1[0] * u[0] + d1[1] * u[1] + d1[2] * u[2], db[0] * u[0] + db[1] * u[1] + db[2] * u[2])
         if doble <= 0.0:
             continue
-        salida[i] = (-quitar * doble * u[0], -quitar * doble * u[1], -quitar * doble * u[2])
+        k = quitar * doble * mascara.get(i, 1.0)
+        salida[i] = (-k * u[0], -k * u[1], -k * u[2])
     indices = sorted(i for i, d in salida.items() if abs(d[0]) + abs(d[1]) + abs(d[2]) > 1e-7)
     return indices, [salida[i] for i in indices]
 
@@ -1507,7 +1521,8 @@ def generar(nombre, puntos, pos, normales=None, med=None, dientes=None, zonas=No
     if forma.base.startswith("comb_"):
         a, b = combinacion(nombre)
         return solapar(generar(a, puntos, pos, normales, med, dientes, zonas),
-                       generar(b, puntos, pos, normales, med, dientes, zonas))
+                       generar(b, puntos, pos, normales, med, dientes, zonas),
+                       mascara=mascara_combinacion(puntos, pos, med, zonas))
     if forma.base == "cerrar_labios":
         _cerrar_labios(puntos, med, salida, zonas)
     elif forma.base == "boca_cerrada_corr":
