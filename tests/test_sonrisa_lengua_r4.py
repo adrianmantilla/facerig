@@ -399,10 +399,11 @@ class CarrilloSinMoverLaBoca(unittest.TestCase):
 
 
 class RecorridoSinMitadMuerta(unittest.TestCase):
-    """Ceja TX, comisura TX y mejilla TZ: cada lado solo tiene el medio recorrido que mueve alguna forma."""
+    """Ceja TX y comisura TX: cada lado solo tiene el medio recorrido que mueve alguna forma. La mejilla TZ ya va
+    hacia los dos lados (hinchar y chupar el carrillo)."""
 
     TODOS = ["mandibula", "ojos", "cejas", "boca", "mejillas", "lengua"]
-    CANALES = (("ceja", controles.TX), ("comisura", controles.TX), ("mejilla", controles.TZ))
+    CANALES = (("ceja", controles.TX), ("comisura", controles.TX))
 
     def setUp(self):
         pos = sintetica.guias()
@@ -416,7 +417,7 @@ class RecorridoSinMitadMuerta(unittest.TestCase):
 
     def test_rangos(self):
         esperado = {("L", "ceja"): (-1.0, 0.0), ("R", "ceja"): (0.0, 1.0), ("L", "comisura"): (0.0, 1.0),
-                    ("R", "comisura"): (-1.0, 0.0), ("L", "mejilla"): (0.0, 1.0), ("R", "mejilla"): (0.0, 1.0)}
+                    ("R", "comisura"): (-1.0, 0.0)}
         for (lado, base), rango in esperado.items():
             canal = dict(self.CANALES)[base]
             self.assertEqual(self.defs[nombres.control(lado, base)]["canales"][canal], rango, (lado, base))
@@ -439,6 +440,15 @@ class RecorridoSinMitadMuerta(unittest.TestCase):
             self.assertEqual(self.defs[nombres.control(lado, "ceja")]["canales"][controles.TY], (-1.0, 1.0))
             self.assertEqual(self.defs[nombres.control(lado, "mejilla")]["canales"][controles.TY], (-1.0, 1.0))
             self.assertEqual(self.defs[nombres.control(lado, "aleta")]["canales"][controles.TX], (-1.0, 1.0))
+
+    def test_mejilla_hacia_los_dos_lados(self):
+        """La mejilla TZ: hacia fuera hincha y hacia dentro chupa el carrillo (todo el recorrido mueve algo)."""
+        for lado in nombres.LADOS:
+            control = nombres.control(lado, "mejilla")
+            self.assertEqual(self.defs[control]["canales"][controles.TZ], (-1.0, 1.0))
+            for k in range(1, 11):
+                self.assertIn(nombres.forma("hinchar", lado), self._mueve(control, controles.TZ, k / 10.0))
+                self.assertIn(nombres.forma("mejilla_chupar", lado), self._mueve(control, controles.TZ, -k / 10.0))
 
     def test_poses_y_espejo_dentro(self):
         """Las poses de la biblioteca caben en los rangos nuevos, y el espejo (el panel con simetría, «espejar

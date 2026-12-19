@@ -821,5 +821,13 @@
  "ver_controles": "Ver controles",
  "ver_controles_ayuda": "Enseña u oculta en el visor las curvas de animación de la cara.",
  "pistas_mezcla": "Mezcla",
- "pistas_mezcla_ayuda": "Cuánto del bloque es transición (entrada + salida). Con 0 % la expresión entra y sale de golpe; con 100 % no se queda quieta en ningún momento."
+ "pistas_mezcla_ayuda": "Cuánto del bloque es transición (entrada + salida). Con 0 % la expresión entra y sale de golpe; con 100 % no se queda quieta en ningún momento.",
+ "forma_ojo_abrir_L": "Abrir mucho el ojo · izq.",
+ "forma_ojo_abrir_R": "Abrir mucho el ojo · der.",
+ "forma_ojo_mira_arriba_L": "Piel del ojo mirando arriba · izq.",
+ "forma_ojo_mira_arriba_R": "Piel del ojo mirando arriba · der.",
+ "forma_ojo_mira_abajo_L": "Piel del ojo mirando abajo · izq.",
+ "forma_ojo_mira_abajo_R": "Piel del ojo mirando abajo · der.",
+ "forma_mejilla_chupar_L": "Chupar mejilla · izq.",
+ "forma_mejilla_chupar_R": "Chupar mejilla · der."
 }

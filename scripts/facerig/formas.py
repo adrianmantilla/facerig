@@ -116,6 +116,10 @@ FORMAS = (
     # frente a 0,19 D; el máximo, 0,12 D frente a 0,19 D, y en otras cabezas 0,095 D) y desde 0,30 D, como antes
     Forma("hinchar", True, "mejillas", "mejillas", (
         C("mejilla", (0.55, 0.50, 0.55), (0.20, 0.0, 0.09), desplazar=(0.08, -0.35, 0.0), fuera_boca=0.45),)),
+    # chupar el carrillo (lo contrario de hinchar, con la misma zona): se mete hacia dentro por la normal, sin mover
+    # la boca. También lo mete algo la U (``controles.REACCIONES``)
+    Forma("mejilla_chupar", True, "mejillas", "mejillas", (
+        C("mejilla", (0.50, 0.45, 0.50), normal=-0.05, desplazar=(0.08, -0.32, 0.0), fuera_boca=0.40),)),
     Forma("arrugar_nariz", True, "nariz", "mejillas", (
         C("aleta", (0.22, 0.20, 0.22), (0.0, 0.07, 0.01)),
         C("ceja_int", (0.25, 0.20, 0.25), (0.0, -0.04, 0.0)),
@@ -252,6 +256,20 @@ FORMAS = (
     # ojos: entrecerrar (la piel de debajo del ojo sube con el párpado inferior)
     Forma("entrecerrar", True, "ojos", "ojos", (
         C("parpado_inf", (0.45, 0.25, 0.35), (0.0, 0.045, 0.01), desplazar=(0.0, -0.12, 0.0)),)),
+    # ojo muy abierto (sorpresa, miedo): la piel de entre el párpado y la ceja sube con el párpado de arriba (lo
+    # sube su control) y el pliegue se recoge; la frente, un poco. Centrada en la ceja: no mueve el filo del párpado
+    Forma("ojo_abrir", True, "ojos", "ojos", (
+        C("ceja_med", (0.42, 0.20, 0.35), (0.0, 0.035, 0.006), desplazar=(0.0, -0.10, 0.0)),
+        C("ceja_med", FRENTE_RADIOS, (0.0, 0.008, 0.0), desplazar=FRENTE))),
+    # la piel de alrededor del ojo sigue a la mirada (ojo carnoso): mirando arriba, el pliegue de encima del párpado
+    # sube y la piel de debajo del párpado de abajo, algo; mirando abajo, al revés. Ni el filo de un párpado ni el
+    # del otro (los mueven sus joints). Las mueve la mirada (``controles.REACCIONES``)
+    Forma("ojo_mira_arriba", True, "ojos", "ojos", (
+        C("ceja_med", (0.40, 0.18, 0.32), (0.0, 0.018, 0.004), desplazar=(0.0, -0.12, 0.0)),
+        C("parpado_inf", (0.38, 0.16, 0.30), (0.0, 0.012, 0.0), desplazar=(0.0, -0.19, 0.0)))),
+    Forma("ojo_mira_abajo", True, "ojos", "ojos", (
+        C("ceja_med", (0.40, 0.18, 0.32), (0.0, -0.014, 0.002), desplazar=(0.0, -0.12, 0.0)),
+        C("parpado_inf", (0.38, 0.16, 0.30), (0.0, -0.012, 0.0), desplazar=(0.0, -0.19, 0.0)))),
     # aletas de la nariz
     Forma("aleta_abrir", True, "nariz", "mejillas", (C("aleta", (0.17, 0.15, 0.17), (0.035, 0.01, 0.0), normal=0.01),)),
     Forma("aleta_cerrar", True, "nariz", "mejillas", (C("aleta", (0.17, 0.15, 0.17), (-0.03, 0.0, 0.0)),)),
