@@ -403,6 +403,13 @@ REACCIONES = (
 SONRISA_PARPADO = 0.6
 
 
+def exagerable(forma):
+    """¿Se multiplica por la exageración (cartoon)? Las formas de expresión sí; los correctivos (de la mandíbula, de
+    la sonrisa abierta, de combinación) y «cerrar labios», no."""
+    base = forma[:-2] if forma[-2:] in ("_L", "_R") else forma
+    return not (base.endswith("_corr") or base.startswith("comb_") or base == "cerrar_labios")
+
+
 def curva_reaccion(curva, x):
     """La curva de una reacción en ``x`` (recortado a 0..1)."""
     x = min(max(x, 0.0), 1.0)

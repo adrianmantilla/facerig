@@ -375,7 +375,67 @@ FORMAS = (
         C("C:menton", (0.28, 0.20, 0.30), desplazar=(0.0, 0.12, 0.0), arrugas=("hoyuelos", 0.06, 0.006)),)),
     Forma("surco_nasogeniano", True, "mejillas", "mejillas", (
         C("mejilla", (0.32, 0.38, 0.40), desplazar=(-0.10, -0.25, 0.0), arrugas=("surco", 0.05, 0.012)),)),
+
+    # --- correctivos de combinación (``COMBINACIONES``): especiales, salen de sus dos formas
 )
+
+# Correctivos de combinación: dos formas de controles distintos que mueven la misma piel hacia el mismo lado (la risa:
+# apretar el ojo, entrecerrar y la mejilla empujan las tres el párpado de abajo) la llevan el doble de lejos de lo que
+# llega la carne. Lo que se mueve dos veces se deshace en parte: un correctivo por pareja, con peso = el de una por el
+# de la otra (solo cuenta del todo con las dos a 1; la corrección de segundo orden w1·w2 de los blendshapes, Lewis et
+# al. 2014), que quita QUITAR_DOBLE de lo que se solapan, vértice a vértice, en la dirección que comparten (la de su
+# suma): lo que la menor de las dos avanza en esa dirección. Se calcula al construir con las formas tal como estén
+# (también esculpidas); (nombre, forma 1, forma 2, lateral). Solo parejas de controles independientes: las que ya van
+# juntas por diseño (la sonrisa y su reacción) se ajustaron así a propósito
+COMBINACIONES = (
+    ("apretar_mejilla", "ojo_apretar", "mejilla_arriba", True),
+    ("apretar_entrecerrar", "ojo_apretar", "entrecerrar", True),
+    ("entrecerrar_mejilla", "entrecerrar", "mejilla_arriba", True),
+    ("sonrisa_apretar", "sonrisa_reac", "ojo_apretar", True),
+    ("sonrisa_entrecerrar", "sonrisa_reac", "entrecerrar", True),
+    ("nariz_labio", "arrugar_nariz", "labio_sup_tramo_arriba", True),
+    ("ceja_bajar_juntar", "ceja_int_bajar", "ceja_juntar", True),
+    ("fruncir_OU", "fruncir_O", "fruncir_U", False),
+    ("apretar_menton", "labios_apretar", "menton_arriba", False),
+)
+QUITAR_DOBLE = 0.5
+
+
+def combinacion(nombre):
+    """``(forma 1, forma 2)`` (con su lado) de un correctivo de combinación (``comb_apretar_mejilla_L``), o None."""
+    lado = nombres.lado_de(nombre)
+    base = nombre[:-2] if lado in ("L", "R") else nombre
+    if not base.startswith("comb_"):
+        return None
+    for n, a, b, lateral in COMBINACIONES:
+        if "comb_" + n == base:
+            return (nombres.forma(a, lado), nombres.forma(b, lado)) if lateral else (a, b)
+    return None
+
+
+def solapar(a, b, quitar=QUITAR_DOBLE):
+    """El correctivo de dos formas ``(indices, deltas)``: en cada vértice que las dos mueven hacia el mismo lado, menos
+    ``quitar`` veces lo que la menor avanza en la dirección de su suma. ``(indices, deltas)``."""
+    da = dict(zip(*a))
+    salida = {}
+    for i, db in zip(*b):
+        d1 = da.get(i)
+        if d1 is None:
+            continue
+        if d1[0] * db[0] + d1[1] * db[1] + d1[2] * db[2] <= 0.0:
+            continue
+        s = (d1[0] + db[0], d1[1] + db[1], d1[2] + db[2])
+        n = math.sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2])
+        if n < 1e-12:
+            continue
+        u = (s[0] / n, s[1] / n, s[2] / n)
+        doble = min(d1[0] * u[0] + d1[1] * u[1] + d1[2] * u[2], db[0] * u[0] + db[1] * u[1] + db[2] * u[2])
+        if doble <= 0.0:
+            continue
+        salida[i] = (-quitar * doble * u[0], -quitar * doble * u[1], -quitar * doble * u[2])
+    indices = sorted(i for i, d in salida.items() if abs(d[0]) + abs(d[1]) + abs(d[2]) > 1e-7)
+    return indices, [salida[i] for i in indices]
+
 
 # formas que se multiplican por un atributo del control de la cabeza (de 0 a 2; 1 de partida)
 MULTIPLICADORES = {"reactividad": ("sonrisa_reac", "tristeza_reac", "estirar_reac", "arrugar_nariz_reac",
@@ -402,6 +462,14 @@ N_PEGAR = 4
 APERTURA_PEGAR = 0.5
 
 
+def _forma_comb(nombre, a, b, lateral):
+    fa = next(f for f in FORMAS if f.base == a)
+    return Forma("comb_" + nombre, lateral, fa.zona, fa.modulo, ())
+
+
+FORMAS = FORMAS + tuple(_forma_comb(*c) for c in COMBINACIONES)
+
+
 def nombre_pegar(banda):
     return "pegar_labios_{}".format(banda)
 
@@ -414,6 +482,10 @@ def lista(modulos=None, cerrar_labios=False):
             continue
         if f.base == "cerrar_labios" and not cerrar_labios:
             continue
+        if f.base.startswith("comb_"):  # con sus dos formas
+            a, b = combinacion(f.base + ("_L" if f.lateral else ""))
+            if modulos is not None and not all(buscar(x)[0].modulo in modulos for x in (a, b)):
+                continue
         if f.lateral:
             salida.extend(nombres.forma(f.base, lado) for lado in nombres.LADOS)
         else:
@@ -1432,6 +1504,10 @@ def generar(nombre, puntos, pos, normales=None, med=None, dientes=None, zonas=No
     forma, lado = buscar(nombre)
     med = dict(med or plantillas.medidas(pos))
     salida = {}
+    if forma.base.startswith("comb_"):
+        a, b = combinacion(nombre)
+        return solapar(generar(a, puntos, pos, normales, med, dientes, zonas),
+                       generar(b, puntos, pos, normales, med, dientes, zonas))
     if forma.base == "cerrar_labios":
         _cerrar_labios(puntos, med, salida, zonas)
     elif forma.base == "boca_cerrada_corr":

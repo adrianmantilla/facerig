@@ -276,13 +276,19 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         bs = formas_maya.crear(cabeza)
         estados = {}
         dientes = dientes_para_formas(mallas, cabeza, D)
+        hechas = {}  # las formas tal como van al blendShape (los correctivos de combinación salen de ellas)
         for nombre in lista:
-            indices, deltas = formas.generar(nombre, puntos, pos, normales, med, dientes, en_zonas)
+            pareja = formas.combinacion(nombre)
+            if pareja and all(x in hechas for x in pareja):
+                indices, deltas = formas.solapar(hechas[pareja[0]], hechas[pareja[1]])
+            else:
+                indices, deltas = formas.generar(nombre, puntos, pos, normales, med, dientes, en_zonas)
             if respaldo and nombre in respaldo.get("formas", {}):
                 indices, deltas = respaldo["formas"][nombre]["i"], [tuple(d) for d in respaldo["formas"][nombre]["d"]]
                 estados[nombre] = respaldo.get("estados", {}).get(nombre, "esculpida")
             else:
                 estados[nombre] = "partida"
+            hechas[nombre] = (indices, deltas)
             formas_maya.anadir(cabeza, nombre, indices, deltas, bs)
         if "cartoon" in modulos:  # la piel de alrededor del ojo crece con él (tamano_ojo; no se esculpe)
             for lado in ojos_j:
@@ -377,6 +383,8 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
                 _conectar_pupila_y_tamano(lado, ojos_j[lado])
             _estirar(mallas, jc, pos, med, partes, accesorios=unidos)
         suelta = formas.apertura_suelta(pos, med) if jm and cmds.objExists("C_mandibula_CTRL") else None
+        if "cartoon" in modulos:
+            _exageracion()
         conductores_ = controles.conductores(lista)
         reacciones_ = controles.reacciones(lista)
         for forma_ in [f for f in lista if f in conductores_ or f in reacciones_]:
@@ -384,8 +392,14 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
             lista_c += [r for r in (_reaccion(forma_, k, r) for k, r in enumerate(reacciones_.get(forma_, [])))
                         if r is not None]
             _conectar_forma(bs, forma_, lista_c, suelta if forma_ == "cerrar_labios" else None)
+        for forma_ in lista:  # correctivos de combinación: el peso de una por el de la otra
+            pareja = formas.combinacion(forma_)
+            if pareja:
+                _conectar_combinacion(bs, forma_, pareja)
         if pegajosos:
             _conectar_pegajosos(bs)
+        _mapas_arrugas(bs, lista)
+        _carne(cabeza, puntos, pos, med)
 
         _crear_conjuntos(definidos)
         guias_maya.mostrar(False)
@@ -2363,6 +2377,12 @@ def _conectar_forma(bs, forma_, conductores, suelta=None):
         cmds.connectAttr(peso, por + ".input1")
         cmds.connectAttr("C_cabeza_CTRL." + atributo, por + ".input2")
         peso = por + ".output"
+    if controles.exagerable(forma_) and cmds.objExists(_CABEZA) and \
+            cmds.attributeQuery(EXAGERACION, node=_CABEZA, exists=True):  # cartoon: × la exageración
+        por = _nodo("multDoubleLinear", forma_ + "_exagerar_mdl")
+        cmds.connectAttr(peso, por + ".input1")
+        cmds.connectAttr("{}.{}".format(_CABEZA, EXAGERACION), por + ".input2")
+        peso = por + ".output"
     if not suelta:
         cmds.connectAttr(peso, formas_maya.peso(forma_, bs))
         return
@@ -2384,6 +2404,89 @@ def _conectar_forma(bs, forma_, conductores, suelta=None):
     cmds.connectAttr(peso, mdl + ".input1")
     cmds.connectAttr(rv + ".outValue", mdl + ".input2")
     cmds.connectAttr(mdl + ".output", formas_maya.peso(forma_, bs))
+
+
+_CABEZA = "C_cabeza_CTRL"
+# cartoon: las formas de expresión se multiplican por esto (de 0,5 a 2; 1 de partida): «exagerar» todo el gesto, más
+# allá del tope de los controles, sin tocar los correctivos ni la mandíbula
+EXAGERACION = "exageracion"
+
+
+def _exageracion(cabeza=_CABEZA):
+    if cmds.objExists(cabeza) and not cmds.attributeQuery(EXAGERACION, node=cabeza, exists=True):
+        cmds.addAttr(cabeza, longName=EXAGERACION, niceName="Exageración", attributeType="double", minValue=0.5,
+                     maxValue=2.0, defaultValue=1.0)
+        cmds.setAttr(cabeza + "." + EXAGERACION, channelBox=True)
+
+
+def _conectar_combinacion(bs, forma_, pareja):
+    """El peso del correctivo de combinación ``forma_``: el de una forma de la pareja por el de la otra."""
+    alias = formas_maya.alias(bs)
+    if forma_ not in alias or not all(x in alias for x in pareja):
+        return
+    mdl = _nodo("multDoubleLinear", forma_ + "_comb_mdl")
+    cmds.connectAttr(formas_maya.peso(pareja[0], bs), mdl + ".input1")
+    cmds.connectAttr(formas_maya.peso(pareja[1], bs), mdl + ".input2")
+    cmds.connectAttr(mdl + ".output", formas_maya.peso(forma_, bs))
+
+
+# Mapas de arrugas para el render: un nodo con un atributo por zona (de 0 a 1, lo que está puesta la forma de arrugas
+# de esa zona, ya con el dial «arrugas»), para mezclar en el material mapas de normales o de color arrugados
+# (como hacen MetaHuman o los juegos: una máscara por zona y un peso animado). Se conecta a mano en el material.
+MAPAS_ARRUGAS = "frn_mapas_arrugas"
+ZONAS_ARRUGAS = (("frente", "arrugas_frente"), ("entrecejo", "arrugas_entrecejo"), ("patas_gallo", "patas_gallo"),
+                 ("nariz", "arrugas_nariz"), ("surco", "surco_nasogeniano"), ("menton", "arrugas_menton"))
+
+
+def _mapas_arrugas(bs, lista):
+    hay = [(zona, f) for zona, base in ZONAS_ARRUGAS for f in (base, base + "_L", base + "_R") if f in lista]
+    if not hay:
+        return None
+    nodo = cmds.createNode("network", name=MAPAS_ARRUGAS)
+    for zona, f in hay:
+        atributo = zona + (f[-2:] if f[-2:] in ("_L", "_R") else "")
+        cmds.addAttr(nodo, longName=atributo, attributeType="double", minValue=0.0, maxValue=2.0)
+        lim = _nodo("clamp", "mapa_{}_clamp".format(atributo))
+        cmds.setAttr(lim + ".maxR", 1.0)
+        cmds.connectAttr(formas_maya.peso(f, bs), lim + ".inputR")
+        cmds.connectAttr(lim + ".outputR", "{}.{}".format(nodo, atributo))
+    return nodo
+
+
+# Carne: dos deformadores detrás del skin de la cabeza, apagados de partida (diales del control de la cabeza, de 0 a
+# 1): «carne_suave», un deltaMush que suaviza los pellizcos del skin (mandíbula, cuello, mejillas) sin tocar los
+# bordes de labios, párpados y nariz; y «carne_inercia», un jiggle que da inercia a mofletes y papada al mover rápido
+# la cabeza o la mandíbula (va con el fotograma anterior: para verlo bien, Cached Playback o un cache antes de render).
+CARNE = (("carne_suave", "Carne suave", "frn_carne_deltaMush"), ("carne_inercia", "Carne con inercia",
+                                                                  "frn_carne_jiggle"))
+CARNE_MUSH = (10, 0.5, 0.4)          # iteraciones, paso e inwardConstraint del deltaMush
+CARNE_JIGGLE = (0.3, 0.5)            # stiffness y damping del jiggle
+
+
+def _carne(cabeza, puntos, pos, med, ctrl=_CABEZA):
+    if not cmds.objExists(ctrl):
+        return
+    suave, inercia = pesos.pesos_carne(puntos, pos, med)
+    transform = malla_maya.transform_de(cabeza)
+    for (atributo, bonito, nombre), valores in zip(CARNE, (suave, inercia)):
+        if not any(v > 0.0 for v in valores):
+            continue
+        if atributo == "carne_suave":
+            nodo = cmds.deltaMush(transform, name=nombre, smoothingIterations=CARNE_MUSH[0],
+                                  smoothingStep=CARNE_MUSH[1])[0]
+            if cmds.attributeQuery("inwardConstraint", node=nodo, exists=True):
+                cmds.setAttr(nodo + ".inwardConstraint", CARNE_MUSH[2])
+        else:
+            nodo = cmds.deformer(transform, type="jiggle", name=nombre)[0]
+            cmds.setAttr(nodo + ".stiffness", CARNE_JIGGLE[0])
+            cmds.setAttr(nodo + ".damping", CARNE_JIGGLE[1])
+            cmds.connectAttr("time1.outTime", nodo + ".currentTime", force=True)
+        cmds.setAttr("{}.weightList[0].weights[0:{}]".format(nodo, len(valores) - 1), *valores, size=len(valores))
+        if not cmds.attributeQuery(atributo, node=ctrl, exists=True):
+            cmds.addAttr(ctrl, longName=atributo, niceName=bonito, attributeType="double", minValue=0.0,
+                         maxValue=1.0, defaultValue=0.0)
+            cmds.setAttr(ctrl + "." + atributo, channelBox=True)
+        cmds.connectAttr("{}.{}".format(ctrl, atributo), nodo + ".envelope")
 
 
 def _crear_conjuntos(definidos):

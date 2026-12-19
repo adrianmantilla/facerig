@@ -409,13 +409,21 @@ def vocal(analisis, i):
     return mejor
 
 
+# Tiempos de la boca (como en JALI, Edwards et al. 2016): cada boca empieza unos 120 ms antes de su pico (150 ms las
+# redondas, O y U: los labios tardan más en adelantarse) y se va en otros 120 ms
+LLEGA, LLEGA_REDONDA, SE_VA = 0.12, 0.15, 0.12
+
+
 def _evento(analisis, i, vis, previo, siguiente):
-    """Un evento de boca en el fotograma ``i``: tarda en llegar la mitad del hueco con el anterior (o poco, si viene
-    del silencio) y en irse igual con el siguiente."""
+    """Un evento de boca en el fotograma ``i``: tarda en llegar la mitad del hueco con el anterior, como mucho
+    ``LLEGA`` segundos (``LLEGA_REDONDA`` la O y la U; o poco, si viene del silencio), y en irse igual con el
+    siguiente, como mucho ``SE_VA``."""
     fps = analisis["fps"]
-    corto, largo = 0.06 * fps, 0.16 * fps
-    antes = min(max((i - previo) * 0.6, 1.5), largo) if previo is not None else corto * 1.5
-    despues = min(max((siguiente - i) * 0.6, 1.5), largo) if siguiente is not None else largo
+    corto = 0.06 * fps
+    llega = (LLEGA_REDONDA if vis in "OU" else LLEGA) * fps
+    se_va = SE_VA * fps
+    antes = min(max((i - previo) * 0.6, 1.5), llega) if previo is not None else corto * 1.5
+    despues = min(max((siguiente - i) * 0.6, 1.5), se_va) if siguiente is not None else se_va
     e = float(analisis["energia"][min(i, analisis["n"] - 1)])
     intensidad = float(min(max(0.55 + 0.6 * e, 0.4), 1.2)) if vis in "AEOU" else 0.95
     return {"t": float(i), "vis": vis, "intensidad": intensidad, "antes": antes, "despues": despues}

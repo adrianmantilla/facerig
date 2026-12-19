@@ -213,7 +213,8 @@ class Controles(unittest.TestCase):
         cond = controles.conductores(lista)
         reac = controles.reacciones(lista)
         # cada forma la mueve algún control o alguna reacción (la piel del ojo con la mirada, solo reacciones)
-        self.assertEqual(set(cond) | set(reac), set(lista))
+        comb = {f for f in lista if formas.combinacion(f)}
+        self.assertEqual(set(cond) | set(reac) | comb, set(lista))
         for forma, entradas in cond.items():
             for ctrl, canal, factor in entradas:
                 self.assertIn(ctrl, nombres_, forma)
@@ -580,7 +581,8 @@ class Extras(unittest.TestCase):
                 self.assertIn(nombres.espejo(n), por_nombre)
         lista = formas.lista(EXTRAS, cerrar_labios=True)
         cond = controles.conductores(lista)
-        self.assertEqual(set(cond) | set(controles.reacciones(lista)), set(lista))
+        comb = {f for f in lista if formas.combinacion(f)}
+        self.assertEqual(set(cond) | set(controles.reacciones(lista)) | comb, set(lista))
         for forma, entradas in cond.items():
             for ctrl, canal, _ in entradas:
                 d = por_nombre[ctrl]
