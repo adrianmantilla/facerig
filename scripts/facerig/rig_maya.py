@@ -7,7 +7,9 @@ Todos los nodos auxiliares se llaman ``frn_*`` para poder borrarlos al desmontar
 import contextlib
 import json
 import math
+import os
 import re
+import sys
 
 import maya.api.OpenMaya as om
 import maya.api.OpenMayaAnim as oma
@@ -278,12 +280,15 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         dientes = dientes_para_formas(mallas, cabeza, D)
         hechas = {}  # las formas tal como van al blendShape (los correctivos de combinación salen de ellas)
         mascara_comb = None
+        externas = _formas_externas(lista, puntos, normales, pos, med, en_zonas)
         for nombre in lista:
             pareja = formas.combinacion(nombre)
             if pareja and all(x in hechas for x in pareja):
                 if mascara_comb is None:
                     mascara_comb = formas.mascara_combinacion(puntos, pos, med, en_zonas)
                 indices, deltas = formas.solapar(hechas[pareja[0]], hechas[pareja[1]], mascara=mascara_comb)
+            elif nombre in externas:
+                indices, deltas = externas[nombre]
             else:
                 indices, deltas = formas.generar(nombre, puntos, pos, normales, med, dientes, en_zonas)
             if respaldo and nombre in respaldo.get("formas", {}):
@@ -436,6 +441,24 @@ def pesos_iniciales(mallas, cabeza, puntos, pos, med, influencias):
     return pesos.calcular(puntos, pos, con_parpados=pesos.parpado("L", "sup") in influencias,
                           con_mandibula=pesos.MANDIBULA in influencias, con_orejas=pesos.oreja("L", 1) in influencias,
                           retoque=retoque, lados=lados)
+
+
+def _formas_externas(lista, puntos, normales, pos, med, en_zonas):
+    """PROTOTIPO: con la variable de entorno ``FACERIG_FORMAS_ICT`` (el .pkl de ``herramientas/ict/transferir.py``),
+    las formas de ``ict.MAPA`` salen de las de ICT FaceKit transferidas a esta cabeza en vez de generarse."""
+    ruta = os.environ.get("FACERIG_FORMAS_ICT")
+    if not ruta:
+        return {}
+    herramientas = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                                "herramientas", "ict")
+    if herramientas not in sys.path:
+        sys.path.insert(0, herramientas)
+    import transferir
+    salida = transferir.formas(transferir.leer(ruta), puntos, normales, pos, med["D"], set(lista))
+    mascara = formas.mascara_combinacion(puntos, pos, med, en_zonas)  # el borde de los párpados es de sus huesos
+    for nombre, (indices, deltas) in list(salida.items()):
+        salida[nombre] = (indices, [tuple(c * mascara.get(i, 1.0) for c in d) for i, d in zip(indices, deltas)])
+    return salida
 
 
 def _pesos_del_respaldo(respaldo, tabla, mallas, cabeza, puntos, pos, med):
