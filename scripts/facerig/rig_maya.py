@@ -276,13 +276,22 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
         bs = formas_maya.crear(cabeza)
         estados = {}
         dientes = dientes_para_formas(mallas, cabeza, D)
+        hechas = {}  # las formas tal como van al blendShape (los correctivos de combinación salen de ellas)
+        mascara_comb = None
         for nombre in lista:
-            indices, deltas = formas.generar(nombre, puntos, pos, normales, med, dientes, en_zonas)
+            pareja = formas.combinacion(nombre)
+            if pareja and all(x in hechas for x in pareja):
+                if mascara_comb is None:
+                    mascara_comb = formas.mascara_combinacion(puntos, pos, med, en_zonas)
+                indices, deltas = formas.solapar(hechas[pareja[0]], hechas[pareja[1]], mascara=mascara_comb)
+            else:
+                indices, deltas = formas.generar(nombre, puntos, pos, normales, med, dientes, en_zonas)
             if respaldo and nombre in respaldo.get("formas", {}):
                 indices, deltas = respaldo["formas"][nombre]["i"], [tuple(d) for d in respaldo["formas"][nombre]["d"]]
                 estados[nombre] = respaldo.get("estados", {}).get(nombre, "esculpida")
             else:
                 estados[nombre] = "partida"
+            hechas[nombre] = (indices, deltas)
             formas_maya.anadir(cabeza, nombre, indices, deltas, bs)
         if "cartoon" in modulos:  # la piel de alrededor del ojo crece con él (tamano_ojo; no se esculpe)
             for lado in ojos_j:
@@ -377,11 +386,23 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
                 _conectar_pupila_y_tamano(lado, ojos_j[lado])
             _estirar(mallas, jc, pos, med, partes, accesorios=unidos)
         suelta = formas.apertura_suelta(pos, med) if jm and cmds.objExists("C_mandibula_CTRL") else None
-        for forma_, lista_c in controles.conductores(lista).items():
-            _conectar_forma(bs, forma_, [c for c in lista_c if cmds.objExists(c[0])],
-                            suelta if forma_ == "cerrar_labios" else None)
+        if "cartoon" in modulos:
+            _exageracion()
+        conductores_ = controles.conductores(lista)
+        reacciones_ = controles.reacciones(lista)
+        for forma_ in [f for f in lista if f in conductores_ or f in reacciones_]:
+            lista_c = [c for c in conductores_.get(forma_, []) if cmds.objExists(c[0])]
+            lista_c += [r for r in (_reaccion(forma_, k, r) for k, r in enumerate(reacciones_.get(forma_, [])))
+                        if r is not None]
+            _conectar_forma(bs, forma_, lista_c, suelta if forma_ == "cerrar_labios" else None)
+        for forma_ in lista:  # correctivos de combinación: el peso de una por el de la otra
+            pareja = formas.combinacion(forma_)
+            if pareja:
+                _conectar_combinacion(bs, forma_, pareja)
         if pegajosos:
             _conectar_pegajosos(bs)
+        _mapas_arrugas(bs, lista)
+        _carne(cabeza, puntos, pos, med)
 
         _crear_conjuntos(definidos)
         guias_maya.mostrar(False)
@@ -1427,9 +1448,10 @@ def _conectar_ojo(lado, jo, jc, pos, cierres=None):
     cmds.setAttr(md2 + ".input2X", recorrido)
     cmds.setAttr(md2 + ".input2Y", -recorrido)
     sigue = cmds.createNode("multiplyDivide", name=p + "sigue_md")
-    cmds.connectAttr(jo + ".rotateX", sigue + ".input1X")
+    arriba, abajo = _mirada_parpados(p, jo)
+    cmds.connectAttr(arriba, sigue + ".input1X")
     cmds.connectAttr(ctrl + ".seguimiento", sigue + ".input2X")
-    cmds.connectAttr(jo + ".rotateX", sigue + ".input1Y")
+    cmds.connectAttr(abajo, sigue + ".input1Y")
     cmds.connectAttr(ctrl + ".seguimiento", sigue + ".input2Y")
     # el de abajo sigue a la mirada a medias con el ojo abierto y del todo con el ojo cerrado: si no, al mirar
     # arriba con los ojos cerrados se abre una rendija (y al mirar abajo se cruzan)
@@ -1457,7 +1479,10 @@ def _conectar_ojo(lado, jo, jc, pos, cierres=None):
                                            (nombres.control(lado, "mejilla"), -0.12))):
         if cmds.objExists(control):
             m = _crear("multDoubleLinear", p + "inf_{}_mdl".format(k))
-            cmds.connectAttr(control + ".translateY", m + ".input1")
+            entrada = control + ".translateY"
+            if k == 1:  # la sonrisa también lo empuja (como reacción: controles.SONRISA_PARPADO)
+                entrada = _sonrisa_al_parpado(p, lado, entrada)
+            cmds.connectAttr(entrada, m + ".input1")
             cmds.setAttr(m + ".input2", factor * recorrido)
             cmds.connectAttr(m + ".output", "{}.input1D[{}]".format(inf, k + 2))
     # apretar el ojo: los dos párpados se cierran a medias (con el parpadeo ya cerrado no suma más)
@@ -1474,6 +1499,76 @@ def _conectar_ojo(lado, jo, jc, pos, cierres=None):
             cmds.connectAttr(m + ".output", "{}.input1D[{}]".format(nodo, indice))
     _tope_cierre(p, ctrl, rev, sup, inf, recorrido, lado, cierres)
     _parpados_en_arco(lado)
+
+
+def _mirada_parpados(p, jo, cabeza="C_cabeza_CTRL"):
+    """Lo que siguen a la mirada el párpado de arriba y el de abajo, antes de ``seguimiento`` (en grados): el giro
+    del ojo hacia arriba o abajo por la curva de ``controles.mirada_curva`` (se satura), y al mirar de lado los dos
+    se cierran algo (``controles.MIRADA_LADO`` por grado, por el dial «auto_mirada»: el de arriba baja y el de abajo
+    sube). Devuelve los dos plugs."""
+    rv = _crear("remapValue", p + "mirada_rv")
+    cmds.connectAttr(jo + ".rotateX", rv + ".inputValue")
+    tope_x, tope_y = controles.MIRADA_ENTRADA, controles.MIRADA_TOPE
+    cmds.setAttr(rv + ".inputMin", -tope_x)
+    cmds.setAttr(rv + ".inputMax", tope_x)
+    cmds.setAttr(rv + ".outputMin", -tope_y)
+    cmds.setAttr(rv + ".outputMax", tope_y)
+    puntos = [(-x, -y) for x, y in reversed(controles.MIRADA_CURVA[1:])] + list(controles.MIRADA_CURVA)
+    for j, (x, y) in enumerate(puntos):
+        cmds.setAttr("{}.value[{}].value_Position".format(rv, j), (x + tope_x) / (2.0 * tope_x))
+        cmds.setAttr("{}.value[{}].value_FloatValue".format(rv, j), (y + tope_y) / (2.0 * tope_y))
+        cmds.setAttr("{}.value[{}].value_Interp".format(rv, j), 1)  # en línea
+    vertical = rv + ".outValue"
+    if not cmds.objExists(cabeza):
+        return vertical, vertical
+    _multiplicador_cabeza("auto_mirada", cabeza)
+    cuadrado = _crear("multDoubleLinear", p + "lado_cuadrado_mdl")  # |giro de lado| = raíz de su cuadrado
+    cmds.connectAttr(jo + ".rotateY", cuadrado + ".input1")
+    cmds.connectAttr(jo + ".rotateY", cuadrado + ".input2")
+    raiz = cmds.createNode("multiplyDivide", name=p + "lado_md")
+    cmds.setAttr(raiz + ".operation", 3)  # potencia
+    cmds.connectAttr(cuadrado + ".output", raiz + ".input1X")
+    cmds.setAttr(raiz + ".input2X", 0.5)
+    lado = _crear("multDoubleLinear", p + "lado_mdl")
+    cmds.connectAttr(raiz + ".outputX", lado + ".input1")
+    cmds.setAttr(lado + ".input2", controles.MIRADA_LADO)
+    dial = _crear("multDoubleLinear", p + "lado_auto_mdl")
+    cmds.connectAttr(lado + ".output", dial + ".input1")
+    cmds.connectAttr(cabeza + ".auto_mirada", dial + ".input2")
+    arriba = cmds.createNode("plusMinusAverage", name=p + "mirada_sup_pma")
+    cmds.connectAttr(vertical, arriba + ".input1D[0]")
+    cmds.connectAttr(dial + ".output", arriba + ".input1D[1]")
+    abajo = cmds.createNode("plusMinusAverage", name=p + "mirada_inf_pma")
+    cmds.setAttr(abajo + ".operation", 2)  # resta: el de abajo sube
+    cmds.connectAttr(vertical, abajo + ".input1D[0]")
+    cmds.connectAttr(dial + ".output", abajo + ".input1D[1]")
+    return arriba + ".output1D", abajo + ".output1D"
+
+
+def _sonrisa_al_parpado(p, lado, mejilla, cabeza="C_cabeza_CTRL"):
+    """Lo que sube el párpado de abajo, en unidades del control de la mejilla: el control (``mejilla``) más la
+    sonrisa de la comisura por la curva cóncava de ``controles.REACCIONES`` (``SONRISA_PARPADO``), por los diales
+    «auto_mejillas» y «reactividad». Sin comisura (o sin control de la cabeza), solo el control."""
+    comisura = nombres.control(lado, "comisura")
+    if not cmds.objExists(comisura) or not cmds.objExists(cabeza):
+        return mejilla
+    cl = cmds.createNode("clamp", name=p + "sonrisa_clamp")
+    cmds.setAttr(cl + ".maxR", 1.0)
+    cmds.connectAttr(comisura + ".translateY", cl + ".inputR")
+    salida = _curva_reaccion(cl + ".outputR", "concava", p + "sonrisa")
+    for atributo in ("auto_mejillas", "reactividad"):
+        _multiplicador_cabeza(atributo, cabeza)
+        por = _crear("multDoubleLinear", "{}sonrisa_{}_mdl".format(p, atributo))
+        cmds.connectAttr(salida, por + ".input1")
+        cmds.connectAttr("{}.{}".format(cabeza, atributo), por + ".input2")
+        salida = por + ".output"
+    factor = _crear("multDoubleLinear", p + "sonrisa_mdl")
+    cmds.connectAttr(salida, factor + ".input1")
+    cmds.setAttr(factor + ".input2", controles.SONRISA_PARPADO)
+    suma = cmds.createNode("plusMinusAverage", name=p + "mejilla_sonrisa_pma")
+    cmds.connectAttr(mejilla, suma + ".input1D[0]")
+    cmds.connectAttr(factor + ".output", suma + ".input1D[1]")
+    return suma + ".output1D"
 
 
 _EN_ARCO = "parpados_en_arco"  # atributo del nodo de datos: el rig ya llevaba los párpados en arco
@@ -2134,7 +2229,56 @@ def _cerrar_labios_pegado(ctrl, apertura):
     cmds.connectAttr(suma + ".output1D", mdl + ".input2", force=True)
 
 
-NOMBRES_MULTIPLICADOR = {"reactividad": "Reactividad", "arrugas": "Arrugas"}
+NOMBRES_MULTIPLICADOR = {"reactividad": "Reactividad", "arrugas": "Arrugas", "auto_mejillas": "Auto mejillas",
+                         "auto_mirada": "Auto mirada", "auto_boca": "Auto boca"}
+
+
+def _curva_reaccion(entrada, curva, prefijo):
+    """Red de ``controles.curva_reaccion`` sobre el plug ``entrada`` (ya recortado a 0..1); devuelve su salida."""
+    if curva == "concava":
+        cuadrado = _crear("multDoubleLinear", prefijo + "_cuadrado_mdl")
+        cmds.connectAttr(entrada, cuadrado + ".input1")
+        cmds.connectAttr(entrada, cuadrado + ".input2")
+        return cuadrado + ".output"
+    if curva == "suave":  # 3x² - 2x³ = x²·(3 - 2x)
+        cuadrado = _crear("multDoubleLinear", prefijo + "_cuadrado_mdl")
+        cmds.connectAttr(entrada, cuadrado + ".input1")
+        cmds.connectAttr(entrada, cuadrado + ".input2")
+        tres = _crear("multDoubleLinear", prefijo + "_menos2x_mdl")
+        cmds.connectAttr(entrada, tres + ".input1")
+        cmds.setAttr(tres + ".input2", -2.0)
+        mas = _crear("addDoubleLinear", prefijo + "_3menos2x_adl")
+        cmds.connectAttr(tres + ".output", mas + ".input1")
+        cmds.setAttr(mas + ".input2", 3.0)
+        suave = _crear("multDoubleLinear", prefijo + "_suave_mdl")
+        cmds.connectAttr(cuadrado + ".output", suave + ".input1")
+        cmds.connectAttr(mas + ".output", suave + ".input2")
+        return suave + ".output"
+    return entrada
+
+
+def _reaccion(forma_, k, r, cabeza="C_cabeza_CTRL"):
+    """Red de una reacción (``controles.Reaccion``, con su lado) de la forma: su canal por la escala, recortado a
+    0..1, por su curva, por su dial y por «reactividad» del control de la cabeza. Devuelve el conductor
+    ``(nodo, atributo, factor)`` que entra en la suma de la forma, o None si la fuente no está en el rig."""
+    if not cmds.objExists(r.fuente) or not cmds.attributeQuery(r.canal, node=r.fuente, exists=True):
+        return None
+    prefijo = "frn_{}_reac{}".format(forma_, k)
+    escala = _crear("multDoubleLinear", prefijo + "_escala_mdl")
+    cmds.connectAttr("{}.{}".format(r.fuente, r.canal), escala + ".input1")
+    cmds.setAttr(escala + ".input2", r.escala)
+    cl = _crear("clamp", prefijo + "_clamp")
+    cmds.setAttr(cl + ".maxR", 1.0)
+    cmds.connectAttr(escala + ".output", cl + ".inputR")
+    salida = _curva_reaccion(cl + ".outputR", r.curva, prefijo)
+    for atributo in (r.dial, "reactividad"):
+        _multiplicador_cabeza(atributo, cabeza)
+        por = _crear("multDoubleLinear", "{}_{}_mdl".format(prefijo, atributo))
+        cmds.connectAttr(salida, por + ".input1")
+        cmds.connectAttr("{}.{}".format(cabeza, atributo), por + ".input2")
+        salida = por + ".output"
+    nodo, atributo = salida.split(".", 1)
+    return (nodo, atributo, r.factor)
 
 
 def _multiplicador_cabeza(atributo, cabeza="C_cabeza_CTRL"):
@@ -2236,6 +2380,12 @@ def _conectar_forma(bs, forma_, conductores, suelta=None):
         cmds.connectAttr(peso, por + ".input1")
         cmds.connectAttr("C_cabeza_CTRL." + atributo, por + ".input2")
         peso = por + ".output"
+    if controles.exagerable(forma_) and cmds.objExists(_CABEZA) and \
+            cmds.attributeQuery(EXAGERACION, node=_CABEZA, exists=True):  # cartoon: × la exageración
+        por = _nodo("multDoubleLinear", forma_ + "_exagerar_mdl")
+        cmds.connectAttr(peso, por + ".input1")
+        cmds.connectAttr("{}.{}".format(_CABEZA, EXAGERACION), por + ".input2")
+        peso = por + ".output"
     if not suelta:
         cmds.connectAttr(peso, formas_maya.peso(forma_, bs))
         return
@@ -2257,6 +2407,89 @@ def _conectar_forma(bs, forma_, conductores, suelta=None):
     cmds.connectAttr(peso, mdl + ".input1")
     cmds.connectAttr(rv + ".outValue", mdl + ".input2")
     cmds.connectAttr(mdl + ".output", formas_maya.peso(forma_, bs))
+
+
+_CABEZA = "C_cabeza_CTRL"
+# cartoon: las formas de expresión se multiplican por esto (de 0,5 a 2; 1 de partida): «exagerar» todo el gesto, más
+# allá del tope de los controles, sin tocar los correctivos ni la mandíbula
+EXAGERACION = "exageracion"
+
+
+def _exageracion(cabeza=_CABEZA):
+    if cmds.objExists(cabeza) and not cmds.attributeQuery(EXAGERACION, node=cabeza, exists=True):
+        cmds.addAttr(cabeza, longName=EXAGERACION, niceName="Exageración", attributeType="double", minValue=0.5,
+                     maxValue=2.0, defaultValue=1.0)
+        cmds.setAttr(cabeza + "." + EXAGERACION, channelBox=True)
+
+
+def _conectar_combinacion(bs, forma_, pareja):
+    """El peso del correctivo de combinación ``forma_``: el de una forma de la pareja por el de la otra."""
+    alias = formas_maya.alias(bs)
+    if forma_ not in alias or not all(x in alias for x in pareja):
+        return
+    mdl = _nodo("multDoubleLinear", forma_ + "_comb_mdl")
+    cmds.connectAttr(formas_maya.peso(pareja[0], bs), mdl + ".input1")
+    cmds.connectAttr(formas_maya.peso(pareja[1], bs), mdl + ".input2")
+    cmds.connectAttr(mdl + ".output", formas_maya.peso(forma_, bs))
+
+
+# Mapas de arrugas para el render: un nodo con un atributo por zona (de 0 a 1, lo que está puesta la forma de arrugas
+# de esa zona, ya con el dial «arrugas»), para mezclar en el material mapas de normales o de color arrugados
+# (como hacen MetaHuman o los juegos: una máscara por zona y un peso animado). Se conecta a mano en el material.
+MAPAS_ARRUGAS = "frn_mapas_arrugas"
+ZONAS_ARRUGAS = (("frente", "arrugas_frente"), ("entrecejo", "arrugas_entrecejo"), ("patas_gallo", "patas_gallo"),
+                 ("nariz", "arrugas_nariz"), ("surco", "surco_nasogeniano"), ("menton", "arrugas_menton"))
+
+
+def _mapas_arrugas(bs, lista):
+    hay = [(zona, f) for zona, base in ZONAS_ARRUGAS for f in (base, base + "_L", base + "_R") if f in lista]
+    if not hay:
+        return None
+    nodo = cmds.createNode("network", name=MAPAS_ARRUGAS)
+    for zona, f in hay:
+        atributo = zona + (f[-2:] if f[-2:] in ("_L", "_R") else "")
+        cmds.addAttr(nodo, longName=atributo, attributeType="double", minValue=0.0, maxValue=2.0)
+        lim = _nodo("clamp", "mapa_{}_clamp".format(atributo))
+        cmds.setAttr(lim + ".maxR", 1.0)
+        cmds.connectAttr(formas_maya.peso(f, bs), lim + ".inputR")
+        cmds.connectAttr(lim + ".outputR", "{}.{}".format(nodo, atributo))
+    return nodo
+
+
+# Carne: dos deformadores detrás del skin de la cabeza, apagados de partida (diales del control de la cabeza, de 0 a
+# 1): «carne_suave», un deltaMush que suaviza los pellizcos del skin (mandíbula, cuello, mejillas) sin tocar los
+# bordes de labios, párpados y nariz; y «carne_inercia», un jiggle que da inercia a mofletes y papada al mover rápido
+# la cabeza o la mandíbula (va con el fotograma anterior: para verlo bien, Cached Playback o un cache antes de render).
+CARNE = (("carne_suave", "Carne suave", "frn_carne_deltaMush"), ("carne_inercia", "Carne con inercia",
+                                                                  "frn_carne_jiggle"))
+CARNE_MUSH = (10, 0.5, 0.4)          # iteraciones, paso e inwardConstraint del deltaMush
+CARNE_JIGGLE = (0.3, 0.5)            # stiffness y damping del jiggle
+
+
+def _carne(cabeza, puntos, pos, med, ctrl=_CABEZA):
+    if not cmds.objExists(ctrl):
+        return
+    suave, inercia = pesos.pesos_carne(puntos, pos, med)
+    transform = malla_maya.transform_de(cabeza)
+    for (atributo, bonito, nombre), valores in zip(CARNE, (suave, inercia)):
+        if not any(v > 0.0 for v in valores):
+            continue
+        if atributo == "carne_suave":
+            nodo = cmds.deltaMush(transform, name=nombre, smoothingIterations=CARNE_MUSH[0],
+                                  smoothingStep=CARNE_MUSH[1])[0]
+            if cmds.attributeQuery("inwardConstraint", node=nodo, exists=True):
+                cmds.setAttr(nodo + ".inwardConstraint", CARNE_MUSH[2])
+        else:
+            nodo = cmds.deformer(transform, type="jiggle", name=nombre)[0]
+            cmds.setAttr(nodo + ".stiffness", CARNE_JIGGLE[0])
+            cmds.setAttr(nodo + ".damping", CARNE_JIGGLE[1])
+            cmds.connectAttr("time1.outTime", nodo + ".currentTime", force=True)
+        cmds.setAttr("{}.weightList[0].weights[0:{}]".format(nodo, len(valores) - 1), *valores, size=len(valores))
+        if not cmds.attributeQuery(atributo, node=ctrl, exists=True):
+            cmds.addAttr(ctrl, longName=atributo, niceName=bonito, attributeType="double", minValue=0.0,
+                         maxValue=1.0, defaultValue=0.0)
+            cmds.setAttr(ctrl + "." + atributo, channelBox=True)
+        cmds.connectAttr("{}.{}".format(ctrl, atributo), nodo + ".envelope")
 
 
 def _crear_conjuntos(definidos):

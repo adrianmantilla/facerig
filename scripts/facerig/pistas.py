@@ -52,7 +52,8 @@ PARPADEO_DURA = 0.22
 PARPADEO_CIERRA = 0.4
 PARPADEO_CANALES = ("L_parpado_CTRL.parpadeo", "R_parpado_CTRL.parpadeo")
 # parpadeo automático: cada cuánto (en segundos, al azar entre estos dos) y alguno doble de vez en cuando
-PARPADEO_CADA = (2.0, 5.0)
+PARPADEO_CADA = (2.0, 5.0)       # en reposo, unos 17 por minuto
+PARPADEO_HABLANDO = (1.4, 3.2)   # mientras suena la voz (los bloques de audio), unos 26 por minuto
 PARPADEO_DOBLE = 0.15
 # la mirada se adelanta a las expresiones (fotogramas) y una expresión repetida varía (en tanto por uno)
 MIRADA_ADELANTO = 3.0
@@ -64,6 +65,9 @@ VIDA_RUIDO = {"L_ceja_CTRL.translateY": 0.15, "R_ceja_CTRL.translateY": 0.15, "C
 VIDA_MIRADA = ("C_mirada_CTRL.translateX", "C_mirada_CTRL.translateY")
 VIDA_SACADA = (0.12, 0.07)      # amplitud de las sacadas en X e Y (por la escala de la mirada: unos 7°)
 VIDA_SACADA_CADA = (0.6, 2.5)   # segundos entre sacadas
+# lo que tarda una sacada: 37 ms más 2,7 ms por grado (los ojos saltan; una de 10° dura 1-2 fotogramas), con
+# VIDA_SACADA_GRADOS los grados de una sacada de amplitud VIDA_SACADA[0]
+SACADA_BASE, SACADA_POR_GRADO, VIDA_SACADA_GRADOS = 0.037, 0.0027, 7.0
 # acento de la voz: cejas arriba y un leve cabeceo, sumado
 ACENTO = {"L_ceja_CTRL.translateY": 0.45, "R_ceja_CTRL.translateY": 0.45, "C_cabeza_CTRL.rotateX": 3.0}
 
@@ -565,6 +569,7 @@ def parpadeos_automaticos(linea, pista_id, inicio, final, semilla=1, cada=PARPAD
     azar = random.Random(semilla)
     dura = max(PARPADEO_DURA * fps, DURACION_MINIMA)
     t = inicio + azar.uniform(0.3, 1.0) * cada[0] * fps
+    voz = _tramos_audio(linea) if cada == PARPADEO_CADA else []
     nuevos = []
     while t + dura <= final:
         if hueco_libre(p, t, dura) == t:
@@ -573,13 +578,19 @@ def parpadeos_automaticos(linea, pista_id, inicio, final, semilla=1, cada=PARPAD
                 t2 = t + 1.6 * dura
                 if hueco_libre(p, t2, dura) == t2:
                     nuevos.append(anadir_parpadeo(linea, pista_id, t2, dura))
-        t += azar.uniform(*cada) * fps
+        hablando = any(a <= t < z for a, z in voz)  # hablando se parpadea más
+        t += azar.uniform(*(PARPADEO_HABLANDO if hablando else cada)) * fps
     if not nuevos and final - inicio >= dura:
         # una línea corta (menos que el primer intervalo): al menos un parpadeo, en medio
         t = inicio + (final - inicio - dura) / 2.0
         if hueco_libre(p, t, dura) == t:
             nuevos.append(anadir_parpadeo(linea, pista_id, t, dura))
     return nuevos
+
+
+def _tramos_audio(linea):
+    """``[(inicio, final)]`` de los bloques de audio de la línea (en fotogramas)."""
+    return [(b["inicio"], fin(b)) for p in linea["pistas"] if p["tipo"] == "audio" for b in p["bloques"]]
 
 
 def vida_automatica(linea, pista_id, inicio, final, intensidad=1.0):
@@ -815,6 +826,12 @@ def _ruido(clave, semilla, t, fps):
     return v
 
 
+def duracion_sacada(amplitud, fps):
+    """Fotogramas que tarda una sacada de ``amplitud`` (en unidades de la mirada de la vida), al menos uno."""
+    grados = amplitud / VIDA_SACADA[0] * VIDA_SACADA_GRADOS
+    return max(1.0, (SACADA_BASE + SACADA_POR_GRADO * grados) * fps)
+
+
 def vida(b, clave, t, fps, escala_mirada=1.0):
     """Lo que la vida del bloque ``b`` suma a un canal en ``t``."""
     peso = envolvente(b, t) * b.get("intensidad", 1.0)
@@ -825,15 +842,14 @@ def vida(b, clave, t, fps, escala_mirada=1.0):
     if clave in VIDA_MIRADA:
         eje = VIDA_MIRADA.index(clave)
         sacadas = b.get("_sacadas") or [(b["inicio"], 0.0, 0.0)]
-        paso = 2.0  # fotogramas que tarda en saltar
         valor = 0.0
-        previo = 0.0
+        previo = (0.0, 0.0)
         for tt, x, y in sacadas:
             if t < tt:
                 break
-            objetivo = (x, y)[eje]
-            valor = previo + (objetivo - previo) * _suave((t - tt) / paso)
-            previo = objetivo
+            paso = duracion_sacada(math.hypot(x - previo[0], y - previo[1]), fps)  # lo que tarda en saltar
+            valor = previo[eje] + ((x, y)[eje] - previo[eje]) * _suave((t - tt) / paso)
+            previo = (x, y)
         return peso * valor * escala_mirada
     return 0.0
 

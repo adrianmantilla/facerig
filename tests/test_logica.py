@@ -211,12 +211,24 @@ class Controles(unittest.TestCase):
         nombres_ = {d["nombre"]: d for d in self.defs}
         lista = formas.lista(TODOS, cerrar_labios=True)
         cond = controles.conductores(lista)
-        self.assertEqual(set(cond), set(lista))
+        reac = controles.reacciones(lista)
+        # cada forma la mueve algún control o alguna reacción (la piel del ojo con la mirada, solo reacciones)
+        comb = {f for f in lista if formas.combinacion(f)}
+        self.assertEqual(set(cond) | set(reac) | comb, set(lista))
         for forma, entradas in cond.items():
             for ctrl, canal, factor in entradas:
                 self.assertIn(ctrl, nombres_, forma)
                 d = nombres_[ctrl]
                 self.assertTrue(canal in d["canales"] or canal in [a[0] for a in d["atributos"]], (forma, canal))
+        for forma, entradas in reac.items():
+            for r in entradas:
+                if r.fuente.endswith("_jnt"):  # la mirada: el joint del ojo de su lado
+                    self.assertEqual(r.fuente, nombres.joint(nombres.lado_de(forma), "ojo"), forma)
+                    continue
+                self.assertIn(r.fuente, nombres_, forma)
+                d = nombres_[r.fuente]
+                self.assertTrue(r.canal in d["canales"] or r.canal in [a[0] for a in d["atributos"]], (forma, r))
+                self.assertIn(r.dial, controles.DIALES)
 
     def test_curvas(self):
         for d in self.defs:
@@ -569,7 +581,8 @@ class Extras(unittest.TestCase):
                 self.assertIn(nombres.espejo(n), por_nombre)
         lista = formas.lista(EXTRAS, cerrar_labios=True)
         cond = controles.conductores(lista)
-        self.assertEqual(set(cond), set(lista))
+        comb = {f for f in lista if formas.combinacion(f)}
+        self.assertEqual(set(cond) | set(controles.reacciones(lista)) | comb, set(lista))
         for forma, entradas in cond.items():
             for ctrl, canal, _ in entradas:
                 d = por_nombre[ctrl]

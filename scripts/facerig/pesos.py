@@ -1109,3 +1109,66 @@ def pesos_cadena(puntos, posiciones, punta=None):
             salida[j][i] = 1.0 - f
             salida[j + 1][i] = f
     return salida
+
+
+# --- carne (rig_maya._carne): dónde suaviza el deltaMush y dónde tiene inercia el jiggle ------------------------
+# El deltaMush suaviza también lo que traen las formas: lejos de las arrugas (frente, entrecejo, patas de gallo,
+# nariz, surco nasogeniano, barbilla), de los labios y de los ojos; sobre todo en la mandíbula, la papada y el cuello,
+# donde pellizca el skin. El jiggle, en los mofletes y la papada (nada en los labios, la nariz ni los ojos).
+CARNE_LABIOS = (0.15, 0.35)     # en D desde la línea de la boca: nada hasta lo primero, del todo desde lo segundo
+CARNE_MENTON = (0.20, 0.40)     # desde los hoyuelos de la barbilla
+CARNE_SURCO = (0.12, 0.28)      # desde la línea de la aleta a la comisura
+CARNE_OJOS = 0.30               # por debajo de los ojos: del todo desde esto (en D)
+INERCIA_MOFLETE = 0.5           # peso del jiggle en el centro de cada moflete...
+INERCIA_PAPADA = 0.7            # ... y en el de la papada
+
+
+def _al_tramo(p, a, b):
+    ab = [b[k] - a[k] for k in range(3)]
+    l2 = sum(c * c for c in ab)
+    t = 0.0 if l2 <= 0.0 else min(max(sum((p[k] - a[k]) * ab[k] for k in range(3)) / l2, 0.0), 1.0)
+    return _distancia(p, [a[k] + t * ab[k] for k in range(3)])
+
+
+def _elipsoide(p, centro, radios):
+    q = sum(((p[k] - centro[k]) / radios[k]) ** 2 for k in range(3))
+    return (1.0 - q) ** 2 if q < 1.0 else 0.0
+
+
+def pesos_carne(puntos, pos, med):
+    """``(suave, inercia)``: el peso por vértice del deltaMush y del jiggle de la carne (listas de 0 a 1)."""
+    D = med["D"]
+    claves = ("C_labio_sup", "C_labio_inf", "L_comisura", "R_comisura", "C_menton", "L_ojo", "R_ojo")
+    if any(k not in pos for k in claves):
+        return [0.0] * len(puntos), [0.0] * len(puntos)
+    boca = [(pos["L_comisura"], pos["C_labio_sup"]), (pos["C_labio_sup"], pos["R_comisura"]),
+            (pos["L_comisura"], pos["C_labio_inf"]), (pos["C_labio_inf"], pos["R_comisura"])]
+    surcos = [(pos[l + "_aleta"], pos[l + "_comisura"]) for l in ("L", "R") if l + "_aleta" in pos]
+    m = pos["C_menton"]
+    hoyuelos = (m[0], m[1] + 0.12 * D, m[2])
+    y_ojos = min(pos["L_ojo"][1], pos["R_ojo"][1])
+    mofletes = [(pos[l + "_mejilla"][0] + 0.1 * D * nombres.SIGNO[l], pos[l + "_mejilla"][1] - 0.35 * D,
+                 pos[l + "_mejilla"][2]) for l in ("L", "R") if l + "_mejilla" in pos]
+    papada = (m[0], m[1] - 0.25 * D, m[2] - 0.25 * D)
+    suave, inercia = [], []
+    for p in puntos:
+        labios = suave_(CARNE_LABIOS[0] * D, CARNE_LABIOS[1] * D, min(_al_tramo(p, a, b) for a, b in boca))
+        lejos = labios * suave_(CARNE_MENTON[0] * D, CARNE_MENTON[1] * D, _distancia(p, hoyuelos))
+        if surcos:
+            lejos *= suave_(CARNE_SURCO[0] * D, CARNE_SURCO[1] * D, min(_al_tramo(p, a, b) for a, b in surcos))
+        lejos *= suave_(0.0, CARNE_OJOS * D, y_ojos - 0.25 * D - p[1])
+        suave.append(lejos)
+        w = max([INERCIA_MOFLETE * _elipsoide(p, c, (0.40 * D, 0.35 * D, 0.40 * D)) for c in mofletes] +
+                [INERCIA_PAPADA * _elipsoide(p, papada, (0.50 * D, 0.30 * D, 0.45 * D))])
+        inercia.append(w * labios)
+    return suave, inercia
+
+
+def suave_(e0, e1, x):
+    """0 hasta ``e0``, 1 desde ``e1``, en S entre medias."""
+    if x <= e0:
+        return 0.0
+    if x >= e1:
+        return 1.0
+    t = (x - e0) / (e1 - e0)
+    return t * t * (3.0 - 2.0 * t)

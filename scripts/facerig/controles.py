@@ -10,6 +10,8 @@ forma sale de la suma de sus conductores (``peso_forma``): recortada a 0..1 si t
 tiene varios, pasa de 1 sin esquina hasta 1 + ``SATURACION``.
 """
 
+from collections import namedtuple
+
 from facerig import nombres
 
 TX, TY, TZ = "translateX", "translateY", "translateZ"
@@ -43,15 +45,42 @@ UNIDAD_RETOQUE = 0.06        # en D: lo que mueve un control de retoque a 1
 RADIO_RETOQUE = {"labio_sup": 0.16, "labio_inf": 0.16, "comisura": 0.16, "ceja_int": 0.2, "ceja_med": 0.2,
                  "ceja_ext": 0.2}
 
+# Párpados y mirada: los párpados siguen al ojo cuando mira arriba o abajo (``seguimiento`` en su control, esto de
+# partida). El giro del ojo pasa antes por una curva que va igual que él hasta unos 15° y se satura en
+# MIRADA_TOPE (con el ojo girado MIRADA_ENTRADA o más), como en los rigs de Face Robot (±0,5 de deformación a ±30°,
+# con la mayor pendiente cerca de 0°). Al mirar de lado, los dos párpados se cierran algo (MIRADA_LADO grados por
+# grado de giro, por el dial «auto_mirada» de la cabeza)
+SEGUIMIENTO = 0.4
+MIRADA_ENTRADA = 45.0
+MIRADA_TOPE = 32.0
+MIRADA_LADO = 0.12
+# la curva de la mirada (grados del ojo → grados que siguen los párpados), por tramos: de 0 a 15°, igual; a 30°, 27°
+MIRADA_CURVA = ((0.0, 0.0), (15.0, 15.0), (30.0, 27.0), (MIRADA_ENTRADA, MIRADA_TOPE))
+
+
+def mirada_curva(grados):
+    """Lo que siguen los párpados (antes de ``seguimiento``) con el ojo girado ``grados`` hacia arriba o abajo:
+    ``MIRADA_CURVA`` (simétrica) en línea entre sus puntos, y el tope de ahí en adelante."""
+    g = abs(grados)
+    signo = 1.0 if grados >= 0.0 else -1.0
+    puntos = MIRADA_CURVA
+    if g >= puntos[-1][0]:
+        return signo * puntos[-1][1]
+    for (x0, y0), (x1, y1) in zip(puntos, puntos[1:]):
+        if g <= x1:
+            return signo * (y0 + (y1 - y0) * (g - x0) / (x1 - x0))
+    return signo * puntos[-1][1]
+
+
 GIRO_BOCA = 30.0              # grados de rotateZ del control de toda la boca para girarla del todo
 GIRO_CEJA = 30.0              # grados de rotateZ del control de la ceja para inclinarla del todo
 
 # Canales con forma hacia un solo lado (rangos del control izquierdo; el derecho, en X, al revés: rango_del_lado).
-# Hacia el otro no hay forma (la ceja hacia fuera, la comisura hacia dentro, la mejilla chupada): con el rango
+# Hacia el otro no hay forma (la ceja hacia fuera, la comisura hacia dentro): con el rango
 # entero, la mitad del recorrido no movía nada (ni 0,01 D) y el animador arrastraba el control sin ver nada.
 CEJA_TX = (-1.0, 0.0)         # solo juntar (hacia dentro): ceja_juntar
 COMISURA_TX = (0.0, 1.0)      # solo hacia fuera: estirar
-MEJILLA_TZ = (0.0, 1.0)       # solo hinchar
+MEJILLA_TZ = (-1.0, 1.0)      # hacia fuera, hinchar; hacia dentro, chupar el carrillo
 
 ANGULO_MANDIBULA = 25.0       # grados con el control a -1
 CIERRE_MANDIBULA = 0.2        # lo que el control de la mandíbula sube por encima del reposo (cerrar más, apretar)
@@ -245,7 +274,7 @@ def definir(pos, med, modulos, cerrar_labios=False, n_lengua=4):
         por_lados("parpado", "ojos", "arco", "parpado_sup", (0.0, 0.05, 0.1), (0.35 * D, 0.1 * D),
                   canales={TY: (-1.0, 1.0)},
                   atributos=[("parpadeo", 0.0, 1.0, 0.0), ("altura_cierre", 0.0, 1.0, 0.3),
-                             ("seguimiento", 0.0, 1.0, 0.3), ("apretar", 0.0, 1.0, 0.0)])
+                             ("seguimiento", 0.0, 1.0, SEGUIMIENTO), ("apretar", 0.0, 1.0, 0.0)])
         por_lados("parpado_inf", "ojos", "arco_u", "parpado_inf", (0.0, -0.05, 0.1), (0.3 * D, 0.08 * D),
                   canales={TY: (-1.0, 1.0)})
 
@@ -343,6 +372,71 @@ def peso_forma(suma, n=1):
     return 1.0 + u - u * u / (4.0 * k)
 
 
+# --- Reacciones: lo que un gesto, o la mirada, arrastra en otra forma sin que el animador lo mueva (la piel es una
+# sola). Cada una sale de un canal (``fuente``, con «{l}» para el lado de la forma), que ``escala`` lleva a 0..1 (lo
+# que pase se recorta), pasa por una curva y entra en el peso de la forma por ``factor``, como un conductor más (con
+# la misma saturación), multiplicada por su dial del control de la cabeza (``dial``, de 0 a 2, 1 de partida) y por
+# «reactividad». Curvas: «lineal»; «concava», x² (casi nada al principio y mucho al final: la mejilla solo sube de
+# verdad con la sonrisa fuerte, porque AU6 aparece más cuanto más intensa es AU12); «suave», 3x² - 2x³.
+Reaccion = namedtuple("Reaccion", "forma lateral fuente canal escala curva factor dial")
+DIALES = ("auto_mejillas", "auto_mirada", "auto_boca")
+_OJO = "{l}_ojo_jnt"
+REACCIONES = (
+    # sonrisa → mejilla arriba (y, en el joint del párpado de abajo, el ojo se cierra algo: rig_maya._conectar_ojo)
+    Reaccion("mejilla_arriba", True, "{l}_comisura_CTRL", TY, 1.0, "concava", 0.6, "auto_mejillas"),
+    # morritos (la U) → los carrillos se meten
+    Reaccion("mejilla_chupar", True, "C_boca_CTRL", "fruncir_U", 1.0, "suave", 0.3, "auto_mejillas"),
+    # mirar arriba → las cejas suben un poco (y la frente con ellas)
+    Reaccion("ceja_int_subir", True, _OJO, RX, -1.0 / 30.0, "suave", 0.12, "auto_mirada"),
+    Reaccion("ceja_med_subir", True, _OJO, RX, -1.0 / 30.0, "suave", 0.18, "auto_mirada"),
+    Reaccion("ceja_ext_subir", True, _OJO, RX, -1.0 / 30.0, "suave", 0.10, "auto_mirada"),
+    # la piel de alrededor del ojo sigue a la mirada (ojo carnoso)
+    Reaccion("ojo_mira_arriba", True, _OJO, RX, -1.0 / 30.0, "lineal", 1.0, "auto_mirada"),
+    Reaccion("ojo_mira_abajo", True, _OJO, RX, 1.0 / 30.0, "lineal", 1.0, "auto_mirada"),
+    # arrugar la nariz → las aletas se abren
+    Reaccion("aleta_abrir", True, "C_nariz_CTRL", TY, 1.0, "suave", 0.3, "auto_boca"),
+    # apretar los labios → la barbilla sube
+    Reaccion("menton_arriba", False, "C_boca_CTRL", "labios_apretar", 1.0, "suave", 0.25, "auto_boca"),
+)
+# sonrisa → el párpado de abajo sube (en grados del recorrido del párpado por unidad; se suma a lo que lo sube la
+# mejilla: rig_maya._conectar_ojo), con la misma curva que la mejilla
+SONRISA_PARPADO = 0.6
+
+
+def exagerable(forma):
+    """¿Se multiplica por la exageración (cartoon)? Las formas de expresión sí; los correctivos (de la mandíbula, de
+    la sonrisa abierta, de combinación) y «cerrar labios», no."""
+    base = forma[:-2] if forma[-2:] in ("_L", "_R") else forma
+    return not (base.endswith("_corr") or base.startswith("comb_") or base == "cerrar_labios")
+
+
+def curva_reaccion(curva, x):
+    """La curva de una reacción en ``x`` (recortado a 0..1)."""
+    x = min(max(x, 0.0), 1.0)
+    if curva == "concava":
+        return x * x
+    if curva == "suave":
+        return x * x * (3.0 - 2.0 * x)
+    return x
+
+
+def reacciones(formas_presentes):
+    """``{forma: [Reaccion con la fuente ya con su lado]}`` de las formas del rig."""
+    tabla = {}
+    for r in REACCIONES:
+        lados = nombres.LADOS if r.lateral else ("C",)
+        for lado in lados:
+            forma = nombres.forma(r.forma, lado)
+            if forma in formas_presentes:
+                tabla.setdefault(forma, []).append(r._replace(fuente=r.fuente.format(l=lado)))
+    return tabla
+
+
+def peso_reaccion(r, valor, dial=1.0, reactividad=1.0):
+    """Lo que la reacción ``r`` suma al peso de su forma con su canal a ``valor``."""
+    return curva_reaccion(r.curva, valor * r.escala) * r.factor * dial * reactividad
+
+
 # correctivos de la mandíbula que se aflojan al abrir la boca: lo que queda de su peso con la mandíbula abierta del
 # todo (de 1 con la boca cerrada hasta esto, en línea). «Atrás» solo deja el labio de abajo delante de los dientes
 # de arriba, y con la boca abierta ya no los toca (sin aflojarlo, abierta a 0,3 y atrás, CHICA_CARTOON y
@@ -418,8 +512,11 @@ def conductores(formas_presentes):
         tabla[f("sonrisa_abierta_corr")] = [(c("comisura"), TY, 1.0)]
         tabla[f("tristeza")] = [(c("comisura"), TY, -1.0)]
         tabla[f("estirar")] = [(c("comisura"), TX, s)]
-        tabla[f("mejilla_arriba")] = [(c("mejilla"), TY, 1.0), (c("comisura"), TY, 0.5)]
+        # la comisura también la sube, pero como reacción (``REACCIONES``: poco al principio y mucho al final)
+        tabla[f("mejilla_arriba")] = [(c("mejilla"), TY, 1.0)]
         tabla[f("hinchar")] = [(c("mejilla"), TZ, 1.0)]
+        tabla[f("mejilla_chupar")] = [(c("mejilla"), TZ, -1.0)]
+        tabla[f("ojo_abrir")] = [(c("parpado"), TY, 1.0)]
         tabla[f("arrugar_nariz")] = [("C_nariz_CTRL", TY, 1.0), ("C_nariz_CTRL", TX, 0.5 * s)]
         tabla[f("nariz_punta_lado")] = [("C_punta_nariz_CTRL", TX, s)]
         # inclinar la ceja (rotateZ): girar hacia fuera sube la punta de fuera y baja la de dentro
