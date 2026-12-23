@@ -1537,6 +1537,59 @@ def ajuste_ojos(puntos, ojos, holgura=HOLGURA_OJO, max_dentro=0.25, max_atras=0.
     return {lado: ((signo[lado] * (base[0] - dx), base[1], base[2] - dz), r * s) for lado in lados}
 
 
+# Al pegar el borde del párpado al ojo (``pegar_parpado``): cuánto siguen a ese borde los anillos de piel de detrás.
+PEGAR_ANILLOS = (0.6, 0.25)
+
+
+def pegar_parpado(m, ciclo, centro, radio, holgura=HOLGURA_OJO, anillos=PEGAR_ANILLOS):
+    """Lleva hacia atrás (-Z) el borde del párpado (``ciclo``) hasta ``holgura`` radios del centro del ojo, y un poco
+    los anillos de piel de detrás (``anillos``: la parte de lo que se ha movido el borde, uno por anillo). Si el ojo se
+    ha hundido para no atravesar el párpado, el borde queda separado del ojo y se ve un hueco oscuro; así se cierra
+    sin acercar el ojo, que el párpado (que se cierra a esa distancia del centro) seguiría atravesando por delante,
+    por la córnea. De frente el borde se queda donde estaba: solo cambia su Z. Nada queda a menos de ``holgura``
+    radios del centro, y nada va hacia delante. Devuelve cuántos vértices se han movido."""
+    cx, cy, cz = centro
+    t2 = (holgura * radio) ** 2
+
+    def tope(p):  # la Z más atrás a la que puede ir ``p`` sin entrar en el ojo (None: por fuera de su silueta)
+        h2 = (p[0] - cx) ** 2 + (p[1] - cy) ** 2
+        return None if h2 >= t2 else cz + math.sqrt(t2 - h2)
+
+    vecinos = {}
+    for i, c in enumerate(m.caras):
+        if not m.piel(i):
+            continue
+        for k, v in enumerate(c):
+            vecinos.setdefault(v, set()).update((c[k - 1], c[(k + 1) % len(c)]))
+    atras = {}  # cuánto va hacia atrás cada vértice movido
+    for v in ciclo:
+        z = tope(m.puntos[v])
+        if z is not None and m.puntos[v][2] > z:
+            atras[v] = m.puntos[v][2] - z
+    hechos, frente = set(ciclo), {v: atras.get(v, 0.0) for v in ciclo}
+    for parte in anillos:
+        siguiente = {}
+        for v, dz in frente.items():
+            for w in vecinos.get(v, ()):
+                if w in hechos or m.puntos[w][2] < cz:
+                    continue
+                siguiente.setdefault(w, []).append(dz)
+        frente = {}
+        for w, dzs in siguiente.items():
+            hechos.add(w)
+            dz = parte * sum(dzs) / len(dzs)
+            z = tope(m.puntos[w])
+            if z is not None:
+                dz = min(dz, max(0.0, m.puntos[w][2] - z))
+            frente[w] = dz
+            if dz > 0.0:
+                atras[w] = dz
+    for v, dz in atras.items():
+        p = m.puntos[v]
+        m.puntos[v] = (p[0], p[1], p[2] - dz)
+    return len(atras)
+
+
 def hueco_parpado(m, ciclo, centro, radio):
     """Distancia máxima del borde del párpado al centro del ojo, en radios (más de 1: se ve un hueco)."""
     return max(math.sqrt(sum((m.puntos[v][k] - centro[k]) ** 2 for k in range(3))) for v in ciclo) / radio
