@@ -946,6 +946,42 @@ class Reparar(unittest.TestCase):
         nuevos = {v for c in m.caras[n:] for v in c}
         self.assertTrue(all(math.sqrt(sum(x * x for x in m.puntos[v])) < 10.0 + 1e-6 for v in nuevos))
 
+    def _ojo_con_cornea(self, centro, radio, n=24):
+        """Puntos de un ojo: esfera de ``radio`` con una córnea que abomba delante (+Z) un 8 %."""
+        pts = []
+        for i in range(1, n):
+            th = math.pi * i / n
+            for j in range(2 * n):
+                ph = math.pi * j / n
+                r = radio * (1.0 + 0.08 * max(0.0, math.cos(th) - 0.8) / 0.2)
+                pts.append((centro[0] + r * math.sin(th) * math.cos(ph), centro[1] + r * math.sin(th) * math.sin(ph),
+                            centro[2] + r * math.cos(th)))
+        return pts
+
+    def test_ojo_con_cornea_no_se_hunde_por_los_lados(self):
+        # piel que roza el ojo por los lados (a 1,0 radios de la esfera), con la córnea libre por delante
+        c, r = (3.5, 2.5, 7.0), 1.0
+        pts = self._ojo_con_cornea(c, r)
+        caja = tuple((min(p[k] for p in pts) + max(p[k] for p in pts)) / 2.0 for k in range(3))
+        rc = max(max(p[k] for p in pts) - min(p[k] for p in pts) for k in range(3)) / 2.0
+        piel = []
+        for a in range(0, 360, 10):
+            for e in (0.55, 0.7):  # anillo del borde del párpado, a los lados de la córnea
+                piel.append((c[0] + 1.0 * r * math.sin(e) * math.cos(math.radians(a)),
+                             c[1] + 1.0 * r * math.sin(e) * math.sin(math.radians(a)), c[2] + r * math.cos(e) + 0.03))
+        ojos = {"L": (caja, rc)}
+        sin_perfil = self.r.ajuste_ojos(piel, ojos)["L"]
+        con_perfil = self.r.ajuste_ojos(piel, ojos, perfiles={"L": self.r.perfil_ojo(pts, caja)})["L"]
+        # con la caja (que envuelve la córnea) se hunde; con la forma de verdad, mucho menos
+        self.assertLess(caja[2] - con_perfil[0][2], 0.5 * (caja[2] - sin_perfil[0][2]))
+        # y la piel queda fuera del ojo ya movido (salvo lo poco que se tolera)
+        d = con_perfil[0][2] - caja[2]
+        movido = [(p[0], p[1], p[2] + d) for p in pts]
+        perfil = self.r.perfil_ojo(movido, con_perfil[0])
+        dentro = [p for p in piel if self.r._radio_perfil(perfil, [p[k] - con_perfil[0][k] for k in range(3)])[1]
+                  < self.r._radio_perfil(perfil, [p[k] - con_perfil[0][k] for k in range(3)])[0] - 1e-6]
+        self.assertLessEqual(len(dentro), self.r.TOLERA_VERTICES)
+
     def test_ojos_en_espejo_y_sin_atravesar(self):
         m = self._cara_con_boca_y_ojos()
         ojos = {"L": ((3.5, 2.5, 8.2), 1.6), "R": ((-3.4, 2.6, 7.9), 1.5)}
@@ -956,11 +992,7 @@ class Reparar(unittest.TestCase):
         self.assertAlmostEqual(cl[0], -cr[0])
         self.assertEqual((cl[1], cl[2], rl), (cr[1], cr[2], rr))
         for c, r in nuevos.values():
-            # como mucho unos pocos vértices dentro, y poco (``reparar.TOLERA_*``)
-            dentro = [math.dist(p, c) for p in self.r._cerca_del_ojo(piel, c, r, 1.6, 0.3)
-                      if math.dist(p, c) < self.r.HOLGURA_OJO * r - 1e-6]
-            self.assertLessEqual(len(dentro), self.r.TOLERA_VERTICES)
-            self.assertGreaterEqual(min(dentro, default=r), (self.r.HOLGURA_OJO - self.r.TOLERA_DENTRO) * r - 1e-6)
+            self.assertGreaterEqual(self.r.holgura_ojo(piel, c, r), self.r.HOLGURA_OJO - 1e-6)
         _, ciclos, ind = self.r.reconocer(m, nuevos)
         n = len(m.caras)
         anillo = self.r.cuenca(m, ciclos[ind["L"]], cl, rl)

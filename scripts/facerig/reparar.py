@@ -1503,13 +1503,81 @@ def _dz_necesario(cerca, centro, radio_min, tolera=None):
     return max(necesarios[k], necesarios[0] - hondo)
 
 
-def ajuste_ojos(puntos, ojos, holgura=HOLGURA_OJO, max_dentro=0.25, max_atras=0.4, min_escala=0.85):
+PERFIL_PASO = 3.0  # grados por franja del perfil del ojo
+
+
+def perfil_ojo(puntos, centro):
+    """El tamaño del ojo según hacia dónde se mire desde ``centro``: ``[radio de la franja]`` por franjas de
+    ``PERFIL_PASO`` grados desde +Z (delante) hasta -Z. Con córnea, delante sale más que por los lados; una esfera
+    da lo mismo en todas. Las franjas sin puntos toman la vecina más cercana. None con pocos puntos."""
+    n = int(round(180.0 / PERFIL_PASO))
+    franjas = [None] * n
+    for p in puntos:
+        d = [p[k] - centro[k] for k in range(3)]
+        largo = math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+        if largo < 1e-9:
+            continue
+        i = min(n - 1, int(math.degrees(math.acos(max(-1.0, min(1.0, d[2] / largo)))) / PERFIL_PASO))
+        franjas[i] = largo if franjas[i] is None else max(franjas[i], largo)
+    llenas = [i for i, v in enumerate(franjas) if v is not None]
+    if len(llenas) < n // 3:
+        return None
+    return [franjas[min(llenas, key=lambda j: abs(j - i))] if v is None else v for i, v in enumerate(franjas)]
+
+
+def _radio_perfil(perfil, d):
+    largo = math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+    if largo < 1e-9:
+        return perfil[0], largo
+    cos = max(-1.0, min(1.0, d[2] / largo))
+    return perfil[min(len(perfil) - 1, int(math.degrees(math.acos(cos)) / PERFIL_PASO))], largo
+
+
+def _cabe(cerca, centro, perfil, factor, tolera):
+    """¿Queda la piel de ``cerca`` fuera del ojo (su ``perfil`` por ``factor``), salvo lo que ``tolera``?"""
+    k, hondo = tolera
+    dentro = 0
+    for p in cerca:
+        r, largo = _radio_perfil(perfil, (p[0] - centro[0], p[1] - centro[1], p[2] - centro[2]))
+        falta = factor * r - largo
+        if falta > 0.0:
+            if falta > hondo:
+                return False
+            dentro += 1
+            if dentro > k:
+                return False
+    return True
+
+
+def _dz_perfil(cerca, centro, perfil, factor, tolera, desde, hasta):
+    """El menor retroceso en [``desde``, ``hasta``] con el que cabe la piel (``_cabe``), o None si ni con ``hasta``."""
+    def cabe(dz):
+        return _cabe(cerca, (centro[0], centro[1], centro[2] - dz), perfil, factor, tolera)
+    if cabe(desde):
+        return desde
+    if not cabe(hasta):
+        return None
+    a, b = desde, hasta
+    for _ in range(14):
+        m = (a + b) / 2.0
+        if cabe(m):
+            b = m
+        else:
+            a = m
+    return b
+
+
+def ajuste_ojos(puntos, ojos, holgura=HOLGURA_OJO, max_dentro=0.25, max_atras=0.4, min_escala=0.85, perfiles=None):
     """El menor cambio que deja los ojos en espejo y sin atravesar los párpados.
 
     ``ojos`` es ``{lado: (centro, radio)}`` (uno o los dos). Con los dos, primero los iguala: la media de
     sus posiciones (reflejadas) y de sus radios. Después busca cuánto meterlos hacia la nariz, llevarlos
     hacia atrás y encogerlos (en ese orden de preferencia) para que la piel quede a ``holgura`` radios o
     más de su centro. Devuelve ``{lado: (centro, radio)}`` con lo nuevo.
+
+    Con ``perfiles`` (``{lado: perfil_ojo}``, desde el centro de cada ojo) se mira la forma de verdad del ojo, no una
+    esfera que lo envuelve: una córnea abombada no obliga a hundir el ojo por los lados (dejaría un hueco con el borde
+    del párpado). Y entonces se dejan dentro unos pocos vértices que entran poco (``TOLERA_*``).
     """
     if not ojos:
         return {}
@@ -1522,6 +1590,9 @@ def ajuste_ojos(puntos, ojos, holgura=HOLGURA_OJO, max_dentro=0.25, max_atras=0.
         (c, r) = ojos[lados[0]]
         base = (abs(c[0]), c[1], c[2])
     signo = {"L": 1.0, "R": -1.0}
+    perfil = None
+    if perfiles and all(perfiles.get(lado) for lado in lados):
+        perfil = [sum(perfiles[lado][i] for lado in lados) / len(lados) for i in range(len(perfiles[lados[0]]))]
     cerca = {}
     for lado in lados:
         c = (signo[lado] * base[0], base[1], base[2])
@@ -1539,8 +1610,12 @@ def ajuste_ojos(puntos, ojos, holgura=HOLGURA_OJO, max_dentro=0.25, max_atras=0.
                 c = (signo[lado] * (base[0] - dx), base[1], base[2])
                 # solo cuenta la piel que queda por delante del ojo (no la de detrás de la cuenca)
                 delante = [p for p in cerca[lado] if p[2] > c[2] - 0.3 * r - max_atras * r]
+                if perfil is None:
+                    dz = max(dz, _dz_necesario(delante, c, holgura * s * r))
+                    continue
                 tolera = (max(TOLERA_VERTICES, int(TOLERA_PARTE * len(delante))), TOLERA_DENTRO * r)
-                dz = max(dz, _dz_necesario(delante, c, holgura * s * r, tolera))
+                hecho = _dz_perfil(delante, c, perfil, holgura * s, tolera, dz, max_atras * r)
+                dz = float("inf") if hecho is None else hecho
             if dz > max_atras * r:
                 continue
             coste = dx / r + 1.5 * dz / r + 3.0 * (1.0 - s)
@@ -1550,61 +1625,6 @@ def ajuste_ojos(puntos, ojos, holgura=HOLGURA_OJO, max_dentro=0.25, max_atras=0.
         mejor = (None, max_dentro * r, max_atras * r, min_escala)
     _, dx, dz, s = mejor
     return {lado: ((signo[lado] * (base[0] - dx), base[1], base[2] - dz), r * s) for lado in lados}
-
-
-def esfera_ojo(puntos):
-    """``(centro, radio)`` de la esfera del ojo: ajustada (mínimos cuadrados) a la mitad de atrás de la malla, que es
-    esfera aunque delante abulte la córnea; la caja se iría hacia delante y daría un radio mayor. Si la mitad de
-    atrás no parece una esfera (pocos puntos, o un radio muy distinto del de la caja), la caja."""
-    if not puntos:
-        return None
-    lo = [min(p[k] for p in puntos) for k in range(3)]
-    hi = [max(p[k] for p in puntos) for k in range(3)]
-    centro = tuple((lo[k] + hi[k]) / 2.0 for k in range(3))
-    radio = max(hi[k] - lo[k] for k in range(3)) / 2.0
-    atras = [p for p in puntos if p[2] < centro[2]]
-    if len(atras) < 12:
-        return centro, radio
-    # |p|² = 2 c·p + (r² - |c|²): lineal en (c, k)
-    ata = [[0.0] * 4 for _ in range(4)]
-    atb = [0.0] * 4
-    for p in atras:
-        fila = (2.0 * p[0], 2.0 * p[1], 2.0 * p[2], 1.0)
-        b = p[0] * p[0] + p[1] * p[1] + p[2] * p[2]
-        for i in range(4):
-            atb[i] += fila[i] * b
-            for j in range(4):
-                ata[i][j] += fila[i] * fila[j]
-    sol = _resolver(ata, atb)
-    if sol is None:
-        return centro, radio
-    c = tuple(sol[:3])
-    r2 = sol[3] + c[0] * c[0] + c[1] * c[1] + c[2] * c[2]
-    if r2 <= 0.0:
-        return centro, radio
-    r = math.sqrt(r2)
-    if not 0.75 * radio <= r <= 1.05 * radio or math.dist(c, centro) > 0.25 * radio:
-        return centro, radio
-    return c, r
-
-
-def _resolver(a, b):
-    """Gauss con pivote: ``a x = b`` (4×4), o None si es singular."""
-    n = len(b)
-    m = [list(a[i]) + [b[i]] for i in range(n)]
-    for col in range(n):
-        piv = max(range(col, n), key=lambda i: abs(m[i][col]))
-        if abs(m[piv][col]) < 1e-12:
-            return None
-        m[col], m[piv] = m[piv], m[col]
-        for i in range(col + 1, n):
-            f = m[i][col] / m[col][col]
-            for j in range(col, n + 1):
-                m[i][j] -= f * m[col][j]
-    x = [0.0] * n
-    for i in reversed(range(n)):
-        x[i] = (m[i][n] - sum(m[i][j] * x[j] for j in range(i + 1, n))) / m[i][i]
-    return x
 
 
 def hueco_parpado(m, ciclo, centro, radio):

@@ -410,7 +410,7 @@ class Controlador(object):
         return {"L" if x >= 0 else "R": m for m, x in zip(ojos, centros)}
 
     def _ojos(self, mallas):
-        return {lado: malla_maya.esfera_ojo(m) for lado, m in self._lados_ojos(mallas).items()}
+        return {lado: malla_maya.centro_y_radio(m) for lado, m in self._lados_ojos(mallas).items()}
 
     @staticmethod
     def _otras_mallas(mallas):

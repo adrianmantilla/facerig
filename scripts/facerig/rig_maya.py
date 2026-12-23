@@ -528,7 +528,7 @@ def ojos_de(mallas):
     for clave in ("ojo_L", "ojo_R"):
         m = mallas.get(clave)
         if malla_maya.es_malla(m):
-            centro, radio = malla_maya.esfera_ojo(m)
+            centro, radio = malla_maya.centro_y_radio(m)
             ojos["L" if centro[0] >= 0 else "R"] = (centro, radio)
     return ojos
 

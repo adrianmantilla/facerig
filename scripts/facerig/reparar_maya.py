@@ -209,12 +209,20 @@ def ojos(cabeza, mallas_ojos, partes=None):
             if _movida(t):
                 raise ErrorFaceRig("error_pieza_conectada", nombre=t.split("|")[-1])
     t = _base(cabeza)
-    actuales = {lado: malla_maya.esfera_ojo(n) for lado, n in mallas_ojos.items()}
+    actuales = {lado: malla_maya.centro_y_radio(n) for lado, n in mallas_ojos.items()}
+    # la forma de verdad de cada ojo (con sus partes), desde el centro de su esfera (sin la córnea)
+    perfiles = {}
+    for lado, n in mallas_ojos.items():
+        pts = malla_maya.puntos(n)
+        for parte in partes.get(lado, ()):
+            if malla_maya.es_malla(parte):
+                pts += malla_maya.puntos(parte)
+        perfiles[lado] = reparar.perfil_ojo(pts, actuales[lado][0])
     m = malla_maya.leer(t)
     viejas = [i for i, e in enumerate(m.etiquetas) if e == reparar.CUENCA]
     if viejas:  # se rehacen con los ojos en su sitio nuevo
         m.quitar_caras(viejas)
-    nuevos = reparar.ajuste_ojos(malla_maya.puntos_piel(m), actuales)
+    nuevos = reparar.ajuste_ojos(malla_maya.puntos_piel(m), actuales, perfiles=perfiles)
     for lado, nombre in mallas_ojos.items():
         _mover_ojo(nombre, actuales[lado], nuevos[lado], partes.get(lado, ()))
     _, ciclos, indices = reparar.reconocer(m, nuevos)
