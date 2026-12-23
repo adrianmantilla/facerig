@@ -113,6 +113,11 @@ def centro_y_radio(nombre):
     return ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (z0 + z1) / 2.0), max(x1 - x0, y1 - y0, z1 - z0) / 2.0
 
 
+def esfera_ojo(nombre):
+    """``(centro, radio)`` del ojo ``nombre`` sin el abultamiento de la córnea (``reparar.esfera_ojo``)."""
+    return reparar.esfera_ojo(puntos(nombre)) or centro_y_radio(nombre)
+
+
 def contar_caras(nombre):
     it = om.MItMeshPolygon(dag(forma_de(nombre)))
     total = tris = ngons = 0

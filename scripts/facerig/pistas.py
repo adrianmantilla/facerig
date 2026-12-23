@@ -880,28 +880,15 @@ def evaluar(linea, t, canales, defectos, limites=None, preparada=None):
             mueven.append((p, b))
         valor = reposo
         if mueven:
-            pesos = []
-            for i, (_, b) in enumerate(mueven):
-                # transición: si empieza dentro de otro que mueve este canal, entra a lo largo del solape
-                entrada = None
-                for _, o in mueven[:i]:
-                    if o["inicio"] < b["inicio"] < fin(o):
-                        solape = min(fin(o), fin(b)) - b["inicio"]
-                        if fin(o) < fin(b):
-                            entrada = max(entrada or 0.0, solape, b.get("entrada", 0.0))
-                c = b.get("_sigue")
-                if c is not None and _mueve(mueven[i][0], c, clave):
-                    pesos.append(_envolvente_enlazada(b, c, tt, entrada))
-                else:
-                    pesos.append(envolvente(b, tt, entrada))
-            # cada uno cede lo que toman los que empiezan después que él
-            for i in range(len(mueven)):
-                w = pesos[i]
-                for j in range(i + 1, len(mueven)):
-                    w *= 1.0 - pesos[j]
-                b = mueven[i][1]
-                objetivo = _valores(b).get(clave, reposo)
-                valor += w * b.get("intensidad", 1.0) * (objetivo - reposo)
+            # por capas: las poses enteras («normal») y, encima, lo que nombran las pistas «propios» (lip sync,
+            # retoques). Las transiciones y los relevos, solo entre bloques de la misma capa; la de encima tapa a la
+            # de debajo en lo que cubre (una emoción que empieza o acaba no le quita fuerza a la boca)
+            capas = ([], [])
+            for p, b in mueven:
+                capas[_prioridad(p, b, clave)].append((p, b))
+            delta_abajo, _ = _capa(capas[0], clave, tt, reposo)
+            delta_arriba, cubre = _capa(capas[1], clave, tt, reposo)
+            valor += delta_abajo * (1.0 - cubre) + delta_arriba
         for p, b in prep.get("sumas", ()):
             if b["inicio"] <= tt <= fin(b) and _mueve(p, b, clave):
                 valor += envolvente(b, tt) * b.get("intensidad", 1.0) * (_valores(b)[clave] - reposo)
@@ -920,6 +907,41 @@ def evaluar(linea, t, canales, defectos, limites=None, preparada=None):
             valor = min(max(valor, mn), mx)
         salida[clave] = valor
     return salida
+
+
+def _capa(mueven, clave, tt, reposo):
+    """Lo que pone en el canal una capa (``mueven``: ``[(pista, bloque)]`` que lo mueven, por orden de inicio):
+    ``(cambio sobre el reposo, cuánto lo cubre de 0 a 1)``."""
+    pesos = []
+    for i, (p, b) in enumerate(mueven):
+        # transición: si empieza dentro de otro de la capa que mueve este canal, entra a lo largo del solape
+        entrada = None
+        for _, o in mueven[:i]:
+            if o["inicio"] < b["inicio"] < fin(o):
+                solape = min(fin(o), fin(b)) - b["inicio"]
+                if fin(o) < fin(b):
+                    entrada = max(entrada or 0.0, solape, b.get("entrada", 0.0))
+        c = b.get("_sigue")
+        if c is not None and _mueve(p, c, clave):
+            pesos.append(_envolvente_enlazada(b, c, tt, entrada))
+        else:
+            pesos.append(envolvente(b, tt, entrada))
+    delta = 0.0
+    queda = 1.0
+    for i in range(len(mueven)):  # cada uno cede lo que toman los que empiezan después que él
+        w = pesos[i]
+        for j in range(i + 1, len(mueven)):
+            w *= 1.0 - pesos[j]
+        b = mueven[i][1]
+        delta += w * b.get("intensidad", 1.0) * (_valores(b).get(clave, reposo) - reposo)
+        queda *= 1.0 - pesos[i]
+    return delta, 1.0 - queda
+
+
+def _prioridad(p, b, clave):
+    """La capa del bloque en ese canal: 1 si lo nombra en una pista «propios» o «suma» (lip sync, retoques), que va
+    encima de las poses enteras de las pistas «normal» (0) aunque empiecen después."""
+    return 1 if p.get("modo", "normal") != "normal" and clave in _valores(b) else 0
 
 
 def canales_de(linea, bloque_id, canales):

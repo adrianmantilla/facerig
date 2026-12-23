@@ -956,7 +956,11 @@ class Reparar(unittest.TestCase):
         self.assertAlmostEqual(cl[0], -cr[0])
         self.assertEqual((cl[1], cl[2], rl), (cr[1], cr[2], rr))
         for c, r in nuevos.values():
-            self.assertGreaterEqual(self.r.holgura_ojo(piel, c, r), self.r.HOLGURA_OJO - 1e-6)
+            # como mucho unos pocos vértices dentro, y poco (``reparar.TOLERA_*``)
+            dentro = [math.dist(p, c) for p in self.r._cerca_del_ojo(piel, c, r, 1.6, 0.3)
+                      if math.dist(p, c) < self.r.HOLGURA_OJO * r - 1e-6]
+            self.assertLessEqual(len(dentro), self.r.TOLERA_VERTICES)
+            self.assertGreaterEqual(min(dentro, default=r), (self.r.HOLGURA_OJO - self.r.TOLERA_DENTRO) * r - 1e-6)
         _, ciclos, ind = self.r.reconocer(m, nuevos)
         n = len(m.caras)
         anillo = self.r.cuenca(m, ciclos[ind["L"]], cl, rl)

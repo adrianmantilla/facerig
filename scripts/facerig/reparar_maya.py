@@ -209,7 +209,7 @@ def ojos(cabeza, mallas_ojos, partes=None):
             if _movida(t):
                 raise ErrorFaceRig("error_pieza_conectada", nombre=t.split("|")[-1])
     t = _base(cabeza)
-    actuales = {lado: malla_maya.centro_y_radio(n) for lado, n in mallas_ojos.items()}
+    actuales = {lado: malla_maya.esfera_ojo(n) for lado, n in mallas_ojos.items()}
     m = malla_maya.leer(t)
     viejas = [i for i, e in enumerate(m.etiquetas) if e == reparar.CUENCA]
     if viejas:  # se rehacen con los ojos en su sitio nuevo
