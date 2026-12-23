@@ -1539,6 +1539,9 @@ def ajuste_ojos(puntos, ojos, holgura=HOLGURA_OJO, max_dentro=0.25, max_atras=0.
 
 # Al pegar el borde del párpado al ojo (``pegar_parpado``): cuánto siguen a ese borde los anillos de piel de detrás.
 PEGAR_ANILLOS = (0.6, 0.25)
+# Solo se pega si el arreglo ha llevado el ojo hacia atrás más de esto (en radios del ojo): si apenas se mueve, el
+# borde ya está junto al ojo y tocarlo solo cambia la cara.
+PEGAR_HUNDIDO = 0.1
 
 
 def pegar_parpado(m, ciclo, centro, radio, holgura=HOLGURA_OJO, anillos=PEGAR_ANILLOS):

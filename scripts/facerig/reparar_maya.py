@@ -221,7 +221,9 @@ def ojos(cabeza, mallas_ojos, partes=None):
     hechas = 0
     for lado, (c, r) in sorted(nuevos.items()):
         if lado in indices:
-            reparar.pegar_parpado(m, ciclos[indices[lado]], c, r)
+            hundido = actuales[lado][0][2] - c[2]
+            if hundido > reparar.PEGAR_HUNDIDO * r:
+                reparar.pegar_parpado(m, ciclos[indices[lado]], c, r)
             reparar.cuenca(m, ciclos[indices[lado]], c, r)
             hechas += 1
     if hechas or viejas:
