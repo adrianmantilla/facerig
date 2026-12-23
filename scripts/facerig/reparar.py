@@ -1537,23 +1537,60 @@ def ajuste_ojos(puntos, ojos, holgura=HOLGURA_OJO, max_dentro=0.25, max_atras=0.
     return {lado: ((signo[lado] * (base[0] - dx), base[1], base[2] - dz), r * s) for lado in lados}
 
 
+PERFIL_PASO = 3.0  # grados por franja del perfil del ojo
+
+
+def perfil_ojo(puntos, centro):
+    """El tamaño del ojo según hacia dónde se mire desde ``centro``: ``[radio de la franja]`` por franjas de
+    ``PERFIL_PASO`` grados desde +Z (delante) hasta -Z. Con córnea, delante sale más que por los lados; una esfera
+    da lo mismo en todas. Las franjas sin puntos toman la vecina más cercana. None con pocos puntos."""
+    n = int(round(180.0 / PERFIL_PASO))
+    franjas = [None] * n
+    for p in puntos:
+        d = [p[k] - centro[k] for k in range(3)]
+        largo = math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+        if largo < 1e-9:
+            continue
+        i = min(n - 1, int(math.degrees(math.acos(max(-1.0, min(1.0, d[2] / largo)))) / PERFIL_PASO))
+        franjas[i] = largo if franjas[i] is None else max(franjas[i], largo)
+    llenas = [i for i, v in enumerate(franjas) if v is not None]
+    if len(llenas) < n // 3:
+        return None
+    return [franjas[min(llenas, key=lambda j: abs(j - i))] if v is None else v for i, v in enumerate(franjas)]
+
+
+def radio_perfil(perfil, d):
+    """``(radio del ojo hacia d, largo de d)``: ``d`` desde el centro del perfil."""
+    largo = math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+    if largo < 1e-9:
+        return perfil[0], largo
+    cos = max(-1.0, min(1.0, d[2] / largo))
+    return perfil[min(len(perfil) - 1, int(math.degrees(math.acos(cos)) / PERFIL_PASO))], largo
+
+
 # Al pegar el borde del párpado al ojo (``pegar_parpado``): cuánto siguen a ese borde los anillos de piel de detrás.
 PEGAR_ANILLOS = (0.6, 0.25)
 
 
-def pegar_parpado(m, ciclo, centro, radio, holgura=HOLGURA_OJO, anillos=PEGAR_ANILLOS):
-    """Lleva hacia atrás (-Z) el borde del párpado (``ciclo``) hasta ``holgura`` radios del centro del ojo, y un poco
-    los anillos de piel de detrás (``anillos``: la parte de lo que se ha movido el borde, uno por anillo). Si el ojo se
-    ha hundido para no atravesar el párpado, el borde queda separado del ojo y se ve un hueco oscuro; así se cierra
-    sin acercar el ojo, que el párpado (que se cierra a esa distancia del centro) seguiría atravesando por delante,
-    por la córnea. De frente el borde se queda donde estaba: solo cambia su Z. Nada queda a menos de ``holgura``
-    radios del centro, y nada va hacia delante. Devuelve cuántos vértices se han movido."""
+def pegar_parpado(m, ciclo, centro, radio, holgura=HOLGURA_OJO, anillos=PEGAR_ANILLOS, perfil=None):
+    """Lleva hacia atrás (-Z) el borde del párpado (``ciclo``) hasta ``holgura`` veces el ojo (su ``perfil`` desde
+    ``centro``, o una esfera de ``radio``), y un poco los anillos de piel de detrás (``anillos``: la parte de lo que se
+    ha movido el borde, uno por anillo). Si el ojo se ha hundido para no atravesar el párpado, el borde queda separado
+    del ojo y se ve un hueco oscuro; así se cierra sin acercar el ojo. De frente el borde se queda donde estaba: solo
+    cambia su Z. Nada entra en el ojo y nada va hacia delante. Devuelve cuántos vértices se han movido."""
     cx, cy, cz = centro
-    t2 = (holgura * radio) ** 2
 
     def tope(p):  # la Z más atrás a la que puede ir ``p`` sin entrar en el ojo (None: por fuera de su silueta)
         h2 = (p[0] - cx) ** 2 + (p[1] - cy) ** 2
-        return None if h2 >= t2 else cz + math.sqrt(t2 - h2)
+        r = holgura * radio
+        z = p[2]
+        for _ in range(6 if perfil else 1):
+            if perfil:
+                r = holgura * radio_perfil(perfil, (p[0] - cx, p[1] - cy, z - cz))[0]
+            if h2 >= r * r:
+                return None
+            z = cz + math.sqrt(r * r - h2)
+        return z
 
     vecinos = {}
     for i, c in enumerate(m.caras):
@@ -1588,6 +1625,45 @@ def pegar_parpado(m, ciclo, centro, radio, holgura=HOLGURA_OJO, anillos=PEGAR_AN
         p = m.puntos[v]
         m.puntos[v] = (p[0], p[1], p[2] - dz)
     return len(atras)
+
+
+def _girar_x(d, grados):
+    a = math.radians(grados)
+    ca, sa = math.cos(a), math.sin(a)
+    return (d[0], d[1] * ca - d[2] * sa, d[1] * sa + d[2] * ca)
+
+
+def empuje_cornea(puntos, pesos_j, centro, perfil, grados, holgura=HOLGURA_OJO, minimo=0.01):
+    """El correctivo de un párpado al cerrarse: el párpado gira ``grados`` alrededor del eje X del ``centro`` del ojo
+    (con el skin: cada vértice, con su peso en ``pesos_j``, va a ``w·giro + (1 - w)·reposo``), siempre a la misma
+    distancia del centro; el ojo de verdad (``perfil``) abulta más delante, por la córnea. Devuelve ``(índices,
+    deltas)``: lo que hay que sacar cada vértice hacia fuera (desde el centro, en reposo) para que, cerrado, quede a
+    ``holgura`` veces el ojo. Sin esto el párpado tendría que estar siempre a la distancia de la córnea y por los lados
+    se vería un hueco entre el párpado y el ojo."""
+    indices, deltas = [], []
+    for i, (p, w) in enumerate(zip(puntos, pesos_j)):
+        if w < minimo:
+            continue
+        d = tuple(p[k] - centro[k] for k in range(3))
+        largo = math.sqrt(sum(c * c for c in d))
+        if largo < 1e-9 or d[2] < 0.0:
+            continue
+        g = _girar_x(d, grados)
+        cerrado = tuple(w * g[k] + (1.0 - w) * d[k] for k in range(3))
+        r, lc = radio_perfil(perfil, cerrado)
+        falta = holgura * r - lc
+        if falta <= 0.0 or lc < 1e-9:
+            continue
+        u = tuple(c / largo for c in d)  # hacia fuera en reposo; el skin lo lleva como al punto
+        gu = _girar_x(u, grados)
+        q = tuple(w * gu[k] + (1.0 - w) * u[k] for k in range(3))
+        avance = sum(q[k] * cerrado[k] for k in range(3)) / lc
+        if avance < 0.2:
+            continue
+        k = falta / avance
+        indices.append(i)
+        deltas.append(tuple(k * c for c in u))
+    return indices, deltas
 
 
 def hueco_parpado(m, ciclo, centro, radio):

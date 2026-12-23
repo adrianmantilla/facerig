@@ -221,7 +221,12 @@ def ojos(cabeza, mallas_ojos, partes=None):
     hechas = 0
     for lado, (c, r) in sorted(nuevos.items()):
         if lado in indices:
-            reparar.pegar_parpado(m, ciclos[indices[lado]], c, r)
+            # el ojo de verdad (con sus partes, ya movido): por los lados el borde se pega a la esclera, no a la córnea
+            pts = malla_maya.puntos(mallas_ojos[lado])
+            for parte in partes.get(lado, ()):
+                if malla_maya.es_malla(parte):
+                    pts += malla_maya.puntos(parte)
+            reparar.pegar_parpado(m, ciclos[indices[lado]], c, r, perfil=reparar.perfil_ojo(pts, c))
             reparar.cuenca(m, ciclos[indices[lado]], c, r)
             hechas += 1
     if hechas or viejas:

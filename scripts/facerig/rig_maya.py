@@ -19,7 +19,7 @@ import hashlib
 import facerig
 from facerig import accesorios as reglas_accesorios
 from facerig import (autocomprobar as autocomprobar_, controles, deshacer_maya, deteccion, escena, formas, formas_maya,
-                     guias_maya, i18n, malla_maya, nombres, pesos, pesos_pintados, plantillas, zonas)
+                     guias_maya, i18n, malla_maya, nombres, pesos, pesos_pintados, plantillas, reparar, zonas)
 from facerig.errores import ErrorFaceRig
 
 PIEL = "facerig_piel_GRP"
@@ -302,6 +302,10 @@ def construir(datos, tamano_controles=1.0, respaldo=None):
                 if lado in lados.mapa.ojos:
                     for cual in ("sup", "inf"):
                         formas_maya.anadir(cabeza, _RENDIJA.format(cual, lado), [], [], bs)
+        for lado in ojos_j:  # el párpado sale por encima de la córnea al cerrarse (vacías si el ojo es una esfera)
+            for cual, (indices, deltas) in _empujes_cornea(mallas, datos.get("partes") or {}, puntos, pos, tabla,
+                                                           lado).items():
+                formas_maya.anadir(cabeza, _CORNEA.format(cual, lado), indices, deltas, bs)
         pegajosos = controles.con_labios_pegajosos(modulos)
         if pegajosos:  # franjas de labios pegajosos (las mueve la mandíbula, no se esculpen)
             for banda in range(1, formas.N_PEGAR + 1):
@@ -703,6 +707,65 @@ def autocomprobar(cabeza, mapa, pos, med, corregir=True, vueltas=3):
 
 
 _RENDIJA = "rendija_{}_{}"  # (párpado, lado)
+_CORNEA = "cornea_{}_{}"  # (párpado, lado): el párpado por encima de la córnea al cerrarse (``_empujes_cornea``)
+# lo que gira cada párpado con el ojo cerrado, en partes del recorrido (la altura del cierre por defecto, 0,3)
+_GIRO_CERRADO = {"sup": 0.7, "inf": -0.3}
+
+
+def _puntos_ojo(mallas, partes, centro):
+    """Los puntos del ojo (con sus partes) más cercano a ``centro``, o []."""
+    mejor = None
+    for clave in ("ojo_L", "ojo_R"):
+        m = mallas.get(clave)
+        if not malla_maya.es_malla(m):
+            continue
+        c = malla_maya.centro_y_radio(m)[0]
+        d = sum((c[k] - centro[k]) ** 2 for k in range(3))
+        if mejor is None or d < mejor[0]:
+            mejor = (d, clave, m)
+    if mejor is None:
+        return []
+    pts = malla_maya.puntos(mejor[2])
+    for parte in partes.get(mejor[1], []):
+        if malla_maya.es_malla(parte):
+            pts += malla_maya.puntos(parte)
+    return pts
+
+
+def _empujes_cornea(mallas, partes, puntos, pos, tabla, lado):
+    """``{párpado: (índices, deltas)}`` de ``reparar.empuje_cornea`` con el ojo cerrado, o {} sin malla del ojo."""
+    e = pos[nombres.con_lado(lado, "ojo")]
+    perfil = reparar.perfil_ojo(_puntos_ojo(mallas, partes, e), e)
+    if not perfil:
+        return {}
+    recorrido = max(_angulo(pos[nombres.con_lado(lado, "parpado_sup")], e)
+                    - _angulo(pos[nombres.con_lado(lado, "parpado_inf")], e), 5.0)
+    salida = {}
+    for cual, parte in _GIRO_CERRADO.items():
+        j = pesos.parpado(lado, cual)
+        if j in tabla:
+            salida[cual] = reparar.empuje_cornea(puntos, tabla[j], e, perfil, parte * recorrido)
+    return salida
+
+
+def _conectar_cornea(p, lado, md2):
+    """El peso de ``_CORNEA``: lo que ha girado el párpado entre lo que gira con el ojo cerrado (``md2``: el nodo con
+    el recorrido, que cambia la autocomprobación), de 0 a 1."""
+    for cual, entrada in (("sup", "input2X"), ("inf", "input2Y")):
+        forma = _CORNEA.format(cual, lado)
+        if not (formas_maya.existe() and forma in formas_maya.alias()):
+            continue
+        tope = _crear("multDoubleLinear", p + "cornea_{}_mdl".format(cual))
+        cmds.connectAttr(md2 + "." + entrada, tope + ".input1")
+        cmds.setAttr(tope + ".input2", abs(_GIRO_CERRADO[cual]))
+        div = cmds.createNode("multiplyDivide", name=p + "cornea_{}_md".format(cual))
+        cmds.setAttr(div + ".operation", 2)
+        cmds.connectAttr(pesos.parpado(lado, cual) + ".rotateX", div + ".input1X")
+        cmds.connectAttr(tope + ".output", div + ".input2X")
+        cl = cmds.createNode("clamp", name=p + "cornea_{}_clamp".format(cual))
+        cmds.setAttr(cl + ".maxR", 1.0)
+        cmds.connectAttr(div + ".outputX", cl + ".inputR")
+        cmds.connectAttr(cl + ".outputR", formas_maya.peso(forma))
 
 
 def _rendijas(bs=nombres.BLENDSHAPE):
@@ -1498,6 +1561,7 @@ def _conectar_ojo(lado, jo, jc, pos, cierres=None):
             cmds.setAttr(m + ".input2", factor * recorrido)
             cmds.connectAttr(m + ".output", "{}.input1D[{}]".format(nodo, indice))
     _tope_cierre(p, ctrl, rev, sup, inf, recorrido, lado, cierres)
+    _conectar_cornea(p, lado, md2)
     _parpados_en_arco(lado)
 
 

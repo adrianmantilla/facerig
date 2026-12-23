@@ -16,7 +16,7 @@ ITEM = 6000  # peso 1.0 de un target
 # Formas que FaceRig rehace solo, que no son del usuario (no se esculpen ni se guardan con «Exportar formas»): las
 # franjas de los labios pegajosos (``formas.nombre_pegar``), las que cierran la rendija del ojo cerrado y la piel que
 # crece con el ojo (cartoon). Se llaman como las pone ``rig_maya.construir``.
-AUTOMATICAS = re.compile(r"(pegar_labios_\d+|rendija_(sup|inf)_[LR]|tamano_ojo_[LR])$")
+AUTOMATICAS = re.compile(r"(pegar_labios_\d+|rendija_(sup|inf)_[LR]|cornea_(sup|inf)_[LR]|tamano_ojo_[LR])$")
 # lo que se puede separar una forma rehecha de la que había sin contar como cambio (el blendShape guarda los
 # deltas de construir con la precisión de los puntos de la malla)
 IGUAL = 1e-5
